@@ -1,0 +1,144 @@
+/* Inkmesh workspace chrome (dock / tool-rail / layers). */
+@import "./vendor/ink-ui/collab-workspace.css";
+@import "./vendor/ink-ui/drawing-board.css";
+
+/* App shell: fill viewport like inkmesh room-screen. */
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ws-bg, #181818);
+  color: var(--ws-text, #e8e8e8);
+  font-family: system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.hcp-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ws-bg);
+  overscroll-behavior: none;
+  user-select: none;
+}
+
+.hcp-shell input,
+.hcp-shell select,
+.hcp-shell textarea {
+  user-select: text;
+}
+
+/* Still MVP: collapse right dock to color + size + layers only. */
+#dockRight {
+  grid-template-rows: auto 0 minmax(0, 1fr);
+}
+
+#dockSplitter {
+  display: none;
+}
+
+.engine-select {
+  border: 1px solid var(--ws-line);
+  border-radius: 0;
+  background: var(--ws-panel-2);
+  color: var(--ws-text);
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.color-pair-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.dock-color-swatch {
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--ws-line);
+  border-radius: 0;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.dock-color-swatch.is-active {
+  border-color: var(--ws-accent, #60a5fa);
+  box-shadow: 0 0 0 1px var(--ws-accent, #60a5fa);
+}
+
+.dock-color-swap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ws-line);
+  background: var(--ws-panel-2);
+  color: var(--ws-text);
+  cursor: pointer;
+  padding: 0;
+}
+
+.dock-color-swap-icon {
+  font-size: 18px;
+}
+
+.color-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--ws-muted);
+}
+
+.color-mode-row .color-mode-select {
+  flex: 1;
+}
+
+.recent-palette {
+  margin: 10px 0 12px;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.recent-swatch {
+  width: 100%;
+  aspect-ratio: 1;
+  border: 1px solid var(--ws-line);
+  border-radius: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.filled-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--ws-muted);
+}
+
+.ws-btn-icon {
+  font-size: 18px;
+  margin-right: 2px;
+}
+
+.ws-btn-icon-only .ws-btn-icon {
+  margin-right: 0;
+}

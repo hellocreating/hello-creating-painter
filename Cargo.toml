@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/hcp-document",
+  "crates/hcp-brush-api",
+  "crates/hcp-collab-api",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+authors = ["Hello Creating"]

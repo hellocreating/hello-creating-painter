@@ -1,0 +1,15 @@
+{
+  "name": "hello-creating-painter",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @hcp/app-web",
+    "build": "npm run build -w @hcp/app-web",
+    "check:rust": "cargo check --workspace"
+  },
+  "allowScripts": {}
+}

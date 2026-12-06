@@ -1,0 +1,24 @@
+import { defineConfig } from "vite";
+import path from "node:path";
+
+/**
+ * Vite config for the still-image Web shell; aliases workspace packages.
+ */
+export default defineConfig({
+  root: path.resolve(__dirname),
+  server: {
+    host: "127.0.0.1",
+    port: 5173,
+    open: false,
+  },
+  resolve: {
+    alias: {
+      "@hcp/brush-api": path.resolve(__dirname, "../../packages/brush-api/src/index.ts"),
+      "@hcp/brush-engine-ink": path.resolve(__dirname, "../../packages/brush-engine-ink/src/index.ts"),
+      "@hcp/brush-engine-stub": path.resolve(
+        __dirname,
+        "../../packages/brush-engine-stub/src/index.ts"
+      ),
+    },
+  },
+});

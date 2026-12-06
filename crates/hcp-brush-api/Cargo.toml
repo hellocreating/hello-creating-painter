@@ -1,0 +1,9 @@
+[package]
+name = "hcp-brush-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Replaceable brush engine trait surface for Hello Creating! Painter"
+
+[dependencies]
+hcp-document = { path = "../hcp-document" }

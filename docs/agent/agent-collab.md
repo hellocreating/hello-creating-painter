@@ -1,19 +1,22 @@
 # Hello Creating! Painter — Agent 协作
 
 ## 当前焦点
-- 开发方针 0.3：正式名 Hello Creating! Painter；壳跟平台官方推荐；联机仅接口；动图；`.abccan`/`.abcbru`；Pyawa；Rust 核心；板卡/触控笔
+- 方针 v0.4：已写入图库/库根保存位置（§6、D10/D11）；Web 画板 MVP + 调色仍可用
 
 ## 活跃泳道
 | lane | 对话 / owner | owns | 状态 |
 |------|---------------|------|------|
 | docs | 本场 | docs/** | active |
+| board-web | 本场 | apps/app-web/**, packages/brush-*/** | idle |
 
 ## 阻塞
-- 远程仓仍可能不可写；不阻塞本地文档
-- 架构 PDF 尚未回写「动图/动画」枝（暂以方针 §2.2 为准）
+- inkmesh vendor 许可未澄清（见 brush-engine-ink/ATTRIBUTION.md）
 
 ## Handoff
-- 下一场：P0 Rust 工作区骨架；或回写思维导图动画枝
+- 图库 SoT：`docs/开发方针.md` §6；实现仍属 P2 / P2.5，勿在 P1 Web MVP 硬塞
+- 调色：`apps/app-web/src/color/`
+- 下一场：P2 `.abccan` + 图库最小；或板卡压感
 
 ## 决策索引
-- `docs/开发方针.md` §11（D1–D8）
+- `docs/开发方针.md` §12（D1–D11）
+- 画板 MVP = P0–P1：`docs/mvp-board.md`

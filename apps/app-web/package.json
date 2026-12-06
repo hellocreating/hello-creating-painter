@@ -1,0 +1,20 @@
+{
+  "name": "@hcp/app-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@hcp/brush-api": "0.1.0",
+    "@hcp/brush-engine-ink": "0.1.0",
+    "@hcp/brush-engine-stub": "0.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2",
+    "vite": "^7.1.7"
+  }
+}
