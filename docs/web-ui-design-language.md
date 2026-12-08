@@ -1,6 +1,7 @@
-# HCP 设计语言规范
+# HCP Web UI 设计语言规范
 
-> 版本：v1.1（2026-12-08）
+> 版本：v1.2（2026-12-08）
+> 适用范围：**仅 Web 端 UI（HTML/CSS/TS 壳）**。Rust 核心内的原生壳、CAD、桌面端原生控件不在本文范围。
 > 配套：`docs/ui-roadmap.md`（做什么、按什么顺序）
 > 本文回答：**长什么样、怎么交互、什么算合格**。
 > 状态：规范先行，代码尚未按此收敛。
@@ -8,6 +9,7 @@
 > 变更：
 > - v1 — token / 控件 / 效率度量 / Canvas 与 Gallery 双密度
 > - v1.1 — 动效改为三类（反馈 / 状态切换 / 手势驱动）+ 连续性规则；新增拖放 §3.6、撤销 §5.6、全屏 §5.7；反馈分级 §4.4
+> - v1.2 — 补浅色模式全套 token（§2.1，含阴影覆盖与对比度实测）；新增平台原生优先 §1.2 与平台映射 §2.8；修正暗色 `--ui-danger` 小字号对比度；文件名改为 web 专用
 
 ---
 
@@ -46,7 +48,7 @@
 
 ---
 
-## 1. 语言内核（四条）
+## 1. 语言内核与治理
 
 | 原则 | 定义 | 违反示例 |
 |---|---|---|
@@ -68,43 +70,128 @@
 
 规则：第 5、6 级必须能从第 2–4 级找到等价入口。
 
+### 1.2 平台原生优先（治理规则）
+
+**优先级从高到低，冲突时上位覆盖下位：**
+
+| 顺序 | 来源 | 例子 |
+|---|---|---|
+| **1** | **宿主系统原生规范** | iOS/iPadOS → Apple HIG；Android → Material Design 3；HarmonyOS → HarmonyOS Design |
+| 2 | 本文（HCP Web 规范） | token 值、控件规格、效率预算 |
+| 3 | 具体页面的局部约定 | 图库卡片、动画面板 |
+
+含义：
+- 在 iOS 上，命中区、圆角、字体、动效曲线、返回手势**跟 Apple**；在 Android 上跟 Material；在鸿蒙上跟 HarmonyOS Design。
+- 本文的数值是**默认值（Desktop/Baseline）**，在平台上被 §2.8 的映射表覆盖。
+- **不覆盖**的是行为契约：画布手势语法、撤销语义、反馈分级、拖放规则、效率预算——这些是产品逻辑，不随平台变。
+
+#### 三条硬约束
+
+1. **不假装是原生。** 不要用 Web 去模仿系统级 chrome（导航栏、状态栏、系统弹窗），那永远像假的；只对齐「尺寸、圆角、字体、动效、命中区」这五类可对齐项。
+2. **图标不随平台换。** SF Symbols 许可只允许用于 Apple 平台应用，**禁止用于网页内容**（见 §12）；Material Symbols 是同时满足三端许可与覆盖度、且已落地的选择，故全局统一。
+3. **适配靠 token 重映射，不靠分支代码。** 组件只读语义 token；平台差异全部收敛在 `[data-platform]` 选择器里，不允许在 TS 里写 `if (isIOS)` 改样式。
+
+#### 平台判定
+
+启动时由宿主写入 `<html data-platform="...">`，CSS 只认这个属性。**判定顺序必须是 `ios → harmony → android`**：鸿蒙手机 UA 里通常同时含 `Android` 和 `HarmonyOS`，先判 Android 会误伤。
+
+| 值 | 判定依据 |
+|---|---|
+| `ios` | UA 含 `iPhone\|iPad\|iPod`，或 `navigator.userAgentData.platform === "iOS"`；iPadOS 伪装成 Mac 时用 `navigator.maxTouchPoints > 1` 兜底 |
+| `android` | UA 含 `Android` |
+| `harmony` | UA 含 `HarmonyOS` / `OpenHarmony` / `ArkWeb` |
+| `desktop` | 其余（默认，走本文 Baseline） |
+
+桌面壳（Tauri/Electron）由壳直接注入，不依赖 UA 嗅探。判定结果同时可用于「是否启用触控手势层」，但**不要**用它做功能裁剪。
+
 ---
 
 ## 2. Token（唯一来源）
 
 落点：`apps/app-web/src/vendor/ink-ui/ui-tokens.css`，`--ws-*` 作为别名保留。
 
-### 2.1 颜色（中性灰 + 单一 accent）
+### 2.1 颜色（一套语义 token，两套取值）
+
+颜色**先分语义层，再分模式**。组件只读语义 token，不读具体灰阶；暗色是默认模式，浅色是同名 token 的另一套取值。
 
 ```css
-:root {
+/* ── 默认：暗色 ── */
+:root,
+[data-theme="dark"] {
   /* 灰阶：neutral gray，不用蓝灰底 */
-  --ui-bg:       #181818;
-  --ui-panel:    #232323;
-  --ui-panel-2:  #2b2b2b;
-  --ui-panel-3:  #313131;   /* hover 抬升 */
-  --ui-line:     #3d3d3d;
-  --ui-line-strong: #4a4a4a;
-  --ui-text:     #e8e8e8;
-  --ui-muted:    #9a9a9a;
-  --ui-disabled: #6b6b6b;
+  --ui-bg:          #181818;  /* 工作台底色（画布外） */
+  --ui-panel:       #232323;  /* 面板 */
+  --ui-panel-2:     #2b2b2b;  /* 面板内卡片、输入底 */
+  --ui-panel-3:     #313131;  /* hover 抬升 */
+  --ui-line:        #3d3d3d;  /* 装饰性分隔线 */
+  --ui-line-strong: #4a4a4a;  /* 分区块边界 */
+  --ui-line-control:#757575;  /* 输入框/开关等可交互描边（3:1） */
+  --ui-text:        #e8e8e8;
+  --ui-muted:       #9a9a9a;
+  --ui-disabled:    #6b6b6b;
 
   /* accent：只用于选中/主动作/焦点 */
-  --ui-accent:      #3d8eff;
-  --ui-accent-weak: rgb(61 142 255 / .16);
-  --ui-accent-line: rgb(61 142 255 / .55);
+  --ui-accent:       #3d8eff;
+  --ui-accent-weak:  rgb(61 142 255 / .16);
+  --ui-accent-line:  rgb(61 142 255 / .55);
+  --ui-accent-strong:#8ab4ff;  /* 强调文字；两套模式都定义，避免引用落空 */
 
   /* 语义色仅用于状态，不用于装饰 */
-  --ui-warn: #fbbf24;
-  --ui-danger: #ef4444;
-  --ui-ok: #34d399;
+  --ui-warn:   #fbbf24;
+  --ui-danger: #f87171;   /* 小字号警示文字；图标可用更饱和的 #ef4444 */
+  --ui-ok:     #34d399;
+}
+
+/* ── 浅色 / 白色模式 ── */
+[data-theme="light"] {
+  --ui-bg:          #ececec;  /* 灰台，承托白色画布 */
+  --ui-panel:       #f7f7f7;
+  --ui-panel-2:     #ffffff;
+  --ui-panel-3:     #eeeeee;  /* 注意：浅色下 hover 是「变暗」 */
+  --ui-line:        #e2e2e2;
+  --ui-line-strong: #c9c9c9;
+  --ui-line-control:#8c8c8c;
+  --ui-text:        #1a1a1a;
+  --ui-muted:       #6b6b6b;
+  --ui-disabled:    #a3a3a3;
+
+  --ui-accent:       #0a6ae0;  /* 同色相加深：亮蓝在白底读不清 */
+  --ui-accent-weak:  rgb(10 106 224 / .12);
+  --ui-accent-line:  rgb(10 106 224 / .5);
+  --ui-accent-strong: #0b57d0; /* 需压在 --ui-bg 上的强调文字 */
+
+  --ui-warn:   #b45309;
+  --ui-danger: #b91c1c;
+  --ui-ok:     #047857;
 }
 ```
 
-规则：
-- 背景只用 `--ui-bg`；面板只用 `--ui-panel*`；禁止新写十六进制。
-- accent 面积 ≤ 屏内 5%；选中态用 accent，但不要整条栏染蓝。
-- 不引入第二主色。品牌色若以后要加，只加在 Gallery 模式的标题区。
+#### 两套取值对照与实测对比度
+
+| Token | 暗色 | 浅色 | 用途 | 对比度（暗 / 浅） |
+|---|---|---|---|---|
+| `--ui-bg` | `#181818` | `#ececec` | 工作台底色 | — |
+| `--ui-panel` | `#232323` | `#f7f7f7` | 面板 | — |
+| `--ui-panel-2` | `#2b2b2b` | `#ffffff` | 卡片、输入底 | — |
+| `--ui-text` | `#e8e8e8` | `#1a1a1a` | 正文 | 12.8 / 16.7 |
+| `--ui-muted` | `#9a9a9a` | `#6b6b6b` | 次要文字 | 5.6 / 5.1 |
+| `--ui-disabled` | `#6b6b6b` | `#a3a3a3` | 禁用（豁免） | 3.0 / 2.5 |
+| `--ui-accent` | `#3d8eff` | `#0a6ae0` | 选中、主动作、图标 | 4.9 / 4.7 |
+| `--ui-accent-strong` | `#8ab4ff` | `#0b57d0` | 只用于强调文字 | 7.5 / 6.0 |
+| `--ui-line-control` | `#757575` | `#8c8c8c` | 可交互描边 | 3.4 / 3.2 |
+
+> 对比度按 WCAG 2.1 相对亮度计算，以 `--ui-panel` 为背景。禁用态与装饰线不受 4.5:1 约束（WCAG 1.4.3 / 1.4.11 豁免）。
+
+#### 规则
+
+- **禁止直接反色。** 暗→浅不是 `invert()`：暗色模式 hover「变亮」，浅色模式 hover「变暗」，否则得到一层脏灰。
+- **层级靠明度差，不靠描边堆叠。** 浅色下 `--ui-panel-2`（纯白）必须比 `--ui-panel` 亮一档，否则图库卡片会消失在页面里。
+- **白纸要在灰台上。** 文档画布默认白色，浅色模式必须让 `--ui-bg` 明显灰于画布，并给 stage 加 `1px var(--ui-line-strong)`；只靠背景差会糊成一片白。
+- **accent 面积 ≤ 屏内 5%**；选中态用 accent，但不要整条栏染蓝。两套模式同一约束。
+- **不引入第二主色。** 品牌色若以后要加，只加在 Gallery 模式的标题区。
+- **禁止新写十六进制**，也禁止 `color: white/black` 硬编码；只在两套 token 块里出现色值。
+- **切换与持久化**：跟随系统用 `prefers-color-scheme`，手动切换写 `data-theme` 并持久化；默认暗色。`<html>` 上同时声明 `color-scheme`（暗色 `dark`、浅色 `light`），避免滚动条与原生表单控件闪错色。
+- **只做两套。** 高对比/护眼/纸张色等第三套主题不进 P0；要加必须先补一套实测对比度表。
 
 ### 2.2 字号阶梯（收敛到 6 档）
 
@@ -141,13 +228,25 @@
 
 - 理由：画布是工具界面，直角提高密度与对齐感；图库是内容容器，微圆角降低攻击性。
 - 同一页内不混用：画板页不出现 6px，图库页不出现硬边大卡片。
+- 上表是 Desktop Baseline；移动平台按 §2.8 覆盖（iOS 10px、Material 8–12dp/pill、HM 16–20vp），只改 token 值。
 
 ### 2.5 阴影（只留 3 档）
 
 ```css
+/* 暗色：黑底上靠阴影分层，抬高要不透明度 */
 --ui-shadow-1: 0 1px 3px rgb(0 0 0 / .45);
 --ui-shadow-2: 0 4px 12px rgb(0 0 0 / .45);
 --ui-shadow-3: 0 12px 32px rgb(0 0 0 / .55);
+```
+
+浅色模式下阴影必须**降低不透明度并收窄扩散**，否则会变成灰疙瘩：
+
+```css
+[data-theme="light"] {
+  --ui-shadow-1: 0 1px 2px rgb(0 0 0 / .08);
+  --ui-shadow-2: 0 4px 10px rgb(0 0 0 / .10);
+  --ui-shadow-3: 0 10px 28px rgb(0 0 0 / .14);
+}
 ```
 
 规则：
@@ -156,6 +255,7 @@
 - 浮层（tooltip、flyout、抽屉、径向盘）用 `--ui-shadow-2`。
 - 模态用 `--ui-shadow-3`。
 - 禁止 `inset 1px 1px 0 rgb(255 255 255 / .1)` 这类拟物高光。
+- 浅色下浮动层**加一圈 `1px var(--ui-line)`**：纯阴影在白底上托不住边界。
 
 ### 2.6 动效
 
@@ -224,6 +324,46 @@
 
 禁止随手写 `z-index: 9999`。
 
+### 2.8 平台映射（Apple / Material / HarmonyOS）
+
+§1.2 的落地表。**默认值 = 本文 Baseline**；`<html data-platform>` 命中后只覆盖 token，组件 HTML 与 TS 逻辑不变。
+
+| 项 | Baseline（Desktop） | iOS / iPadOS | Android | HarmonyOS |
+|---|---|---|---|---|
+| **命中区** | 触控 44 / 指针 32 | 44×44pt | 48×48dp，目标间隔 ≥ 8dp | 48×48vp |
+| **圆角：按钮/控件** | 0 | 10px（连续圆角观感） | M3：pill 或 8–12dp | 20vp |
+| **圆角：卡片** | 6px | 10px | 12dp | 16vp |
+| **圆角：浮层/弹窗** | 0 | 12–16px | 28dp | 32vp |
+| **字体** | `system-ui` 栈 | `-apple-system` / SF Pro | Roboto | HarmonyOS Sans |
+| **动效曲线** | `cubic-bezier(.2,0,0,1)` | 弹簧为主（§2.6） | M3 emphasized；过渡 200/300/400ms | 系统默认过渡 |
+| **时长档位** | 90 / 140 / 200ms | 200–320ms | 200 / 300 / 400ms | 与 Material 接近 |
+| **浮层材质** | 实色 + 阴影 | 可用 `backdrop-filter` 毛玻璃 | tonal surface（靠表面色分层） | 模糊 + 大圆角 |
+| **返回/关闭** | Esc、面包屑 | 左缘右滑 + 左上 chevron | 系统返回手势 + 顶部返回 | 系统返回 + 左上箭头 |
+| **导航骨架** | 顶栏 + 侧 dock | 底部 tab / 大标题 | 底部 NavigationBar | 底部导航 / 侧边栏（断点切换） |
+| **触感** | 无 | 宿主支持时启用 | 宿主支持时启用 | 宿主支持时启用 |
+
+字体栈写法（只改字体族，不改字号阶梯）：
+
+```css
+--ui-font-ui: system-ui, -apple-system, "Segoe UI", Roboto,
+              "Helvetica Neue", Arial, "Noto Sans SC", sans-serif;
+
+[data-platform="harmony"] {
+  --ui-font-ui: "HarmonyOS Sans SC", "HarmonyOS Sans", system-ui, sans-serif;
+}
+```
+
+鸿蒙设备上系统已内置该字体，**直接按名称引用，不打包 woff2**（中文字体动辄 10MB+，且会拖慢首屏）；许可允许原样内嵌，但要求保留声明、不得修改字形。
+
+#### 规则
+
+1. **只覆盖观感层**：圆角、字体、命中区、动效曲线、浮层材质、返回习惯。灰阶与 accent 不随平台变，否则三端就不是同一个产品。
+2. **命中区取大者**：平台要求与本文要求冲突时，用更大值（本文 32px 指针命中区在移动端全部作废）。
+3. **图标三端统一 Material Symbols**：SF Symbols 许可禁止用于网页内容（§12），MDI 与 HM 图标也无同等覆盖度；换图标库会同时失去三端一致性与许可清晰度。
+4. **不引入平台组件库**：不接 MDC-Web / ArkUI 组件，只对齐规格；否则等于维护三套 UI。
+5. **平台能力靠探测，不靠 UA**：压感、倾斜、悬停由 `PointerEvent` 能力判断启用，与 `data-platform` 解耦（外接数位板的 iPad 和纯触屏 iPad 不是一回事）。
+6. **响应式断点参考平台，而非硬贴**：鸿蒙「一多」用 320/600/840/1440vp 四档栅格，与本文现有的移动断点方向一致；对齐断点值即可，不必照搬 4/8/12 列。
+
 ---
 
 ## 3. 控件规格
@@ -239,6 +379,7 @@
 
 - 当前工具轨 44px 高符合触控标准，保持。
 - 桌面 36×36 的色块按钮（`styles.css:68`）在触控设备上需放大到 44。
+- 上表是 Baseline；Android / HarmonyOS 命中区提到 48（§2.8），且与相邻目标间隔 ≥ 8px。
 
 ### 3.2 工具轨（Canvas 模式）
 
@@ -266,6 +407,15 @@
 
 滑块必须支持「按住后横向拖动微调」，这是绘画软件的高频诉求。
 
+### 3.5 图标
+
+- 唯一来源：Material Symbols Outlined（已按 `icon_names` 子集加载）。
+- 尺寸只用 18 / 20 / 22 / 24 四档。
+- 颜色跟文字：`currentColor`；选中态改 `FILL`，不改色相。
+- 新增图标必须同时更新 `apps/app-web/index.html` 的 `icon_names`，否则字体子集为空字形。
+- 语义别名集中在 `src/icons.ts`；业务代码不写裸字形名。
+- **三端统一，不按平台换库**：SF Symbols 许可不允许出现在网页内容里（§12），iOS 端也不换。
+
 ### 3.6 拖放（拖动排序、拖入图层、图库整理）
 
 | 规则 | 说明 |
@@ -282,14 +432,6 @@
 | 靠近边缘自动滚动 | 列表/网格内拖动时自动滚动，允许滚动到视口外 |
 
 **HCP 触点**：图层上下移、图库文档移文件夹、图层缩略图拖入其他文档。
-
-### 3.5 图标
-
-- 唯一来源：Material Symbols Outlined（已按 `icon_names` 子集加载）。
-- 尺寸只用 18 / 20 / 22 / 24 四档。
-- 颜色跟文字：`currentColor`；选中态改 `FILL`，不改色相。
-- 新增图标必须同时更新 `apps/app-web/index.html` 的 `icon_names`，否则字体子集为空字形。
-- 语义别名集中在 `src/icons.ts`；业务代码不写裸字形名。
 
 ---
 
@@ -604,17 +746,39 @@
 - [ ] 靠近边缘自动滚动
 - [ ] 落下后保持选中
 
+### 9.10 浅色模式
+
+- [ ] 所有页面在 `data-theme="light"` 下无白字白底、无隐形描边
+- [ ] 文字对比度 ≥ 4.5:1，图标与可交互描边 ≥ 3:1（实测，不靠肉眼）
+- [ ] 图库卡片与页面底色有一档明度差，卡片不消失
+- [ ] 文档画布（白）与工作台灰底有可见边界（描边或阴影）
+- [ ] hover 是变暗而非变亮；无「直接反色」留下的脏灰
+- [ ] 切换模式无闪烁，滚动条与原生控件跟色（`color-scheme` 已声明）
+- [ ] 刷新后保持上次选择；首次跟随系统
+- [ ] 无 `color: white` / `#fff` 之类的裸色值与 `filter: invert()`
+
+### 9.11 平台适配
+
+- [ ] `data-platform` 四个值都能正常渲染，无样式回退
+- [ ] 命中区满足平台最小值（iOS 44 / Android 48 / HM 48）
+- [ ] 圆角、字体、动效曲线按 §2.8 覆盖，组件无平台分支代码
+- [ ] 返回路径符合平台习惯（边缘手势 / 系统返回 / Esc）
+- [ ] 图标三端一致（Material Symbols），未混入 SF Symbols 或平台图标
+- [ ] 毛玻璃/tonal 等材质仅在对应平台启用，降级到实色不破版
+
 ---
 
 ## 10. 落地顺序
 
 1. 建 `ui-tokens.css`，把现有 `--ws-*` 映射过去（不改视觉）。
-2. 清掉阴影/圆角/字号的裸值，逐屏替换。
-3. 画板：工具轨选中态、右栏 section 折叠、滑块微调。
-4. 移动：左下撤销/重做容器、浮窗高度与模糊。
-5. 图库：卡片圆角与 hover、空态、缩略图比例。
-6. 反馈分级（§4.4）与撤销动作名（§5.6）在改面板时同步落地。
-7. 每完成一项，在 `docs/agent/agent-collab.md` Handoff 记一行验收结果。
+2. 补 `[data-theme="light"]` 与 `[data-platform]` 两个覆盖块，先只映射不换皮。
+3. 清掉阴影/圆角/字号的裸值，逐屏替换。
+4. 画板：工具轨选中态、右栏 section 折叠、滑块微调。
+5. 移动：左下撤销/重做容器、浮窗高度与模糊。
+6. 图库：卡片圆角与 hover、空态、缩略图比例。
+7. 逐平台过一遍 §9.11，再补 §9.10 的对比度实测。
+8. 反馈分级（§4.4）与撤销动作名（§5.6）在改面板时同步落地。
+9. 每完成一项，在 `docs/agent/agent-collab.md` 加一条笔记（改了什么、怎么验收的）。
 
 ---
 
@@ -629,7 +793,7 @@
 
 ---
 
-## 12. 动效参考来源
+## 12. 参考来源
 
 §2.6 的连续性规则不是凭感觉写的，来源如下（均为一手）：
 
@@ -644,7 +808,24 @@
 | [Apple HIG · Drag and drop](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop) | 3px 出拖影、目标表态、非法投放收尾、可撤销、多选拖、提供替代路径 → §3.6 |
 | [dickwu/apple-design-skill](https://github.com/dickwu/apple-design-skill)（MIT） | 把上述条目整理成可执行的评审清单；本文只取其规则表述，未复制代码 |
 
-应用原则：**照搬机制，不照搬外观**。HCP 是跨端 Web/WASM 绘画工具，Apple 的 tab bar、sheet、Liquid Glass 等平台外观不采纳；但「反馈分级、撤销可预测、全屏不困人、拖放有收尾」这些机制与平台无关。
+§2.8 平台映射的另一手来源：
+
+| 来源 | 取用内容 |
+|---|---|
+| [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/) | 44×44pt 命中区、平台返回/导航习惯、毛玻璃材质的使用边界 |
+| [Material Design 3 · Accessibility](https://m3.material.io/foundations/designing/structure) | 48×48dp 命中区、8dp 目标间隔、指针目标 44dp |
+| [M3 · Shape corner scale](https://m3.material.io/styles/shape/corner-radius-scale) | 圆角 10 档（4/8/12/16/28dp）；内圆角按 `外圆角 − 内边距` 修正 |
+| [M3 · Easing and duration](https://m3.material.io/styles/motion/easing-and-duration/tokens-specs) | 时长档 200/300/400/500ms、emphasized 曲线；Expressive 起改用弹簧 |
+| [HarmonyOS Design · 圆角参数](https://developer.huawei.com/consumer/cn/doc/design-guides/corner-radius-parameter-0000002556468705) | 4/8/16/20/32vp 五档，层级越高圆角越大 |
+| [HarmonyOS Design · 页面布局](https://developer.huawei.com/consumer/cn/doc/doccenter-multi-device/bpta-multi-device-page-layout) | 一多布局：320/600/840/1440vp 断点，4/8/12 列栅格 |
+| [鸿蒙黑体（HarmonyOS Sans）](https://developer.huawei.com/consumer/cn/doc/doccenter-ux-design/font-0000001828772001) | 系统默认字体；可变字重；鸿蒙端直接按名称引用 |
+
+应用原则：**照搬机制，按平台对齐观感，不模仿系统壳**。HCP 是跨端 Web/WASM 绘画工具，命中区、圆角、字体、动效曲线这些可对齐项按 §2.8 跟随宿主；但 tab bar、系统弹窗、Liquid Glass 这类系统级 chrome 一律自己画，否则永远像假的。
+
+#### 许可注意（影响 §2.8 的两条硬结论）
+
+- **SF Symbols 不能用于网页**：Apple 的许可只允许在运行于 Apple 平台的应用内使用，明确排除网页内容、文档与跨平台产品。所以「在 iOS 上换 SF Symbols」这条路走不通，三端统一 Material Symbols 是唯一合规选择。
+- **HarmonyOS Sans** 允许原样内嵌（保留声明、不得修改字形），但中文全量体积过大，鸿蒙端走系统字体引用、不打包。
 
 Web 实现提示：
 - CSS 无法直接表达初速度，手势收尾用「读当前值 + 位移/时间估算速度」后选一条短弹簧曲线近似；更精确的做法是用 `requestAnimationFrame` 跑一个真弹簧（mass/stiffness/damping）。
