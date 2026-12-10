@@ -15,6 +15,54 @@ export interface PointerSample {
   pointerId?: number;
 }
 
+/**
+ * Canvas composite operation used to blend a layer onto the stack below.
+ * The strings are the Canvas 2D `globalCompositeOperation` values so no
+ * translation table is needed in the engine; `source-over` is "normal".
+ */
+export type LayerBlendMode =
+  | "source-over"
+  | "multiply"
+  | "screen"
+  | "overlay"
+  | "darken"
+  | "lighten"
+  | "color-dodge"
+  | "color-burn"
+  | "hard-light"
+  | "soft-light"
+  | "difference"
+  | "exclusion"
+  | "hue"
+  | "saturation"
+  | "color"
+  | "luminosity";
+
+/** Blend modes offered by the UI, in menu order, with Chinese labels. */
+export const LAYER_BLEND_MODES: ReadonlyArray<{ id: LayerBlendMode; label: string }> = [
+  { id: "source-over", label: "正常" },
+  { id: "multiply", label: "正片叠底" },
+  { id: "screen", label: "滤色" },
+  { id: "overlay", label: "叠加" },
+  { id: "darken", label: "变暗" },
+  { id: "lighten", label: "变亮" },
+  { id: "color-dodge", label: "颜色减淡" },
+  { id: "color-burn", label: "颜色加深" },
+  { id: "hard-light", label: "强光" },
+  { id: "soft-light", label: "柔光" },
+  { id: "difference", label: "差值" },
+  { id: "exclusion", label: "排除" },
+  { id: "hue", label: "色相" },
+  { id: "saturation", label: "饱和度" },
+  { id: "color", label: "颜色" },
+  { id: "luminosity", label: "明度" },
+];
+
+/** Narrows an arbitrary string to a supported blend mode. */
+export function isLayerBlendMode(value: unknown): value is LayerBlendMode {
+  return LAYER_BLEND_MODES.some((mode) => mode.id === value);
+}
+
 /** Declared capabilities so the host can degrade UI. */
 export interface BrushCapabilities {
   pressure: boolean;
@@ -25,6 +73,12 @@ export interface BrushCapabilities {
   fill: boolean;
   shapes: boolean;
   eyedropper: boolean;
+  /** Layer groups (organisational containers with inherited visibility). */
+  groups: boolean;
+  /** Per-layer blend modes beyond "normal". */
+  blend: boolean;
+  /** Per-layer masks the user can paint into. */
+  masks: boolean;
 }
 
 /** Still-board tool ids aligned with inkmesh DrawingBoard segment tools. */
@@ -40,6 +94,45 @@ export type BrushTool =
   | "ellipse"
   | "eyedropper";
 
+/**
+ * Per-stroke shaping parameters handed to the engine's stroke renderer.
+ * Every field is optional so engines may ignore what they cannot express.
+ */
+export interface BrushDynamics {
+  /** Pressure-to-width falloff (0 = constant width, 1 = full taper). */
+  thinning?: number;
+  /** Path smoothing strength fed to perfect-freehand. */
+  smoothing?: number;
+  /** Extra streamline, applied when the host has no stroke stabilizer. */
+  streamline?: number;
+  /** Stroke alpha for the baked segment (0..1). */
+  opacity?: number;
+  /** Per-dab paint amount (0..1); <1 lets overlapping dabs build up. */
+  flow?: number;
+  /** Dab spacing as a multiple of stroke radius. */
+  spacing?: number;
+  /** Random dab offset as a fraction of stroke size (spray-like brushes). */
+  randomJitter?: number;
+  /** Geometric tip taper at the stroke start. */
+  taperStart?: boolean;
+  /** Geometric tip taper at the stroke end. */
+  taperEnd?: boolean;
+}
+
+/**
+ * Serializable brush preset; the minimum field set a `.abcbru` file must carry.
+ * `previewPath` is reserved for a future stroke thumbnail.
+ */
+export interface BrushPreset {
+  id: string;
+  label: string;
+  tool: BrushTool;
+  dynamics: BrushDynamics;
+  /** Material Symbols ligature or Lucide icon key used by the UI. */
+  icon?: string;
+  previewPath?: string;
+}
+
 /** Serializable brush parameter bag (maps toward .abcbru later). */
 export interface BrushParams {
   color: string;
@@ -49,6 +142,8 @@ export interface BrushParams {
   tool: BrushTool;
   /** Whether rect/ellipse are filled. */
   filled: boolean;
+  /** Shaping parameters of the active preset; undefined means engine defaults. */
+  dynamics?: BrushDynamics;
 }
 
 /** Layer row shown in the still UI. */
@@ -57,6 +152,78 @@ export interface LayerInfo {
   name: string;
   visible: boolean;
   locked: boolean;
+  /** Layer opacity in the unit interval (1 = fully opaque). */
+  opacity: number;
+  /** Paint layer or organisational group. */
+  kind: "paint" | "group";
+  /** Owning group id; empty for root layers. */
+  parentId: string;
+  /** How this layer composites onto the stack below. */
+  blend: LayerBlendMode;
+  /** Whether a paintable mask is attached (paint layers only). */
+  maskEnabled: boolean;
+}
+
+/**
+ * Serializable layer row inside a document snapshot.
+ * Mirrors `LayerInfo` plus the fields the document format has to carry so a
+ * reopened file matches what the user left behind.
+ */
+export interface LayerSnapshot {
+  id: string;
+  name: string;
+  kind: "paint" | "group";
+  /** Owning group id; empty for root layers. */
+  parentId: string;
+  visible: boolean;
+  locked: boolean;
+  /** Layer opacity in the unit interval (1 = fully opaque). */
+  opacity: number;
+  /** Paint order, ascending bottom → top. */
+  order: number;
+  /** How the layer composites onto the stack below (v1 addition). */
+  blend?: LayerBlendMode;
+  /** Whether a paintable mask is attached (v1 addition). */
+  maskEnabled?: boolean;
+  /** Optional per-layer pixels (transparent background, layer opacity excluded). */
+  png?: string;
+}
+
+/**
+ * Canvas view stored with the document. The engine never reads it; the host
+ * writes it on save and applies it after open. Omitted on older packages.
+ */
+export interface DocumentView {
+  /** CSS pixels per document pixel (1 = 100%). */
+  scale: number;
+  panX: number;
+  panY: number;
+  /** Clockwise rotation in radians. */
+  rotation: number;
+}
+
+/**
+ * Whole-document state an engine can round-trip through `.abccan`.
+ *
+ * `strokes` stays `unknown[]` on purpose: each engine owns its own stroke
+ * representation, and the host only has to pass the array back untouched.
+ * Engines that cannot re-render from data omit `strokes` and rely on `png`.
+ */
+export interface DocumentSnapshot {
+  version: 1;
+  width: number;
+  height: number;
+  background: string;
+  activeLayerId: string;
+  layers: LayerSnapshot[];
+  /** Engine-private, JSON-safe stroke list. */
+  strokes: unknown[];
+  /** Last brush parameters, so the rail restores on reopen. */
+  params?: BrushParams;
+  /** Flattened pixels under the stroke stack (v0 opens); data URL PNG. */
+  basePng?: string;
+  /** Host-owned viewport. Engines must copy it through unchanged. */
+  view?: DocumentView;
 }
 
 /** Options passed when creating an engine instance. */
@@ -84,9 +251,75 @@ export interface BrushEngine {
   setActiveLayer(id: string): void;
   addLayer(name?: string): string;
   setLayerVisible(id: string, visible: boolean): void;
+  /** Removes a paint layer and its content; refuses to remove the last layer. */
+  deleteLayer(id: string): boolean;
+  /** Renames a paint layer (blank names are ignored). */
+  renameLayer(id: string, name: string): void;
+  /** Sets layer opacity in the unit interval (0..1). */
+  setLayerOpacity(id: string, opacity: number): void;
+  /** Locks or unlocks a layer against painting. */
+  setLayerLocked(id: string, locked: boolean): void;
+  /** Moves a layer one step in paint order; delta +1 is toward the top. */
+  moveLayer(id: string, delta: 1 | -1): boolean;
+  /** Merges a layer into the paint layer directly below it. */
+  mergeLayerDown(id: string): boolean;
+  /** Erases all content on a layer while keeping the layer row. */
+  clearLayer(id: string): boolean;
+  /**
+   * Optional: small PNG data URL previewing one layer's own pixels (no layer
+   * opacity, transparent background) for the layer strip.
+   * Returns null when the layer has no rendered pixels to show.
+   */
+  layerThumbnail?(id: string, maxSize?: number): string | null;
+
+  // ── Layer structure (optional; hosts hide the UI when absent) ──
+
+  /** Optional: adds an empty group above the stack and returns its id. */
+  createGroup?(name?: string): string | null;
+  /**
+   * Optional: moves a layer under `parentId` ("" = root) and puts it on top of
+   * that parent's children. Returns false for cycles or unknown ids.
+   */
+  setLayerParent?(id: string, parentId: string): boolean;
+  /**
+   * Optional: absolute placement for drag-and-drop. Puts `id` under `parentId`
+   * at `index` among that parent's children (0 = bottom, length = top).
+   * Returns false for cycles, unknown ids and the background layer.
+   */
+  insertLayer?(id: string, parentId: string, index: number): boolean;
+  /**
+   * Optional: moves several layers in one undo step. `ids` keep their relative
+   * order and land as a contiguous block under `parentId` at `index`
+   * (0 = bottom among the siblings that are not being moved).
+   */
+  moveLayers?(ids: string[], parentId: string, index: number): boolean;
+  /** Optional: sets the composite operation used to blend this layer. */
+  setLayerBlend?(id: string, blend: LayerBlendMode): void;
+  /** Optional: attaches or removes a paintable mask on a paint layer. */
+  setLayerMaskEnabled?(id: string, enabled: boolean): void;
+  /**
+   * Optional: routes new strokes into the active layer's mask instead of its
+   * pixels. Dark paint hides, the eraser reveals (canvas alpha semantics).
+   */
+  setMaskEditing?(enabled: boolean): void;
+  /** Optional: whether new strokes currently target the mask channel. */
+  isMaskEditing?(): boolean;
+
   undo(): boolean;
   redo(): boolean;
   resizeToStage(stage: HTMLElement): void;
+  /** Exports the visible composite as an image blob (PNG preferred). */
+  exportComposite(opts?: { maxWidth?: number }): Promise<Blob>;
+  /** Replaces the document with a flattened bitmap (v0 open); strokes/layers are not restored. */
+  importComposite(blob: Blob): Promise<void>;
+  /**
+   * Optional: full document state for `.abccan` v1. Engines that only own a
+   * bitmap leave this undefined and the host saves the composite instead.
+   * `previews: false` skips per-layer PNGs, which autosave drafts never use.
+   */
+  exportSnapshot?(opts?: { previews?: boolean }): Promise<DocumentSnapshot>;
+  /** Optional counterpart of `exportSnapshot`; must rebuild layers and strokes. */
+  importSnapshot?(snap: DocumentSnapshot): Promise<void>;
   destroy(): void;
 }
 

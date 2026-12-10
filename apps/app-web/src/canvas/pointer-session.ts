@@ -1,0 +1,356 @@
+/**
+ * Canvas pointer session: zoom marquee, pan, long-press eyedropper, and strokes.
+ *
+ * The host owns keys, chrome, and autosave. This module only decides what a
+ * pointer on the canvas means, and tells the host when a view or a stroke settled.
+ */
+
+import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
+import type { CanvasViewportHandle } from "./viewport";
+
+/** Paint tools that yield to a still long-press and sample a colour instead. */
+const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
+  "brush",
+  "eraser",
+  "glow",
+  "spray",
+  "line",
+  "rect",
+  "ellipse",
+]);
+/** Still hold that becomes an eyedropper instead of a dot. */
+const HOLD_PICK_MS = 450;
+/** Movement past this (CSS px) means the user is drawing, not sampling. */
+const HOLD_PICK_SLOP = 8;
+/** A drag smaller than this on either side stays a click-to-zoom. */
+const ZOOM_MARQUEE_MIN_PX = 8;
+
+/** Pointer waiting to become either a stroke or a temporary eyedropper. */
+type ArmedPress = {
+  pointerId: number;
+  x: number;
+  y: number;
+  tool: BrushTool;
+  /** Down point plus every move still inside the slop, oldest first. */
+  samples: PointerSample[];
+  timer: number;
+  picking: boolean;
+};
+
+export type CanvasPointerDeps = {
+  canvas: HTMLCanvasElement;
+  stage: HTMLElement;
+  viewport: CanvasViewportHandle;
+  engine: BrushEngine;
+  /** True while the space bar is held. The host owns the key. */
+  spaceDown(): boolean;
+  /** True while a multi-touch gesture owns the pointers. */
+  isPinching(): boolean;
+  /** Closes UI that should not stay open over a new press. */
+  dismissTransientUi(): void;
+  /** A pan or zoom finished and should be drafted. */
+  noteView(): void;
+  /** Copies the engine colour back into the chrome. */
+  syncToolbar(): void;
+  /** A stroke or a colour sample finished; the host can autosave. */
+  commitEdit(): void;
+  /** Hides the brush ring while the view is being dragged. */
+  hideCursor(): void;
+};
+
+export type CanvasPointerHandle = {
+  /** True only during a live stroke, not while a view tool is selected. */
+  isDrawing(): boolean;
+  /**
+   * Second finger landed. Drops a pending marquee or long-press without
+   * painting a dot, and cancels a stroke that already started.
+   */
+  cancel(): void;
+  /** Drops listeners and any overlay. */
+  destroy(): void;
+};
+
+/**
+ * Attaches canvas pointer listeners and returns the session the host can cancel.
+ */
+export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandle {
+  const { canvas, stage, viewport, engine } = deps;
+
+  let drawing = false;
+  let activePointerId: number | null = null;
+  let armed: ArmedPress | null = null;
+  let panPointerId: number | null = null;
+  let lastPanX = 0;
+  let lastPanY = 0;
+  /** Zoom-tool drag. A short press still steps zoom; a real rectangle fits. */
+  let zoomDrag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
+  let zoomMarquee: HTMLElement | null = null;
+
+  /** Converts a pointer event into a normalized sample for the engine. */
+  function sampleFromEvent(event: PointerEvent): PointerSample {
+    const { x, y } = viewport.screenToCanvas(event.clientX, event.clientY);
+    const sample: PointerSample = {
+      x,
+      y,
+      pointerType: event.pointerType,
+      buttons: event.buttons,
+      pointerId: event.pointerId,
+    };
+    if (event.pressure > 0) sample.pressure = event.pressure;
+    if ("tiltX" in event) sample.tiltX = event.tiltX;
+    if ("tiltY" in event) sample.tiltY = event.tiltY;
+    return sample;
+  }
+
+  /**
+   * Keeps the pointer when it slides off the canvas.
+   * Capture throws if the pointer is already gone (or the event is synthetic);
+   * the stroke still starts, it just won't be tracked outside the canvas.
+   */
+  function capturePointer(pointerId: number): void {
+    try {
+      canvas.setPointerCapture(pointerId);
+    } catch {
+      // No capture: pointermove still arrives while the pointer is over the canvas.
+    }
+  }
+
+  /** Removes the zoom rectangle overlay. */
+  function clearZoomMarquee(): void {
+    zoomMarquee?.remove();
+    zoomMarquee = null;
+    stage.classList.remove("is-zoom-marquee");
+  }
+
+  /** Draws the zoom rectangle in client coordinates while the pointer is down. */
+  function paintZoomMarquee(x0: number, y0: number, x1: number, y1: number): void {
+    if (!zoomMarquee) {
+      zoomMarquee = document.createElement("div");
+      zoomMarquee.className = "zoom-marquee";
+      document.body.appendChild(zoomMarquee);
+      stage.classList.add("is-zoom-marquee");
+    }
+    zoomMarquee.style.left = `${Math.min(x0, x1)}px`;
+    zoomMarquee.style.top = `${Math.min(y0, y1)}px`;
+    zoomMarquee.style.width = `${Math.abs(x1 - x0)}px`;
+    zoomMarquee.style.height = `${Math.abs(y1 - y0)}px`;
+  }
+
+  /**
+   * Ends a zoom-tool drag. A rectangle at least 8px on both sides fits that
+   * region; anything smaller stays the old click-to-zoom.
+   */
+  function finishZoomDrag(event: PointerEvent): void {
+    const drag = zoomDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    zoomDrag = null;
+    clearZoomMarquee();
+    if (event.type === "pointercancel") return;
+    const width = Math.abs(event.clientX - drag.x);
+    const height = Math.abs(event.clientY - drag.y);
+    if (drag.moved && width >= ZOOM_MARQUEE_MIN_PX && height >= ZOOM_MARQUEE_MIN_PX) {
+      viewport.fitRect(
+        viewport.screenToCanvas(drag.x, drag.y),
+        viewport.screenToCanvas(event.clientX, event.clientY),
+      );
+      deps.noteView();
+      return;
+    }
+    viewport.zoomBy(1.25, { clientX: drag.x, clientY: drag.y });
+    deps.noteView();
+  }
+
+  /** Drops a pending long-press without sampling or painting. */
+  function clearArmed(): void {
+    if (!armed) return;
+    window.clearTimeout(armed.timer);
+    if (armed.picking) engine.setParams({ tool: armed.tool });
+    armed = null;
+  }
+
+  /**
+   * Starts a stroke when the primary pointer presses the canvas.
+   * Paint tools wait briefly: a still hold samples colour, movement draws.
+   */
+  function onPointerDown(event: PointerEvent): void {
+    if (deps.isPinching()) return;
+    deps.dismissTransientUi();
+
+    // Zoom tool never paints. Alt-click and right-click step out immediately.
+    // A plain left drag draws a rectangle and fits it; a click still steps in.
+    // Middle-drag falls through to the pan branch below.
+    if (stage.dataset.tool === "zoom" && event.button !== 1) {
+      event.preventDefault();
+      if (event.altKey || event.button === 2) {
+        viewport.zoomBy(1 / 1.25, { clientX: event.clientX, clientY: event.clientY });
+        deps.noteView();
+        return;
+      }
+      zoomDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+      capturePointer(event.pointerId);
+      return;
+    }
+
+    // Space-drag, middle-drag and the hand tool pan instead of painting.
+    if (deps.spaceDown() || event.button === 1 || stage.dataset.tool === "hand") {
+      event.preventDefault();
+      panPointerId = event.pointerId;
+      lastPanX = event.clientX;
+      lastPanY = event.clientY;
+      stage.classList.add("is-panning");
+      deps.hideCursor();
+      capturePointer(event.pointerId);
+      return;
+    }
+
+    if (event.button !== 0) return;
+    capturePointer(event.pointerId);
+    const tool = engine.getParams().tool;
+    if (LONG_PRESS_PICK_TOOLS.has(tool)) {
+      // Delay the stroke so a still hold can sample colour instead of dotting.
+      const sample = sampleFromEvent(event);
+      const pointerId = event.pointerId;
+      armed = {
+        pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        tool,
+        samples: [sample],
+        picking: false,
+        timer: window.setTimeout(() => {
+          if (!armed || armed.pointerId !== pointerId || armed.picking) return;
+          armed.picking = true;
+          const latest = armed.samples[armed.samples.length - 1] || sample;
+          engine.setParams({ tool: "eyedropper" });
+          engine.beginStroke(latest);
+          deps.syncToolbar();
+        }, HOLD_PICK_MS),
+      };
+      return;
+    }
+    activePointerId = event.pointerId;
+    drawing = true;
+    engine.beginStroke(sampleFromEvent(event));
+    if (tool === "eyedropper") deps.syncToolbar();
+  }
+
+  /** Continues the active stroke, pans the view, or grows the zoom rectangle. */
+  function onPointerMove(event: PointerEvent): void {
+    if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
+      const width = Math.abs(event.clientX - zoomDrag.x);
+      const height = Math.abs(event.clientY - zoomDrag.y);
+      if (width >= 4 || height >= 4) zoomDrag.moved = true;
+      if (zoomDrag.moved) paintZoomMarquee(zoomDrag.x, zoomDrag.y, event.clientX, event.clientY);
+      return;
+    }
+    if (panPointerId === event.pointerId) {
+      viewport.panBy(event.clientX - lastPanX, event.clientY - lastPanY);
+      lastPanX = event.clientX;
+      lastPanY = event.clientY;
+      return;
+    }
+    if (armed && armed.pointerId === event.pointerId) {
+      if (armed.picking) return;
+      const sample = sampleFromEvent(event);
+      const moved = Math.hypot(event.clientX - armed.x, event.clientY - armed.y);
+      if (moved < HOLD_PICK_SLOP) {
+        // Keep the sample that a later hold or a short tap should use.
+        armed.samples.push(sample);
+        return;
+      }
+      window.clearTimeout(armed.timer);
+      const samples = armed.samples.concat(sample);
+      armed = null;
+      activePointerId = event.pointerId;
+      drawing = true;
+      engine.beginStroke(samples[0]);
+      for (let i = 1; i < samples.length; i += 1) engine.addSample(samples[i]);
+      return;
+    }
+    if (activePointerId !== event.pointerId) return;
+    engine.addSample(sampleFromEvent(event));
+  }
+
+  /** Ends the active stroke, pan, or zoom-tool drag. */
+  function onPointerUp(event: PointerEvent): void {
+    if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
+      finishZoomDrag(event);
+      return;
+    }
+    if (panPointerId === event.pointerId) {
+      panPointerId = null;
+      stage.classList.remove("is-panning");
+      deps.noteView();
+      return;
+    }
+    if (armed && armed.pointerId === event.pointerId) {
+      const press = armed;
+      window.clearTimeout(press.timer);
+      armed = null;
+      if (event.type === "pointercancel") {
+        if (press.picking) engine.setParams({ tool: press.tool });
+        return;
+      }
+      if (press.picking) {
+        // Colour stays; the tool the user was holding comes back.
+        engine.setParams({ tool: press.tool });
+        deps.syncToolbar();
+        deps.commitEdit();
+        return;
+      }
+      // Released before the hold: a single dot at the latest point inside the slop.
+      const dot = press.samples[press.samples.length - 1];
+      drawing = true;
+      engine.beginStroke(dot);
+      engine.endStroke(dot);
+      drawing = false;
+      deps.commitEdit();
+      deps.syncToolbar();
+      return;
+    }
+    if (activePointerId !== event.pointerId) return;
+    engine.endStroke(sampleFromEvent(event));
+    activePointerId = null;
+    drawing = false;
+    deps.commitEdit();
+    deps.syncToolbar();
+  }
+
+  canvas.addEventListener("pointerdown", onPointerDown);
+  canvas.addEventListener("pointermove", onPointerMove);
+  canvas.addEventListener("pointerup", onPointerUp);
+  canvas.addEventListener("pointercancel", onPointerUp);
+  // Capture can fail (the pointer already ended). Without this, a long-press
+  // that releases off the canvas leaves the engine on the eyedropper.
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerUp);
+
+  return {
+    isDrawing(): boolean {
+      return drawing;
+    },
+    /** Drops an in-flight press or stroke because a second finger took over. */
+    cancel(): void {
+      clearArmed();
+      if (zoomDrag) {
+        zoomDrag = null;
+        clearZoomMarquee();
+      }
+      if (activePointerId != null) engine.cancelStroke();
+      activePointerId = null;
+      drawing = false;
+    },
+    /** Removes listeners and any zoom overlay. */
+    destroy(): void {
+      clearArmed();
+      zoomDrag = null;
+      clearZoomMarquee();
+      canvas.removeEventListener("pointerdown", onPointerDown);
+      canvas.removeEventListener("pointermove", onPointerMove);
+      canvas.removeEventListener("pointerup", onPointerUp);
+      canvas.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    },
+  };
+}

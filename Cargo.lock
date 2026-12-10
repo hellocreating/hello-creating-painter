@@ -16,3 +16,11 @@ version = "0.1.0"
 [[package]]
 name = "hcp-document"
 version = "0.1.0"
+
+[[package]]
+name = "hcp-file"
+version = "0.1.0"
+
+[[package]]
+name = "hcp-gallery"
+version = "0.1.0"

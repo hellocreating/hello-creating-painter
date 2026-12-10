@@ -5,11 +5,14 @@
 
 import type {
   BrushCapabilities,
+  BrushDynamics,
   BrushEngine,
   BrushEngineOptions,
   BrushParams,
   BrushTool,
+  DocumentSnapshot,
   LayerInfo,
+  LayerSnapshot,
   PointerSample,
 } from "@hcp/brush-api";
 import { DEFAULT_BRUSH_PARAMS } from "@hcp/brush-api";
@@ -26,6 +29,13 @@ type StubStroke = {
   filled: boolean;
   points: StubPoint[];
   active: boolean;
+  /** Extra stroke alpha folded in when merging a semi-transparent layer. */
+  alpha: number;
+  /**
+   * Preset dynamics. The stub only honours `opacity` as extra alpha; thinning,
+   * taper, spacing and jitter are ink-only effects and are intentionally ignored.
+   */
+  dynamics?: BrushDynamics;
 };
 
 type StubLayer = {
@@ -33,6 +43,8 @@ type StubLayer = {
   name: string;
   visible: boolean;
   locked: boolean;
+  /** Layer opacity in the unit interval. */
+  opacity: number;
 };
 
 const PATH_TOOLS = new Set<BrushTool>(["brush", "eraser", "glow", "spray"]);
@@ -54,13 +66,15 @@ class StubBrushEngine implements BrushEngine {
   private readonly height: number;
   private readonly background: string;
   private layers: StubLayer[] = [
-    { id: "l_default", name: "图层 1", visible: true, locked: false },
+    { id: "l_default", name: "图层 1", visible: true, locked: false, opacity: 1 },
   ];
   private activeLayer = "l_default";
   private strokes: StubStroke[] = [];
   private redoStack: StubStroke[] = [];
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
   private drawing: StubStroke | null = null;
+  /** Flattened bitmap under new strokes after v0 open / import. */
+  private baseBitmap: ImageBitmap | null = null;
 
   /**
    * Owns drawing onto the provided canvas with stamp / shape primitives.
@@ -89,6 +103,10 @@ class StubBrushEngine implements BrushEngine {
       fill: true,
       shapes: true,
       eyedropper: true,
+      // Deliberately unsupported: the stub only proves engine swapping.
+      groups: false,
+      blend: false,
+      masks: false,
     };
   }
 
@@ -125,12 +143,12 @@ class StubBrushEngine implements BrushEngine {
         filled: true,
         points: [point],
         active: true,
+        alpha: 1,
       });
       this.redraw();
       return;
     }
 
-    this.redoStack = [];
     this.drawing = {
       id: `s_${Date.now().toString(36)}`,
       layerId: this.activeLayer,
@@ -141,6 +159,8 @@ class StubBrushEngine implements BrushEngine {
       filled: this.params.filled,
       points: [point],
       active: true,
+      alpha: 1,
+      dynamics: this.params.dynamics,
     };
     this.strokes.push(this.drawing);
     this.redraw();
@@ -158,7 +178,7 @@ class StubBrushEngine implements BrushEngine {
     this.redraw();
   }
 
-  /** Ends the active stroke. */
+  /** Ends the active stroke and commits it to the undo history. */
   endStroke(sample?: PointerSample): void {
     if (!this.drawing) return;
     if (sample) {
@@ -168,6 +188,9 @@ class StubBrushEngine implements BrushEngine {
         this.drawing.points = [this.drawing.points[0], point];
       }
     }
+    // Committing invalidates redo; a cancelled stroke keeps the history so a
+    // two-finger gesture that begins a stroke does not wipe redo.
+    this.redoStack = [];
     this.drawing = null;
     this.redraw();
   }
@@ -182,12 +205,49 @@ class StubBrushEngine implements BrushEngine {
 
   /** Lists layers for the UI. */
   listLayers(): LayerInfo[] {
-    return this.layers.map((l) => ({ ...l }));
+    // The stub has no groups, blend modes or masks; the host degrades the UI
+    // from `capabilities()` and rows report the flat shape.
+    return this.layers.map((l) => ({
+      id: l.id,
+      name: l.name,
+      visible: l.visible,
+      locked: l.locked,
+      opacity: l.opacity,
+      kind: "paint" as const,
+      parentId: "",
+      blend: "source-over" as const,
+      maskEnabled: false,
+    }));
   }
 
   /** Active paint layer id. */
   activeLayerId(): string {
     return this.activeLayer;
+  }
+
+  /**
+   * Small preview of one layer's own pixels for the layer strip.
+   * Strokes are painted straight into the thumbnail canvas: the transform
+   * scales document coordinates, so no full-size buffer is needed.
+   */
+  layerThumbnail(id: string, maxSize = 96): string | null {
+    if (!this.layers.some((l) => l.id === id)) return null;
+    const scale = Math.min(1, maxSize / Math.max(this.width, this.height));
+    const width = Math.max(1, Math.round(this.width * scale));
+    const height = Math.max(1, Math.round(this.height * scale));
+    const out = document.createElement("canvas");
+    out.width = width;
+    out.height = height;
+    const ctx = out.getContext("2d");
+    if (!ctx) return null;
+    ctx.save();
+    ctx.scale(width / this.width, height / this.height);
+    for (const stroke of this.strokes) {
+      if (!stroke.active || stroke.layerId !== id) continue;
+      this.paintStroke(stroke, ctx, { washFills: true });
+    }
+    ctx.restore();
+    return out.toDataURL("image/png");
   }
 
   /** Selects the paint target layer. */
@@ -203,6 +263,7 @@ class StubBrushEngine implements BrushEngine {
       name: name || `图层 ${this.layers.length + 1}`,
       visible: true,
       locked: false,
+      opacity: 1,
     });
     this.activeLayer = id;
     this.redraw();
@@ -215,6 +276,79 @@ class StubBrushEngine implements BrushEngine {
     if (!layer) return;
     layer.visible = visible;
     this.redraw();
+  }
+
+  /** Deletes a layer and its strokes; keeps at least one paint layer. */
+  deleteLayer(id: string): boolean {
+    if (this.layers.length <= 1) return false;
+    const index = this.layers.findIndex((l) => l.id === id);
+    if (index < 0) return false;
+    this.layers.splice(index, 1);
+    this.strokes = this.strokes.filter((s) => s.layerId !== id);
+    if (this.activeLayer === id) {
+      this.activeLayer = this.layers[Math.min(index, this.layers.length - 1)].id;
+    }
+    this.redraw();
+    return true;
+  }
+
+  /** Renames a layer; blank names are ignored. */
+  renameLayer(id: string, name: string): void {
+    const layer = this.layers.find((l) => l.id === id);
+    const trimmed = name.trim();
+    if (!layer || !trimmed) return;
+    layer.name = trimmed;
+  }
+
+  /** Sets layer opacity (0..1) and repaints the composite. */
+  setLayerOpacity(id: string, opacity: number): void {
+    const layer = this.layers.find((l) => l.id === id);
+    if (!layer) return;
+    layer.opacity = clamp01(opacity);
+    this.redraw();
+  }
+
+  /** Locks or unlocks a layer against painting. */
+  setLayerLocked(id: string, locked: boolean): void {
+    const layer = this.layers.find((l) => l.id === id);
+    if (!layer) return;
+    layer.locked = locked;
+  }
+
+  /** Moves a layer one step in paint order; +1 is toward the top. */
+  moveLayer(id: string, delta: 1 | -1): boolean {
+    const index = this.layers.findIndex((l) => l.id === id);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= this.layers.length) return false;
+    const [layer] = this.layers.splice(index, 1);
+    this.layers.splice(target, 0, layer);
+    this.redraw();
+    return true;
+  }
+
+  /** Merges a layer into the layer directly below (alpha folded into strokes). */
+  mergeLayerDown(id: string): boolean {
+    const index = this.layers.findIndex((l) => l.id === id);
+    if (index <= 0) return false;
+    const upper = this.layers[index];
+    const lower = this.layers[index - 1];
+    for (const stroke of this.strokes) {
+      if (stroke.layerId !== upper.id) continue;
+      stroke.layerId = lower.id;
+      stroke.alpha *= upper.opacity;
+    }
+    this.layers.splice(index, 1);
+    this.activeLayer = lower.id;
+    this.redraw();
+    return true;
+  }
+
+  /** Removes all strokes on a layer while keeping the row. */
+  clearLayer(id: string): boolean {
+    if (!this.layers.some((l) => l.id === id)) return false;
+    this.strokes = this.strokes.filter((s) => s.layerId !== id);
+    this.redraw();
+    return true;
   }
 
   /** Soft-disables the latest active stroke. */
@@ -250,11 +384,130 @@ class StubBrushEngine implements BrushEngine {
     this.canvas.style.height = `${Math.max(1, Math.floor(this.height * scale))}px`;
   }
 
+  /** Exports the current canvas composite as PNG. */
+  exportComposite(opts?: { maxWidth?: number }): Promise<Blob> {
+    const maxWidth = opts?.maxWidth;
+    if (maxWidth != null && maxWidth > 0 && maxWidth < this.width) {
+      const scale = maxWidth / this.width;
+      const w = Math.max(1, Math.round(this.width * scale));
+      const h = Math.max(1, Math.round(this.height * scale));
+      const out = document.createElement("canvas");
+      out.width = w;
+      out.height = h;
+      const ctx = out.getContext("2d");
+      if (!ctx) return Promise.reject(new Error("2d context missing"));
+      ctx.drawImage(this.canvas, 0, 0, w, h);
+      return new Promise((resolve, reject) => {
+        out.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png");
+      });
+    }
+    return new Promise((resolve, reject) => {
+      this.canvas.toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))),
+        "image/png",
+      );
+    });
+  }
+
+  /** Opens a flattened bitmap as the new document base (clears strokes). */
+  async importComposite(blob: Blob): Promise<void> {
+    if (this.baseBitmap) {
+      this.baseBitmap.close();
+      this.baseBitmap = null;
+    }
+    this.drawing = null;
+    this.strokes = [];
+    this.redoStack = [];
+    this.baseBitmap = await createImageBitmap(blob);
+    this.redraw();
+  }
+
+  /**
+   * Serializes layers, strokes and params for `.abccan` v1.
+   * The stub stroke shape is already plain data, so the snapshot is a shallow
+   * copy; `png` per layer keeps thumbnails working for other tools.
+   */
+  async exportSnapshot(opts?: { previews?: boolean }): Promise<DocumentSnapshot> {
+    const withPreviews = opts?.previews !== false;
+    const layers: LayerSnapshot[] = this.layers.map((layer, index) => {
+      const entry: LayerSnapshot = {
+        id: layer.id,
+        name: layer.name,
+        kind: "paint",
+        parentId: "",
+        visible: layer.visible,
+        locked: layer.locked,
+        opacity: clamp01(layer.opacity),
+        order: index,
+      };
+      if (withPreviews) {
+        const png = this.layerThumbnail(layer.id, 768);
+        if (png) entry.png = png;
+      }
+      return entry;
+    });
+    const snapshot: DocumentSnapshot = {
+      version: 1,
+      width: this.width,
+      height: this.height,
+      background: this.background,
+      activeLayerId: this.activeLayer,
+      layers,
+      strokes: JSON.parse(JSON.stringify(this.strokes)) as unknown[],
+      params: { ...this.params },
+    };
+    if (this.baseBitmap) {
+      const canvas = document.createElement("canvas");
+      canvas.width = this.baseBitmap.width;
+      canvas.height = this.baseBitmap.height;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(this.baseBitmap, 0, 0);
+        snapshot.basePng = canvas.toDataURL("image/png");
+      }
+    }
+    return snapshot;
+  }
+
+  /** Restores layers, strokes and params from a `.abccan` v1 snapshot. */
+  async importSnapshot(snap: DocumentSnapshot): Promise<void> {
+    this.drawing = null;
+    this.redoStack = [];
+    this.layers = (snap.layers || []).map((layer) => ({
+      id: layer.id,
+      name: layer.name,
+      visible: layer.visible,
+      locked: layer.locked,
+      opacity: clamp01(layer.opacity),
+    }));
+    if (!this.layers.length) {
+      this.layers = [{ id: "l_default", name: "图层 1", visible: true, locked: false, opacity: 1 }];
+    }
+    this.strokes = (snap.strokes || []).map((stroke) => stroke as StubStroke);
+    if (snap.params) this.params = { ...this.params, ...snap.params };
+    this.activeLayer = this.layers.some((layer) => layer.id === snap.activeLayerId)
+      ? snap.activeLayerId
+      : this.layers[this.layers.length - 1].id;
+    if (this.baseBitmap) {
+      this.baseBitmap.close();
+      this.baseBitmap = null;
+    }
+    if (snap.basePng) {
+      const blob = await (await fetch(snap.basePng)).blob();
+      this.baseBitmap = await createImageBitmap(blob);
+    }
+    this.redraw();
+  }
+
   /** Clears engine state. */
   destroy(): void {
     this.drawing = null;
     this.strokes = [];
     this.redoStack = [];
+    if (this.baseBitmap) {
+      this.baseBitmap.close();
+      this.baseBitmap = null;
+    }
   }
 
   /** Converts a host sample into canvas-normalized stub point. */
@@ -275,30 +528,52 @@ class StubBrushEngine implements BrushEngine {
     return `#${hex(data[0])}${hex(data[1])}${hex(data[2])}`;
   }
 
-  /** Clears and paints all visible layer strokes. */
+  /** Clears and paints base bitmap then all visible layer strokes. */
   private redraw(): void {
     this.ctx.save();
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.fillStyle = this.background;
     this.ctx.fillRect(0, 0, this.width, this.height);
+    if (this.baseBitmap) {
+      this.ctx.drawImage(this.baseBitmap, 0, 0, this.width, this.height);
+    }
     for (const layer of this.layers) {
       if (!layer.visible) continue;
+      this.ctx.save();
+      // Per-layer opacity; strokes may also carry merged alpha.
+      this.ctx.globalAlpha = layer.opacity;
       for (const stroke of this.strokes) {
         if (!stroke.active || stroke.layerId !== layer.id) continue;
         this.paintStroke(stroke);
       }
+      this.ctx.restore();
     }
     this.ctx.restore();
   }
 
-  /** Dispatches painting for one stub stroke. */
-  private paintStroke(stroke: StubStroke): void {
+  /**
+   * Dispatches painting for one stub stroke into `target` (the main canvas by
+   * default). `washFills` replaces a flood fill with a flat wash, which is all
+   * a layer thumbnail can show without rasterizing the whole document.
+   */
+  private paintStroke(
+    stroke: StubStroke,
+    target: CanvasRenderingContext2D = this.ctx,
+    options: { washFills?: boolean } = {},
+  ): void {
     if (stroke.tool === "fill" && stroke.points[0]) {
+      if (options.washFills) {
+        target.save();
+        target.fillStyle = stroke.color;
+        target.fillRect(0, 0, this.width, this.height);
+        target.restore();
+        return;
+      }
       this.floodFill(stroke.points[0].x, stroke.points[0].y, stroke.color);
       return;
     }
     if (PATH_TOOLS.has(stroke.tool)) {
-      this.paintPath(stroke);
+      this.paintPath(stroke, target);
       return;
     }
     if (stroke.points.length < 2) return;
@@ -308,61 +583,64 @@ class StubBrushEngine implements BrushEngine {
     const y1 = a.y * this.height;
     const x2 = b.x * this.width;
     const y2 = b.y * this.height;
-    this.ctx.save();
-    this.ctx.strokeStyle = stroke.color;
-    this.ctx.fillStyle = stroke.color;
-    this.ctx.lineWidth = Math.max(1, stroke.size * (this.width / 640));
-    this.ctx.lineCap = "round";
+    target.save();
+    target.strokeStyle = stroke.color;
+    target.fillStyle = stroke.color;
+    target.globalAlpha *= stroke.alpha;
+    target.lineWidth = Math.max(1, stroke.size * (this.width / 640));
+    target.lineCap = "round";
     if (stroke.tool === "line") {
-      this.ctx.beginPath();
-      this.ctx.moveTo(x1, y1);
-      this.ctx.lineTo(x2, y2);
-      this.ctx.stroke();
+      target.beginPath();
+      target.moveTo(x1, y1);
+      target.lineTo(x2, y2);
+      target.stroke();
     } else if (stroke.tool === "rect") {
       const rx = Math.min(x1, x2);
       const ry = Math.min(y1, y2);
       const rw = Math.abs(x2 - x1);
       const rh = Math.abs(y2 - y1);
-      if (stroke.filled) this.ctx.fillRect(rx, ry, rw, rh);
-      else this.ctx.strokeRect(rx, ry, rw, rh);
+      if (stroke.filled) target.fillRect(rx, ry, rw, rh);
+      else target.strokeRect(rx, ry, rw, rh);
     } else if (stroke.tool === "ellipse") {
       const cx = (x1 + x2) / 2;
       const cy = (y1 + y2) / 2;
       const rx = Math.abs(x2 - x1) / 2;
       const ry = Math.abs(y2 - y1) / 2;
-      this.ctx.beginPath();
-      this.ctx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
-      if (stroke.filled) this.ctx.fill();
-      else this.ctx.stroke();
+      target.beginPath();
+      target.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
+      if (stroke.filled) target.fill();
+      else target.stroke();
     } else if (stroke.tool === "gradient") {
-      const grad = this.ctx.createLinearGradient(x1, y1, x2, y2);
+      const grad = target.createLinearGradient(x1, y1, x2, y2);
       grad.addColorStop(0, stroke.color);
       grad.addColorStop(1, stroke.color2 || "#ffffff");
-      this.ctx.fillStyle = grad;
-      this.ctx.fillRect(0, 0, this.width, this.height);
+      target.fillStyle = grad;
+      target.fillRect(0, 0, this.width, this.height);
     }
-    this.ctx.restore();
+    target.restore();
   }
 
-  /** Stamps circles along a freehand path. */
-  private paintPath(stroke: StubStroke): void {
+  /** Stamps circles along a freehand path into `target`. */
+  private paintPath(stroke: StubStroke, target: CanvasRenderingContext2D = this.ctx): void {
     if (stroke.points.length === 0) return;
-    this.ctx.save();
-    this.ctx.globalCompositeOperation =
+    target.save();
+    target.globalCompositeOperation =
       stroke.tool === "eraser" ? "destination-out" : "source-over";
-    this.ctx.fillStyle = stroke.color;
-    if (stroke.tool === "glow") this.ctx.globalAlpha = 0.35;
+    target.fillStyle = stroke.color;
+    // Stub approximation: preset opacity becomes extra alpha; other dynamics are ink-only.
+    const presetOpacity = stroke.dynamics?.opacity != null ? stroke.dynamics.opacity : 1;
+    target.globalAlpha *= stroke.alpha * presetOpacity * (stroke.tool === "glow" ? 0.35 : 1);
     for (const point of stroke.points) {
       const radius =
         (stroke.size * (this.width / 640) * (0.35 + 0.65 * point.pressure)) / 2;
       const jitter = stroke.tool === "spray" ? (Math.random() - 0.5) * radius : 0;
       const x = point.x * this.width + jitter;
       const y = point.y * this.height + jitter;
-      this.ctx.beginPath();
-      this.ctx.arc(x, y, Math.max(0.5, radius), 0, Math.PI * 2);
-      this.ctx.fill();
+      target.beginPath();
+      target.arc(x, y, Math.max(0.5, radius), 0, Math.PI * 2);
+      target.fill();
     }
-    this.ctx.restore();
+    target.restore();
   }
 
   /** Simple flood fill on the current bitmap (visible composite). */

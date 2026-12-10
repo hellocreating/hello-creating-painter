@@ -11,7 +11,8 @@
   "dependencies": {
     "@hcp/brush-api": "0.1.0",
     "@hcp/brush-engine-ink": "0.1.0",
-    "@hcp/brush-engine-stub": "0.1.0"
+    "@hcp/brush-engine-stub": "0.1.0",
+    "@hcp/gallery": "0.1.0"
   },
   "devDependencies": {
     "typescript": "^5.9.2",

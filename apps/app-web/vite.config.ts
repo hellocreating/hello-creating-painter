@@ -19,6 +19,7 @@ export default defineConfig({
         __dirname,
         "../../packages/brush-engine-stub/src/index.ts"
       ),
+      "@hcp/gallery": path.resolve(__dirname, "../../packages/gallery/src/index.ts"),
     },
   },
 });

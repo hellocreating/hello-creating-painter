@@ -1,0 +1,80 @@
+/**
+ * Toast notifications (design language §4.4, level L1/L2).
+ *
+ * Native `window.alert` is banned: it blocks the compositor, can't be styled and
+ * pauses drawing. This module is the single non-blocking channel for "something
+ * happened" or "this action can't run, here is why".
+ *
+ * Levels:
+ *  - `info` / `success` → L1, auto-dismiss after 2s.
+ *  - `warn` / `error`   → L2, includes the reason and stays until dismissed.
+ */
+
+export type NotifyLevel = "info" | "success" | "warn" | "error";
+
+/** Material glyph per level; text always accompanies it (§4.4 two channels). */
+const ICON_BY_LEVEL: Record<NotifyLevel, string> = {
+  info: "info",
+  success: "check_circle",
+  warn: "warning",
+  error: "error",
+};
+
+const AUTO_DISMISS_MS = 2000;
+
+let host: HTMLElement | null = null;
+
+/** Lazily creates the fixed toast stack; kept out of index.html so it costs nothing until used. */
+function ensureHost(): HTMLElement {
+  if (host?.isConnected) return host;
+  const element = document.createElement("div");
+  element.className = "ui-toast-host";
+  element.setAttribute("role", "status");
+  element.setAttribute("aria-live", "polite");
+  document.body.append(element);
+  host = element;
+  return element;
+}
+
+/**
+ * Shows a short message. L1 levels self-dismiss; L2 levels stay until the user
+ * clicks the close button (or presses Escape) so a reason can actually be read.
+ */
+export function notify(message: string, level: NotifyLevel = "info"): void {
+  const parent = ensureHost();
+  const toast = document.createElement("div");
+  toast.className = `ui-toast is-${level}`;
+
+  const icon = document.createElement("span");
+  icon.className = "material-symbols-outlined ui-toast-icon";
+  icon.textContent = ICON_BY_LEVEL[level];
+
+  const text = document.createElement("span");
+  text.className = "ui-toast-text";
+  text.textContent = message;
+
+  toast.append(icon, text);
+
+  const sticky = level === "warn" || level === "error";
+  let timer = 0;
+  if (sticky) {
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "ui-toast-close";
+    close.setAttribute("aria-label", "关闭提示");
+    close.textContent = "close";
+    close.addEventListener("click", () => dismiss());
+    toast.append(close);
+  }
+
+  /** Removes the toast and clears any pending auto-dismiss timer. */
+  function dismiss(): void {
+    window.clearTimeout(timer);
+    if (!toast.isConnected) return;
+    toast.classList.add("is-leaving");
+    window.setTimeout(() => toast.remove(), 120);
+  }
+
+  parent.append(toast);
+  if (!sticky) timer = window.setTimeout(dismiss, AUTO_DISMISS_MS);
+}

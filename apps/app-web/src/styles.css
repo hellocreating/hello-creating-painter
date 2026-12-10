@@ -1,4 +1,6 @@
-/* Inkmesh workspace chrome (dock / tool-rail / layers). */
+/* Inkmesh workspace chrome (dock / tool-rail / layers).
+ * Import order matters: tokens first, then the two vendor sheets that read them. */
+@import "./vendor/ink-ui/ui-tokens.css";
 @import "./vendor/ink-ui/collab-workspace.css";
 @import "./vendor/ink-ui/drawing-board.css";
 
@@ -9,9 +11,9 @@ body,
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--ws-bg, #181818);
-  color: var(--ws-text, #e8e8e8);
-  font-family: system-ui, sans-serif;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-family: var(--ui-font-ui);
 }
 
 * {
@@ -27,7 +29,7 @@ body,
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--ws-bg);
+  background: var(--ui-bg);
   overscroll-behavior: none;
   user-select: none;
 }
@@ -47,98 +49,2173 @@ body,
   display: none;
 }
 
+/* —— 三态（§P0-2）——
+ * hover：抬一档面板色；active：accent 内描边；selected：accent 侧条/描边。
+ * 不给高频交互加过渡（§2.6：落笔、点工具必须即时）。 */
 .engine-select {
-  border: 1px solid var(--ws-line);
-  border-radius: 0;
-  background: var(--ws-panel-2);
-  color: var(--ws-text);
-  padding: 4px 8px;
-  font-size: 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  padding: var(--ui-space-1) var(--ui-space-3);
+  font-size: var(--ui-font-sm);
   font-weight: 600;
 }
 
-.color-pair-row {
+.engine-select:hover {
+  background: var(--ui-panel-3);
+}
+
+/* —— 前景 / 背景色对（§3.4「双层用切角区分」）——
+ * Krita / Photoshop 的叠放式色块：前面是当前编辑的槽，后面是另一槽；
+ * 右上角小箭头交换两色，点任一色块切换编辑目标。 */
+.color-top-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: var(--ui-space-3);
+  margin-bottom: var(--ui-space-3);
 }
 
-.dock-color-swatch {
-  width: 36px;
-  height: 36px;
-  border: 2px solid var(--ws-line);
-  border-radius: 0;
+.color-pair-mount {
+  flex: 0 0 auto;
+}
+
+/* 模式下拉与色块同排：左侧叠放色块占满两行高度，右侧是「标签 + 下拉」 */
+.color-mode-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.color-mode-label {
+  font-size: var(--ui-font-xs);
+  color: var(--ui-muted);
+}
+
+.color-pair {
+  position: relative;
+  width: 62px;
+  height: 58px;
+}
+
+.color-pair-slot {
+  position: absolute;
+  width: 38px;
+  height: 38px;
   padding: 0;
+  border: 1px solid var(--ui-line-strong);
+  background: none;
   cursor: pointer;
-  flex-shrink: 0;
+  /* 面板色分离环把前后两层分开：同色相邻时不至于糊成一整块（outline 不占布局） */
+  outline: 2px solid var(--ui-panel);
 }
 
-.dock-color-swatch.is-active {
-  border-color: var(--ws-accent, #60a5fa);
-  box-shadow: 0 0 0 1px var(--ws-accent, #60a5fa);
+.color-pair-slot[data-slot="fg"] {
+  left: 0;
+  top: 0;
+  z-index: var(--ui-z-raised);
 }
 
-.dock-color-swap {
+.color-pair-slot[data-slot="bg"] {
+  left: 20px;
+  top: 20px;
+  /* 切角：后层读作「另一块」，而不是前层的延伸 */
+  clip-path: polygon(12px 0, 100% 0, 100% 100%, 0 100%, 0 12px);
+}
+
+.color-pair-slot:hover {
+  border-color: var(--ui-line-control);
+}
+
+.color-pair-slot:active,
+.color-pair-slot.is-active {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+.color-pair-fill {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.color-pair-swap {
+  position: absolute;
+  left: 42px;
+  top: 0;
+  width: 20px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--ws-line);
-  background: var(--ws-panel-2);
-  color: var(--ws-text);
-  cursor: pointer;
   padding: 0;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-muted);
+  cursor: pointer;
 }
 
-.dock-color-swap-icon {
-  font-size: 18px;
+/* 视觉 20px，命中区撑到 32px（§3.1 指针下限）；不占额外布局空间 */
+.color-pair-swap::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 
-.color-mode-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-  font-size: 12px;
-  color: var(--ws-muted);
+.color-pair-swap:hover {
+  background: var(--ui-panel-3);
+  color: var(--ui-text);
 }
 
-.color-mode-row .color-mode-select {
-  flex: 1;
+.color-pair-swap:active {
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 
+.color-pair-swap-icon {
+  font-size: var(--ui-icon-sm);
+}
+
+/* 最近颜色：色带式小色块（Krita 的 palette strip），比大格子省一半高度 */
 .recent-palette {
-  margin: 10px 0 12px;
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 6px;
+  margin: var(--ui-space-3) 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
 }
 
 .recent-swatch {
-  width: 100%;
-  aspect-ratio: 1;
-  border: 1px solid var(--ws-line);
-  border-radius: 0;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
   padding: 0;
   cursor: pointer;
+}
+
+.recent-swatch:hover {
+  border-color: var(--ui-line-strong);
+}
+
+.recent-swatch:active {
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 
 .filled-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-  font-size: 12px;
-  color: var(--ws-muted);
+  gap: var(--ui-space-2);
+  margin: 0;
+  font-size: var(--ui-font-sm);
+  color: var(--ui-muted);
+}
+
+/* tool-opts 用负边距铺到面板边缘，行内文字自己补回 padding */
+.tool-opts .filled-row {
+  padding: 0 var(--ui-space-3);
+}
+
+/* 粗细滑块：4px 轨道 + accent 拇指（§3.4 的默认几何，交给 UA 绘制） */
+.brush-size-row input[type="range"] {
+  accent-color: var(--ui-accent);
+}
+
+/* .abcbru 导入/导出：与粗细行同宽的两颗小按钮，不抢主操作的视线 */
+.brush-pack-row {
+  display: flex;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-1) var(--ui-space-3) 0;
+}
+
+.brush-pack-btn {
+  flex: 1 1 0;
+  justify-content: center;
+  font-size: var(--ui-font-xs);
+  padding: 4px 6px;
 }
 
 .ws-btn-icon {
-  font-size: 18px;
+  font-size: var(--ui-icon-sm);
   margin-right: 2px;
 }
 
 .ws-btn-icon-only .ws-btn-icon {
   margin-right: 0;
+}
+
+.layer-list, .layer-column {
+  min-height: 0;
+}
+
+.layer-row-opacity {
+  flex-shrink: 0;
+  padding: 0 4px;
+  font-size: var(--ui-font-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-muted);
+}
+
+.layer-row.is-active .layer-row-opacity {
+  color: inherit;
+}
+
+.layer-opacity-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  font-size: var(--ui-font-xs);
+  color: var(--ui-muted);
+}
+
+.layer-opacity-label {
+  flex-shrink: 0;
+}
+
+.layer-opacity-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--ui-accent);
+}
+
+.layer-opacity-value {
+  flex-shrink: 0;
+  min-width: 3.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.layer-opacity-value.is-disabled {
+  opacity: 0.45;
+}
+
+/* Lucide / shape SVG tool icons (currentColor stroke or fill). */
+.tool-lucide-icon,
+.tool-shape-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  vertical-align: middle;
+}
+
+.tool-lucide-icon svg,
+.tool-shape-icon svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.popup-palette-tool-icon.tool-lucide-icon svg,
+.popup-palette-tool-icon.tool-shape-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* —— Tool rail flyout (entry column) ——
+ * The group opens as a single vertical column next to the rail, so presets read
+ * like a sidebar list instead of a floating grid over the workspace.
+ * 1px gap over the accent-neutral line colour draws the row dividers. */
+.tool-rail-flyout.is-column {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  padding: 1px;
+  width: 156px;
+  background: var(--ui-line);
+  /* Desktop flyout sits beside the rail; on touch it must stay under 55% (§9.3). */
+  max-height: min(70vh, 480px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tool-rail-flyout.is-column .tool-rail-flyout-item {
+  flex: 0 0 auto;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--ui-radius-control);
+  text-align: left;
+}
+
+/* Focus ring is suppressed for room-screen buttons; restore the active accent. */
+.tool-rail-flyout-item.is-active,
+.room-screen .tool-rail-flyout-item.is-active:focus,
+.room-screen .tool-rail-flyout-item.is-active:focus-visible {
+  background: var(--ui-accent-weak);
+  box-shadow: inset 0 0 0 2px var(--ui-accent);
+}
+
+.tool-rail-flyout-icon-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.tool-rail-flyout-icon.tool-lucide-icon svg,
+.tool-rail-flyout-icon.tool-shape-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.tool-rail-flyout-label {
+  font-size: var(--ui-font-sm);
+  line-height: 1;
+  color: var(--ui-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-rail-flyout-item.is-active .tool-rail-flyout-label {
+  color: var(--ui-text);
+}
+
+/* —— Mobile palette floater (Sketchbook-style) ——
+ * The right dock is hidden under 900px, so phones get a compact colour puck
+ * over the canvas that expands into a floating palette card. Desktop keeps the
+ * dock and hides this block entirely. */
+.mobile-palette {
+  display: none;
+}
+
+/* Right-edge panel rail (layer drawer); same rule: mobile only. */
+.mobile-panel-rail {
+  display: none;
+}
+
+/* —— Layer strip (Sketchbook-style rows + secondary menu) ——
+ * Rows stay minimal: eye, preview, name, opacity. Editing commands live in the
+ * floating menu that a second tap on the preview opens. Shared by the desktop
+ * dock pane and the mobile drawer, so no media query here. */
+.layer-strip {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Toolbar row: "new layer" and "new group" share the width when both exist. */
+.layer-strip-tools {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.layer-strip-tools .layer-strip-add {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.layer-strip-add {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  margin: 0 0 2px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font-size: var(--ui-font-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.layer-strip-add:hover {
+  background: var(--ui-panel);
+}
+
+.layer-strip-add-icon {
+  font-size: var(--ui-icon-sm);
+}
+
+.layer-strip-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.layer-strip-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: 48px;
+  /* Children indent one step per nesting level; the fold button sits outside. */
+  padding: var(--ui-space-1) var(--ui-space-1) var(--ui-space-1)
+    calc(2px + var(--layer-depth, 0) * 14px);
+  border-bottom: 1px solid var(--ui-line);
+  border-left: 2px solid transparent;
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  cursor: pointer;
+}
+
+/* Group rows read as folders: a touch stronger background, no preview pixels. */
+.layer-strip-row.is-group {
+  background: var(--ui-panel-3);
+}
+
+.layer-strip-row.is-group .layer-strip-name {
+  font-weight: 700;
+}
+
+/* Fold chevron: 20px so it never eats the row's tap area. */
+.layer-fold {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+
+.layer-fold:hover {
+  color: var(--ui-text);
+}
+
+.layer-fold-spacer {
+  cursor: default;
+}
+
+.layer-fold-icon {
+  font-size: var(--ui-icon-sm);
+}
+
+/* Folder glyph inside the preview square (groups have no pixels to show). */
+.layer-thumb-group {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-muted);
+}
+
+.layer-thumb-group-icon {
+  font-size: var(--ui-icon-md);
+}
+
+.layer-strip-row:hover {
+  background: var(--ui-panel-3);
+}
+
+/* Selected row: accent side bar + faint wash, not a full blue repaint (§3.1). */
+.layer-strip-row.is-active {
+  border-left-color: var(--ui-accent);
+  background: var(--ui-accent-weak);
+  color: var(--ui-text);
+}
+
+/* Extra rows in a Shift-selection, beside the active row. */
+.layer-strip-row.is-multi {
+  outline: 1px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+
+/* Hidden layers fade, but stay selectable so they can be brought back. */
+.layer-strip-row.is-hidden .layer-thumb-image,
+.layer-strip-row.is-hidden .layer-strip-name,
+.layer-strip-row.is-hidden .layer-strip-opacity {
+  opacity: 0.45;
+}
+
+/* —— Drag-and-drop reordering (mouse/pen only) ————————————————————
+ * The source row dims, an accent line marks the insertion boundary, and a
+ * group's middle band fills to say "drop inside me". */
+.layer-strip-row.is-drag-source {
+  opacity: 0.4;
+}
+
+.layer-strip-list.is-drag-active {
+  cursor: grabbing;
+  /* Keep the browser from turning the drag into a text selection. */
+  user-select: none;
+}
+
+.layer-strip-row.is-drop-inside {
+  background: var(--ui-accent-weak);
+  box-shadow: inset 0 0 0 2px var(--ui-accent);
+}
+
+.layer-drop-line {
+  height: 0;
+  border-top: 2px solid var(--ui-accent);
+  pointer-events: none;
+}
+
+.layer-eye {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  /* Pointer baseline 32px; the coarse-pointer block below lifts it to 44px. */
+  width: var(--ui-hit-pointer);
+  height: var(--ui-hit-pointer);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+
+.layer-eye:hover {
+  color: var(--ui-text);
+}
+
+/* A painted (visible) eye is text-strength; a hidden one stays muted. */
+.layer-strip-row:not(.is-hidden) .layer-eye {
+  color: var(--ui-text);
+}
+
+.layer-eye-icon {
+  font-size: var(--ui-icon-sm);
+}
+
+/* Preview thumbnail; the checkerboard stands in for transparent pixels. */
+.layer-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--ui-line-control);
+  background-color: var(--ui-checker-bg);
+  background-image:
+    linear-gradient(45deg, var(--ui-checker) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--ui-checker) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--ui-checker) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--ui-checker) 75%);
+  background-size: 10px 10px;
+  background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+  cursor: pointer;
+}
+
+/* Selection is already carried by the accent side bar; the preview only
+ * strengthens its border so it doesn't become a second accent block (§5.2). */
+.layer-strip-row.is-active .layer-thumb {
+  border-color: var(--ui-line-control);
+}
+
+.layer-thumb-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+/* Lock badge pinned to the preview corner. */
+.layer-thumb-lock {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ui-bg);
+  background: var(--ui-warn);
+  color: var(--ui-bg);
+}
+
+.layer-thumb-lock-icon {
+  font-size: var(--ui-font-sm);
+}
+
+.layer-strip-meta {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.layer-strip-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.layer-strip-name {
+  overflow: hidden;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--ui-font-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Blend / mask markers sit after the name and must never shrink the row. */
+.layer-strip-blend {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid var(--ui-line);
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.layer-strip-mask {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  color: var(--ui-accent-strong);
+}
+
+.layer-strip-mask-icon {
+  font-size: var(--ui-font-sm);
+}
+
+.layer-strip-opacity {
+  font-size: var(--ui-font-xs);
+  opacity: 0.7;
+}
+
+/* Secondary menu: floats beside the preview it was opened from. */
+.layer-detail {
+  position: fixed;
+  z-index: var(--ui-z-sheet-float);
+  display: none;
+  flex-direction: column;
+  width: 236px;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-2);
+}
+
+.layer-detail.is-open {
+  display: flex;
+}
+
+.layer-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.layer-detail-name {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--ui-font-md);
+  font-weight: 700;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.layer-detail-name:hover {
+  color: var(--ui-accent-strong);
+}
+
+.layer-detail-index {
+  flex: 0 0 auto;
+  font-size: var(--ui-font-xs);
+  opacity: 0.6;
+}
+
+.layer-detail-dismiss {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+
+.layer-detail-dismiss:hover {
+  color: var(--ui-text);
+}
+
+.layer-detail-close-icon {
+  font-size: var(--ui-icon-sm);
+}
+
+.layer-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  margin: 0 0 8px;
+}
+
+.layer-detail-action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font-size: var(--ui-font-xs);
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.layer-detail-action:hover:not(:disabled) {
+  border-color: var(--ui-line);
+  background: var(--ui-panel-2);
+}
+
+.layer-detail-action:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+/* Active state = the layer is currently locked / hidden. */
+.layer-detail-action.is-active {
+  color: var(--ui-warn);
+}
+
+.layer-detail-icon {
+  font-size: var(--ui-icon-md);
+}
+
+.layer-detail-opacity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ui-line);
+  font-size: var(--ui-font-xs);
+}
+
+.layer-detail-opacity-label {
+  flex: 0 0 auto;
+  opacity: 0.8;
+}
+
+.layer-detail-opacity input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--ui-accent);
+}
+
+.layer-detail-opacity-value {
+  flex: 0 0 auto;
+  width: 34px;
+  text-align: right;
+  opacity: 0.85;
+}
+
+/* Mask toggles: one row of equal buttons under the command grid. */
+.layer-detail-mask {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 8px;
+}
+
+.layer-detail-mask-toggle {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  height: 30px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font-size: var(--ui-font-xs);
+  cursor: pointer;
+}
+
+.layer-detail-mask-toggle:hover {
+  background: var(--ui-panel-3);
+}
+
+/* Active = mask attached / currently painting the mask. */
+.layer-detail-mask-toggle.is-active {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-weak);
+  color: var(--ui-accent-strong);
+}
+
+/* Blend mode select; native control so long lists scroll on mobile. */
+.layer-detail-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: var(--ui-font-xs);
+}
+
+.layer-detail-field-label {
+  flex: 0 0 auto;
+  opacity: 0.8;
+}
+
+.layer-detail-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line-control);
+  border-radius: 0;
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Canvas badge shown while strokes go into a mask instead of pixels.
+ * Top-right: the zoom badge already owns the top-left corner. */
+.canvas-mask-badge {
+  position: absolute;
+  top: 8px;
+  right: calc(8px + env(safe-area-inset-right));
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-accent);
+  background: var(--ui-panel-glass);
+  color: var(--ui-accent-strong);
+  font-size: var(--ui-font-xs);
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+}
+
+.canvas-mask-badge[hidden] {
+  display: none;
+}
+
+.canvas-mask-badge-icon {
+  font-size: var(--ui-icon-sm);
+}
+
+/* Mask mode: tint the paper edge so the drawing target is never ambiguous. */
+.canvas-stage[data-mask-editing="true"] .canvas-stage-surface {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+/* —— 画布优先（P1）：窄屏的左下撤销 / 重做与隐藏界面 ——
+ * 移动端把「撤销 / 重做」放到拇指区；顶栏那一对在同一断点隐藏，只留一处。
+ * 隐藏界面时 chrome 淡出、网格塌缩，画布拿到整宽，恢复角标是唯一出口。 */
+.mobile-corner-left {
+  display: none;
+}
+
+.collab-topbar .ui-toggle-btn {
+  display: none;
+}
+
+.ui-restore-badge {
+  display: none;
+  position: fixed;
+  left: calc(12px + env(safe-area-inset-left));
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: var(--ui-z-sheet);
+  align-items: center;
+  gap: var(--ui-space-2);
+  height: 36px;
+  padding: 0 var(--ui-space-3) 0 var(--ui-space-2);
+  border: 1px solid var(--ui-line-strong);
+  background: var(--ui-panel-2);
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+  font-weight: 600;
+  cursor: pointer;
+  opacity: .55;
+  transition: opacity var(--ui-dur) var(--ui-ease);
+}
+
+.ui-restore-badge:hover {
+  opacity: 1;
+  color: var(--ui-text);
+}
+
+.ui-restore-icon {
+  font-size: var(--ui-icon-sm);
+}
+
+.collab-topbar,
+#dockLeft,
+#dockRight,
+.mobile-palette,
+.mobile-panel-rail,
+.mobile-corner-left {
+  transition: opacity var(--ui-dur) var(--ui-ease), visibility var(--ui-dur) var(--ui-ease);
+}
+
+.hcp-shell[data-ui-hidden="true"] .collab-topbar,
+.hcp-shell[data-ui-hidden="true"] #dockLeft,
+.hcp-shell[data-ui-hidden="true"] #dockRight,
+.hcp-shell[data-ui-hidden="true"] .mobile-palette,
+.hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
+.hcp-shell[data-ui-hidden="true"] .mobile-corner-left {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 三列全部压到 0 才会把宽度还给画布；窄屏本来就是两列，结果一致。 */
+.hcp-shell[data-ui-hidden="true"] #collabWorkspace {
+  grid-template-columns: 0 1fr 0;
+}
+
+.hcp-shell[data-ui-hidden="true"] #dockLeft {
+  overflow: hidden;
+}
+
+.hcp-shell[data-ui-hidden="true"] .ui-restore-badge {
+  display: inline-flex;
+}
+
+@media (max-width: 900px) {
+  /* 撤销 / 重做只留在左下拇指区；顶栏那一对藏起来避免两处入口。 */
+  #undoBtn,
+  #redoBtn {
+    display: none;
+  }
+
+  .collab-topbar .ui-toggle-btn {
+    display: inline-flex;
+  }
+
+  .mobile-corner-left {
+    display: flex;
+    gap: var(--ui-space-2);
+    position: fixed;
+    /* 让出左侧工具轨，落在画布内而不是压在工具上。 */
+    left: calc(var(--ui-rail-w) + 12px + env(safe-area-inset-left));
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    z-index: var(--ui-z-sheet);
+  }
+
+  .mobile-corner-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 46px;
+    height: 46px;
+    padding: 0;
+    border: 1px solid var(--ui-line-strong);
+    background: var(--ui-panel-2);
+    color: var(--ui-text);
+    box-shadow: var(--ui-shadow-2);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .mobile-corner-btn:active {
+    background: var(--ui-panel);
+    box-shadow: inset 0 0 0 1px var(--ui-accent);
+  }
+
+  .mobile-corner-icon {
+    font-size: var(--ui-icon-lg);
+  }
+
+  .mobile-palette {
+    display: block;
+  }
+
+  .mobile-palette-puck {
+    position: fixed;
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    z-index: var(--ui-z-sheet);
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    height: 46px;
+    padding: 0 2px 0 9px;
+    border: 1px solid var(--ui-line-strong);
+    background: var(--ui-panel-2);
+    color: var(--ui-text);
+    box-shadow: var(--ui-shadow-2);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .mobile-palette-puck:active {
+    background: var(--ui-panel);
+    box-shadow: inset 0 0 0 1px var(--ui-accent);
+  }
+
+  .mobile-palette.is-open .mobile-palette-puck {
+    border-color: var(--ui-accent);
+    color: var(--ui-accent);
+  }
+
+  /* Split chip: foreground triangle over the background fill. */
+  .mobile-palette-chip {
+    position: relative;
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--ui-line);
+    background: var(--chip-bg, var(--ui-checker-bg));
+    overflow: hidden;
+  }
+
+  .mobile-palette-chip-fg {
+    position: absolute;
+    inset: 0;
+    background: var(--chip-fg, var(--ui-text));
+    clip-path: polygon(0 0, 100% 0, 0 100%);
+  }
+
+  .mobile-palette-puck-caret {
+    font-size: var(--ui-icon-lg) !important;
+    line-height: 1;
+    opacity: .85;
+    transition: transform var(--ui-dur-fast) var(--ui-ease);
+  }
+
+  .mobile-palette.is-open .mobile-palette-puck-caret {
+    transform: rotate(180deg);
+    opacity: 1;
+  }
+
+  .mobile-palette-sheet {
+    position: fixed;
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    z-index: var(--ui-z-sheet);
+    display: none;
+    flex-direction: column;
+    width: min(300px, calc(100vw - 24px));
+    /* §9.3: floating sheets stay under 55% of the viewport height. */
+    max-height: min(55vh, 520px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--ui-space-3);
+    border: 1px solid var(--ui-line);
+    background: var(--ui-panel-glass);
+    backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+    -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+    box-shadow: var(--ui-shadow-2);
+  }
+
+  .mobile-palette.is-open .mobile-palette-sheet {
+    display: flex;
+  }
+
+  .mobile-palette-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-3);
+    margin: 0 0 var(--ui-space-2);
+  }
+
+  .mobile-palette-title {
+    font-size: var(--ui-font-xs);
+    font-weight: 700;
+    letter-spacing: .04em;
+    color: var(--ui-muted);
+  }
+
+  .mobile-palette-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--ui-line);
+    background: var(--ui-panel-2);
+    color: var(--ui-muted);
+    cursor: pointer;
+  }
+
+  .mobile-palette-close:hover {
+    color: var(--ui-text);
+  }
+
+  .mobile-palette-close-icon {
+    font-size: var(--ui-icon-sm);
+  }
+
+  /* Size row keeps the dock markup; the card supplies the width. */
+  .mobile-palette-size {
+    margin: 0 0 var(--ui-space-3);
+  }
+
+  .mobile-palette-size .brush-size-row {
+    padding: 0 var(--ui-space-3);
+  }
+
+  .mobile-palette-size input[type="range"] {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* Taller-than-wide SV box keeps the touch target usable without the square
+   * 300px height that would push the recent colours off screen. */
+  #mobileColorPickerMount .color-sv-area {
+    max-height: 180px;
+  }
+
+  .mobile-palette-sheet .recent-palette {
+    margin: 0 0 2px;
+  }
+
+  /* —— Right-edge panel rail: layer drawer ——
+   * Same idea as the colour puck: the dock is hidden below 900px, so panel
+   * triggers float at the right edge and their sheet expands leftwards.
+   * The rail sits just under the top bar, keeping the thumb clear of the
+   * canvas centre and pairing with the palette puck down in the corner. */
+  .mobile-panel-rail {
+    position: fixed;
+    right: calc(8px + env(safe-area-inset-right));
+    top: calc(83px + env(safe-area-inset-top));
+    z-index: var(--ui-z-sheet);
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-2);
+  }
+
+  .mobile-panel-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* §3.1: touch targets are 44px minimum. */
+    width: var(--ui-hit-touch);
+    height: var(--ui-hit-touch);
+    padding: 0;
+    border: 1px solid var(--ui-line);
+    background: var(--ui-panel-2);
+    color: var(--ui-text);
+    box-shadow: var(--ui-shadow-1);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .mobile-panel-btn:hover {
+    background: var(--ui-panel-3);
+  }
+
+  .mobile-panel-btn:active {
+    background: var(--ui-panel);
+  }
+
+  .mobile-panel-rail.is-open .mobile-panel-btn {
+    border-color: var(--ui-accent);
+    color: var(--ui-accent);
+  }
+
+  .mobile-panel-icon {
+    font-size: var(--ui-icon-md) !important;
+  }
+
+  /* Pin badge, shown only while the drawer is locked open. */
+  .mobile-panel-lock {
+    position: absolute;
+    right: -6px;
+    bottom: -6px;
+    display: none;
+    width: 18px;
+    height: 18px;
+    border: 1px solid var(--ui-bg);
+    background: var(--ui-accent);
+    color: var(--ui-on-accent);
+    font-size: var(--ui-font-sm) !important;
+    line-height: 18px !important;
+    text-align: center;
+    box-shadow: var(--ui-shadow-1);
+  }
+
+  .mobile-panel-rail.is-pinned .mobile-panel-lock {
+    display: block;
+  }
+
+  /* Anchored to the rail so the card always opens level with its button,
+   * whatever vertical spot the rail occupies. */
+  .mobile-layers-sheet {
+    position: absolute;
+    right: calc(100% + 10px);
+    top: 0;
+    z-index: var(--ui-z-sheet);
+    display: none;
+    flex-direction: column;
+    /* Leaves room for the trigger on the right and the tool rail on the left,
+     * so the card never sits on top of either. */
+    width: min(272px, calc(100vw - 116px));
+    /* §9.3: floating sheets stay under 55% of the viewport height. */
+    max-height: min(55vh, 440px);
+    padding: var(--ui-space-3);
+    border: 1px solid var(--ui-line);
+    background: var(--ui-panel-glass);
+    backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+    -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+    box-shadow: var(--ui-shadow-2);
+  }
+
+  .mobile-panel-rail.is-open .mobile-layers-sheet {
+    display: flex;
+  }
+
+  .mobile-layers-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 var(--ui-space-2);
+  }
+
+  .mobile-layers-title {
+    font-size: var(--ui-font-xs);
+    font-weight: 700;
+    letter-spacing: .04em;
+    color: var(--ui-muted);
+  }
+
+  .mobile-layers-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--ui-line);
+    background: var(--ui-panel-2);
+    color: var(--ui-muted);
+    cursor: pointer;
+  }
+
+  .mobile-layers-close:hover {
+    color: var(--ui-text);
+  }
+
+  .mobile-layers-close-icon {
+    font-size: var(--ui-icon-sm);
+  }
+
+  /* Panel body: list scrolls, opacity row and footer stay pinned. */
+  .mobile-layers-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
+.board-doc-title {
+  font-size: var(--ui-font-lg);
+  font-weight: 600;
+  margin: 0;
+  cursor: pointer;
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Autosave dot: silent when idle, brief pulse while writing, red on failure. */
+.autosave-state {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: transparent;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ui-border, #d4d4d8) 80%, transparent) inset;
+  transition: background 160ms ease;
+}
+
+.autosave-state[data-state="saving"] {
+  background: var(--ui-accent, #6366f1);
+  animation: autosave-pulse 900ms ease-in-out infinite;
+}
+
+.autosave-state[data-state="saved"] {
+  background: var(--ui-ok, #16a34a);
+}
+
+.autosave-state[data-state="error"] {
+  background: var(--ui-danger, #dc2626);
+}
+
+@keyframes autosave-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* —— Gallery shell —— */
+.gallery-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 0 0 72px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+}
+
+.gallery-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ui-line);
+  flex-shrink: 0;
+}
+
+.gallery-topbar-left h1 {
+  margin: 0;
+  font-size: var(--ui-font-xl);
+}
+
+.gallery-subtitle {
+  margin: 2px 0 0;
+  font-size: var(--ui-font-sm);
+  color: var(--ui-muted);
+}
+
+.gallery-topbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.gallery-recent-block {
+  padding: 10px 16px 4px;
+  flex-shrink: 0;
+}
+
+.gallery-section-head {
+  font-size: var(--ui-font-sm);
+  color: var(--ui-muted);
+  margin-bottom: 8px;
+}
+
+.gallery-recent-list {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+.gallery-recent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 96px;
+  flex-shrink: 0;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: inherit;
+  padding: 6px;
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--ui-font-xs);
+}
+
+.gallery-recent-empty,
+.gallery-empty {
+  margin: 12px 16px;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-md);
+}
+
+.gallery-folder-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--ui-line);
+  flex-shrink: 0;
+}
+
+.gallery-folder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: var(--ui-font-sm);
+  /* Long press sets the cover; suppress text selection / iOS callout so the
+     gesture doesn't turn into a text-selection ghost. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.gallery-folder-chip.is-active {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+/* 文件夹条末尾的「新建」：不用回到顶栏也能建夹。 */
+.gallery-folder-chip.is-add {
+  color: var(--ui-muted);
+  border-style: dashed;
+}
+
+.gallery-folder-chip.is-add:hover {
+  color: var(--ui-text);
+  border-color: var(--ui-accent);
+}
+
+/* 文件夹封面（Sketchbook 式分类封面）：chip 左侧小方图替代文件夹图标。 */
+.gallery-folder-cover {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: calc(var(--ui-radius-control) / 2);
+  background: var(--ui-bg);
+}
+
+.gallery-folder-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gallery-folder-icon {
+  font-size: var(--ui-icon-sm);
+}
+
+.gallery-doc-grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  padding: 16px;
+  align-content: start;
+}
+
+.gallery-doc-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.gallery-doc-card.is-selected {
+  outline: 2px solid var(--ui-accent);
+}
+
+.gallery-select-mark {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: var(--ui-z-raised);
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  background: var(--ui-scrim);
+  border: 1px solid var(--ui-text);
+  font-size: var(--ui-font-sm);
+}
+
+.gallery-thumb {
+  aspect-ratio: 4 / 3;
+  background: var(--ui-bg);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.gallery-thumb.is-small {
+  aspect-ratio: 1;
+  width: 100%;
+}
+
+.gallery-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gallery-thumb-placeholder {
+  color: var(--ui-muted);
+}
+
+.gallery-thumb-ph-icon {
+  font-size: var(--ui-icon-xl);
+}
+
+.gallery-doc-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+}
+
+.gallery-doc-title {
+  font-size: var(--ui-font-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gallery-doc-time {
+  font-size: var(--ui-font-xs);
+  color: var(--ui-muted);
+}
+
+.gallery-selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-line);
+  z-index: var(--ui-z-float);
+  font-size: var(--ui-font-sm);
+}
+
+.gallery-bottombar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 64px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 16px;
+  background: var(--ui-panel);
+  border-top: 1px solid var(--ui-line);
+  z-index: var(--ui-z-dock);
+}
+
+.gallery-fab {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--ui-radius-pill);
+  border: none;
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.gallery-fab-icon {
+  font-size: var(--ui-icon-xl);
+}
+
+.gallery-bottom-spacer {
+  justify-self: end;
+}
+
+/* —— 触控命中区（§3.1 / §2.8）——
+ * Only geometry is overridden; colours and layout stay identical so the two
+ * input modes remain one product. */
+@media (pointer: coarse) {
+  .layer-eye {
+    width: var(--ui-hit-touch);
+    height: var(--ui-hit-touch);
+  }
+
+  .layer-strip-row {
+    min-height: 56px;
+  }
+
+  .recent-swatch {
+    min-width: var(--ui-hit-touch);
+    min-height: var(--ui-hit-touch);
+  }
+
+  /* 触控下色块与交换键一起长到 44，叠放关系保持不变。 */
+  .color-pair {
+    width: 76px;
+    height: 66px;
+  }
+
+  .color-pair-slot {
+    width: var(--ui-hit-touch);
+    height: var(--ui-hit-touch);
+  }
+
+  .color-pair-slot[data-slot="bg"] {
+    left: 22px;
+    top: 22px;
+    clip-path: polygon(14px 0, 100% 0, 100% 100%, 0 100%, 0 14px);
+  }
+
+  .color-pair-swap {
+    left: 48px;
+    width: 28px;
+    height: 28px;
+  }
+
+  /* 28px 视觉 + 8px 外扩 = 44px 命中区 */
+  .color-pair-swap::after {
+    inset: -8px;
+  }
+
+  .mobile-palette-close {
+    min-width: var(--ui-hit-touch);
+    min-height: var(--ui-hit-touch);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+ * 行内重命名（§1.2：不用 window.prompt）
+ * ═══════════════════════════════════════════════════════════════ */
+
+.ui-inline-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--ui-space-1);
+  border: 1px solid var(--ui-accent);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  outline: none;
+}
+
+.is-editing {
+  overflow: visible;
+}
+
+/* 顶栏标题也走同一个输入框，只是字号跟标题走。 */
+.board-doc-title.is-editing {
+  flex: 0 1 auto;
+  min-width: 120px;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+ * 自绘反馈层（§4.4）：替代 window.alert / window.confirm
+ * ═══════════════════════════════════════════════════════════════ */
+
+/* L1/L2 状态条：底部居中，绝不遮挡画布中部。 */
+.ui-toast-host {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  z-index: var(--ui-z-tooltip);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-2);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.ui-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  max-width: min(420px, calc(100vw - 32px));
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-2);
+  font-size: var(--ui-font-sm);
+  pointer-events: auto;
+  animation: ui-toast-in var(--ui-spring-snug) both;
+}
+
+.ui-toast.is-leaving {
+  animation: ui-toast-out var(--ui-dur-fast) var(--ui-ease) both;
+}
+
+.ui-toast-icon {
+  font-size: var(--ui-icon-sm);
+  line-height: 1;
+}
+
+.ui-toast.is-success .ui-toast-icon {
+  color: var(--ui-ok);
+}
+
+.ui-toast.is-warn .ui-toast-icon {
+  color: var(--ui-warn);
+}
+
+.ui-toast.is-error .ui-toast-icon {
+  color: var(--ui-danger);
+}
+
+.ui-toast-text {
+  min-width: 0;
+}
+
+.ui-toast-close {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
+  color: var(--ui-muted);
+  font-family: "Material Symbols Outlined", sans-serif;
+  font-size: var(--ui-icon-sm);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ui-toast-close:hover {
+  background: var(--ui-panel-3);
+  color: var(--ui-text);
+}
+
+@keyframes ui-toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ui-toast-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* L3 模态：唯一允许置顶并阻断输入的层。 */
+.ui-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-modal);
+  display: grid;
+  place-items: center;
+  padding: var(--ui-space-5);
+  background: var(--ui-scrim);
+}
+
+.ui-dialog {
+  width: min(360px, 100%);
+  padding: var(--ui-space-5);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-3);
+}
+
+.ui-dialog-title {
+  margin: 0 0 var(--ui-space-3);
+  font-size: var(--ui-font-lg);
+  font-weight: 700;
+}
+
+.ui-dialog-message {
+  margin: 0 0 var(--ui-space-5);
+  font-size: var(--ui-font-sm);
+  line-height: 1.55;
+  color: var(--ui-muted);
+}
+
+/* 单行文本对话框（替代 window.prompt）：字段 + 行内校验提示。 */
+.ui-dialog-field {
+  display: block;
+  margin-bottom: var(--ui-space-5);
+}
+
+.ui-dialog-field-label {
+  display: block;
+  margin-bottom: var(--ui-space-2);
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+}
+
+.ui-dialog-input {
+  width: 100%;
+  min-height: var(--ui-hit-touch);
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: var(--ui-font-md);
+  outline: none;
+}
+
+.ui-dialog-input:focus {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+.ui-dialog-error {
+  margin: var(--ui-space-2) 0 0;
+  color: var(--ui-danger);
+  font-size: var(--ui-font-sm);
+}
+
+/* 文件夹选择列表：单选行，限高滚动，触控每行 44。 */
+.ui-folder-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 46vh;
+  margin-bottom: var(--ui-space-5);
+  overflow-y: auto;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+}
+
+.ui-folder-option {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-height: var(--ui-hit-touch);
+  padding: 0 var(--ui-space-4);
+  font-size: var(--ui-font-sm);
+  cursor: pointer;
+}
+
+.ui-folder-option:hover {
+  background: var(--ui-panel-2);
+}
+
+.ui-folder-option + .ui-folder-option {
+  border-top: 1px solid var(--ui-line);
+}
+
+.ui-folder-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+
+/* 封面选择网格：缩略图 + 标题，单选；触控每格 ≥ 88px。 */
+.ui-cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: var(--ui-space-3);
+  max-height: 46vh;
+  margin-bottom: var(--ui-space-5);
+  padding: var(--ui-space-1);
+  overflow-y: auto;
+}
+
+.ui-cover-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  cursor: pointer;
+}
+
+.ui-cover-cell.is-selected {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+/* 隐藏原生单选，但保留键盘焦点环（Tab / 方向键仍可用）。 */
+.ui-cover-radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ui-cover-cell:focus-within {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.ui-cover-frame {
+  aspect-ratio: 4 / 3;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: calc(var(--ui-radius-control) / 2);
+  background: var(--ui-bg);
+}
+
+.ui-cover-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ui-cover-placeholder {
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+}
+
+.ui-cover-caption {
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-cover-folder {
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  opacity: 0.75;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-cover-cell.is-selected .ui-cover-caption {
+  color: var(--ui-text);
+}
+
+.ui-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-space-3);
+}
+
+.ui-dialog-btn {
+  min-height: var(--ui-hit-touch);
+  min-width: 84px;
+  padding: 0 var(--ui-space-4);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: var(--ui-font-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ui-dialog-btn:hover {
+  background: var(--ui-panel-3);
+}
+
+.ui-dialog-btn:active {
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+.ui-dialog-btn.is-primary {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+.ui-dialog-btn.is-primary:hover {
+  background: var(--ui-accent-strong);
+  border-color: var(--ui-accent-strong);
+}
+
+.ui-dialog-btn.is-danger {
+  border-color: var(--ui-danger-strong);
+  background: var(--ui-danger-strong);
+  color: var(--ui-on-accent);
+}
+
+.ui-dialog-btn.is-danger:hover {
+  background: var(--ui-danger);
+  border-color: var(--ui-danger);
+}
+
+/* 打开模态时锁掉底层滚动，但不改变布局宽度。 */
+.ui-dialog-open {
+  overflow: hidden;
+}
+
+/* 工具轨单独滚动，底部的收起按钮留在栏内。 */
+#toolRailMount {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.dock-collapse {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-top: 1px solid var(--ui-line);
+  background: transparent;
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+
+.dock-collapse:hover {
+  color: var(--ui-text);
+  background: var(--ui-panel-3);
+}
+
+.dock-collapse-icon {
+  font-size: 18px;
+}
+
+#dockRight {
+  position: relative;
+}
+
+#dockRight > .dock-collapse {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 4;
+  width: 28px;
+  height: 28px;
+  border-top: none;
+}
+
+#dockRightTop .ws-panel-head {
+  padding-right: 32px;
+}
+
+#collabWorkspace[data-dock-left="collapsed"]:not(.is-sides-swapped) {
+  grid-template-columns: 28px 1fr var(--ws-right-w);
+}
+
+#collabWorkspace.is-sides-swapped[data-dock-left="collapsed"] {
+  grid-template-columns: var(--ws-right-w) 1fr 28px;
+}
+
+#collabWorkspace[data-dock-right="collapsed"]:not(.is-sides-swapped) {
+  grid-template-columns: var(--ws-left-w) 1fr 28px;
+}
+
+#collabWorkspace.is-sides-swapped[data-dock-right="collapsed"] {
+  grid-template-columns: 28px 1fr var(--ws-left-w);
+}
+
+#collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"] {
+  grid-template-columns: 28px 1fr 28px;
+}
+
+#collabWorkspace[data-dock-left="collapsed"] #toolRailMount {
+  display: none;
+}
+
+#collabWorkspace[data-dock-left="collapsed"] #dockLeft {
+  overflow: hidden;
+}
+
+#collabWorkspace[data-dock-left="collapsed"] .dock-collapse[data-dock-collapse="left"] {
+  flex: 1;
+  height: 100%;
+  border-top: none;
+}
+
+#collabWorkspace[data-dock-right="collapsed"] #dockRightTop,
+#collabWorkspace[data-dock-right="collapsed"] #dockSplitter,
+#collabWorkspace[data-dock-right="collapsed"] #dockRightBottom {
+  display: none;
+}
+
+#collabWorkspace[data-dock-right="collapsed"] #dockRight {
+  display: flex;
+}
+
+#collabWorkspace[data-dock-right="collapsed"] #dockRight > .dock-collapse {
+  position: static;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-width: 900px) {
+  /* 特异性要盖过上面的三列规则，否则隐藏的右栏仍占 280px。 */
+  #collabWorkspace[data-dock-left="collapsed"]:not(.is-sides-swapped),
+  #collabWorkspace.is-sides-swapped[data-dock-left="collapsed"],
+  #collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"],
+  #collabWorkspace.is-sides-swapped[data-dock-left="collapsed"][data-dock-right="collapsed"] {
+    grid-template-columns: 28px 1fr;
+  }
+
+  #collabWorkspace[data-dock-right="collapsed"]:not(.is-sides-swapped):not([data-dock-left="collapsed"]),
+  #collabWorkspace.is-sides-swapped[data-dock-right="collapsed"]:not([data-dock-left="collapsed"]) {
+    grid-template-columns: var(--ws-left-w) 1fr;
+  }
+
+  /* 窄屏右栏本来就隐藏，折叠态不能把它再撑出来。 */
+  #collabWorkspace[data-dock-right="collapsed"] #dockRight,
+  #collabWorkspace[data-dock-left="collapsed"] #dockRight {
+    display: none;
+  }
+}
+
+.zoom-marquee {
+  position: fixed;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-accent);
+  background: var(--ui-accent-weak);
+  pointer-events: none;
+  z-index: var(--ui-z-float);
+}
+
+.canvas-stage.is-zoom-marquee,
+.canvas-stage.is-zoom-marquee * {
+  cursor: crosshair !important;
+}
+
+[data-theme="light"] .canvas-stage-surface {
+  box-shadow: 0 0 0 1px var(--ui-line-strong);
 }

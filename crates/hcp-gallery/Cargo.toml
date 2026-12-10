@@ -1,0 +1,9 @@
+[package]
+name = "hcp-gallery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Gallery library index (Library Root) — skeleton; Web uses @hcp/gallery OPFS today"
+
+[dependencies]

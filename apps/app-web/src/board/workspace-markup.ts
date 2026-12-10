@@ -1,0 +1,198 @@
+/**
+ * Still-workspace markup: topbar, docks, and the canvas stage.
+ * No behaviour lives here; the host queries the ids this string emits.
+ */
+
+import type { BrushEngineId } from "@hcp/brush-api";
+import { iconHtml } from "../icons";
+import { layerPanelHtml } from "../layers/layer-panel";
+import { renderRailHtml } from "../tools/tool-rail";
+import { themeToggleHtml } from "../ui/theme-toggle";
+import { escapeHtml } from "../util/html";
+
+/**
+ * Builds the still workspace. `debugStatus` includes the floating status toast.
+ */
+export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debugStatus: boolean): string {
+  const toolButtons = renderRailHtml();
+
+  return `
+  <div class="hcp-shell room-screen">
+    <div class="collab-shell">
+      <header class="collab-topbar">
+        <div class="collab-topbar-left">
+          <button type="button" id="backGalleryBtn" class="ws-btn" data-tooltip="返回图库" aria-label="返回图库">
+            ${iconHtml("arrow_back", "ws-btn-icon")}<span>图库</span>
+          </button>
+          <h1 class="board-doc-title" data-doc-title title="点击重命名">${escapeHtml(docTitle)}</h1>
+          <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
+        </div>
+        <div class="collab-topbar-right">
+          ${themeToggleHtml()}
+          <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
+            ${iconHtml("fullscreen", "ws-btn-icon")}<span data-ui-toggle-label>全屏</span>
+          </button>
+          <button type="button" id="saveBtn" class="ws-btn" data-tooltip="保存" aria-label="保存">
+            ${iconHtml("save", "ws-btn-icon")}<span>保存</span>
+          </button>
+          <button type="button" id="undoBtn" class="ws-btn" data-tooltip="撤销" aria-label="撤销">
+            ${iconHtml("undo", "ws-btn-icon")}<span>撤销</span>
+          </button>
+          <button type="button" id="redoBtn" class="ws-btn" data-tooltip="重做" aria-label="重做">
+            ${iconHtml("redo", "ws-btn-icon")}<span>重做</span>
+          </button>
+          <label class="ws-btn" style="gap:6px;cursor:pointer">
+            ${iconHtml("tune", "ws-btn-icon")}
+            <span>引擎</span>
+            <select id="engineSelect" class="engine-select" aria-label="笔刷引擎">
+              <option value="ink" ${engineId === "ink" ? "selected" : ""}>ink</option>
+              <option value="stub" ${engineId === "stub" ? "selected" : ""}>stub</option>
+            </select>
+          </label>
+        </div>
+      </header>
+      ${debugStatus ? '<p id="statusText" class="status-text"></p>' : ""}
+
+      <div id="collabWorkspace" class="workspace drawing-board">
+        <aside id="dockLeft" data-dock-slot="left">
+          <div id="toolRailMount">${toolButtons}</div>
+          <button type="button" class="dock-collapse" data-dock-collapse="left" aria-label="收起工具轨">
+            ${iconHtml("chevron_left", "dock-collapse-icon")}
+          </button>
+        </aside>
+
+        <div id="dockCenter" data-dock-slot="center">
+          <div class="canvas-column">
+            <div class="canvas-stage-wrap">
+              <div id="canvasStage" class="canvas-stage">
+                <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
+                <button type="button" class="canvas-mask-badge" data-mask-badge title="点击退出蒙版编辑" hidden>
+                  ${iconHtml("contrast", "canvas-mask-badge-icon")}<span>蒙版</span>
+                </button>
+                <div id="canvasStageSurface" class="canvas-stage-surface">
+                  <canvas id="drawCanvas" width="1920" height="1080"></canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside id="dockRight" data-dock-slot="right">
+          <button type="button" class="dock-collapse" data-dock-collapse="right" aria-label="收起右栏">
+            ${iconHtml("chevron_right", "dock-collapse-icon")}
+          </button>
+          <div id="dockRightTop" data-dock-slot="rightTop">
+            <div class="ws-panel-head">调色 / 工具</div>
+            <div class="ws-panel-body">
+              <div class="color-top-row">
+                <div class="color-pair-mount" data-color-pair="dock"></div>
+                <label class="color-mode-field">
+                  <span class="color-mode-label">模式</span>
+                  <select id="colorModeSelect" class="color-mode-select" aria-label="取色模式"></select>
+                </label>
+              </div>
+              <div id="colorPickerMount"></div>
+              <div id="recentPalette" class="palette recent-palette" aria-label="最近颜色"></div>
+              <div class="tool-opts">
+                <div class="brush-size-block">
+                  <div class="brush-size-preview" data-size-preview="dock" aria-hidden="true"></div>
+                  <label class="brush-size-row">
+                    <span class="brush-size-label">粗细</span>
+                    <input id="brushSize" type="range" min="1" max="128" step="0.01" value="8" />
+                    <span class="brush-size-value">
+                      <input id="brushSizeNumber" class="brush-size-number" type="number" min="1" max="128" step="0.01" value="8" inputmode="decimal" aria-label="笔刷粗细（px）" />
+                      <span class="brush-size-unit" aria-hidden="true">px</span>
+                    </span>
+                  </label>
+                </div>
+                <label class="brush-size-row filled-row">
+                  <input id="filledInput" type="checkbox" checked />
+                  <span>矩形 / 圆形填充</span>
+                </label>
+              </div>
+              <div class="brush-pack-row">
+                <button type="button" id="brushImportBtn" class="ws-btn brush-pack-btn" data-tooltip="导入 .abcbru 笔刷包" aria-label="导入笔刷包">
+                  ${iconHtml("upload", "ws-btn-icon")}<span>导入笔刷</span>
+                </button>
+                <button type="button" id="brushExportBtn" class="ws-btn brush-pack-btn" data-tooltip="导出当前笔刷为 .abcbru" aria-label="导出笔刷包">
+                  ${iconHtml("download", "ws-btn-icon")}<span>导出笔刷</span>
+                </button>
+                <input id="brushFileInput" type="file" accept=".abcbru,application/json" hidden />
+              </div>
+            </div>
+          </div>
+          <div id="dockSplitter" role="separator" aria-orientation="horizontal" aria-hidden="true"></div>
+          <div id="dockRightBottom" data-dock-slot="rightBottom">
+            <div class="dock-bottom-tabs">
+              <button type="button" class="dock-bottom-tab is-active" data-bottom-tab="layers">图层</button>
+            </div>
+            <div id="layerPanelPane" class="dock-bottom-pane is-active" data-bottom-pane="layers">${layerPanelHtml()}</div>
+          </div>
+        </aside>
+
+        <div id="mobilePalette" class="mobile-palette">
+          <div id="mobilePaletteSheet" class="mobile-palette-sheet" role="dialog" aria-label="调色板" aria-hidden="true">
+            <header class="mobile-palette-head">
+              <span class="mobile-palette-title" id="mobilePaletteSlot">调色</span>
+              <button type="button" class="mobile-palette-close" data-mobile-palette-close aria-label="收起调色板">
+                ${iconHtml("arrow_downward", "mobile-palette-close-icon")}
+              </button>
+            </header>
+            <div class="color-top-row">
+              <div class="color-pair-mount" data-color-pair="mobile"></div>
+              <label class="color-mode-field">
+                <span class="color-mode-label">模式</span>
+                <select id="mobileColorModeSelect" class="color-mode-select" aria-label="取色模式"></select>
+              </label>
+            </div>
+            <div id="mobileColorPickerMount"></div>
+            <div class="brush-size-block mobile-palette-size">
+              <div class="brush-size-preview" data-size-preview="mobile" aria-hidden="true"></div>
+              <label class="brush-size-row">
+                <span class="brush-size-label">粗细</span>
+                <input id="mobileBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
+                <span class="brush-size-value">
+                  <input id="mobileBrushSizeNumber" class="brush-size-number" type="number" min="1" max="128" step="0.01" value="8" inputmode="decimal" aria-label="笔刷粗细（px）" />
+                  <span class="brush-size-unit" aria-hidden="true">px</span>
+                </span>
+              </label>
+            </div>
+            <div id="mobileRecentPalette" class="palette recent-palette" aria-label="最近颜色"></div>
+          </div>
+          <button type="button" id="mobilePalettePuck" class="mobile-palette-puck" aria-label="调色板" aria-expanded="false" aria-controls="mobilePaletteSheet">
+            <span class="mobile-palette-chip" aria-hidden="true"><span class="mobile-palette-chip-fg"></span></span>
+            <span class="mobile-palette-puck-caret material-symbols-outlined" aria-hidden="true">arrow_drop_down</span>
+          </button>
+        </div>
+
+        <aside id="mobileLayers" class="mobile-panel-rail">
+          <div id="mobileLayersSheet" class="mobile-layers-sheet" role="dialog" aria-label="图层" aria-hidden="true">
+            <header class="mobile-layers-head">
+              <span class="mobile-layers-title">图层</span>
+              <button type="button" class="mobile-layers-close" data-mobile-layers-close aria-label="收起图层">
+                ${iconHtml("chevron_right", "mobile-layers-close-icon")}
+              </button>
+            </header>
+            <div id="mobileLayerPanelMount" class="mobile-layers-body"></div>
+          </div>
+          <button type="button" id="mobileLayersBtn" class="mobile-panel-btn" aria-label="图层" aria-expanded="false" aria-controls="mobileLayersSheet">
+            ${iconHtml("layers", "mobile-panel-icon")}
+            <span class="mobile-panel-lock material-symbols-outlined" aria-hidden="true">lock</span>
+          </button>
+        </aside>
+
+        <div id="mobileCornerLeft" class="mobile-corner-left">
+          <button type="button" id="mobileUndoBtn" class="mobile-corner-btn" aria-label="撤销" data-tooltip="撤销">
+            ${iconHtml("undo", "mobile-corner-icon")}
+          </button>
+          <button type="button" id="mobileRedoBtn" class="mobile-corner-btn" aria-label="重做" data-tooltip="重做">
+            ${iconHtml("redo", "mobile-corner-icon")}
+          </button>
+        </div>
+      </div>
+    </div>
+    <button type="button" id="uiRestoreBtn" class="ui-restore-badge" aria-label="显示界面">
+      ${iconHtml("fullscreen_exit", "ui-restore-icon")}<span>显示界面</span>
+    </button>
+  </div>`;
+}

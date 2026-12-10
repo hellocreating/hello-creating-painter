@@ -2,8 +2,8 @@
  * Krita-style right-click popup palette: picker + tool ring + recent colors + fg/bg.
  */
 
-import type { BrushTool } from "@hcp/brush-api";
-import { TOOL_RAIL, type ToolUiMeta } from "../icons";
+import { createToolIconElement } from "../icons";
+import type { ToolEntry } from "../tools/tool-set";
 import type { ColorPairSnapshot, ColorPairState } from "./color-pair-state";
 import { ColorPickerSurface } from "./color-picker-surface";
 import type { ColorPicker } from "./color-picker";
@@ -22,31 +22,24 @@ export type PopupPaletteOptions = {
   colorPicker: ColorPicker;
   colorPair: ColorPairState;
   recentColors: RecentColors;
-  getTool: () => BrushTool;
-  setTool: (tool: BrushTool) => void;
-  getTools?: () => ToolUiMeta[];
+  /** One entry per rail group: the group's remembered selection. */
+  getEntries: () => ToolEntry[];
+  /** Entry currently driving the engine. */
+  getEntryId: () => string;
+  setEntryId: (entryId: string) => void;
   isDrawing?: () => boolean;
   onColorApplied?: (snap: ColorPairSnapshot) => void;
   stage: HTMLElement;
 };
-
-/** Creates a Material Symbols span for popup tool buttons. */
-function createMaterialIcon(name: string, className: string): HTMLElement {
-  const span = document.createElement("span");
-  span.className = `material-symbols-outlined ${className}`;
-  span.setAttribute("aria-hidden", "true");
-  span.textContent = name;
-  return span;
-}
 
 /** Right-click radial palette over the canvas stage. */
 export class PopupPalette {
   private colorPicker: ColorPicker;
   private colorPair: ColorPairState;
   private recentColors: RecentColors;
-  private getTool: () => BrushTool;
-  private setTool: (tool: BrushTool) => void;
-  private getTools: () => ToolUiMeta[];
+  private getEntries: () => ToolEntry[];
+  private getEntryId: () => string;
+  private setEntryId: (entryId: string) => void;
   private isDrawing: () => boolean;
   private onColorApplied: (snap: ColorPairSnapshot) => void;
   private stage: HTMLElement;
@@ -68,9 +61,9 @@ export class PopupPalette {
     this.colorPicker = options.colorPicker;
     this.colorPair = options.colorPair;
     this.recentColors = options.recentColors;
-    this.getTool = options.getTool;
-    this.setTool = options.setTool;
-    this.getTools = options.getTools || (() => TOOL_RAIL);
+    this.getEntries = options.getEntries;
+    this.getEntryId = options.getEntryId;
+    this.setEntryId = options.setEntryId;
     this.isDrawing = options.isDrawing || (() => false);
     this.onColorApplied = options.onColorApplied || (() => {});
     this.stage = options.stage;
@@ -282,24 +275,24 @@ export class PopupPalette {
 
   private _renderTools(): void {
     if (!this.toolsMount) return;
-    const tools = this.getTools();
-    const active = this.getTool();
+    const entries = this.getEntries();
+    const activeId = this.getEntryId();
     this.toolsMount.innerHTML = "";
-    const count = tools.length;
-    tools.forEach((meta, index) => {
+    const count = entries.length;
+    entries.forEach((entry, index) => {
       const angle = -Math.PI / 2 + (index / count) * Math.PI * 2;
       const x = CENTER + Math.cos(angle) * TOOL_RADIUS - TOOL_BTN / 2;
       const y = CENTER + Math.sin(angle) * TOOL_RADIUS - TOOL_BTN / 2;
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "popup-palette-tool-btn" + (meta.tool === active ? " is-active" : "");
+      btn.className = "popup-palette-tool-btn" + (entry.id === activeId ? " is-active" : "");
       btn.style.left = `${x}px`;
       btn.style.top = `${y}px`;
-      btn.title = meta.label;
-      btn.appendChild(createMaterialIcon(meta.icon, "popup-palette-tool-icon"));
+      btn.title = entry.label;
+      btn.appendChild(createToolIconElement(entry, "popup-palette-tool-icon"));
       btn.addEventListener("click", (event) => {
         event.stopPropagation();
-        this.setTool(meta.tool);
+        this.setEntryId(entry.id);
         this._renderTools();
       });
       this.toolsMount!.appendChild(btn);

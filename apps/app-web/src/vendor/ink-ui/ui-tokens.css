@@ -1,0 +1,218 @@
+/* ─────────────────────────────────────────────────────────────
+ * HCP Web UI tokens — 唯一色值来源。
+ * 规范：docs/web-ui-design-language.md §2（v1.2）
+ *
+ * 规则：
+ *  1. 十六进制只允许出现在本文件。
+ *  2. 组件只读语义 token（--ui-*），不读具体灰阶。
+ *  3. --ws-* 是指向 --ui-* 的兼容别名，保持旧 vendor CSS 可用。
+ * ───────────────────────────────────────────────────────────── */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 灰阶：neutral gray，不用蓝灰底 */
+  --ui-bg: #181818; /* 工作台底色（画布外） */
+  --ui-panel: #232323; /* 面板 */
+  --ui-panel-2: #2b2b2b; /* 面板内卡片、输入底 */
+  --ui-panel-3: #313131; /* hover 抬升 */
+  --ui-line: #3d3d3d; /* 装饰性分隔线 */
+  --ui-line-strong: #4a4a4a; /* 分区块边界 */
+  --ui-line-control: #757575; /* 输入框/开关等可交互描边（3:1） */
+  --ui-text: #e8e8e8;
+  --ui-muted: #9a9a9a;
+  --ui-disabled: #6b6b6b;
+  /* 画布外视口底：比 bg 亮一档，让灰台托住白纸 */
+  --ui-viewport: #535353;
+  /* 压在设计色块上的前景（主按钮、FAB） */
+  --ui-on-accent: #ffffff;
+
+  /* accent：只用于选中/主动作/焦点 */
+  --ui-accent: #3d8eff;
+  --ui-accent-weak: rgb(61 142 255 / 0.16);
+  --ui-accent-line: rgb(61 142 255 / 0.55);
+  --ui-accent-strong: #8ab4ff; /* 强调文字 */
+
+  /* 语义色仅用于状态，不用于装饰 */
+  --ui-warn: #fbbf24;
+  --ui-danger: #f87171; /* 小字号警示文字 */
+  --ui-danger-strong: #ef4444; /* 图标等大色块 */
+  --ui-danger-weak: rgb(248 113 113 / 0.14);
+  --ui-ok: #34d399;
+  --ui-ok-weak: rgb(52 211 153 / 0.14);
+
+  /* 图层缩略图棋盘格：透明像素的替身 */
+  --ui-checker: #dcdcdc;
+  --ui-checker-bg: #ffffff;
+  /* 浮窗玻璃（P1-4）：半透明面板 + backdrop-filter，降低对画布的遮挡。 */
+  --ui-panel-glass: rgb(35 35 35 / 0.82);
+  --ui-glass-blur: 12px;
+  /* 压在图库缩略图上的半透明底（选中角标等） */
+  --ui-scrim: rgb(0 0 0 / 0.55);
+  /* 文档纸张色：画布本体，两套模式都是白纸（§2.1「白纸要在灰台上」） */
+  --ui-paper: #ffffff;
+  /* 纸面上的墨色：笔刷预览环、白底缩略图上的描边（不随主题反色） */
+  --ui-ink: #141414;
+
+  /* 字号阶梯（6 档，禁用 10px 以下） */
+  --ui-font-xs: 11px;
+  --ui-font-sm: 12px;
+  --ui-font-md: 13px;
+  --ui-font-lg: 15px;
+  --ui-font-xl: 18px;
+  --ui-font-2xl: 22px;
+  --ui-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Noto Sans SC", sans-serif;
+
+  /* 图标视觉尺寸（§3.5：只用这四档） */
+  --ui-icon-sm: 18px;
+  --ui-icon-md: 20px;
+  --ui-icon-lg: 22px;
+  --ui-icon-xl: 24px;
+
+  /* 间距阶梯（4 的倍数） */
+  --ui-space-1: 4px;
+  --ui-space-2: 6px;
+  --ui-space-3: 8px;
+  --ui-space-4: 12px;
+  --ui-space-5: 16px;
+  --ui-space-6: 24px;
+  --ui-space-7: 32px;
+
+  /* 圆角：画布模式直角，图库卡片微圆角 */
+  --ui-radius-control: 0;
+  --ui-radius-panel: 0;
+  --ui-radius-card: 6px;
+  --ui-radius-pill: 999px;
+
+  /* 命中区最小值（Baseline；触控按 §2.8 覆盖） */
+  --ui-hit-pointer: 32px;
+  --ui-hit-touch: 44px;
+
+  /* 阴影只留 3 档 */
+  --ui-shadow-1: 0 1px 3px rgb(0 0 0 / 0.45);
+  --ui-shadow-2: 0 4px 12px rgb(0 0 0 / 0.45);
+  --ui-shadow-3: 0 12px 32px rgb(0 0 0 / 0.55);
+
+  /* 动效 */
+  --ui-dur-fast: 90ms;
+  --ui-dur: 140ms;
+  --ui-dur-slow: 200ms;
+  --ui-ease: cubic-bezier(0.2, 0, 0, 1);
+  --ui-spring: 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  --ui-spring-snug: 180ms cubic-bezier(0.3, 0.7, 0, 1);
+
+  /* 层级（§2.7）
+     这套值只描述页面级层级（画布 → 停靠面板 → 浮层 → 抽屉 → 径向盘 → 提示 → 模态）。
+     组件内部若已有定位祖先（色块叠放、画布内覆盖层等），仍用小整数即可——
+     那是一个局部层叠上下文，套页面级 token 反而会让它盖住全局 UI。 */
+  --ui-z-raised: 1; /* 组件内部抬升，不参与页面层级 */
+  --ui-z-canvas: 0;
+  --ui-z-dock: 100;
+  --ui-z-float: 2000;
+  --ui-z-sheet: 2400;
+  /* 抽屉之上弹出的动作菜单：抽屉必须压在它下面，故单独一档 */
+  --ui-z-sheet-float: 2600;
+  --ui-z-ring: 2500;
+  --ui-z-tooltip: 4000;
+  --ui-z-modal: 5000;
+
+  /* 布局尺寸 */
+  --ui-rail-w: 52px;
+  --ui-dock-w: 280px;
+}
+
+/* ── 浅色 / 白色模式（结构就位，P4 才启用切换） ── */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --ui-bg: #ececec;
+  --ui-panel: #f7f7f7;
+  --ui-panel-2: #ffffff;
+  --ui-panel-3: #eeeeee; /* 浅色下 hover 是「变暗」 */
+  --ui-line: #e2e2e2;
+  --ui-line-strong: #c9c9c9;
+  --ui-line-control: #8c8c8c;
+  --ui-text: #1a1a1a;
+  --ui-muted: #6b6b6b;
+  --ui-disabled: #a3a3a3;
+  --ui-viewport: #d9d9d9;
+  --ui-on-accent: #ffffff;
+
+  --ui-accent: #0a6ae0;
+  --ui-accent-weak: rgb(10 106 224 / 0.12);
+  --ui-accent-line: rgb(10 106 224 / 0.5);
+  --ui-accent-strong: #0b57d0;
+
+  --ui-warn: #b45309;
+  --ui-danger: #b91c1c;
+  --ui-danger-strong: #dc2626;
+  --ui-danger-weak: rgb(185 28 28 / 0.1);
+  --ui-ok: #047857;
+  --ui-ok-weak: rgb(4 120 87 / 0.1);
+
+  --ui-checker: #dcdcdc;
+  --ui-checker-bg: #ffffff;
+
+  /* 浮窗玻璃：浅色下同样半透明，模糊强度与暗色一致。 */
+  --ui-panel-glass: rgb(247 247 247 / 0.84);
+
+  --ui-paper: #ffffff;
+  --ui-ink: #1a1a1a;
+
+  /* 浅色阴影必须收窄、降不透明度，否则变灰疙瘩 */
+  --ui-shadow-1: 0 1px 2px rgb(0 0 0 / 0.08);
+  --ui-shadow-2: 0 4px 10px rgb(0 0 0 / 0.1);
+  --ui-shadow-3: 0 10px 28px rgb(0 0 0 / 0.14);
+}
+
+/* ── 兼容别名：旧 vendor CSS 与本仓早期样式继续读 --ws-* ── */
+:root {
+  --ws-bg: var(--ui-bg);
+  --ws-panel: var(--ui-panel);
+  --ws-panel-2: var(--ui-panel-2);
+  --ws-panel-3: var(--ui-panel-3);
+  --ws-line: var(--ui-line);
+  --ws-line-strong: var(--ui-line-strong);
+  --ws-text: var(--ui-text);
+  --ws-muted: var(--ui-muted);
+  --ws-accent: var(--ui-accent);
+  --ws-viewport: var(--ui-viewport);
+  --ws-left-w: var(--ui-rail-w);
+  --ws-right-w: var(--ui-dock-w);
+}
+
+/* ── 平台重映射（§2.8）：只覆盖观感层，不改灰阶与 accent ──
+ * 本轮只落字体与命中区/圆角 token 骨架；观感值在 P1 补。
+ * 判定顺序 ios → harmony → android，由 src/platform.ts 写入。 */
+[data-platform="ios"] {
+  --ui-font-ui: -apple-system, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+}
+
+[data-platform="android"] {
+  --ui-font-ui: Roboto, system-ui, "Noto Sans SC", sans-serif;
+}
+
+[data-platform="harmony"] {
+  --ui-font-ui: "HarmonyOS Sans SC", "HarmonyOS Sans", system-ui, sans-serif;
+}
+
+/* 触控设备命中区取大者（§3.1 / §2.8） */
+@media (pointer: coarse) {
+  :root {
+    --ui-hit-pointer: 44px;
+  }
+}
+
+/* 减少动态效果：装饰性动效全部关闭（§2.6） */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

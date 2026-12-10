@@ -17,5 +17,12 @@ Color dock / popup palette TypeScript ports in `apps/app-web/src/color/` from:
 - `packages/ink-engine/js/board/color/color-picker.js`
 - `packages/ink-engine/js/board/color/popup-palette.js`
 
+Brush-size ring preview in `apps/app-web/src/ui/brush-size-preview.ts` from:
+
+- `packages/ink-engine/js/board/ui/brush-preview.js` (`BrushSizeDockPreview` diameter mapping)
+
 License: upstream had no LICENSE at copy time — clarify before commercial redistribution.
-Icons: Google Material Symbols (fonts.googleapis.com).
+
+Icons:
+- Google Material Symbols (Apache-2.0) via fonts.googleapis.com — chrome / matched tools.
+- Lucide icons (ISC) — paint-bucket, spray-can, eraser, pipette, line stroke embedded in `apps/app-web/src/icons.ts` (lucide-static @0.469.0).

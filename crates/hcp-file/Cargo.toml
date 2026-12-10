@@ -1,0 +1,9 @@
+[package]
+name = "hcp-file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = ".abccan / .abcbru I/O — skeleton; Web uses @hcp/gallery abccan v0 today"
+
+[dependencies]

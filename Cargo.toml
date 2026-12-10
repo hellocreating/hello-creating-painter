@@ -4,6 +4,8 @@ members = [
   "crates/hcp-document",
   "crates/hcp-brush-api",
   "crates/hcp-collab-api",
+  "crates/hcp-gallery",
+  "crates/hcp-file",
 ]
 
 [workspace.package]

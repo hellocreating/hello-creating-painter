@@ -12,6 +12,8 @@ import {
 
 export type ColorPickerOptions = {
   initialColor?: string;
+  /** Uses the smaller wheel / surface sizing (mobile floater, popups). */
+  compact?: boolean;
   onChange?: (hex: string) => void;
   onCommit?: (hex: string) => void;
   onModeChange?: (mode: ColorPickerMode) => void;
@@ -25,6 +27,7 @@ export class ColorPicker {
   private onModeChange: (mode: ColorPickerMode) => void;
   private color: string;
   private mode: ColorPickerMode;
+  private compact: boolean;
   private surface: ColorPickerSurface | null = null;
   private preview: HTMLElement | null = null;
   private hexInput: HTMLInputElement | null = null;
@@ -37,6 +40,7 @@ export class ColorPicker {
     this.onModeChange = options.onModeChange || (() => {});
     this.color = String(options.initialColor || "#111827").toLowerCase();
     this.mode = loadMode("hsv");
+    this.compact = Boolean(options.compact);
     this._buildDom();
     this._mountSurface();
     this._syncPreview(false);
@@ -93,7 +97,7 @@ export class ColorPicker {
     this.surface = new ColorPickerSurface(this.modeBody, {
       mode: this.mode,
       color: this.color,
-      compact: false,
+      compact: this.compact,
       onChange: (hex) => {
         this.color = hex;
         this._syncPreview(false);

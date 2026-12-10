@@ -3,6 +3,8 @@
  */
 
 export { ColorPairState, type ColorPairSnapshot, type ColorSlot } from "./color-pair-state";
+export { createColorPairControl, type ColorPairControlHandle } from "./color-pair-control";
+export { createMobilePalette, type MobilePaletteHandle } from "./mobile-palette";
 export { ColorPicker } from "./color-picker";
 export { ColorPickerSurface } from "./color-picker-surface";
 export {
