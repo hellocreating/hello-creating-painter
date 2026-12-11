@@ -45,6 +45,7 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
             ${iconHtml("tune", "ws-btn-icon")}
             <span>引擎</span>
             <select id="engineSelect" class="engine-select" aria-label="笔刷引擎">
+              <option value="core" ${engineId === "core" ? "selected" : ""}>core</option>
               <option value="ink" ${engineId === "ink" ? "selected" : ""}>ink</option>
               <option value="stub" ${engineId === "stub" ? "selected" : ""}>stub</option>
             </select>

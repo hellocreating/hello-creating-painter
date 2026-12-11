@@ -1,0 +1,909 @@
+//! Layer stack and the undo log. Pixel bytes are straight RGBA8, row-major.
+
+use crate::blend::{blend_pixel, BlendMode};
+
+const MAX_UNDO: usize = 64;
+
+/// Paint layer or an organisational group. Groups have no pixels of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerKind {
+    Paint,
+    Group,
+}
+
+/// Read-only description of one layer, bottom to top in `layers()`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerView {
+    pub id: String,
+    pub name: String,
+    pub visible: bool,
+    pub locked: bool,
+    pub opacity: f32,
+    pub kind: LayerKind,
+    pub parent_id: String,
+    pub blend: BlendMode,
+    pub mask_enabled: bool,
+}
+
+/// What the last undo step restored. Tests use this to tell a dab from a structure edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndoKind {
+    Pixels,
+    Structure,
+}
+
+#[derive(Clone)]
+struct Layer {
+    id: String,
+    name: String,
+    visible: bool,
+    locked: bool,
+    opacity: f32,
+    kind: LayerKind,
+    parent_id: String,
+    blend: BlendMode,
+    pixels: Vec<u8>,
+    /// One byte per pixel. `None` means the mask is off. 0 hides, 255 reveals.
+    mask: Option<Vec<u8>>,
+}
+
+struct StrokeBase {
+    index: usize,
+    pixels: Vec<u8>,
+    mask: Option<Vec<u8>>,
+}
+
+enum UndoStep {
+    Pixels {
+        index: usize,
+        before: Vec<u8>,
+        before_mask: Option<Vec<u8>>,
+    },
+    Structure { layers: Vec<Layer>, active: usize },
+}
+
+/// One still document. Index 0 is the bottom layer.
+pub struct Document {
+    width: u32,
+    height: u32,
+    paper: [u8; 4],
+    layers: Vec<Layer>,
+    active: usize,
+    next_id: u32,
+    undo: Vec<UndoStep>,
+    redo: Vec<UndoStep>,
+    /// Pixels captured at `begin_stroke`. `None` while no stroke is open.
+    live: Option<StrokeBase>,
+    /// When set, dabs write the mask of the open layer instead of its color.
+    mask_editing: bool,
+}
+
+/// A finished frame. `bytes` length is `width * height * 4`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Composite {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl Document {
+    /// Creates a document with one unlocked transparent layer over `paper`.
+    pub fn new(width: u32, height: u32, paper: [u8; 4]) -> Result<Self, &'static str> {
+        if width == 0 || height == 0 || width > 8192 || height > 8192 {
+            return Err("文档尺寸无效");
+        }
+        let mut doc = Self {
+            width,
+            height,
+            paper,
+            layers: Vec::new(),
+            active: 0,
+            next_id: 1,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            live: None,
+            mask_editing: false,
+        };
+        let id = doc.alloc_id();
+        doc.layers.push(doc.blank_layer(id, "图层 1"));
+        Ok(doc)
+    }
+
+    /// Document width in pixels.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Document height in pixels.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Id of the layer that receives dabs.
+    pub fn active_id(&self) -> &str {
+        &self.layers[self.active].id
+    }
+
+    /// Layers from bottom to top.
+    pub fn layers(&self) -> Vec<LayerView> {
+        self.layers
+            .iter()
+            .map(|layer| LayerView {
+                id: layer.id.clone(),
+                name: layer.name.clone(),
+                visible: layer.visible,
+                locked: layer.locked,
+                opacity: layer.opacity,
+                kind: layer.kind,
+                parent_id: layer.parent_id.clone(),
+                blend: layer.blend,
+                mask_enabled: layer.mask.is_some(),
+            })
+            .collect()
+    }
+
+    /// Selects the paint target. Unknown ids leave the selection unchanged.
+    pub fn set_active(&mut self, id: &str) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        self.active = index;
+        true
+    }
+
+    /// Appends a transparent layer on top and selects it. Returns the new id.
+    pub fn add_layer(&mut self, name: &str) -> String {
+        self.push_structure();
+        let id = self.alloc_id();
+        let label = {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                format!("图层 {}", self.layers.len() + 1)
+            } else {
+                trimmed.to_string()
+            }
+        };
+        self.layers.push(self.blank_layer(id.clone(), &label));
+        self.active = self.layers.len() - 1;
+        id
+    }
+
+    /// Removes a paint layer, or dissolves a group and keeps its children.
+    /// The last paint layer stays.
+    pub fn delete_layer(&mut self, id: &str) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        let kind = self.layers[index].kind;
+        let paint_count = self.layers.iter().filter(|layer| layer.kind == LayerKind::Paint).count();
+        if kind == LayerKind::Paint && paint_count <= 1 {
+            return false;
+        }
+        self.push_structure();
+        let parent = self.layers[index].parent_id.clone();
+        if kind == LayerKind::Group {
+            let group_id = self.layers[index].id.clone();
+            for layer in &mut self.layers {
+                if layer.parent_id == group_id {
+                    layer.parent_id = parent.clone();
+                }
+            }
+        }
+        self.layers.remove(index);
+        if self.active >= self.layers.len() {
+            self.active = self.layers.len() - 1;
+        } else if index < self.active {
+            self.active -= 1;
+        }
+        true
+    }
+
+    /// Shows or hides a layer. A no-op value does not enter the undo stack.
+    pub fn set_visible(&mut self, id: &str, visible: bool) -> bool {
+        self.set_flag(id, |layer| {
+            if layer.visible == visible {
+                return false;
+            }
+            layer.visible = visible;
+            true
+        })
+    }
+
+    /// Locks or unlocks a layer. Locked layers refuse dabs.
+    pub fn set_locked(&mut self, id: &str, locked: bool) -> bool {
+        self.set_flag(id, |layer| {
+            if layer.locked == locked {
+                return false;
+            }
+            layer.locked = locked;
+            true
+        })
+    }
+
+    /// Sets layer opacity in 0..1. Values outside that range are clamped.
+    pub fn set_opacity(&mut self, id: &str, opacity: f32) -> bool {
+        if !opacity.is_finite() {
+            return false;
+        }
+        let opacity = opacity.clamp(0.0, 1.0);
+        self.set_flag(id, |layer| {
+            if (layer.opacity - opacity).abs() < f32::EPSILON {
+                return false;
+            }
+            layer.opacity = opacity;
+            true
+        })
+    }
+
+    /// Renames a layer. A blank name is ignored.
+    pub fn rename(&mut self, id: &str, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let trimmed = trimmed.to_string();
+        self.set_flag(id, |layer| {
+            if layer.name == trimmed {
+                return false;
+            }
+            layer.name = trimmed.clone();
+            true
+        })
+    }
+
+    /// Moves a layer by `delta` steps among its siblings. Positive is toward the top.
+    pub fn move_layer(&mut self, id: &str, delta: i32) -> bool {
+        if delta == 0 {
+            return false;
+        }
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        let parent = self.layers[index].parent_id.clone();
+        let siblings = self.sibling_indexes(&parent);
+        let Some(pos) = siblings.iter().position(|slot| *slot == index) else {
+            return false;
+        };
+        let next = pos as i32 + delta;
+        if next < 0 || next >= siblings.len() as i32 {
+            return false;
+        }
+        let dest = siblings[next as usize];
+        self.push_structure();
+        self.layers.swap(index, dest);
+        if self.active == index {
+            self.active = dest;
+        } else if self.active == dest {
+            self.active = index;
+        }
+        true
+    }
+
+    /// Clears one layer's pixels and keeps the row.
+    pub fn clear_layer(&mut self, id: &str) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].pixels.iter().all(|byte| *byte == 0) {
+            return true;
+        }
+        self.push_structure();
+        self.layers[index].pixels.fill(0);
+        true
+    }
+
+    /// Paints the layer onto the paint sibling directly below it, then removes the row.
+    pub fn merge_down(&mut self, id: &str) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].kind != LayerKind::Paint {
+            return false;
+        }
+        let parent = self.layers[index].parent_id.clone();
+        let siblings = self.sibling_indexes(&parent);
+        let Some(pos) = siblings.iter().position(|slot| *slot == index) else {
+            return false;
+        };
+        if pos == 0 {
+            return false;
+        }
+        let lower = siblings[pos - 1];
+        if self.layers[lower].kind != LayerKind::Paint {
+            return false;
+        }
+        self.push_structure();
+        let upper = masked_pixels(&self.layers[index], self.width, self.height);
+        let opacity = self.layers[index].opacity;
+        let width = self.width;
+        let height = self.height;
+        blend_buffer(&mut self.layers[lower].pixels, &upper, width, height, opacity, BlendMode::SourceOver);
+        self.layers.remove(index);
+        if self.active == index {
+            self.active = lower.min(self.layers.len() - 1);
+        } else if self.active > index {
+            self.active -= 1;
+        }
+        true
+    }
+
+    /// Remembers the active layer's pixels so `end_stroke` can undo the dab run.
+    pub fn begin_stroke(&mut self) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        let layer = &self.layers[self.active];
+        if layer.locked || layer.kind != LayerKind::Paint {
+            return false;
+        }
+        self.live = Some(StrokeBase {
+            index: self.active,
+            pixels: layer.pixels.clone(),
+            mask: layer.mask.clone(),
+        });
+        true
+    }
+
+    /// Writes color into the open layer. Does nothing when no stroke is open.
+    pub fn paint<F>(&mut self, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        let index = live.index;
+        if self.layers[index].locked || self.layers[index].kind != LayerKind::Paint {
+            return false;
+        }
+        let width = self.width;
+        let height = self.height;
+        paint(&mut self.layers[index].pixels, width, height);
+        true
+    }
+
+    /// Writes the mask of the open layer. 0 hides the color, 255 reveals it.
+    pub fn paint_mask<F>(&mut self, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        let index = live.index;
+        if self.layers[index].mask.is_none() {
+            return false;
+        }
+        let width = self.width;
+        let height = self.height;
+        let mask = self.layers[index].mask.as_mut().expect("mask checked");
+        paint(mask, width, height);
+        true
+    }
+
+    /// True when dabs should land in the mask instead of the color buffer.
+    pub fn writes_mask(&self) -> bool {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        self.mask_editing && self.layers[live.index].mask.is_some()
+    }
+
+    /// Copies the stroke's starting pixels back, leaving the stroke open for a new preview.
+    pub fn restore_stroke_base(&mut self) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let index = live.index;
+        self.layers[index].pixels = live.pixels.clone();
+        self.layers[index].mask = live.mask.clone();
+    }
+
+    /// Commits the open stroke when pixels or the mask changed.
+    pub fn end_stroke(&mut self) -> bool {
+        let Some(before) = self.live.take() else {
+            return false;
+        };
+        let layer = &self.layers[before.index];
+        if layer.pixels == before.pixels && layer.mask == before.mask {
+            return false;
+        }
+        self.redo.clear();
+        self.push_undo(UndoStep::Pixels {
+            index: before.index,
+            before: before.pixels,
+            before_mask: before.mask,
+        });
+        true
+    }
+
+    /// Drops the open stroke and restores the pixels from `begin_stroke`.
+    pub fn cancel_stroke(&mut self) {
+        let Some(before) = self.live.take() else {
+            return;
+        };
+        self.layers[before.index].pixels = before.pixels;
+        self.layers[before.index].mask = before.mask;
+    }
+
+    /// Routes later dabs into the active layer's mask. Ignored when that layer has no mask.
+    pub fn set_mask_editing(&mut self, enabled: bool) {
+        self.mask_editing = enabled;
+    }
+
+    /// Whether dabs currently target a mask.
+    pub fn mask_editing(&self) -> bool {
+        self.mask_editing
+    }
+
+    /// Undoes one stroke or one structure edit.
+    pub fn undo(&mut self) -> Option<UndoKind> {
+        if self.live.is_some() {
+            return None;
+        }
+        let step = self.undo.pop()?;
+        Some(self.apply_inverse(step, true))
+    }
+
+    /// Replays the step undone most recently.
+    pub fn redo(&mut self) -> Option<UndoKind> {
+        if self.live.is_some() {
+            return None;
+        }
+        let step = self.redo.pop()?;
+        Some(self.apply_inverse(step, false))
+    }
+
+    /// Flattens paper and visible layers into one straight-RGBA frame.
+    pub fn composite(&self) -> Composite {
+        let mut bytes = Vec::with_capacity((self.width * self.height * 4) as usize);
+        for _ in 0..self.width * self.height {
+            bytes.extend_from_slice(&self.paper);
+        }
+        self.blend_children(&mut bytes, "", 0);
+        Composite {
+            width: self.width,
+            height: self.height,
+            bytes,
+        }
+    }
+
+    /// Sets the blend used when this layer is composited. Unknown names are rejected.
+    pub fn set_blend(&mut self, id: &str, mode: &str) -> bool {
+        let Some(mode) = BlendMode::parse(mode) else {
+            return false;
+        };
+        self.set_flag(id, |layer| {
+            if layer.blend == mode {
+                return false;
+            }
+            layer.blend = mode;
+            true
+        })
+    }
+
+    /// Attaches or removes a paintable mask. Groups cannot hold one.
+    pub fn set_mask_enabled(&mut self, id: &str, enabled: bool) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].kind != LayerKind::Paint {
+            return false;
+        }
+        let has = self.layers[index].mask.is_some();
+        if has == enabled {
+            return true;
+        }
+        self.push_structure();
+        if enabled {
+            let len = (self.width * self.height) as usize;
+            self.layers[index].mask = Some(vec![255; len]);
+        } else {
+            self.layers[index].mask = None;
+            if self.mask_editing {
+                self.mask_editing = false;
+            }
+        }
+        true
+    }
+
+    /// Adds an empty group at the top of the root and selects it.
+    pub fn create_group(&mut self, name: &str) -> String {
+        self.push_structure();
+        let id = self.alloc_id();
+        let label = {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                "组".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        };
+        self.layers.push(self.group_layer(id.clone(), &label, String::new()));
+        self.active = self.layers.len() - 1;
+        id
+    }
+
+    /// Moves `id` under `parent_id` (`""` is the root) and places it on top of that parent's children.
+    pub fn set_parent(&mut self, id: &str, parent_id: &str) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if !parent_id.is_empty() && !self.is_group(parent_id) {
+            return false;
+        }
+        if self.creates_cycle(id, parent_id) {
+            return false;
+        }
+        let count = self.sibling_indexes(parent_id).len();
+        let already = self.layers[index].parent_id == parent_id;
+        let index_in_parent = if already { count.saturating_sub(1) } else { count };
+        self.insert_layer(id, parent_id, index_in_parent)
+    }
+
+    /// Puts `id` under `parent_id` at `index` among that parent's children. 0 is the bottom.
+    pub fn insert_layer(&mut self, id: &str, parent_id: &str, index: usize) -> bool {
+        if self.index_of(id).is_none() {
+            return false;
+        }
+        if !parent_id.is_empty() && !self.is_group(parent_id) {
+            return false;
+        }
+        if self.creates_cycle(id, parent_id) {
+            return false;
+        }
+        self.push_structure();
+        self.place(id, parent_id, index);
+        true
+    }
+
+    /// Moves `ids` as one block under `parent_id` at `index` among the siblings that stay behind.
+    pub fn move_layers(&mut self, ids: &[String], parent_id: &str, index: usize) -> bool {
+        if ids.is_empty() || ids.iter().any(|id| self.index_of(id).is_none()) {
+            return false;
+        }
+        if !parent_id.is_empty() && !self.is_group(parent_id) {
+            return false;
+        }
+        if ids.iter().any(|id| self.creates_cycle(id, parent_id)) {
+            return false;
+        }
+        self.push_structure();
+        let active_id = self.layers[self.active].id.clone();
+        let moving: Vec<Layer> = ids
+            .iter()
+            .filter_map(|id| self.index_of(id).map(|index| self.layers[index].clone()))
+            .collect();
+        self.layers.retain(|layer| !ids.iter().any(|id| id == &layer.id));
+        let siblings = self.sibling_indexes(parent_id);
+        let at = if siblings.is_empty() {
+            self.layers.len()
+        } else if index >= siblings.len() {
+            siblings[siblings.len() - 1] + 1
+        } else {
+            siblings[index]
+        };
+        for (offset, mut layer) in moving.into_iter().enumerate() {
+            layer.parent_id = parent_id.to_string();
+            self.layers.insert(at + offset, layer);
+        }
+        self.active = self.index_of(&active_id).unwrap_or(0);
+        true
+    }
+
+    /// Replaces the stack with one layer holding `bytes`. Used when a shell opens a flattened image.
+    pub fn load_rgba(&mut self, bytes: &[u8]) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        if bytes.len() != (self.width * self.height * 4) as usize {
+            return false;
+        }
+        self.layers.truncate(1);
+        self.layers[0].pixels = bytes.to_vec();
+        self.layers[0].visible = true;
+        self.layers[0].locked = false;
+        self.layers[0].opacity = 1.0;
+        self.layers[0].kind = LayerKind::Paint;
+        self.layers[0].parent_id.clear();
+        self.layers[0].blend = BlendMode::SourceOver;
+        self.layers[0].mask = None;
+        self.mask_editing = false;
+        self.active = 0;
+        self.undo.clear();
+        self.redo.clear();
+        true
+    }
+
+    /// Reads one pixel of a layer. Out of range returns `None`.
+    pub fn layer_pixel(&self, id: &str, x: u32, y: u32) -> Option<[u8; 4]> {
+        let layer = self.layers.iter().find(|layer| layer.id == id)?;
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let index = ((y * self.width + x) * 4) as usize;
+        let px = &layer.pixels[index..index + 4];
+        Some([px[0], px[1], px[2], px[3]])
+    }
+
+    /// Writes one pixel on a layer without touching undo. Used by composite tests.
+    pub fn poke(&mut self, id: &str, x: u32, y: u32, rgba: [u8; 4]) -> bool {
+        if x >= self.width || y >= self.height {
+            return false;
+        }
+        let Some(layer) = self.layers.iter_mut().find(|layer| layer.id == id) else {
+            return false;
+        };
+        let index = ((y * self.width + x) * 4) as usize;
+        layer.pixels[index..index + 4].copy_from_slice(&rgba);
+        true
+    }
+
+    fn alloc_id(&mut self) -> String {
+        let id = format!("l{}", self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    fn blank_layer(&self, id: String, name: &str) -> Layer {
+        Layer {
+            id,
+            name: name.to_string(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            kind: LayerKind::Paint,
+            parent_id: String::new(),
+            blend: BlendMode::SourceOver,
+            pixels: vec![0; (self.width * self.height * 4) as usize],
+            mask: None,
+        }
+    }
+
+    fn group_layer(&self, id: String, name: &str, parent_id: String) -> Layer {
+        Layer {
+            id,
+            name: name.to_string(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            kind: LayerKind::Group,
+            parent_id,
+            blend: BlendMode::SourceOver,
+            pixels: Vec::new(),
+            mask: None,
+        }
+    }
+
+    fn sibling_indexes(&self, parent_id: &str) -> Vec<usize> {
+        self.layers
+            .iter()
+            .enumerate()
+            .filter(|(_, layer)| layer.parent_id == parent_id)
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    fn is_group(&self, id: &str) -> bool {
+        self.layers
+            .iter()
+            .any(|layer| layer.id == id && layer.kind == LayerKind::Group)
+    }
+
+    fn creates_cycle(&self, id: &str, parent_id: &str) -> bool {
+        let mut cursor = parent_id.to_string();
+        for _ in 0..64 {
+            if cursor.is_empty() {
+                return false;
+            }
+            if cursor == id {
+                return true;
+            }
+            let Some(layer) = self.layers.iter().find(|layer| layer.id == cursor) else {
+                return false;
+            };
+            cursor = layer.parent_id.clone();
+        }
+        true
+    }
+
+    /// Pulls `id` out and inserts it at `index` among `parent_id`'s remaining children.
+    fn place(&mut self, id: &str, parent_id: &str, index: usize) {
+        let active_id = self.layers[self.active].id.clone();
+        let Some(current) = self.index_of(id) else {
+            return;
+        };
+        let mut layer = self.layers.remove(current);
+        layer.parent_id = parent_id.to_string();
+        let siblings = self.sibling_indexes(parent_id);
+        let at = if siblings.is_empty() {
+            self.layers.len()
+        } else if index >= siblings.len() {
+            siblings[siblings.len() - 1] + 1
+        } else {
+            siblings[index]
+        };
+        self.layers.insert(at, layer);
+        self.active = self.index_of(&active_id).unwrap_or(0);
+    }
+
+    fn blend_children(&self, dst: &mut [u8], parent_id: &str, depth: u8) {
+        if depth > 32 {
+            return;
+        }
+        let width = self.width;
+        let height = self.height;
+        for layer in self.layers.iter().filter(|layer| layer.parent_id == parent_id) {
+            if !layer.visible || layer.opacity <= 0.0 {
+                continue;
+            }
+            if layer.kind == LayerKind::Group {
+                let mut child = vec![0; (width * height * 4) as usize];
+                self.blend_children(&mut child, &layer.id, depth + 1);
+                blend_buffer(dst, &child, width, height, layer.opacity, layer.blend);
+            } else {
+                let src = masked_pixels(layer, width, height);
+                blend_buffer(dst, &src, width, height, layer.opacity, layer.blend);
+            }
+        }
+    }
+
+    fn index_of(&self, id: &str) -> Option<usize> {
+        self.layers.iter().position(|layer| layer.id == id)
+    }
+
+    /// Applies a metadata edit and records the previous stack when it changes something.
+    fn set_flag(&mut self, id: &str, edit: impl FnOnce(&mut Layer) -> bool) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        let mut draft = self.layers[index].clone();
+        if !edit(&mut draft) {
+            return false;
+        }
+        self.push_structure();
+        self.layers[index] = draft;
+        true
+    }
+
+    fn push_structure(&mut self) {
+        self.redo.clear();
+        self.push_undo(UndoStep::Structure {
+            layers: self.layers.clone(),
+            active: self.active,
+        });
+    }
+
+    fn push_undo(&mut self, step: UndoStep) {
+        self.undo.push(step);
+        if self.undo.len() > MAX_UNDO {
+            self.undo.remove(0);
+        }
+    }
+
+    fn apply_inverse(&mut self, step: UndoStep, into_redo: bool) -> UndoKind {
+        let kind = match &step {
+            UndoStep::Pixels { .. } => UndoKind::Pixels,
+            UndoStep::Structure { .. } => UndoKind::Structure,
+        };
+        let inverse = match step {
+            UndoStep::Pixels {
+                index,
+                before,
+                before_mask,
+            } => {
+                let current = std::mem::replace(&mut self.layers[index].pixels, before);
+                let current_mask = std::mem::replace(&mut self.layers[index].mask, before_mask);
+                UndoStep::Pixels {
+                    index,
+                    before: current,
+                    before_mask: current_mask,
+                }
+            }
+            UndoStep::Structure { layers, active } => {
+                let old_layers = std::mem::replace(&mut self.layers, layers);
+                let old_active = std::mem::replace(&mut self.active, active);
+                UndoStep::Structure {
+                    layers: old_layers,
+                    active: old_active,
+                }
+            }
+        };
+        if into_redo {
+            self.redo.push(inverse);
+        } else {
+            self.push_undo(inverse);
+        }
+        kind
+    }
+}
+
+fn masked_pixels(layer: &Layer, width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = if layer.pixels.len() == (width * height * 4) as usize {
+        layer.pixels.clone()
+    } else {
+        vec![0; (width * height * 4) as usize]
+    };
+    if let Some(mask) = &layer.mask {
+        let count = (width * height) as usize;
+        for index in 0..count {
+            let alpha = pixels[index * 4 + 3] as u32 * mask.get(index).copied().unwrap_or(255) as u32 / 255;
+            pixels[index * 4 + 3] = alpha as u8;
+        }
+    }
+    pixels
+}
+
+fn blend_buffer(dst: &mut [u8], src: &[u8], width: u32, height: u32, opacity: f32, mode: BlendMode) {
+    let opacity_u8 = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let count = (width * height) as usize;
+    for index in 0..count {
+        let at = index * 4;
+        let pixel = [src[at], src[at + 1], src[at + 2], src[at + 3]];
+        blend_pixel(&mut dst[at..at + 4], pixel, opacity_u8, mode);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc() -> Document {
+        Document::new(4, 4, [255, 255, 255, 255]).unwrap()
+    }
+
+    #[test]
+    fn add_layer_undo_restores_the_previous_stack() {
+        let mut document = doc();
+        let first = document.active_id().to_string();
+        let second = document.add_layer("线稿");
+        assert_eq!(document.layers().len(), 2);
+        assert_eq!(document.undo(), Some(UndoKind::Structure));
+        assert_eq!(document.layers().len(), 1);
+        assert_eq!(document.active_id(), first);
+        assert_eq!(document.redo(), Some(UndoKind::Structure));
+        assert_eq!(document.active_id(), second);
+    }
+
+    #[test]
+    fn source_over_scales_the_upper_alpha() {
+        let mut document = doc();
+        let bottom = document.active_id().to_string();
+        document.poke(&bottom, 1, 1, [255, 0, 0, 255]);
+        let top = document.add_layer("上");
+        document.poke(&top, 1, 1, [0, 0, 255, 255]);
+        document.set_opacity(&top, 0.5);
+        let frame = document.composite();
+        let pixel = &frame.bytes[((1 * 4 + 1) * 4) as usize..][..4];
+        assert_eq!(pixel, &[127, 0, 128, 255]);
+    }
+
+    #[test]
+    fn hidden_layer_is_absent_from_the_frame() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        document.poke(&id, 0, 0, [0, 255, 0, 255]);
+        document.set_visible(&id, false);
+        let frame = document.composite();
+        assert_eq!(&frame.bytes[..4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn multiply_turns_red_over_cyan_into_black() {
+        let mut document = Document::new(2, 2, [0, 255, 255, 255]).unwrap();
+        let id = document.active_id().to_string();
+        document.poke(&id, 0, 0, [255, 0, 0, 255]);
+        assert!(document.set_blend(&id, "multiply"));
+        let frame = document.composite();
+        assert_eq!(&frame.bytes[..4], &[0, 0, 0, 255]);
+        assert_eq!(&frame.bytes[4..8], &[0, 255, 255, 255]);
+    }
+
+    #[test]
+    fn last_layer_cannot_be_deleted() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        assert!(!document.delete_layer(&id));
+        assert_eq!(document.layers().len(), 1);
+    }
+}

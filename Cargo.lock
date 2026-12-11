@@ -46,6 +46,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hcp-brush"
+version = "0.1.0"
+dependencies = [
+ "hcp-document",
+ "serde_json",
+]
+
+[[package]]
 name = "hcp-brush-api"
 version = "0.1.0"
 dependencies = [
@@ -64,6 +72,8 @@ version = "0.1.0"
 name = "hcp-ffi"
 version = "0.1.0"
 dependencies = [
+ "hcp-brush",
+ "hcp-document",
  "hcp-file",
  "hcp-gallery",
  "serde_json",
@@ -91,6 +101,8 @@ dependencies = [
 name = "hcp-wasm"
 version = "0.1.0"
 dependencies = [
+ "hcp-brush",
+ "hcp-document",
  "hcp-file",
  "hcp-gallery",
  "wasm-bindgen",

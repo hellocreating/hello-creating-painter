@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/hcp-document",
+  "crates/hcp-brush",
   "crates/hcp-brush-api",
   "crates/hcp-collab-api",
   "crates/hcp-gallery",

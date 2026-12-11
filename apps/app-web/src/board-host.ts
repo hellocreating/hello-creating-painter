@@ -1058,7 +1058,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
 
   engineSelect?.addEventListener("change", () => {
-    const next = engineSelect.value === "stub" ? "stub" : "ink";
+    const next = engineSelect.value === "ink" || engineSelect.value === "stub" ? engineSelect.value : "core";
     const url = new URL(window.location.href);
     url.searchParams.set("engine", next);
     url.searchParams.set("doc", documentId);

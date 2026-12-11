@@ -3,12 +3,12 @@
 > 这是 **Agent 的笔记本**，不是项目说明书。
 > 只写**从代码里看不出来**的：为什么这么做、试过什么不行、坑在哪、下一步谁接。
 > 由旧 `agent-collab.md` 升级于 2026-12-08 22:41 +0800。
-> 最后更新：2026-12-11 16:35 +0800
+> 最后更新：2026-12-11 18:15 +0800
 
 ## 上手（每次接手必读，≤40 行）
 
-- **现在**：切片 1 已落地。图库规则在 `hcp-gallery`，`.abccan` / `.abcbru` 字节布局在 `hcp-file`。网页只经 `hcp-wasm`；`hcp-ffi` 是另外六端的 C ABI。跨夹封面仍只在 `features.ts`，默认 `false`。站点 **https://hcp.potatoblock.top**
-- **下一步**：切片 2（图层树与结构撤销）进 `hcp-document`。不要建 Win / macOS / Linux / iOS / Android / 鸿蒙壳
+- **现在**：切片 3 在本地，未提交。默认 `core` 已能填充、直线、矩形、椭圆、吸管、组、蒙版和混合模式，合成在 Rust。渐变还没做。跨夹封面仍默认 `false`。站点 **https://hcp.potatoblock.top**
+- **下一步**：切片 4 才把核心笔画写进 `.abccan`，并让 ink 退出产品路径。渐变可另开一轮。不要建六个壳，不要翻译 vendor
 - **卡住**：inkmesh vendor 许可未澄清（见 brush-engine-ink/ATTRIBUTION.md）
 - **别碰**：调试弹窗开关（2026-12-08）：顶部浮动的状态提示 `#statusText` 默认不显示。`util/debug.ts` 的 `isStatusDebugEnabled()` 以 `import.meta.env.DEV` 硬闸——**release 构建里编译成 `return !1`，弹窗不可能出现**；dev 下还需 `?debug=1`（记进 localStorage `hcp-status-debug`，`?debug=0` 清除）。**规矩：提交/推送前不要留 `?debug=1` 的调试态，也不要把调试弹窗改成常显**；**笔刷研究（2026-12-07）**：MyPaint **应用** GPL-2+ 勿抄；**libmypaint** ISC 可学/可嵌。与当前 ink（perfect-freehand 路径笔）范式不同（dab/压感映射）。日后第三引擎优先 [reearth/hokusai](https://github.com/reearth/hokusai)（Rust+WASM、`.myb`、MIT/Apache-2.0），**现在不集成**（避挡 P2）。
 - **先看**：UI 一律读 `apps/app-web/src/vendor/ink-ui/ui-tokens.css`（v1.2 P0 已收敛，hex 只许在该文件）。跨端复用先读 `docs/architecture/portable-core.md`
@@ -29,6 +29,24 @@
 ## 笔记
 
 新的写最上面。一条 ≤6 行，只写这次**学到 / 决定 / 踩到**的。
+
+### 2026-12-11 · board-web · 切片 3 工具进 Rust
+
+- **决定**：填充、直线、矩形、椭圆、吸管、组、蒙版、混合模式都写图层 RGBA，CPU 合成。渐变留着不做，也不去改 ink。
+- **弃用**：用 Canvas `globalCompositeOperation` 当混合权威。
+- **坑**：保存仍是整张合成图。分层笔画进 `.abccan` 仍是切片 4。
+
+### 2026-12-11 · board-web · 切片 2 默认不再进 vendor
+
+- **决定**：默认引擎 `core`。落笔、橡皮、图层和撤销只在 `hcp-document` / `hcp-brush`。壳贴合成帧。
+- **弃用**：默认路径调用 DrawingBoard。ink 包留着，仅 `?engine=ink` 动态 import。
+- **坑**：保存仍是整张合成图。旧 ink 笔画 JSON 不是这刀的跨端格式，重开不会还原分层笔画。
+
+### 2026-12-11 · plan · 完全复用要脱离 Inkmesh
+
+- **决定**：完全复用包含笔刷落笔和图层合成，输出 RGBA，七端同一份 Rust。壳只贴这块缓冲。
+- **弃用**：把 ink vendor 译成 Rust，或让 Canvas 继续当像素权威。旧 ink 笔画不作为跨端格式。
+- **下一步**：主对话只做切片 2（圆头笔、橡皮、撤销、网页改贴核心帧）。
 
 ### 2026-12-11 · gallery · 切片 1 规则进 Rust
 

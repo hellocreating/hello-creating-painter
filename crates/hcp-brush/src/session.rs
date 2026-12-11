@@ -1,0 +1,403 @@
+//! One open document plus the stroke the shell is currently dragging.
+//!
+//! `hcp-wasm` and `hcp-ffi` both call these methods. They do not keep a second
+//! copy of the dab rules.
+
+use hcp_document::{Document, LayerView};
+use serde_json::{json, Value};
+
+use crate::{dab, flood_fill, paint_ellipse, paint_line, paint_rect, radius_px};
+
+/// Which edge of a pointer gesture this sample is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Begin,
+    Move,
+    End,
+    Cancel,
+}
+
+/// Tool carried with a pointer sample. Gradient is intentionally absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Brush,
+    Eraser,
+    Fill,
+    Line,
+    Rect,
+    Ellipse,
+    Eyedropper,
+}
+
+impl Tool {
+    /// Maps the integer both bindings send. Unknown codes fall back to the brush.
+    pub fn from_code(code: u32, erase: bool) -> Self {
+        match code {
+            2 => Self::Fill,
+            3 => Self::Line,
+            4 => Self::Rect,
+            5 => Self::Ellipse,
+            6 => Self::Eyedropper,
+            _ => {
+                if erase {
+                    Self::Eraser
+                } else {
+                    Self::Brush
+                }
+            }
+        }
+    }
+
+}
+
+/// One normalized pointer sample plus the brush settings for that dab.
+#[derive(Clone, Copy, Debug)]
+pub struct Sample {
+    pub phase: Phase,
+    pub x: f32,
+    pub y: f32,
+    pub pressure: f32,
+    pub diameter: f32,
+    pub color: [u8; 4],
+    pub erase: bool,
+    pub tool: Tool,
+    pub filled: bool,
+}
+
+struct ShapeDrag {
+    tool: Tool,
+    start_x: f32,
+    start_y: f32,
+    diameter: f32,
+    color: [u8; 4],
+    erase: bool,
+    filled: bool,
+}
+
+/// The document a shell is painting. Only one stroke is open at a time.
+pub struct Session {
+    document: Document,
+    last: Option<(f32, f32)>,
+    shape: Option<ShapeDrag>,
+    picked: Option<[u8; 4]>,
+}
+
+impl Session {
+    /// Opens a blank document. `paper` is opaque RGB; alpha is forced to 255.
+    pub fn open(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
+        Ok(Self {
+            document: Document::new(width, height, [paper[0], paper[1], paper[2], 255])?,
+            last: None,
+            shape: None,
+            picked: None,
+        })
+    }
+
+    /// Feeds one pointer sample. Shapes preview until end; fill and the eyedropper finish on begin.
+    pub fn stroke(&mut self, sample: Sample) -> bool {
+        match sample.phase {
+            Phase::Begin => self.begin(sample),
+            Phase::Move => self.move_to(sample),
+            Phase::End => self.finish(sample),
+            Phase::Cancel => {
+                self.last = None;
+                self.shape = None;
+                self.document.cancel_stroke();
+                true
+            }
+        }
+    }
+
+    /// Color sampled by the last eyedropper gesture, if it hit the frame.
+    pub fn picked_color(&self) -> Option<[u8; 4]> {
+        self.picked
+    }
+
+    fn begin(&mut self, sample: Sample) -> bool {
+        self.document.cancel_stroke();
+        self.last = None;
+        self.shape = None;
+        match sample.tool {
+            Tool::Eyedropper => {
+                self.picked = self.sample_color(sample.x, sample.y);
+                self.picked.is_some()
+            }
+            Tool::Fill => {
+                if !self.document.begin_stroke() {
+                    return false;
+                }
+                flood_fill(&mut self.document, sample.x, sample.y, sample.color);
+                self.document.end_stroke();
+                true
+            }
+            Tool::Line | Tool::Rect | Tool::Ellipse => {
+                if !self.document.begin_stroke() {
+                    return false;
+                }
+                self.shape = Some(ShapeDrag {
+                    tool: sample.tool,
+                    start_x: sample.x,
+                    start_y: sample.y,
+                    diameter: sample.diameter,
+                    color: sample.color,
+                    erase: sample.erase,
+                    filled: sample.filled,
+                });
+                self.draw_shape(sample.x, sample.y);
+                true
+            }
+            Tool::Brush | Tool::Eraser => {
+                if !self.document.begin_stroke() {
+                    return false;
+                }
+                self.last = Some(self.place(sample));
+                true
+            }
+        }
+    }
+
+    fn move_to(&mut self, sample: Sample) -> bool {
+        if self.shape.is_some() {
+            self.document.restore_stroke_base();
+            self.draw_shape(sample.x, sample.y);
+            return true;
+        }
+        if self.last.is_none() {
+            return false;
+        }
+        self.place(sample);
+        true
+    }
+
+    fn finish(&mut self, sample: Sample) -> bool {
+        if self.shape.is_some() {
+            self.document.restore_stroke_base();
+            self.draw_shape(sample.x, sample.y);
+            self.shape = None;
+            return self.document.end_stroke();
+        }
+        if self.last.is_some() {
+            self.place(sample);
+        }
+        self.last = None;
+        self.document.end_stroke()
+    }
+
+    fn draw_shape(&mut self, x: f32, y: f32) {
+        let Some(shape) = self.shape.as_ref() else {
+            return;
+        };
+        let shape = ShapeDrag {
+            tool: shape.tool,
+            start_x: shape.start_x,
+            start_y: shape.start_y,
+            diameter: shape.diameter,
+            color: shape.color,
+            erase: shape.erase,
+            filled: shape.filled,
+        };
+        let (x1, y1) = self.to_px(shape.start_x, shape.start_y);
+        let (x2, y2) = self.to_px(x, y);
+        self.document.paint(|pixels, width, height| match shape.tool {
+            Tool::Line => paint_line(pixels, width, height, x1, y1, x2, y2, shape.diameter, shape.color, shape.erase),
+            Tool::Rect => paint_rect(
+                pixels,
+                width,
+                height,
+                x1,
+                y1,
+                x2,
+                y2,
+                shape.diameter,
+                shape.color,
+                shape.filled,
+                shape.erase,
+            ),
+            Tool::Ellipse => paint_ellipse(
+                pixels,
+                width,
+                height,
+                x1,
+                y1,
+                x2,
+                y2,
+                shape.diameter,
+                shape.color,
+                shape.filled,
+                shape.erase,
+            ),
+            _ => {}
+        });
+    }
+
+    fn sample_color(&self, x: f32, y: f32) -> Option<[u8; 4]> {
+        let frame = self.document.composite();
+        let px = ((x.clamp(0.0, 1.0) * frame.width as f32).floor() as u32).min(frame.width - 1);
+        let py = ((y.clamp(0.0, 1.0) * frame.height as f32).floor() as u32).min(frame.height - 1);
+        let at = ((py * frame.width + px) * 4) as usize;
+        Some([frame.bytes[at], frame.bytes[at + 1], frame.bytes[at + 2], frame.bytes[at + 3]])
+    }
+
+    fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
+        (
+            x.clamp(0.0, 1.0) * self.document.width() as f32,
+            y.clamp(0.0, 1.0) * self.document.height() as f32,
+        )
+    }
+
+    /// Undoes the last stroke or layer edit.
+    pub fn undo(&mut self) -> bool {
+        self.document.undo().is_some()
+    }
+
+    /// Redoes the last undone step.
+    pub fn redo(&mut self) -> bool {
+        self.document.redo().is_some()
+    }
+
+    /// Returns the source-over frame, paper included.
+    pub fn frame(&self) -> Vec<u8> {
+        self.document.composite().bytes
+    }
+
+    /// Runs one layer command. The JSON shape is shared by wasm and the C ABI.
+    pub fn layer(&mut self, command_json: &str) -> String {
+        let command = match serde_json::from_str::<Value>(command_json) {
+            Ok(command) => command,
+            Err(_) => return fail("bad_command"),
+        };
+        let op = command.get("op").and_then(Value::as_str).unwrap_or("");
+        let id = command.get("id").and_then(Value::as_str).unwrap_or("");
+        let ok = match op {
+            "list" => true,
+            "add" => {
+                let name = command.get("name").and_then(Value::as_str).unwrap_or("");
+                self.document.add_layer(name);
+                true
+            }
+            "delete" => self.document.delete_layer(id),
+            "visible" => self.document.set_visible(id, command.get("value").and_then(Value::as_bool).unwrap_or(true)),
+            "lock" => self.document.set_locked(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "opacity" => self.document.set_opacity(id, command.get("value").and_then(Value::as_f64).unwrap_or(1.0) as f32),
+            "rename" => self.document.rename(id, command.get("name").and_then(Value::as_str).unwrap_or("")),
+            "move" => self.document.move_layer(id, command.get("delta").and_then(Value::as_i64).unwrap_or(0) as i32),
+            "active" => self.document.set_active(id),
+            "clear" => self.document.clear_layer(id),
+            "mergeDown" => self.document.merge_down(id),
+            "blend" => self.document.set_blend(id, command.get("blend").and_then(Value::as_str).unwrap_or("")),
+            "mask" => self.document.set_mask_enabled(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "maskEditing" => {
+                self.document.set_mask_editing(command.get("value").and_then(Value::as_bool).unwrap_or(false));
+                true
+            }
+            "group" => {
+                let name = command.get("name").and_then(Value::as_str).unwrap_or("");
+                self.document.create_group(name);
+                true
+            }
+            "parent" => self.document.set_parent(id, command.get("parentId").and_then(Value::as_str).unwrap_or("")),
+            "insert" => self.document.insert_layer(
+                id,
+                command.get("parentId").and_then(Value::as_str).unwrap_or(""),
+                command.get("index").and_then(Value::as_u64).unwrap_or(0) as usize,
+            ),
+            "moveLayers" => {
+                let ids = command
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_string)).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                self.document.move_layers(
+                    &ids,
+                    command.get("parentId").and_then(Value::as_str).unwrap_or(""),
+                    command.get("index").and_then(Value::as_u64).unwrap_or(0) as usize,
+                )
+            }
+            _ => return fail("bad_command"),
+        };
+        if !ok {
+            return fail("rejected");
+        }
+        json!({
+            "ok": true,
+            "active": self.document.active_id(),
+            "layers": layer_json(self.document.layers())
+        })
+        .to_string()
+    }
+
+    /// Replaces the picture with a flattened RGBA buffer and drops the undo log.
+    pub fn load_rgba(&mut self, bytes: &[u8]) -> bool {
+        self.last = None;
+        self.shape = None;
+        self.document.load_rgba(bytes)
+    }
+
+    /// Active layer id.
+    pub fn active_id(&self) -> &str {
+        self.document.active_id()
+    }
+
+    /// Stamps from the previous point to this sample at a fixed fraction of the radius.
+    fn place(&mut self, sample: Sample) -> (f32, f32) {
+        let x = sample.x.clamp(0.0, 1.0) * self.document.width() as f32;
+        let y = sample.y.clamp(0.0, 1.0) * self.document.height() as f32;
+        let radius = radius_px(sample.diameter, sample.pressure);
+        let step = (radius * 0.5).max(1.0);
+        let start = self.last.unwrap_or((x, y));
+        let distance = ((x - start.0).powi(2) + (y - start.1).powi(2)).sqrt();
+        let count = (distance / step).floor() as i32;
+        let steps = count.max(1);
+        for index in 1..=steps {
+            let t = index as f32 / steps as f32;
+            let cx = start.0 + (x - start.0) * t;
+            let cy = start.1 + (y - start.1) * t;
+            let nx = cx / self.document.width() as f32;
+            let ny = cy / self.document.height() as f32;
+            dab(
+                &mut self.document,
+                nx,
+                ny,
+                sample.pressure,
+                sample.diameter,
+                sample.color,
+                sample.erase,
+            );
+        }
+        self.last = Some((x, y));
+        (x, y)
+    }
+}
+
+/// Adapter entry used by both bindings. Parses one layer command for `session`.
+pub fn layer_command(session: &mut Session, command_json: &str) -> String {
+    session.layer(command_json)
+}
+
+fn layer_json(layers: Vec<LayerView>) -> Value {
+    Value::Array(
+        layers
+            .into_iter()
+            .map(|layer| {
+                json!({
+                    "id": layer.id,
+                    "name": layer.name,
+                    "visible": layer.visible,
+                    "locked": layer.locked,
+                    "opacity": layer.opacity,
+                    "kind": match layer.kind {
+                        hcp_document::LayerKind::Group => "group",
+                        hcp_document::LayerKind::Paint => "paint",
+                    },
+                    "parentId": layer.parent_id,
+                    "blend": layer.blend.as_str(),
+                    "maskEnabled": layer.mask_enabled
+                })
+            })
+            .collect(),
+    )
+}
+
+fn fail(error: &str) -> String {
+    json!({ "ok": false, "error": error }).to_string()
+}

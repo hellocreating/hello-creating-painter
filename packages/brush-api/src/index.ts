@@ -343,8 +343,8 @@ export type CreateBrushEngine = (
   options: WebBrushEngineOptions,
 ) => WebBrushEngine | Promise<WebBrushEngine>;
 
-/** Known engine ids for the MVP switcher. */
-export type BrushEngineId = "ink" | "stub";
+/** Known engine ids. `core` is the Rust document and is the default. */
+export type BrushEngineId = "core" | "ink" | "stub";
 
 /** Default brush params for new engines / hosts. */
 export const DEFAULT_BRUSH_PARAMS: BrushParams = {

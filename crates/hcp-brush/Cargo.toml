@@ -1,0 +1,11 @@
+[package]
+name = "hcp-brush"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Round brush and eraser that stamp dabs into an hcp-document layer"
+
+[dependencies]
+hcp-document = { path = "../hcp-document" }
+serde_json = "1"

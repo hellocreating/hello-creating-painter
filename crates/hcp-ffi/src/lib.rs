@@ -4,6 +4,8 @@
 //! This crate does not depend on wasm-bindgen, JNI or NAPI. Business rules stay
 //! in `hcp-gallery` and `hcp-file`.
 
+mod core;
+
 use serde_json::Value;
 
 /// The output fit in the caller buffer.

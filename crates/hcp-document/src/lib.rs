@@ -1,28 +1,20 @@
-//! HCP document model skeleton.
+//! Still-image document: layers of straight RGBA8, undo, and source-over.
 //!
-//! Web MVP keeps stroke authority in the brush host for now; this crate holds
-//! shared types so later Wasm / native shells share one document vocabulary.
+//! This crate does not read the disk, a canvas, or a browser. `hcp-brush`
+//! stamps into the active layer; shells only display `composite`.
 
-/// Identifier for a paint or group layer.
+#![forbid(unsafe_code)]
+
+mod blend;
+mod document;
+
+pub use blend::BlendMode;
+pub use document::{Composite, Document, LayerKind, LayerView, UndoKind};
+
+/// Identifier for a paint layer. Kept so `hcp-brush-api` can name a target.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerId(pub String);
 
-/// Identifier for a stroke within a document.
+/// Identifier for a stroke. The core brush does not persist ink stroke JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StrokeId(pub String);
-
-/// Minimal still-image document placeholder used by the Rust workspace scaffold.
-#[derive(Clone, Debug, Default)]
-pub struct StillDocument {
-    /// Logical canvas width in pixels.
-    pub width: u32,
-    /// Logical canvas height in pixels.
-    pub height: u32,
-}
-
-impl StillDocument {
-    /// Creates an empty still document with the given logical size.
-    pub fn new(width: u32, height: u32) -> Self {
-        Self { width, height }
-    }
-}
