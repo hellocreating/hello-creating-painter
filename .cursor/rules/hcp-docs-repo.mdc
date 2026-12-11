@@ -1,5 +1,5 @@
 ---
-description: HCP 的文档和规划只放在私有 docx 仓，不进代码仓
+description: HCP 的开发规范放公开仓，内部调研和笔记放私有 docx 仓
 alwaysApply: true
 ---
 
@@ -7,18 +7,21 @@ alwaysApply: true
 
 只在 **Hello Creating! Painter（HCP）** 相关任务里生效。其它项目忽略本规则。
 
+公开代码仓：[hellocreating/hello-creating-painter](https://github.com/hellocreating/hello-creating-painter)。私有文档仓：[hellocreating/hello-creating-painter-docx](https://github.com/hellocreating/hello-creating-painter-docx)。
+
 ## 硬规则
 
-1. 文档、规划、路线图、受众与竞品分析、架构说明、开发方针、Agent 笔记，只写入私有仓 [hellocreating/hello-creating-painter-docx](https://github.com/hellocreating/hello-creating-painter-docx)。
-2. 禁止把上述内容写进代码仓 [hellocreating/hello-creating-painter](https://github.com/hellocreating/hello-creating-painter)。不要在代码仓新建 `docs/`，也不要把方针或规划写进它的 `README`。
-3. 代码仓可以保留许可证与署名（`LICENSE`、`ATTRIBUTION.md`）以及包旁边给调用方看的短说明（如 `packages/*/README.md`）。
-4. 改文档时在 docx 仓提交并推送。不要把文档改动夹进代码仓的功能提交。
-5. HCP 的 Agent 笔记路径是 docx 仓的 `docs/agent/agent-collab.md`，不要在代码仓重建。
+1. **有助于写代码、也便于外人参与的文档放公开仓** `docs/`：开发方针、跨平台复用、插件 API、功能模块图、Web UI 设计语言、UI 路线图、MVP 验收，以及仓库 README 里的运行说明。
+2. **内部材料只放私有仓**：受众与目标群体、竞品分析、Agent 笔记，以及其它不准备公开的经营或调研。不要把这些写进公开仓。
+3. 公开文档不写本机绝对路径、密钥或只在本机成立的软链。许可证与署名（`LICENSE`、`ATTRIBUTION.md`）留在代码仓。
+4. 改哪一类文档，就在对应仓库提交并推送。不要把内部调研夹进代码提交，也不要把开发规范只留在私有仓。
+5. Agent 笔记路径是私有仓的 `docs/agent/agent-collab.md`。
 
 ## 落点
 
 | 内容 | 仓库 |
 |---|---|
-| 开发方针、架构、受众、竞品、路线图、功能模块 PDF | docx 仓 `docs/` |
-| Agent 笔记 | docx 仓 `docs/agent/agent-collab.md` |
-| 程序代码 | painter 代码仓 |
+| 开发方针、架构规范、UI 规范与路线图、MVP 验收 | 公开仓 `docs/` |
+| 受众、竞品 | 私有仓 `docs/` |
+| Agent 笔记 | 私有仓 `docs/agent/agent-collab.md` |
+| 程序代码 | 公开仓 |
