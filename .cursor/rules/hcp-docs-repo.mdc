@@ -1,0 +1,24 @@
+---
+description: HCP 的文档和规划只放在私有 docx 仓，不进代码仓
+alwaysApply: true
+---
+
+# HCP 文档仓库
+
+只在 **Hello Creating! Painter（HCP）** 相关任务里生效。其它项目忽略本规则。
+
+## 硬规则
+
+1. 文档、规划、路线图、受众与竞品分析、架构说明、开发方针、Agent 笔记，只写入私有仓 [hellocreating/hello-creating-painter-docx](https://github.com/hellocreating/hello-creating-painter-docx)。
+2. 禁止把上述内容写进代码仓 [hellocreating/hello-creating-painter](https://github.com/hellocreating/hello-creating-painter)。不要在代码仓新建 `docs/`，也不要把方针或规划写进它的 `README`。
+3. 代码仓可以保留许可证与署名（`LICENSE`、`ATTRIBUTION.md`）以及包旁边给调用方看的短说明（如 `packages/*/README.md`）。
+4. 改文档时在 docx 仓提交并推送。不要把文档改动夹进代码仓的功能提交。
+5. HCP 的 Agent 笔记路径是 docx 仓的 `docs/agent/agent-collab.md`，不要在代码仓重建。
+
+## 落点
+
+| 内容 | 仓库 |
+|---|---|
+| 开发方针、架构、受众、竞品、路线图、功能模块 PDF | docx 仓 `docs/` |
+| Agent 笔记 | docx 仓 `docs/agent/agent-collab.md` |
+| 程序代码 | painter 代码仓 |
