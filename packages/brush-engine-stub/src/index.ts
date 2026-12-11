@@ -6,8 +6,8 @@
 import type {
   BrushCapabilities,
   BrushDynamics,
-  BrushEngine,
-  BrushEngineOptions,
+  WebBrushEngine,
+  WebBrushEngineOptions,
   BrushParams,
   BrushTool,
   DocumentSnapshot,
@@ -53,11 +53,11 @@ const DRAG_TOOLS = new Set<BrushTool>(["gradient", "line", "rect", "ellipse"]);
 /**
  * Creates the stub brush engine bound to a host canvas.
  */
-export function createStubBrushEngine(options: BrushEngineOptions): BrushEngine {
+export function createStubBrushEngine(options: WebBrushEngineOptions): WebBrushEngine {
   return new StubBrushEngine(options);
 }
 
-class StubBrushEngine implements BrushEngine {
+class StubBrushEngine implements WebBrushEngine {
   readonly id = "stub";
 
   private readonly canvas: HTMLCanvasElement;
@@ -79,7 +79,7 @@ class StubBrushEngine implements BrushEngine {
   /**
    * Owns drawing onto the provided canvas with stamp / shape primitives.
    */
-  constructor(options: BrushEngineOptions) {
+  constructor(options: WebBrushEngineOptions) {
     this.canvas = options.canvas;
     const ctx = options.canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("stub engine requires a 2d canvas context");

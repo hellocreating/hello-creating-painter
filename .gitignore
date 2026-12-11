@@ -7,5 +7,6 @@
 node_modules/
 dist/
 target/
+packages/gallery/src/wasm/
 *.log
 .vite/

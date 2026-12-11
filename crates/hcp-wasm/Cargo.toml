@@ -1,0 +1,15 @@
+[package]
+name = "hcp-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "wasm-bindgen forwarding for the web shell. Empty on every other target."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+hcp-file = { path = "../hcp-file" }
+hcp-gallery = { path = "../hcp-gallery" }
+wasm-bindgen = "0.2"

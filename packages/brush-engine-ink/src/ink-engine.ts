@@ -6,8 +6,8 @@
 import type {
   BrushCapabilities,
   BrushDynamics,
-  BrushEngine,
-  BrushEngineOptions,
+  WebBrushEngine,
+  WebBrushEngineOptions,
   BrushParams,
   BrushTool,
   DocumentSnapshot,
@@ -134,12 +134,12 @@ function dynamicsFields(dynamics: BrushDynamics | undefined): Record<string, unk
 /**
  * Creates the ink-backed brush engine after vendor scripts are loaded.
  */
-export async function createInkBrushEngine(options: BrushEngineOptions): Promise<BrushEngine> {
+export async function createInkBrushEngine(options: WebBrushEngineOptions): Promise<WebBrushEngine> {
   await loadInkVendor();
   return new InkBrushEngine(options);
 }
 
-class InkBrushEngine implements BrushEngine {
+class InkBrushEngine implements WebBrushEngine {
   readonly id = "ink";
 
   private readonly board: DrawingBoardLike;
@@ -170,7 +170,7 @@ class InkBrushEngine implements BrushEngine {
   /**
    * Wraps a canvas with DrawingBoard and a coerced default layer stack.
    */
-  constructor(options: BrushEngineOptions) {
+  constructor(options: WebBrushEngineOptions) {
     this.hostCanvas = options.canvas;
     const w = window as unknown as {
       DrawingBoard: new (canvas: HTMLCanvasElement, opts: object) => DrawingBoardLike;

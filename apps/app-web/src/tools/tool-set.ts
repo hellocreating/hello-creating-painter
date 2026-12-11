@@ -323,10 +323,11 @@ export function importBrushPresets(presets: BrushPreset[]): string[] {
   return added;
 }
 
-/** Re-registers stored custom presets; called once at module load. */
-function hydrateBrushPresets(): void {
+/**
+ * Re-registers stored custom presets. Called after the wasm core is ready,
+ * because parsing `.abcbru` now goes through that core.
+ */
+export function hydrateBrushPresets(): void {
   const stored = readStoredPresets();
   if (stored.length) registerBrushPresets(stored);
 }
-
-hydrateBrushPresets();

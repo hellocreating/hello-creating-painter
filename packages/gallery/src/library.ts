@@ -1,30 +1,34 @@
 /**
- * OPFS-backed gallery library: folders, documents, trash, recent, abccan v0 I/O.
+ * OPFS adapter for the gallery. Index rules and package layout live in Rust;
+ * this class only reads and writes bytes, then applies the path effects Rust returns.
  */
 
-import { makeThumbBlob, readAbccanV0, writeAbccanV0, type AbccanPackageV0 } from "./abccan-v0";
+import { base64ToBytes, blobFromBase64, bytesToBase64 } from "./bytes";
 import {
-  clearAbccanDir,
-  readAbccanV1,
-  writeAbccanV1,
-  type AbccanDocumentV1,
-  type AbccanManifestV1,
-  type AbccanPackageV1,
-} from "./abccan-v1";
+  applyGallery,
+  decodePackageV0,
+  decodePackageV1,
+  encodePackageV0,
+  encodePackageV1,
+  initGalleryCore,
+  loadGallery,
+  queryGallery,
+} from "./core";
 import { ALLOW_CROSS_FOLDER_COVER } from "./features";
+import type { AbccanDocumentV1, AbccanManifestV1, AbccanPackageV0, AbccanPackageV1 } from "./format";
 import {
   blobUrlFor,
   ensureDir,
   getDir,
   getOpfsRoot,
+  readBlobFile,
   readTextFile,
   removeDir,
+  removeFile,
+  writeBlobFile,
   writeTextFile,
 } from "./opfs";
 import {
-  DEFAULT_FOLDER_ID,
-  LIBRARY_INDEX_VERSION,
-  RECENT_LIMIT,
   TRASH_FOLDER_ID,
   type AbccanManifestV0,
   type GalleryDocument,
@@ -36,196 +40,151 @@ const INDEX_PATH = "library.json";
 /** Autosave drafts live outside every document package so a bad write can't corrupt it. */
 const DRAFT_DIR = "drafts";
 
+type PathEffect =
+  | { op: "movePackage"; from: string; to: string }
+  | { op: "deletePackage"; path: string };
+
+type Transition = {
+  index: LibraryIndex;
+  effects: PathEffect[];
+  error?: string;
+  folder?: GalleryFolder;
+  document?: GalleryDocument;
+};
+
+type ThumbMaker = (composite: Blob) => Promise<Blob>;
+
 /** Package path of one document's autosave draft. */
 function draftPath(docId: string): string {
   return `${DRAFT_DIR}/${docId}`;
 }
 
-/** Creates the default empty library index. */
-function emptyIndex(): LibraryIndex {
-  const now = new Date().toISOString();
-  return {
-    version: LIBRARY_INDEX_VERSION,
-    folders: [{ id: DEFAULT_FOLDER_ID, name: "全部作品", createdAt: now }],
-    documents: [],
-    trash: [],
-    recent: [],
-  };
-}
-
-/** Generates a short unique id with a prefix. */
+/** Generates a short unique id with a prefix. The clock stays on this side. */
 function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** Manages the Web gallery library rooted in OPFS. */
+/** OPFS-backed gallery. Mutations go through `hcp-wasm`. */
 export class GalleryLibrary {
   private root: FileSystemDirectoryHandle;
   private index: LibraryIndex;
+  private makeThumb: ThumbMaker | null;
 
-  private constructor(root: FileSystemDirectoryHandle, index: LibraryIndex) {
+  private constructor(
+    root: FileSystemDirectoryHandle,
+    index: LibraryIndex,
+    makeThumb: ThumbMaker | null,
+  ) {
     this.root = root;
     this.index = index;
+    this.makeThumb = makeThumb;
   }
 
-  /** Opens (or initializes) the OPFS gallery library. */
-  static async open(): Promise<GalleryLibrary> {
+  /**
+   * Opens the OPFS library. `makeThumb` is the shell's canvas thumbnail;
+   * the package codec never draws one.
+   */
+  static async open(options: { makeThumb?: ThumbMaker } = {}): Promise<GalleryLibrary> {
+    await initGalleryCore();
     const root = await getOpfsRoot();
     const raw = await readTextFile(root, INDEX_PATH);
-    let index = emptyIndex();
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as LibraryIndex;
-        if (parsed?.version === LIBRARY_INDEX_VERSION && Array.isArray(parsed.folders)) {
-          index = {
-            version: LIBRARY_INDEX_VERSION,
-            folders: parsed.folders,
-            documents: parsed.documents || [],
-            trash: parsed.trash || [],
-            recent: parsed.recent || [],
-          };
-          if (!index.folders.some((f) => f.id === DEFAULT_FOLDER_ID)) {
-            index.folders.unshift({
-              id: DEFAULT_FOLDER_ID,
-              name: "全部作品",
-              createdAt: new Date().toISOString(),
-            });
-          }
-        }
-      } catch {
-        index = emptyIndex();
-      }
-    }
-    const lib = new GalleryLibrary(root, index);
+    const now = new Date().toISOString();
+    const index = JSON.parse(loadGallery(raw ?? "", now)) as LibraryIndex;
+    const lib = new GalleryLibrary(root, index, options.makeThumb ?? null);
     await lib.persist();
     return lib;
   }
 
-  /** Snapshot of folders (excludes virtual trash). */
-  listFolders(): GalleryFolder[] {
-    return this.index.folders.map((f) => ({ ...f }));
+  /** True when Rust would reject this folder name. The dialog shows the message. */
+  folderNameTaken(name: string): boolean {
+    const answer = this.query({ op: "folderNameTaken", name }) as { taken?: boolean };
+    return Boolean(answer.taken);
   }
 
-  /** Creates a user folder and returns it. */
+  /** Snapshot of folders (excludes virtual trash). */
+  listFolders(): GalleryFolder[] {
+    const answer = this.query({ op: "listFolders" }) as { folders: GalleryFolder[] };
+    return answer.folders;
+  }
+
+  /** Creates a user folder and returns it. Duplicate names throw. */
   async createFolder(name: string): Promise<GalleryFolder> {
-    const folder: GalleryFolder = {
+    const result = await this.transition({
+      op: "createFolder",
       id: newId("f"),
-      name: name.trim() || "未命名文件夹",
-      createdAt: new Date().toISOString(),
-    };
-    this.index.folders.push(folder);
-    await this.persist();
-    return { ...folder };
+      name,
+      now: new Date().toISOString(),
+    });
+    if (!result.folder) throw new Error("新建文件夹失败");
+    return result.folder;
   }
 
   /** Renames a non-default folder. */
   async renameFolder(folderId: string, name: string): Promise<void> {
-    if (folderId === DEFAULT_FOLDER_ID) return;
-    const folder = this.index.folders.find((f) => f.id === folderId);
-    if (!folder) return;
-    folder.name = name.trim() || folder.name;
-    await this.persist();
+    await this.transition({ op: "renameFolder", folderId, name });
   }
 
   /**
    * Sets or clears the folder's cover thumbnail.
-   * `null` removes the cover. With `ALLOW_CROSS_FOLDER_COVER` off (default) the
-   * document must live in that folder; with it on, any live document works.
-   * Trash items are never accepted either way.
+   * Eligibility is decided by Rust from `ALLOW_CROSS_FOLDER_COVER`.
    */
   async setFolderCover(folderId: string, docId: string | null): Promise<void> {
-    const folder = this.index.folders.find((f) => f.id === folderId);
-    if (!folder) return;
-    if (docId === null) {
-      delete folder.coverDocId;
-      await this.persist();
-      return;
-    }
-    const doc = this.index.documents.find((d) => d.id === docId);
-    if (!doc) return;
-    if (!ALLOW_CROSS_FOLDER_COVER && doc.folderId !== folderId) return;
-    folder.coverDocId = docId;
-    await this.persist();
+    await this.transition({ op: "setCover", folderId, docId });
   }
 
-  /**
-   * Document currently used as a folder cover, or null when unset/missing.
-   * Same-folder mode also treats an out-of-folder cover as missing so a stale
-   * cross-folder id left over from a flag flip cannot paint the chip.
-   */
+  /** Document currently used as a folder cover, or null when unset or not allowed. */
   folderCover(folderId: string): GalleryDocument | null {
-    const folder = this.index.folders.find((f) => f.id === folderId);
-    if (!folder?.coverDocId) return null;
-    const doc = this.index.documents.find((d) => d.id === folder.coverDocId);
-    if (!doc) return null;
-    if (!ALLOW_CROSS_FOLDER_COVER && doc.folderId !== folderId) return null;
-    return { ...doc };
+    const answer = this.query({ op: "folderCover", folderId }) as { document: GalleryDocument | null };
+    return answer.document;
   }
 
-  /**
-   * Live documents eligible as cover candidates for `folderId`.
-   * Same-folder mode → only that folder; cross-folder mode → whole library.
-   */
+  /** Live documents the cover picker may offer for this folder. */
   listCoverCandidates(folderId: string): GalleryDocument[] {
-    if (ALLOW_CROSS_FOLDER_COVER) {
-      return this.index.documents
-        .map((d) => ({ ...d }))
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    }
-    return this.listDocuments(folderId);
+    const answer = this.query({ op: "listCoverCandidates", folderId }) as {
+      documents: GalleryDocument[];
+    };
+    return answer.documents;
   }
 
   /** Lists documents in a normal folder. */
   listDocuments(folderId: string): GalleryDocument[] {
-    return this.index.documents
-      .filter((d) => d.folderId === folderId)
-      .map((d) => ({ ...d }))
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const answer = this.query({ op: "listDocuments", folderId }) as { documents: GalleryDocument[] };
+    return answer.documents;
   }
 
   /** Lists trash documents. */
   listTrash(): GalleryDocument[] {
-    return this.index.trash.map((d) => ({ ...d })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const answer = this.query({ op: "listTrash" }) as { documents: GalleryDocument[] };
+    return answer.documents;
   }
 
   /** Finds a live or trash document by id. */
   getDocument(docId: string): GalleryDocument | null {
-    const live = this.index.documents.find((d) => d.id === docId);
-    if (live) return { ...live };
-    const trashed = this.index.trash.find((d) => d.id === docId);
-    return trashed ? { ...trashed } : null;
+    const answer = this.query({ op: "getDocument", docId }) as { document: GalleryDocument | null };
+    return answer.document;
   }
 
-  /**
-   * Registers a new empty document entry and package path (no pixels yet).
-   * Caller should saveComposite after first paint or on create with blank export.
-   */
+  /** Registers a new empty document entry and package path (no pixels yet). */
   async createDocument(options: {
     folderId: string;
     title?: string;
     width: number;
     height: number;
   }): Promise<GalleryDocument> {
-    const folderId =
-      this.index.folders.some((f) => f.id === options.folderId) ? options.folderId : DEFAULT_FOLDER_ID;
-    const id = newId("d");
-    const now = new Date().toISOString();
-    const abccanPath = `folders/${folderId}/${id}.abccan`;
-    const doc: GalleryDocument = {
-      id,
-      folderId,
+    const result = await this.transition({
+      op: "createDocument",
+      id: newId("d"),
+      folderId: options.folderId,
       title: options.title?.trim() || `未命名 ${new Date().toLocaleString("zh-CN")}`,
-      updatedAt: now,
       width: options.width,
       height: options.height,
-      abccanPath,
-    };
-    this.index.documents.push(doc);
-    await this.persist();
-    return { ...doc };
+      now: new Date().toISOString(),
+    });
+    if (!result.document) throw new Error("新建作品失败");
+    return result.document;
   }
 
-  /** Writes composite/thumb package and updates the document record. */
+  /** Writes a v0 composite/thumb package and updates the document record. */
   async saveDocumentComposite(options: {
     docId: string;
     title?: string;
@@ -235,9 +194,11 @@ export class GalleryLibrary {
     engineHint?: string;
     composite: Blob;
   }): Promise<GalleryDocument> {
-    const doc = this.index.documents.find((d) => d.id === options.docId);
-    if (!doc) throw new Error(`document not found: ${options.docId}`);
-    const thumb = await makeThumbBlob(options.composite);
+    const doc = this.getDocument(options.docId);
+    if (!doc || doc.folderId === TRASH_FOLDER_ID) {
+      throw new Error(`document not found: ${options.docId}`);
+    }
+    const thumb = await this.thumbOf(options.composite);
     const manifest: AbccanManifestV0 = {
       format: "abccan",
       version: 0,
@@ -248,33 +209,36 @@ export class GalleryLibrary {
       savedAt: new Date().toISOString(),
     };
     if (options.engineHint) manifest.engineHint = options.engineHint;
-    const pack: AbccanPackageV0 = { manifest, composite: options.composite, thumb };
-    await writeAbccanV0(this.root, doc.abccanPath, pack);
-    doc.title = manifest.title;
-    doc.width = options.width;
-    doc.height = options.height;
-    doc.updatedAt = manifest.savedAt;
-    await this.touchRecent(doc.id);
-    await this.persist();
-    return { ...doc };
+    await this.writeEncoded(
+      doc.abccanPath,
+      encodePackageV0(
+        JSON.stringify({
+          manifest: JSON.stringify(manifest),
+          compositeBase64: bytesToBase64(new Uint8Array(await options.composite.arrayBuffer())),
+          thumbBase64: bytesToBase64(new Uint8Array(await thumb.arrayBuffer())),
+        }),
+      ),
+    );
+    const result = await this.transition({
+      op: "updateDocument",
+      docId: doc.id,
+      title: manifest.title,
+      width: options.width,
+      height: options.height,
+      now: manifest.savedAt,
+      touchRecent: true,
+    });
+    if (!result.document) throw new Error(`document not found: ${options.docId}`);
+    return result.document;
   }
 
-  /**
-   * Loads a v0 package for opening in the board.
-   * Kept for callers that only want the flattened image; the board itself uses
-   * `loadDocumentBundle` so it can prefer v1.
-   */
+  /** Loads a v0 package for callers that only want the flattened image. */
   async loadDocumentPackage(docId: string): Promise<AbccanPackageV0 | null> {
-    const doc = this.getDocument(docId);
-    if (!doc) return null;
-    return readAbccanV0(this.root, doc.abccanPath);
+    const bundle = await this.loadDocumentBundle(docId);
+    return bundle?.kind === "v0" ? bundle.pack : null;
   }
 
-  /**
-   * Writes a v1 package (layers + strokes) and refreshes the index row.
-   * Falls back to nothing when the caller has no snapshot; use
-   * `saveDocumentComposite` for engines that cannot serialize.
-   */
+  /** Writes a v1 package and refreshes the index row. */
   async saveDocumentSnapshot(options: {
     docId: string;
     title?: string;
@@ -285,8 +249,10 @@ export class GalleryLibrary {
     document: AbccanDocumentV1;
     composite?: Blob;
   }): Promise<GalleryDocument> {
-    const doc = this.index.documents.find((d) => d.id === options.docId);
-    if (!doc) throw new Error(`document not found: ${options.docId}`);
+    const doc = this.getDocument(options.docId);
+    if (!doc || doc.folderId === TRASH_FOLDER_ID) {
+      throw new Error(`document not found: ${options.docId}`);
+    }
     const manifest: AbccanManifestV1 = {
       format: "abccan",
       version: 1,
@@ -295,30 +261,31 @@ export class GalleryLibrary {
       title: options.title?.trim() || doc.title,
       background: options.background,
       savedAt: new Date().toISOString(),
-      // Filled in by the writer once it knows whether gzip was used.
       documentFile: "document.json",
     };
     if (options.engineHint) manifest.engineHint = options.engineHint;
     const composite = options.composite ?? null;
-    const thumb = composite ? await makeThumbBlob(composite) : null;
-    await writeAbccanV1(this.root, doc.abccanPath, {
-      manifest,
-      document: options.document,
-      composite,
-      thumb,
+    const thumb = composite ? await this.thumbOf(composite) : null;
+    await this.writeEncoded(
+      doc.abccanPath,
+      encodePackageV1(await this.v1Request(manifest, options.document, composite, thumb, false)),
+    );
+    const result = await this.transition({
+      op: "updateDocument",
+      docId: doc.id,
+      title: manifest.title,
+      width: options.width,
+      height: options.height,
+      now: manifest.savedAt,
+      touchRecent: true,
     });
-    doc.title = manifest.title;
-    doc.width = options.width;
-    doc.height = options.height;
-    doc.updatedAt = manifest.savedAt;
-    await this.touchRecent(doc.id);
-    await this.persist();
-    return { ...doc };
+    if (!result.document) throw new Error(`document not found: ${options.docId}`);
+    return result.document;
   }
 
   /**
    * Reads either format for the board. v1 wins when present; a v0 package
-   * reports `flat: true` so the UI can say the file predates layer support.
+   * reports `flat: true`.
    */
   async loadDocumentBundle(
     docId: string,
@@ -348,22 +315,21 @@ export class GalleryLibrary {
       documentFile: "document.json",
     };
     if (options.engineHint) manifest.engineHint = options.engineHint;
-    await writeAbccanV1(
-      this.root,
+    await this.writeEncoded(
       draftPath(docId),
-      { manifest, document: options.document, composite: null, thumb: null },
-      { draft: true },
+      encodePackageV1(await this.v1Request(manifest, options.document, null, null, true)),
     );
   }
 
   /** Reads the draft left by an interrupted session, if any. */
   async readDraft(docId: string): Promise<AbccanPackageV1 | null> {
-    return readAbccanV1(this.root, draftPath(docId));
+    const bundle = await this.loadBundleAt(draftPath(docId));
+    return bundle?.kind === "v1" ? bundle.pack : null;
   }
 
   /** Drops a draft after a successful save or an explicit discard. */
   async clearDraft(docId: string): Promise<void> {
-    await clearAbccanDir(this.root, draftPath(docId));
+    await removeDir(this.root, draftPath(docId));
   }
 
   /** Object URL for thumb.png (revoke when done). */
@@ -371,112 +337,58 @@ export class GalleryLibrary {
     return blobUrlFor(this.root, `${doc.abccanPath}/thumb.png`);
   }
 
-  /** Soft-deletes documents into trash (moves package path bookkeeping). */
+  /** Soft-deletes documents into trash and moves their package directories. */
   async moveToTrash(docIds: string[]): Promise<void> {
-    for (const id of docIds) {
-      const idx = this.index.documents.findIndex((d) => d.id === id);
-      if (idx < 0) continue;
-      const [doc] = this.index.documents.splice(idx, 1);
-      const trashPath = `trash/${doc.id}.abccan`;
-      await this.relocatePackage(doc.abccanPath, trashPath);
-      doc.abccanPath = trashPath;
-      doc.folderId = TRASH_FOLDER_ID;
-      doc.updatedAt = new Date().toISOString();
-      this.index.trash.push(doc);
-      this.index.recent = this.index.recent.filter((r) => r !== id);
-      this.forgetCover(id);
-    }
-    await this.persist();
+    await this.transition({ op: "moveToTrash", docIds, now: new Date().toISOString() });
   }
 
   /** Restores trash items into a target folder. */
   async restoreFromTrash(docIds: string[], targetFolderId: string): Promise<void> {
-    const folderId = this.index.folders.some((f) => f.id === targetFolderId)
-      ? targetFolderId
-      : DEFAULT_FOLDER_ID;
-    for (const id of docIds) {
-      const idx = this.index.trash.findIndex((d) => d.id === id);
-      if (idx < 0) continue;
-      const [doc] = this.index.trash.splice(idx, 1);
-      const livePath = `folders/${folderId}/${doc.id}.abccan`;
-      await this.relocatePackage(doc.abccanPath, livePath);
-      doc.abccanPath = livePath;
-      doc.folderId = folderId;
-      doc.updatedAt = new Date().toISOString();
-      this.index.documents.push(doc);
-    }
-    await this.persist();
+    await this.transition({
+      op: "restore",
+      docIds,
+      folderId: targetFolderId,
+      now: new Date().toISOString(),
+    });
   }
 
   /** Permanently deletes trash entries and their packages. */
   async deleteForever(docIds: string[]): Promise<void> {
-    for (const id of docIds) {
-      const idx = this.index.trash.findIndex((d) => d.id === id);
-      if (idx < 0) continue;
-      const [doc] = this.index.trash.splice(idx, 1);
-      await removeDir(this.root, doc.abccanPath);
-      this.forgetCover(id);
-    }
-    await this.persist();
+    await this.transition({ op: "deleteForever", docIds });
   }
 
   /** Empties the entire trash. */
   async emptyTrash(): Promise<void> {
-    const ids = this.index.trash.map((d) => d.id);
-    await this.deleteForever(ids);
+    await this.transition({ op: "emptyTrash" });
   }
 
-  /** Moves live documents into another folder (rewrites package paths). */
+  /** Moves live documents into another folder, or into trash when asked. */
   async moveDocuments(docIds: string[], targetFolderId: string): Promise<void> {
-    if (targetFolderId === TRASH_FOLDER_ID) {
-      await this.moveToTrash(docIds);
-      return;
-    }
-    if (!this.index.folders.some((f) => f.id === targetFolderId)) return;
-    for (const id of docIds) {
-      const doc = this.index.documents.find((d) => d.id === id);
-      if (!doc || doc.folderId === targetFolderId) continue;
-      const nextPath = `folders/${targetFolderId}/${doc.id}.abccan`;
-      await this.relocatePackage(doc.abccanPath, nextPath);
-      doc.abccanPath = nextPath;
-      doc.folderId = targetFolderId;
-      doc.updatedAt = new Date().toISOString();
-      // Same-folder covers must die when the doc leaves; cross-folder covers
-      // stay (the chip still points at a live document elsewhere).
-      if (!ALLOW_CROSS_FOLDER_COVER) this.forgetCover(id);
-    }
-    await this.persist();
+    await this.transition({
+      op: "moveDocuments",
+      docIds,
+      folderId: targetFolderId,
+      now: new Date().toISOString(),
+    });
   }
 
-  /** Records a document as recently opened/saved. */
+  /** Records a document as recently opened or saved. */
   async touchRecent(docId: string): Promise<void> {
-    if (!this.index.documents.some((d) => d.id === docId)) return;
-    this.index.recent = [docId, ...this.index.recent.filter((id) => id !== docId)].slice(
-      0,
-      RECENT_LIMIT,
-    );
-    await this.persist();
+    await this.transition({ op: "touchRecent", docId });
   }
 
-  /** Recent documents that still exist (ordered). */
+  /** Recent documents that still exist, in stored order. */
   listRecent(): GalleryDocument[] {
-    const out: GalleryDocument[] = [];
-    for (const id of this.index.recent) {
-      const doc = this.index.documents.find((d) => d.id === id);
-      if (doc) out.push({ ...doc });
-    }
-    return out;
+    const answer = this.query({ op: "listRecent" }) as { documents: GalleryDocument[] };
+    return answer.documents;
   }
 
   /** Clears the recent list without deleting files. */
   async clearRecent(): Promise<void> {
-    this.index.recent = [];
-    await this.persist();
+    await this.transition({ op: "clearRecent" });
   }
 
-  /**
-   * Imports an external PNG/JPEG into the library as a new v0 document.
-   */
+  /** Imports an external PNG/JPEG into the library as a new v0 document. */
   async importImageAsDocument(options: {
     folderId: string;
     file: File;
@@ -497,9 +409,7 @@ export class GalleryLibrary {
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(bitmap, 0, 0);
     bitmap.close();
-    const composite = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/png"),
-    );
+    const composite = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!composite) throw new Error("import toBlob failed");
     const doc = await this.createDocument({
       folderId: options.folderId,
@@ -517,34 +427,103 @@ export class GalleryLibrary {
     });
   }
 
+  /** Asks Rust a read-only question about the current index. */
+  private query(command: object): object {
+    const raw = queryGallery(JSON.stringify(this.index), JSON.stringify(command), ALLOW_CROSS_FOLDER_COVER);
+    const answer = JSON.parse(raw) as { ok?: boolean; error?: string };
+    if (answer.ok === false) throw new Error(answer.error || "图库查询失败");
+    return answer;
+  }
+
+  /**
+   * Applies a command. Path effects hit OPFS before the new index is stored,
+   * so a failed copy does not point the index at a missing package.
+   */
+  private async transition(command: object): Promise<Transition> {
+    const raw = applyGallery(JSON.stringify(this.index), JSON.stringify(command), ALLOW_CROSS_FOLDER_COVER);
+    const result = JSON.parse(raw) as Transition;
+    if (result.error === "duplicate_folder_name") throw new Error("已有同名文件夹");
+    if (result.error === "document_not_found") {
+      const docId = (command as { docId?: string }).docId ?? "";
+      throw new Error(`document not found: ${docId}`);
+    }
+    if (result.error) throw new Error(result.error);
+    await this.applyEffects(result.effects ?? []);
+    this.index = result.index;
+    await this.persist();
+    return result;
+  }
+
+  /** Copies or deletes package directories named by Rust. */
+  private async applyEffects(effects: PathEffect[]): Promise<void> {
+    for (const effect of effects) {
+      if (effect.op === "movePackage") {
+        await this.copyPackageDir(effect.from, effect.to);
+        await removeDir(this.root, effect.from);
+      } else {
+        await removeDir(this.root, effect.path);
+      }
+    }
+  }
+
   /** Persists library.json. */
   private async persist(): Promise<void> {
     await writeTextFile(this.root, INDEX_PATH, JSON.stringify(this.index, null, 2));
   }
 
-  /**
-   * Drops every folder cover pointing at `docId`.
-   * Used when the document leaves the live library (trash / delete); not when
-   * it merely changes folders under `ALLOW_CROSS_FOLDER_COVER`.
-   */
-  private forgetCover(docId: string): void {
-    for (const folder of this.index.folders) {
-      if (folder.coverDocId === docId) delete folder.coverDocId;
-    }
+  /** Uses the shell thumbnail callback. Saving a composite without one is a setup error. */
+  private async thumbOf(composite: Blob): Promise<Blob> {
+    if (!this.makeThumb) throw new Error("缩略图要由壳画好再交给图库");
+    return this.makeThumb(composite);
   }
 
-  /** Moves an abccan package directory by rewriting files (copy + remove). */
-  private async relocatePackage(fromPath: string, toPath: string): Promise<void> {
-    if (fromPath === toPath) return;
-    const pack = await this.loadBundleAt(fromPath);
-    if (pack?.kind === "v1") {
-      // Copy the whole directory: v1 packages carry layer files that a
-      // re-serialization would have to decode and re-encode.
-      await this.copyPackageDir(fromPath, toPath);
-    } else if (pack?.kind === "v0") {
-      await writeAbccanV0(this.root, toPath, pack.pack);
+  /**
+   * Splits inline layer data-URLs into bytes. Rust assigns `layers/{id}.png`.
+   * The document JSON is stringified once and then stored as opaque bytes.
+   */
+  private async v1Request(
+    manifest: AbccanManifestV1,
+    document: AbccanDocumentV1,
+    composite: Blob | null,
+    thumb: Blob | null,
+    draft: boolean,
+  ): Promise<string> {
+    const layers: { id: string; base64: string }[] = [];
+    const jsonLayers = [];
+    for (const layer of document.layers) {
+      const { png, ...rest } = layer;
+      jsonLayers.push(rest);
+      if (!png || draft) continue;
+      const bytes = await dataUrlToBytes(png);
+      if (bytes) layers.push({ id: layer.id, base64: bytesToBase64(bytes) });
     }
-    await removeDir(this.root, fromPath);
+    const body = JSON.stringify({ ...document, layers: jsonLayers });
+    return JSON.stringify({
+      manifest: JSON.stringify(manifest),
+      documentBase64: bytesToBase64(new TextEncoder().encode(body)),
+      compositeBase64: composite ? bytesToBase64(new Uint8Array(await composite.arrayBuffer())) : null,
+      thumbBase64: thumb ? bytesToBase64(new Uint8Array(await thumb.arrayBuffer())) : null,
+      layers,
+      draft,
+    });
+  }
+
+  /** Writes the file table Rust returned and deletes the unused gzip sibling. */
+  private async writeEncoded(packageDir: string, responseJson: string): Promise<void> {
+    const response = JSON.parse(responseJson) as {
+      ok: boolean;
+      error?: string;
+      remove?: string | null;
+      files?: { path: string; base64: string }[];
+    };
+    if (!response.ok || !response.files) throw new Error(response.error || "作品包编码失败");
+    await ensureDir(this.root, packageDir);
+    if (response.remove) await removeFile(this.root, `${packageDir}/${response.remove}`);
+    for (const file of response.files) {
+      const blob = blobFromBase64(file.base64);
+      if (!blob) continue;
+      await writeBlobFile(this.root, `${packageDir}/${file.path}`, blob);
+    }
   }
 
   /** Reads a package at an explicit path, preferring v1 over v0. */
@@ -555,14 +534,53 @@ export class GalleryLibrary {
     | { kind: "v0"; pack: AbccanPackageV0; flat: true }
     | null
   > {
-    const v1 = await readAbccanV1(this.root, packagePath);
-    if (v1) return { kind: "v1", pack: v1 };
-    const v0 = await readAbccanV0(this.root, packagePath);
-    return v0 ? { kind: "v0", pack: v0, flat: true } : null;
+    const files = await readPackageFiles(this.root, packagePath);
+    if (!files.length) return null;
+    const request = JSON.stringify({ files });
+    const v1 = JSON.parse(decodePackageV1(request)) as {
+      ok: boolean;
+      manifest?: string;
+      documentBase64?: string;
+      compositeBase64?: string | null;
+      thumbBase64?: string | null;
+    };
+    if (v1.ok && v1.manifest && v1.documentBase64) {
+      const document = JSON.parse(new TextDecoder().decode(base64ToBytes(v1.documentBase64))) as AbccanDocumentV1;
+      if (!Array.isArray(document.layers)) return null;
+      return {
+        kind: "v1",
+        pack: {
+          manifest: JSON.parse(v1.manifest) as AbccanManifestV1,
+          document,
+          composite: blobFromBase64(v1.compositeBase64),
+          thumb: blobFromBase64(v1.thumbBase64),
+        },
+      };
+    }
+    const v0 = JSON.parse(decodePackageV0(request)) as {
+      ok: boolean;
+      manifest?: string;
+      compositeBase64?: string;
+      thumbBase64?: string;
+    };
+    if (!v0.ok || !v0.manifest || !v0.compositeBase64 || !v0.thumbBase64) return null;
+    const composite = blobFromBase64(v0.compositeBase64);
+    const thumb = blobFromBase64(v0.thumbBase64);
+    if (!composite || !thumb) return null;
+    return {
+      kind: "v0",
+      flat: true,
+      pack: {
+        manifest: JSON.parse(v0.manifest) as AbccanManifestV0,
+        composite,
+        thumb,
+      },
+    };
   }
 
   /** Recursively copies one package directory into another path. */
   private async copyPackageDir(fromPath: string, toPath: string): Promise<void> {
+    if (fromPath === toPath) return;
     let source: FileSystemDirectoryHandle;
     try {
       source = await getDir(this.root, fromPath);
@@ -571,6 +589,50 @@ export class GalleryLibrary {
     }
     const target = await ensureDir(this.root, toPath);
     await copyDirectory(source, target);
+  }
+}
+
+/** Turns a data URL into PNG bytes. Unusable URLs are skipped. */
+async function dataUrlToBytes(dataUrl: string): Promise<Uint8Array | null> {
+  try {
+    const blob = await (await fetch(dataUrl)).blob();
+    return new Uint8Array(await blob.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/** Lists every file under a package directory as base64, relative to that directory. */
+async function readPackageFiles(
+  root: FileSystemDirectoryHandle,
+  packagePath: string,
+): Promise<{ path: string; base64: string }[]> {
+  let source: FileSystemDirectoryHandle;
+  try {
+    source = await getDir(root, packagePath);
+  } catch {
+    return [];
+  }
+  const files: { path: string; base64: string }[] = [];
+  await collectFiles(source, "", files);
+  return files;
+}
+
+/** Walks an OPFS directory and records relative paths. */
+async function collectFiles(
+  dir: FileSystemDirectoryHandle,
+  prefix: string,
+  files: { path: string; base64: string }[],
+): Promise<void> {
+  for await (const [name, handle] of (dir as IterableDirectory).entries()) {
+    const path = prefix ? `${prefix}/${name}` : name;
+    if (handle.kind === "directory") {
+      await collectFiles(handle as FileSystemDirectoryHandle, path, files);
+      continue;
+    }
+    const blob = await readBlobFile(dir, name);
+    if (!blob) continue;
+    files.push({ path, base64: bytesToBase64(new Uint8Array(await blob.arrayBuffer())) });
   }
 }
 

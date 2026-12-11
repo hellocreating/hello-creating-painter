@@ -194,14 +194,13 @@ export async function mountGalleryHost(options: GalleryHostOptions): Promise<{
    * visible immediately. Returns the new folder id, or null when cancelled.
    */
   async function createFolderFlow(): Promise<string | null> {
-    const existing = new Set(library.listFolders().map((folder) => folder.name));
     const name = await askText({
       title: "新建文件夹",
       message: "创建后会出现在文件夹条，并自动选中。",
       label: "文件夹名称",
       placeholder: "例如：速写",
       confirmLabel: "创建",
-      validate: (value) => (existing.has(value) ? "已有同名文件夹" : null),
+      validate: (value) => (library.folderNameTaken(value) ? "已有同名文件夹" : null),
     });
     if (name == null) return null;
     try {

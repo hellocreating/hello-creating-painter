@@ -1,16 +1,115 @@
-//! Native document and brush file I/O for Hello Creating! Painter.
+//! In-memory `.abccan` and `.abcbru` codec.
 //!
-//! Authority formats: `.abccan` (documents), `.abcbru` (brushes).
-//!
-//! Web transitional snapshot: `.abccan` **v0** in `@hcp/gallery`
-//! (`manifest.json` + `composite.png` + `thumb.png`). v0 does **not** restore
-//! stroke or layer stacks — it only round-trips a flattened composite.
-//! This crate will own the full format once WASM / desktop shells land.
+//! Callers hand in a relative-path → bytes table. Strokes and PNGs are opaque:
+//! gzip wraps the document bytes and unwraps them back to the same sequence.
+//! Nothing here reads the disk or a canvas.
 
 #![forbid(unsafe_code)]
 
-/// Provisional on-disk package format id used by the Web gallery.
-pub const ABCCAN_FORMAT_ID: &str = "abccan";
+mod abccan;
+mod abcbru;
+mod envelope;
+mod gzip;
 
-/// Current transitional snapshot version (flattened composite only).
-pub const ABCCAN_V0: u32 = 0;
+pub use abccan::{
+    decode_v0, decode_v1, encode_v0, encode_v1, file_map, DecodedV0, DecodedV1, EncodedPackage,
+    LayerPng, MemFile, ABCCAN_FORMAT_ID, ABCCAN_V0, ABCCAN_V1,
+};
+pub use abcbru::{decode_abcbru, encode_abcbru};
+pub use envelope::{
+    decode_abcbru_json, decode_v0_json, decode_v1_json, encode_abcbru_json, encode_v0_json,
+    encode_v1_json,
+};
+pub use gzip::GZIP_THRESHOLD;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use serde_json::json;
+
+    fn manifest(version: u32) -> String {
+        json!({
+            "format": "abccan",
+            "version": version,
+            "width": 2,
+            "height": 2,
+            "title": "画",
+            "background": "#ffffff",
+            "savedAt": "t0"
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn v0_png_bytes_round_trip() {
+        let composite = [0x89, 0x50, 0x4E, 0x47, 1, 2, 3];
+        let thumb = [9, 8, 7];
+        let encoded = encode_v0(manifest(0).as_bytes(), &composite, &thumb).unwrap();
+        let decoded = decode_v0(&encoded.files).unwrap();
+        assert_eq!(decoded.composite, composite);
+        assert_eq!(decoded.thumb, thumb);
+        assert!(decoded.manifest.windows(4).any(|window| window == b"abcc"));
+    }
+
+    #[test]
+    fn v1_keeps_stroke_bytes_plain_and_gzipped() {
+        let stroke = br#"{"strokes":[{"opaque":"STROKE-BYTES-KEEP"}],"layers":[]}"#;
+        let encoded = encode_v1(manifest(1).as_bytes(), stroke, Some(&[1, 2]), None, &[], false).unwrap();
+        assert!(encoded.files.iter().any(|file| file.path == "document.json"));
+        assert_eq!(encoded.remove.as_deref(), Some("document.json.gz"));
+        let decoded = decode_v1(&encoded.files).unwrap();
+        assert_eq!(decoded.document, stroke);
+        assert_eq!(decoded.composite.as_deref(), Some(&[1, 2][..]));
+
+        let mut large = stroke.to_vec();
+        large.extend(std::iter::repeat(b'x').take(GZIP_THRESHOLD));
+        let encoded = encode_v1(manifest(1).as_bytes(), &large, None, None, &[], false).unwrap();
+        assert!(encoded.files.iter().any(|file| file.path == "document.json.gz"));
+        let gzip = encoded.files.iter().find(|file| file.path == "document.json.gz").unwrap();
+        assert_eq!(&gzip.bytes[..2], &[0x1f, 0x8b]);
+        let decoded = decode_v1(&encoded.files).unwrap();
+        assert_eq!(decoded.document, large);
+        assert!(decoded.document.windows(stroke.len()).any(|window| window == stroke));
+    }
+
+    #[test]
+    fn v1_json_envelope_round_trips_document_bytes() {
+        let document = br#"{"strokes":[1,2,3],"note":"keep-me"}"#;
+        let request = json!({
+            "manifest": manifest(1),
+            "documentBase64": STANDARD.encode(document),
+            "draft": true
+        });
+        let encoded: serde_json::Value = serde_json::from_str(&encode_v1_json(&request.to_string())).unwrap();
+        assert_eq!(encoded["ok"], true);
+        assert!(encoded["files"].as_array().unwrap().iter().all(|file| file["path"] != "composite.png"));
+        let decoded: serde_json::Value = serde_json::from_str(&decode_v1_json(&encoded.to_string())).unwrap();
+        let bytes = STANDARD.decode(decoded["documentBase64"].as_str().unwrap()).unwrap();
+        assert_eq!(bytes, document);
+    }
+
+    #[test]
+    fn abcbru_rejects_a_bad_format_and_keeps_presets() {
+        let bad = decode_abcbru(r#"{"format":"nope","version":1,"presets":[]}"#);
+        assert!(bad.unwrap_err().contains("format"));
+        let text = encode_abcbru(
+            &[json!({
+                "id": " p1 ",
+                "label": " 圆头 ",
+                "tool": "brush",
+                "dynamics": { "opacity": 2, "unknown": 1, "taperStart": true },
+                "icon": "brush"
+            })],
+            Some("  收藏  "),
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&decode_abcbru(&text).unwrap()).unwrap();
+        assert_eq!(parsed["name"], "收藏");
+        assert_eq!(parsed["presets"][0]["id"], "p1");
+        assert_eq!(parsed["presets"][0]["dynamics"]["opacity"], 1.0);
+        assert!(parsed["presets"][0]["dynamics"].get("unknown").is_none());
+        assert_eq!(parsed["presets"][0]["dynamics"]["taperStart"], true);
+    }
+}

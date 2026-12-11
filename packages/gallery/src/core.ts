@@ -1,0 +1,87 @@
+/**
+ * Forwards gallery and package calls to `hcp-wasm`.
+ * The wasm-bindgen exports call the same Rust functions as `hcp-ffi`.
+ */
+
+import init, {
+  file_decode_abcbru,
+  file_decode_v0,
+  file_decode_v1,
+  file_encode_abcbru,
+  file_encode_v0,
+  file_encode_v1,
+  gallery_apply,
+  gallery_load,
+  gallery_query,
+} from "./wasm/hcp_wasm.js";
+import wasmUrl from "./wasm/hcp_wasm_bg.wasm?url";
+
+let starting: Promise<void> | null = null;
+let ready = false;
+
+/** Loads the wasm module once. Later calls wait for the same startup. */
+export function initGalleryCore(): Promise<void> {
+  starting ??= init(wasmUrl).then(() => {
+    ready = true;
+  });
+  return starting;
+}
+
+/** Throws when a gallery call runs before `initGalleryCore`. */
+function assertReady(): void {
+  if (!ready) throw new Error("图库核心还没初始化");
+}
+
+/** Applies one index command and returns the JSON transition. */
+export function applyGallery(indexJson: string, commandJson: string, allowCross: boolean): string {
+  assertReady();
+  return gallery_apply(indexJson, commandJson, allowCross);
+}
+
+/** Runs one index query and returns the JSON answer. */
+export function queryGallery(indexJson: string, queryJson: string, allowCross: boolean): string {
+  assertReady();
+  return gallery_query(indexJson, queryJson, allowCross);
+}
+
+/** Parses stored `library.json` text into a canonical index. */
+export function loadGallery(raw: string, now: string): string {
+  assertReady();
+  return gallery_load(raw, now);
+}
+
+/** Encodes a v0 package envelope. */
+export function encodePackageV0(requestJson: string): string {
+  assertReady();
+  return file_encode_v0(requestJson);
+}
+
+/** Decodes a v0 file table envelope. */
+export function decodePackageV0(requestJson: string): string {
+  assertReady();
+  return file_decode_v0(requestJson);
+}
+
+/** Encodes a v1 package envelope. */
+export function encodePackageV1(requestJson: string): string {
+  assertReady();
+  return file_encode_v1(requestJson);
+}
+
+/** Decodes a v1 file table envelope. */
+export function decodePackageV1(requestJson: string): string {
+  assertReady();
+  return file_decode_v1(requestJson);
+}
+
+/** Encodes an `.abcbru` package envelope. */
+export function encodeAbcbru(requestJson: string): string {
+  assertReady();
+  return file_encode_abcbru(requestJson);
+}
+
+/** Decodes `.abcbru` file text. */
+export function decodeAbcbru(text: string): string {
+  assertReady();
+  return file_decode_abcbru(text);
+}

@@ -7,8 +7,9 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "npm run dev -w @hcp/app-web",
-    "build": "npm run build -w @hcp/app-web",
+    "dev": "npm run build:wasm && npm run dev -w @hcp/app-web",
+    "build": "npm run build:wasm && npm run build -w @hcp/app-web",
+    "build:wasm": "cargo build -p hcp-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir packages/gallery/src/wasm --out-name hcp_wasm ${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/hcp_wasm.wasm",
     "check:rust": "cargo check --workspace"
   },
   "allowScripts": {}

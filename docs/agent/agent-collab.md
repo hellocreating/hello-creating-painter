@@ -3,15 +3,15 @@
 > 这是 **Agent 的笔记本**，不是项目说明书。
 > 只写**从代码里看不出来**的：为什么这么做、试过什么不行、坑在哪、下一步谁接。
 > 由旧 `agent-collab.md` 升级于 2026-12-08 22:41 +0800。
-> 最后更新：2026-12-10 21:45 +0800
+> 最后更新：2026-12-11 16:35 +0800
 
 ## 上手（每次接手必读，≤40 行）
 
-- **现在**：画板宿主已拆出工作区标记（`board/workspace-markup.ts`）和画布指针（`canvas/pointer-session.ts`）。行为未改：拖框缩放、折叠栏、手动浅色，以及视图保存、短捏合、长按吸管、多选拖图层。方针 v0.6：网页端正式站点 **https://hcp.potatoblock.top**（D13）
-- **下一步**：D12：Web/桌面/移动同一 Rust 核心（Web=WASM）+ 同一 Pyawa 宿主
+- **现在**：切片 1 已落地。图库规则在 `hcp-gallery`，`.abccan` / `.abcbru` 字节布局在 `hcp-file`。网页只经 `hcp-wasm`；`hcp-ffi` 是另外六端的 C ABI。跨夹封面仍只在 `features.ts`，默认 `false`。站点 **https://hcp.potatoblock.top**
+- **下一步**：切片 2（图层树与结构撤销）进 `hcp-document`。不要建 Win / macOS / Linux / iOS / Android / 鸿蒙壳
 - **卡住**：inkmesh vendor 许可未澄清（见 brush-engine-ink/ATTRIBUTION.md）
 - **别碰**：调试弹窗开关（2026-12-08）：顶部浮动的状态提示 `#statusText` 默认不显示。`util/debug.ts` 的 `isStatusDebugEnabled()` 以 `import.meta.env.DEV` 硬闸——**release 构建里编译成 `return !1`，弹窗不可能出现**；dev 下还需 `?debug=1`（记进 localStorage `hcp-status-debug`，`?debug=0` 清除）。**规矩：提交/推送前不要留 `?debug=1` 的调试态，也不要把调试弹窗改成常显**；**笔刷研究（2026-12-07）**：MyPaint **应用** GPL-2+ 勿抄；**libmypaint** ISC 可学/可嵌。与当前 ink（perfect-freehand 路径笔）范式不同（dab/压感映射）。日后第三引擎优先 [reearth/hokusai](https://github.com/reearth/hokusai)（Rust+WASM、`.myb`、MIT/Apache-2.0），**现在不集成**（避挡 P2）。
-- **先看**：UI 一律读 `apps/app-web/src/vendor/ink-ui/ui-tokens.css`（v1.2 P0 已收敛，hex 只许在该文件）
+- **先看**：UI 一律读 `apps/app-web/src/vendor/ink-ui/ui-tokens.css`（v1.2 P0 已收敛，hex 只许在该文件）。跨端复用先读 `docs/architecture/portable-core.md`
 
 ## 活跃泳道
 
@@ -20,6 +20,7 @@
 | lane | 对话 / owner | owns | 状态 |
 |------|---------------|------|------|
 | docs | 本场 | docs/** | idle |
+| plan | HCP跨平台复用规范 | `docs/architecture/portable-core.md` | active |
 | gallery | 本场 | packages/gallery/**, apps/app-web/src/gallery-host.ts, crates/hcp-gallery, crates/hcp-file | active |
 | board-web | 本场 | apps/app-web/**, packages/brush-*/** | active |
 | research-brush | MyPaint笔刷引擎评估 | docs/agent/**（只记研究结论） | active |
@@ -28,6 +29,18 @@
 ## 笔记
 
 新的写最上面。一条 ≤6 行，只写这次**学到 / 决定 / 踩到**的。
+
+### 2026-12-11 · gallery · 切片 1 规则进 Rust
+
+- **决定**：索引命令和包字节表只在 `hcp-gallery` / `hcp-file`。`hcp-wasm` 与 `hcp-ffi` 转发同一批函数。时间、id、OPFS 复制仍在网页。`makeThumbBlob` 留在 `apps/app-web`，因为要用 canvas。
+- **坑**：`npm run dev` / `build` 要先编 `wasm32` 再跑 `wasm-bindgen`（本机没有 wasm-pack）。产物在 `packages/gallery/src/wasm/`，不进 git。
+- **弃用**：在领域类型上写 `#[wasm_bindgen]`，或用 Android target 代替 `aarch64-unknown-linux-ohos`。
+
+### 2026-12-11 · plan · 七端链接同一份库
+
+- **决定**：复用的是领域 crate。网页只走 `hcp-wasm`；Win / macOS / Linux / iOS / Android / 鸿蒙只走 `hcp-ffi` 的 C ABI。鸿蒙目标是 `aarch64-unknown-linux-ohos`，不是 Android。
+- **弃用**：把 wasm-bindgen 写在领域类型上，或只在 wasm32 上 check 就算能跨端。
+- **改了**：`docs/architecture/portable-core.md` §5 与文末提示词
 
 ### 2026-12-10 · board · 宿主拆标记与指针
 
@@ -120,27 +133,10 @@
 - **决定**：旋转只给双指，且累计扭转 > 3° 才启用——否则双指平移会被角度抖动慢慢转歪；桌面暂不提供旋转快捷键。
 - **坑**：`setPointerCapture()` 遇到合成指针会抛 `NotFoundError`；自动化测试先把它换成空函数再派发 PointerEvent。
 
-### 2026-12-09 · audience · 无问卷条件下的取证
+### 2026-12-09 · audience · 受众结论已落盘
 
-- **决定**：短期不发问卷（无分发条件）→ 改用行为痕迹（价目表/导出格式/界面截图/标签）+ 二手访谈语料；比例类结论一律不下。方案见 `docs/target-audience/08-validation-without-survey.md`。
-- **坑**：问卷最不可靠的是「你属于哪类用户」——身份认同会污染答案；「小画师」自述也不能当年龄代理（见 07）。
-- **补证**：动画从业者社区（r/ClipStudio）明确「工作流是 PS 或 CSP，不是 Procreate」，进一步支持「专业 ≠ iPad」。
-
-### 2026-12-09 · audience · 动作 2+5 实测：平台机制就是人群筛子
-
-- **学到**：约稿平台的分层是**写进规则**的，不是推测的——B站工房 **0 手续费 + 14 岁可入驻**（可见 ¥1–150）→ 画加 **个人 0% / 商业 4%+6%税 / 大额 25 元封顶**（首页橱窗中位 ≈¥300）→ 米画师 **5% 无上限 + 橱窗 ≥50 元下限**，且把「恶意低价」列为不正当竞争。**「5 元小画师」在米画师根本不存在，在小红书遍地都是。**
-- **修正**：07 说「静动一体是唯一结构性差异」表述不准。**画世界Pro 已支持逐帧动画导出 GIF/MP4/序列帧 + PSD 读写**。差异必须缩到「**同一文档、同一套图层的时间轴编辑**」，而非「能不能导出动图」。
-- **学到**：三款 App 的第一痛点全是**丢稿 / 打不开 / 黑屏 / 闪退**（画世界最高赞差评），不是笔刷不够；「云端草稿要会员」引发「学生党父母不可能给充会员」的原话。天生会画靠华为系统兜底但 **`.GOPAINT` 专有格式锁死 + 缺 CMYK + 无动画**。
-- **机会位**：平台规则已在合同层管「商用/买断/修改轮次/过程节点」，但**画布文件本身不携带这些信息**（「买断」还有两种法律含义）。若 `.abccan` 内嵌授权 + 修改轮次 + 过程节点，对 C 格是差异。
-- **落盘**：`docs/target-audience/09-platform-mechanics-and-app-reviews.md`；README 判断 5、07 §7/§8 已回链并修正。
-
-### 2026-12-09 · audience · 绘圈「两群论」验证
-
-- **学到**：B站/小红书/LOFTER/抖音 的样本会系统性高估「低龄 + 女性 + 学生 + 免费」；「小画师」是身份/价格词，不是年龄词，拿它当年龄代理会错。
-- **修正**：iPad+Procreate 不是「专业/学院派」锚点。中国专业默认工具是 **PC + 数位板 + CSP/SAI/PS**；高中美术集训反而收手机、平板刷机、以纸面为主。
-- **修正**：画世界Pro 有接稿用户（B站工房 30 天 82 单），不是玩具；天生会画是硬件捆绑的免费 app，人群由设备定义，不由水平定义。
-- **结论**：不要「低端/高端」两级，改「产出目的 × 付费主体」四格：手机指绘 / 平板入门 / PC 数位板 / 专业工作室。首发主战场是 C 格。
-- **落盘**：`docs/target-audience/07-huaquan-two-tier-verification.md`；README 判断 3 与 02 分层已回链。
+- **决定**：不发问卷；比例类结论不下。差异是「同一文档、同一套图层的时间轴」，不是「能不能导出动图」（画世界 Pro 已能导出 GIF/MP4）。
+- **决定**：不要低端/高端两级。首发是 PC + 数位板那一格，不是 iPad。细节在 `docs/target-audience/`。
 
 ### 2026-12-08 · ui · 调色板对齐 Krita + 粗细预览
 
@@ -149,12 +145,6 @@
 - **坑**：预览条对 fill / 渐变 / 吸管没意义，`hidden` 必须 `display:none`；`visibility:hidden` 会留下 48px 白条空位，滑块左边出现一截空槽。
 - **坑**：白纸上画环要用新 token `--ui-ink`。`--ui-text` 在暗色是浅灰（#e8e8e8），白底上等于消失。
 - **决定**：前后两层的分离环用 `outline: 2px var(--ui-panel)`，不要 `box-shadow: 0 0 0 2px`——P0 规则只允许三档阴影 token 与 accent 内描边。
-
-### 2026-12-08 · audience · 受众分析落盘
-
-- **决定**：受众/需求分析统一放 `docs/target-audience/`（README + 5 篇），与竞品分析（供给侧）分开；根 README 与本文件「专题」已链。
-- **修正**：对话里的「业余 61% 销量」「91% 用平板」「Statcounter 65% iOS」是口径放大/错误；按出货量、销售额、用户比例、Web 流量四类分开。
-- **结论**：首发 ICP = 独立动画/动态插画 + Krita/Aseprite/CSP 迁移者 + 教学/小工作室；绘圈最大盘不作首发。
 
 ### 2026-12-08 · ui · UI 规范 v1.2 的 P0 收敛
 
@@ -167,33 +157,12 @@
 - **决定**：本轮主题**锁暗色**。规范 §2.1 允许跟随系统，但浅色只是没上真机验过的结构块，`resolveTheme()` 因此只认「手动存过的选择」、否则一律 dark；P4 验完浅色再放回跟随系统。别看见 `[data-theme="light"]` 就以为浅色已可用。
 - **坑**：vendor CSS 里还剩一堆 `z-index: 1..40`（色块叠放、画布内覆盖层）——那是**局部**层叠上下文，套页面级 `--ui-z-*` 会让小部件盖住整个 UI，别「顺手统一」。
 
-### 2026-12-08 · migrate · 旧 Handoff
+### 2026-12-08 · migrate · 旧 handoff 只留会改决定的
 
-- **学到**：
-  - 存档：`git show pre-gallery` / `git switch --detach pre-gallery`
-  - 图库 SoT 方针：`docs/开发方针.md` §6；实现：`packages/gallery`、`gallery-host.ts`
-  - 手测：`npm run dev` → 图库 → 新建/保存/回收站/最近
-  - 图层面板（2026-12-07）：`brush-api` 扩 `deleteLayer/renameLayer/setLayerOpacity/setLayerLocked/moveLayer/mergeLayerDown/clearLayer`；ink 与 stub 均已实现；面板支持锁定、双击重命名、不透明度、上下移、向下合并（半透明层 alpha 折入笔画）、清空、删除
-  - 画笔二级菜单（2026-12-07）：`apps/app-web/src/tools/`（`tool-set.ts` 分组+预设注册表、`tool-rail.ts` flyout、`tool-store.ts` localStorage `hcp-tool-variants-v1`）；`brush-api` 加 `BrushDynamics`/`BrushPreset`，ink 把 dynamics 写进 segment，stub 只吃 opacity；新增笔刷 = 往 `BRUSH_PRESETS` 或 `registerBrushPresets()` 加一条
-  - 移动端图层抽屉（2026-12-07）：`layers/layer-panel.ts` 把图层面板抽成可多实例挂载的视图（桌面右栏 `#layerPanelPane` + 移动 `#mobileLayerPanelMount`，共享引擎快照）；`layers/layer-drawer.ts` 管单击临时展开 / 双击锁定（按钮右下锁标，`is-pinned`），选中图层时 `notifySelection()` 仅在未锁定时收起；两个移动浮窗（调色/图层）通过 `onOpenChange` 互斥；超 900px 自动重置状态
-  - 图层二级菜单（2026-12-08，Sketchbook 式）：列表行只留概览缩略图 + 眼睛 + 锁定角标 + 名称/不透明度；再次点当前层概览弹出浮动次级菜单（重命名 / 上移 / 下移 / 向下合并 / 清空 / 删除 / 锁定 / 显隐 / 不透明度滑杆），Esc、点外部、再点概览、抽屉或调色浮窗打开时收起。缩略图走 `BrushEngine.layerThumbnail?(id,maxSize)`：ink 复用 `DrawingBoard.getLayerCacheCanvas()` 下采样，stub 把该层笔画按 doc→缩略图变换重绘（填充以纯色平涂近似）。手机端（<480px）菜单居中，桌面贴在面板左侧 10px；菜单节点挂在 `body`，故 `layer-drawer` 收起 / 面板隐藏时会主动 `closeDetail()`
-  - 移动端调色浮窗（2026-12-07）：`color/mobile-palette.ts` 只管开合（点外部/Esc 收起）；板面在 `board-host.ts` 渲染 `#mobilePalette`（puck + sheet），含前景/背景、粗细（与右栏 `#brushSize` 双向同步）、取色模式、取色盘、最近色；`ColorPicker` 加 `compact` 选项，桌面右栏与浮窗共用 `ColorPairState`（`pickers[]` 同步颜色/模式）；样式仅 `@media (max-width:900px)` 生效，desktop 右栏不变
-  - 下一场：完整 `.abccan`；或桌面壳 / 动图 P3
-  - **UI 路线图（2026-12-08）**：`docs/ui-roadmap.md`——P0 token/三态/图标收敛 → P1 移动端拇指热区+手势+全屏 → P2 右栏上下文化/命令面板/径向盘 → P3 动图时间轴。未开工，按编号逐项做并回填本节。
-  - **设计语言规范（2026-12-08，v1.2）**：`docs/web-ui-design-language.md`（原 `ui-design-language.md`，因只适配 Web 改名）——一套语义 token + Canvas/Gallery 两种表达密度；长按只作加速通道、秒数不作验收（改步数/层级/命中区）；Krita 式问题=样式不统一。改样式前先查它。§2.6 动效按 Apple WWDC18/23 补：连续性=位置+速度、可打断、可重定向、高频不加动效。v1.2 补：§2.1 浅色模式整套 token（accent 加深到 `#0a6ae0`、`--ui-line-control` 保 3:1）、§1.2 平台原生优先 + §2.8 Apple/Material/HM 映射表。硬结论：**SF Symbols 许可禁止用于网页**，图标只能三端统一 Material Symbols。
-  - **apple-design-skill（2026-12-08）**：dickwu/apple-design-skill（MIT，6.9k★）只作**评审清单**参考，不整仓安装。取其 motion / feedback / undo-and-redo / going-full-screen / drag-and-drop 条目；其 Apple 平台惯例（tab bar、sheet、Liquid Glass）不适用于跨端绘画按密度设计的 HCP。
-  - **竞品分析（2026-12-08）**：统一放 `docs/agent/Competitor analysis/`，规范见该目录 `README.md`（开头须有项目名/仓库/官网，长文须带目录）。共 8 份：`00-overview.md`（全景/四条规律/90 天表/监控）、`procraft.md`（**最强对手**，1435★/296 issue/近 5 版约 12 万下载）、`tooncraft.md`（动画向，82★ 但首 beta 2.3 万下载）、`darkly.md`（架构最同构，**AGPL 勿抄码**）、`lapiz.md`（`.lazuli` SQLite 增量格式可参考，GPL）、`lumina-drift.md`（能力警钟，9★）、`legacy-tools.md`（存量+协作+商业 24 项）。
-  - **竞品核心发现（2026-12-08）**：ProCraft 与 ToonCraft 同属 `bearcraft-studios`，**同一 Rust 引擎 + wgpu + Kotlin Compose/egui 双壳**，即 HCP 方针 D12 的现成实现，但他们把**静图与动图拆成两个 App**——HCP 唯一结构性差异就是「同一份文档」。另：Rust 绘画圈已全部收敛到 **wgpu**（ProCraft/ToonCraft/Darkly/Lapiz），HCP 渲染栈选型应据此定案。
-
-### 2026-12-08 · migrate · 迁移：项目背景（旧「当前焦点」余项）
-
-- **学到**：
-  - Web 图库 P2.5（OPFS TS 过渡）仍可用；回退 tag `pre-gallery`
-
-### 2026-12-08 · migrate · 迁移：遗留问题（旧「阻塞 / 未决」余项）
-
-- **坑**：
-  - `.abccan` v0 仅合成图，未恢复笔画/图层
+- **回退**：图库实现前是 tag `pre-gallery`。
+- **坑**：`.abccan` v0 只有合成图，打开后没有笔画和图层。
+- **弃用**：不要把 dickwu/apple-design-skill 整仓装进来；只拿它当评审清单。图标禁止用 SF Symbols。
+- **已在文档里**：UI 路线与 token 见 `docs/ui-roadmap.md`、`docs/web-ui-design-language.md`；竞品结论见 `## 已定结论` C1–C5。
 
 ## 踩坑清单
 

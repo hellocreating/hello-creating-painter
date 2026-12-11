@@ -2,7 +2,7 @@
  * Maps engine ids to factories without cross-importing engine packages into each other.
  */
 
-import type { BrushEngine, BrushEngineId, BrushEngineOptions } from "@hcp/brush-api";
+import type { BrushEngineId, WebBrushEngine, WebBrushEngineOptions } from "@hcp/brush-api";
 import { createInkBrushEngine } from "@hcp/brush-engine-ink";
 import { createStubBrushEngine } from "@hcp/brush-engine-stub";
 
@@ -11,8 +11,8 @@ import { createStubBrushEngine } from "@hcp/brush-engine-stub";
  */
 export async function createEngineById(
   id: BrushEngineId,
-  options: BrushEngineOptions
-): Promise<BrushEngine> {
+  options: WebBrushEngineOptions,
+): Promise<WebBrushEngine> {
   if (id === "stub") return createStubBrushEngine(options);
   return createInkBrushEngine(options);
 }

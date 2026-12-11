@@ -226,12 +226,19 @@ export interface DocumentSnapshot {
   view?: DocumentView;
 }
 
-/** Options passed when creating an engine instance. */
+/**
+ * Portable options for an engine. Canvas and stage handles stay on
+ * `WebBrushEngineOptions` so this contract can cross a C ABI later.
+ */
 export interface BrushEngineOptions {
-  canvas: HTMLCanvasElement;
   width?: number;
   height?: number;
   background?: string;
+}
+
+/** Web shell options. `canvas` is the only place a DOM node enters construction. */
+export interface WebBrushEngineOptions extends BrushEngineOptions {
+  canvas: HTMLCanvasElement;
 }
 
 /**
@@ -307,11 +314,6 @@ export interface BrushEngine {
 
   undo(): boolean;
   redo(): boolean;
-  resizeToStage(stage: HTMLElement): void;
-  /** Exports the visible composite as an image blob (PNG preferred). */
-  exportComposite(opts?: { maxWidth?: number }): Promise<Blob>;
-  /** Replaces the document with a flattened bitmap (v0 open); strokes/layers are not restored. */
-  importComposite(blob: Blob): Promise<void>;
   /**
    * Optional: full document state for `.abccan` v1. Engines that only own a
    * bitmap leave this undefined and the host saves the composite instead.
@@ -323,8 +325,23 @@ export interface BrushEngine {
   destroy(): void;
 }
 
-/** Factory signature used by the shell to swap engines. */
-export type CreateBrushEngine = (options: BrushEngineOptions) => BrushEngine | Promise<BrushEngine>;
+/**
+ * Web-only surface. Stage resize and bitmap import/export stay in the browser;
+ * the portable `BrushEngine` methods do not mention DOM types.
+ */
+export interface WebBrushEngine extends BrushEngine {
+  /** Sizes the backing store to the stage element. */
+  resizeToStage(stage: HTMLElement): void;
+  /** Exports the visible composite as an image blob (PNG preferred). */
+  exportComposite(opts?: { maxWidth?: number }): Promise<Blob>;
+  /** Replaces the document with a flattened bitmap (v0 open); strokes/layers are not restored. */
+  importComposite(blob: Blob): Promise<void>;
+}
+
+/** Factory signature used by the web shell to swap engines. */
+export type CreateBrushEngine = (
+  options: WebBrushEngineOptions,
+) => WebBrushEngine | Promise<WebBrushEngine>;
 
 /** Known engine ids for the MVP switcher. */
 export type BrushEngineId = "ink" | "stub";

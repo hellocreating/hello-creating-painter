@@ -3,11 +3,13 @@
  */
 
 import "./styles.css";
-import { GalleryLibrary } from "@hcp/gallery";
+import { GalleryLibrary, initGalleryCore } from "@hcp/gallery";
 import { mountBoardHost } from "./board-host";
+import { makeThumbBlob } from "./gallery/thumb";
 import { engineIdFromLocation } from "./engine-registry";
 import { mountGalleryHost, type GalleryOpenRequest } from "./gallery-host";
 import { initShellPlatform } from "./platform";
+import { hydrateBrushPresets } from "./tools/tool-set";
 import { notify } from "./ui/feedback";
 
 // Theme and platform must be tagged before the first shell renders, otherwise
@@ -34,7 +36,7 @@ async function showGallery(): Promise<void> {
     disposeBoard();
     disposeBoard = null;
   }
-  const lib = library ?? (await GalleryLibrary.open());
+  const lib = library ?? (await GalleryLibrary.open({ makeThumb: makeThumbBlob }));
   library = lib;
   if (galleryApi) {
     await galleryApi.refresh();
@@ -53,7 +55,7 @@ async function showGallery(): Promise<void> {
  * Opens the still board for a new or existing gallery document.
  */
 async function openBoard(req: GalleryOpenRequest): Promise<void> {
-  const lib = library ?? (await GalleryLibrary.open());
+  const lib = library ?? (await GalleryLibrary.open({ makeThumb: makeThumbBlob }));
   library = lib;
   if (galleryApi) {
     galleryApi.dispose();
@@ -122,7 +124,9 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
  * Boots gallery, or deep-links ?doc= into the board.
  */
 async function boot(): Promise<void> {
-  library = await GalleryLibrary.open();
+  await initGalleryCore();
+  hydrateBrushPresets();
+  library = await GalleryLibrary.open({ makeThumb: makeThumbBlob });
   const docId = new URLSearchParams(window.location.search).get("doc");
   if (docId && library.getDocument(docId)) {
     await openBoard({ kind: "open", docId });

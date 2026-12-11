@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = ".abccan / .abcbru I/O — skeleton; Web uses @hcp/gallery abccan v0 today"
+description = "In-memory .abccan / .abcbru codec (no disk, no canvas)"
 
 [dependencies]
+base64 = "0.22"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
