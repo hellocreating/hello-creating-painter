@@ -1,8 +1,16 @@
 # Hello Creating! Painter
 
-程序代码仓。文档、规划与开发方针在私有仓库 [hello-creating-painter-docx](https://github.com/hellocreating/hello-creating-painter-docx)。
+跨端**静图 + 动图**绘画工作台。本仓库是程序和给贡献者看的开发规范。
 
-不要在本仓库新增 `docs/`，也不要把规划写进本文件。
+## 文档
+
+- **[开发方针](docs/开发方针.md)**
+- **[画板 MVP 验收](docs/mvp-board.md)**
+- **[跨平台代码复用](docs/architecture/portable-core.md)**
+- **[插件 API 设计（草案）](docs/architecture/plugin-api.md)**
+- **[Web UI 设计语言](docs/web-ui-design-language.md)**
+- **[UI 路线图](docs/ui-roadmap.md)**
+- **[功能模块思维导图](docs/architecture/hcp软件功能模块.pdf)**
 
 ## 本地运行（Web 画板）
 
@@ -11,4 +19,4 @@ npm install
 npm run dev
 ```
 
-浏览器打开终端提示的本地地址。引擎切换：`/?engine=ink` 或 `/?engine=stub`。默认是 `core`。
+浏览器打开终端提示的本地地址。默认引擎是 `core`。`/?engine=ink` 或 `/?engine=stub` 可切换。
