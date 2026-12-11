@@ -8,6 +8,9 @@
 mod fill;
 mod session;
 mod shape;
+mod view_cmd;
+
+pub use view_cmd::view_command;
 
 pub use fill::flood_fill;
 pub use session::{layer_command, Phase, Sample, Session, Tool};

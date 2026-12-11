@@ -120,7 +120,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const maskBadge = root.querySelector<HTMLElement>("[data-mask-badge]");
   const brushCursor = createBrushCursor(stage);
 
-  // Zoom/pan/rotate live entirely in the viewport; the engine stays 1:1.
+  // View math is in Rust. This shell only writes the CSS transform. The engine stays 1:1.
   const viewport = createCanvasViewport({
     stage,
     surface,

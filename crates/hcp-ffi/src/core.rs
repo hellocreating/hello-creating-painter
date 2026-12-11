@@ -97,6 +97,30 @@ pub unsafe extern "C" fn hcp_core_picked(out_ptr: *mut u8, out_len: usize, neede
     unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
 }
 
+/// Applies one view command. Both inputs are UTF-8 JSON. The output is the new view JSON.
+///
+/// # Safety
+/// Input spans must be readable. `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_view(
+    state_ptr: *const u8,
+    state_len: usize,
+    command_ptr: *const u8,
+    command_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(state) = (unsafe { read_text(state_ptr, state_len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let Some(command) = (unsafe { read_text(command_ptr, command_len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let body = hcp_brush::view_command(&state, &command);
+    unsafe { write_out(body.as_bytes(), out_ptr, out_len, needed) }
+}
+
 /// Undoes one stroke or layer edit.
 ///
 /// # Safety

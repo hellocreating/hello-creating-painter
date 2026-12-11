@@ -24,6 +24,7 @@ import {
   core_redo,
   core_stroke,
   core_undo,
+  view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 
 type LayerRow = {
@@ -290,18 +291,22 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Keeps the bitmap at document resolution and sizes the CSS box to the stage.
+   * Keeps the bitmap at document resolution and writes the CSS box from Rust.
    * The viewport then scales that box; this method does not resample pixels.
    */
   resizeToStage(stage: HTMLElement): void {
     if (this.canvas.width !== this.width) this.canvas.width = this.width;
     if (this.canvas.height !== this.height) this.canvas.height = this.height;
-    const stageW = stage.clientWidth;
-    const stageH = stage.clientHeight;
-    if (stageW > 0 && stageH > 0) {
-      const scale = Math.min(stageW / this.width, stageH / this.height);
-      this.canvas.style.width = `${Math.max(1, Math.round(this.width * scale))}px`;
-      this.canvas.style.height = `${Math.max(1, Math.round(this.height * scale))}px`;
+    const parsed = JSON.parse(view_command("{}", JSON.stringify({
+      op: "layout",
+      stageW: stage.clientWidth,
+      stageH: stage.clientHeight,
+      docW: this.width,
+      docH: this.height,
+    }))) as { ok?: boolean; layoutW?: number; layoutH?: number };
+    if (parsed.ok && parsed.layoutW && parsed.layoutH) {
+      this.canvas.style.width = `${parsed.layoutW}px`;
+      this.canvas.style.height = `${parsed.layoutH}px`;
     }
     this.present();
   }

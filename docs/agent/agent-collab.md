@@ -7,7 +7,7 @@
 
 ## 上手（每次接手必读，≤40 行）
 
-- **现在**：切片 3 在本地，未提交。默认 `core` 已能填充、直线、矩形、椭圆、吸管、组、蒙版和混合模式，合成在 Rust。渐变还没做。跨夹封面仍默认 `false`。站点 **https://hcp.potatoblock.top**
+- **现在**：切片 3 在分支 `cursor/rust-core-brush-and-tools`，未推送。视图的缩放、平移、旋转，以及画布适配舞台的框尺寸，都在 `hcp-document`；网页只写入宽高和 CSS transform。渐变还没做。跨夹封面仍默认 `false`。站点 **https://hcp.potatoblock.top**
 - **下一步**：切片 4 才把核心笔画写进 `.abccan`，并让 ink 退出产品路径。渐变可另开一轮。不要建六个壳，不要翻译 vendor
 - **卡住**：inkmesh vendor 许可未澄清（见 brush-engine-ink/ATTRIBUTION.md）
 - **别碰**：调试弹窗开关（2026-12-08）：顶部浮动的状态提示 `#statusText` 默认不显示。`util/debug.ts` 的 `isStatusDebugEnabled()` 以 `import.meta.env.DEV` 硬闸——**release 构建里编译成 `return !1`，弹窗不可能出现**；dev 下还需 `?debug=1`（记进 localStorage `hcp-status-debug`，`?debug=0` 清除）。**规矩：提交/推送前不要留 `?debug=1` 的调试态，也不要把调试弹窗改成常显**；**笔刷研究（2026-12-07）**：MyPaint **应用** GPL-2+ 勿抄；**libmypaint** ISC 可学/可嵌。与当前 ink（perfect-freehand 路径笔）范式不同（dab/压感映射）。日后第三引擎优先 [reearth/hokusai](https://github.com/reearth/hokusai)（Rust+WASM、`.myb`、MIT/Apache-2.0），**现在不集成**（避挡 P2）。

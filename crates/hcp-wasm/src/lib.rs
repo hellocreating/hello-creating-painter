@@ -174,6 +174,12 @@ mod bind {
         session.load_rgba(bytes)
     }
 
+    /// Runs one view command. Both arguments are JSON; the result is the new view.
+    #[wasm_bindgen]
+    pub fn view_command(state_json: &str, command_json: &str) -> String {
+        hcp_brush::view_command(state_json, command_json)
+    }
+
     /// Runs one layer command and returns JSON `{ ok, active, layers }`.
     #[wasm_bindgen]
     pub fn core_layer(command_json: &str) -> String {
