@@ -11,6 +11,14 @@
   </head>
   <body>
     <div id="app"></div>
+    <!--
+      ICP: 《非经营性互联网信息服务备案管理办法》第十三条要求主页底部中央标明备案编号，
+      并链接工业和信息化部备案管理系统 https://beian.miit.gov.cn/ 供公众查询。
+      放在 #app 外面，查看源代码时不用跑脚本也能看到。
+    -->
+    <footer class="site-footer">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">沪ICP备2026061322号-1</a>
+    </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
