@@ -417,8 +417,8 @@ body {
 }
 
 /* —— Mobile palette floater (Sketchbook-style) ——
- * Phones and tablets (`data-chrome="float"`) hide the right dock and use a
- * compact colour puck over the canvas. Computers keep the dock and hide this. */
+ * Phones, tablets, and a computer window at or below 900px hide the right dock
+ * and use a compact colour puck. A wider computer window keeps the dock. */
 .mobile-palette {
   display: none;
 }
@@ -1035,7 +1035,7 @@ body {
   display: inline-flex;
 }
 
-/* 手机和平板，不看窗口宽度。横屏平板往往宽过 900px，仍用浮窗。 */
+/* 手机、平板，以及窄于 900px 的电脑窗口。横屏平板即使更宽也仍用浮窗。 */
 html[data-chrome="float"] {
   /* 撤销 / 重做只留在左下拇指区；顶栏那一对藏起来避免两处入口。 */
   #undoBtn,

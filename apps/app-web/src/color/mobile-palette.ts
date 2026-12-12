@@ -2,8 +2,10 @@
  * Sketchbook-style mobile palette floater: a small colour puck over the canvas
  * that expands into a floating palette card. Purely a visibility controller -
  * the palette itself is built by board-host; this only owns open/close,
- * outside-tap and Esc handling. Visibility per breakpoint lives in styles.css.
+ * outside-tap and Esc handling. Visibility follows `data-chrome` in styles.css.
  */
+
+import { watchChrome } from "../platform";
 
 export type MobilePaletteOptions = {
   /** Wrapper holding the puck and the sheet. */
@@ -97,6 +99,10 @@ export function createMobilePalette(options: MobilePaletteOptions): MobilePalett
   sheet.addEventListener("click", onSheetClick);
   document.addEventListener("pointerdown", onDocPointerDown, true);
   document.addEventListener("keydown", onDocKey, true);
+  // Widening back to the side docks hides this card; drop the open state.
+  const unwatchChrome = watchChrome((chrome) => {
+    if (chrome === "dock") closeSheet();
+  });
   render();
 
   return {
@@ -120,6 +126,7 @@ export function createMobilePalette(options: MobilePaletteOptions): MobilePalett
       sheet.removeEventListener("click", onSheetClick);
       document.removeEventListener("pointerdown", onDocPointerDown, true);
       document.removeEventListener("keydown", onDocKey, true);
+      unwatchChrome();
     },
   };
 }

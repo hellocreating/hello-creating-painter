@@ -47,6 +47,7 @@ import { mountDockCollapse } from "./ui/dock-collapse";
 import { bindThemeToggle } from "./ui/theme-toggle";
 import { createBrushCursor } from "./ui/brush-cursor";
 import { createBrushSizePreview } from "./ui/brush-size-preview";
+import { watchChrome } from "./platform";
 import { confirmAction } from "./ui/confirm";
 import { notify } from "./ui/feedback";
 import { startInlineEdit } from "./ui/inline-edit";
@@ -1199,6 +1200,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     viewport.refreshBase();
   };
   window.addEventListener("resize", onResize);
+  // Crossing the narrow threshold changes the stage width without a second resize.
+  const unwatchChrome = watchChrome(() => onResize());
 
   syncToolbarFromEngine();
   fit();
@@ -1211,6 +1214,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("blur", onBlur);
     window.removeEventListener("resize", onResize);
+    unwatchChrome();
     canvas.removeEventListener("pointermove", onCursorMove);
     canvas.removeEventListener("pointerleave", onCursorLeave);
     stage.removeEventListener("wheel", onWheel);

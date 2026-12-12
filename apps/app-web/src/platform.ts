@@ -10,8 +10,14 @@
 /** Values written to `<html data-platform>`; matches the token overrides in ui-tokens.css. */
 export type ShellPlatform = "ios" | "android" | "harmony" | "desktop";
 
-/** Workspace chrome: floating panels on phones and tablets, side docks on computers. */
+/** Workspace chrome: floating panels, or side docks on a wide computer window. */
 export type ShellChrome = "float" | "dock";
+
+/**
+ * Computer windows at or below this width cannot hold the side docks.
+ * Phones and tablets ignore it and always float.
+ */
+export const NARROW_CHROME_MAX_PX = 900;
 
 const THEME_KEY = "hcp-theme";
 
@@ -34,16 +40,34 @@ export function detectPlatform(): ShellPlatform {
 }
 
 /**
- * Chooses floating panels or side docks from the device, not the window width.
- * Phones and tablets float. Computers keep the docks, including a narrow window.
- * A desktop user agent whose only pointer is a touch screen (a Windows tablet)
- * is treated as a tablet.
+ * Chooses floating panels or side docks.
+ * Phones and tablets always float. A computer uses the docks only while the
+ * window is wider than `NARROW_CHROME_MAX_PX`. A desktop user agent whose only
+ * pointer is a touch screen (a Windows tablet) is treated as a tablet.
  */
 export function detectChrome(): ShellChrome {
   if (detectPlatform() !== "desktop") return "float";
+  if (window.matchMedia(`(max-width: ${NARROW_CHROME_MAX_PX}px)`).matches) return "float";
   const coarse = window.matchMedia("(pointer: coarse)").matches;
   const noHover = window.matchMedia("(hover: none)").matches;
   return coarse && noHover ? "float" : "dock";
+}
+
+/** Writes the current chrome choice onto `<html data-chrome>`. */
+function applyChrome(): void {
+  document.documentElement.dataset.chrome = detectChrome();
+}
+
+/**
+ * Subscribes to chrome changes caused by a resize.
+ * Returns a function that removes the subscription.
+ */
+export function watchChrome(listener: (chrome: ShellChrome) => void): () => void {
+  const observer = new MutationObserver(() => {
+    listener(document.documentElement.dataset.chrome === "float" ? "float" : "dock");
+  });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-chrome"] });
+  return () => observer.disconnect();
 }
 
 /** Stored manual choice, or null when the user has not picked one. */
@@ -76,7 +100,11 @@ export function initShellPlatform(): void {
   const theme = resolveTheme();
   root.dataset.theme = theme;
   root.dataset.platform = detectPlatform();
-  root.dataset.chrome = detectChrome();
+  applyChrome();
+  // Capture so the attribute is set before the board measures the stage.
+  window.addEventListener("resize", applyChrome, true);
+  const narrow = window.matchMedia(`(max-width: ${NARROW_CHROME_MAX_PX}px)`);
+  narrow.addEventListener("change", applyChrome);
   // Native widgets and scrollbars follow color-scheme, not our CSS tokens.
   root.style.colorScheme = theme;
 }

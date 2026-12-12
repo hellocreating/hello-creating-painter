@@ -1,3 +1,5 @@
+import { watchChrome } from "../platform";
+
 /**
  * Mobile layer drawer: a right-edge button that opens the layer panel.
  *
@@ -130,6 +132,10 @@ export function createLayerDrawer(options: LayerDrawerOptions): LayerDrawerHandl
   sheet.addEventListener("click", onSheetClick);
   document.addEventListener("pointerdown", onDocPointerDown, true);
   document.addEventListener("keydown", onDocKey, true);
+  // Widening back to the side docks hides this drawer; drop the open state.
+  const unwatchChrome = watchChrome((chrome) => {
+    if (chrome === "dock") closeDrawer();
+  });
   render();
 
   return {
@@ -147,6 +153,7 @@ export function createLayerDrawer(options: LayerDrawerOptions): LayerDrawerHandl
       sheet.removeEventListener("click", onSheetClick);
       document.removeEventListener("pointerdown", onDocPointerDown, true);
       document.removeEventListener("keydown", onDocKey, true);
+      unwatchChrome();
     },
   };
 }
