@@ -31,6 +31,8 @@ export type DialogOptions = {
   onAction?: (value: string) => boolean | void;
   /** Extra key handling that runs before Escape/Tab; return `true` when consumed. */
   onKeyDown?: (event: KeyboardEvent) => boolean | void;
+  /** Extra class on the dialog panel, for pickers that need more than 360px. */
+  className?: string;
 };
 
 export type DialogHandle = {
@@ -58,7 +60,7 @@ export function openDialog(options: DialogOptions): DialogHandle {
   backdrop.className = "ui-dialog-backdrop";
 
   const dialog = document.createElement("div");
-  dialog.className = "ui-dialog";
+  dialog.className = options.className ? `ui-dialog ${options.className}` : "ui-dialog";
   dialog.setAttribute("role", options.role ?? "dialog");
   dialog.setAttribute("aria-modal", "true");
 

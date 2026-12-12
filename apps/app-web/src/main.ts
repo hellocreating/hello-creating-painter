@@ -74,6 +74,8 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
   let height = 1080;
 
   if (req.kind === "new") {
+    width = req.width;
+    height = req.height;
     const doc = await lib.createDocument({
       folderId: req.folderId,
       title: req.title,

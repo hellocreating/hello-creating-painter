@@ -1007,7 +1007,8 @@ body {
 #dockRight,
 .mobile-palette,
 .mobile-panel-rail,
-.mobile-corner-left {
+.mobile-corner-left,
+.mobile-size-bar {
   transition: opacity var(--ui-dur) var(--ui-ease), visibility var(--ui-dur) var(--ui-ease);
 }
 
@@ -1016,7 +1017,8 @@ body {
 .hcp-shell[data-ui-hidden="true"] #dockRight,
 .hcp-shell[data-ui-hidden="true"] .mobile-palette,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
-.hcp-shell[data-ui-hidden="true"] .mobile-corner-left {
+.hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
+.hcp-shell[data-ui-hidden="true"] .mobile-size-bar {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -1037,6 +1039,8 @@ body {
 
 /* 手机、平板，以及窄于 900px 的电脑窗口。横屏平板即使更宽也仍用浮窗。 */
 html[data-chrome="float"] {
+  --float-puck-w: 64px;
+  --float-corner-btn: 46px;
   /* 撤销 / 重做只留在左下拇指区；顶栏那一对藏起来避免两处入口。 */
   #undoBtn,
   #redoBtn {
@@ -1145,7 +1149,7 @@ html[data-chrome="float"] {
   .mobile-palette-sheet {
     position: fixed;
     right: calc(12px + env(safe-area-inset-right));
-    bottom: calc(68px + env(safe-area-inset-bottom));
+    bottom: calc(12px + var(--float-corner-btn) + 8px + 36px + 8px + env(safe-area-inset-bottom));
     z-index: var(--ui-z-sheet);
     display: none;
     flex-direction: column;
@@ -1226,15 +1230,12 @@ html[data-chrome="float"] {
     margin: 0 0 2px;
   }
 
-  /* —— Right-edge panel rail: layer drawer ——
-   * Same idea as the colour puck: the dock is hidden on phones and tablets, so
-   * panel triggers float at the right edge and their sheet expands leftwards.
-   * The rail sits just under the top bar, keeping the thumb clear of the
-   * canvas centre and pairing with the palette puck down in the corner. */
+  /* 图层贴在调色 puck 左侧，和撤销一起落在底边拇指区。 */
   .mobile-panel-rail {
     position: fixed;
-    right: calc(8px + env(safe-area-inset-right));
-    top: calc(83px + env(safe-area-inset-top));
+    right: calc(12px + var(--float-puck-w) + 8px + env(safe-area-inset-right));
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    top: auto;
     z-index: var(--ui-z-sheet);
     display: flex;
     flex-direction: column;
@@ -1301,7 +1302,8 @@ html[data-chrome="float"] {
   .mobile-layers-sheet {
     position: absolute;
     right: calc(100% + 10px);
-    top: 0;
+    top: auto;
+    bottom: 0;
     z-index: var(--ui-z-sheet);
     display: none;
     flex-direction: column;
@@ -1418,7 +1420,7 @@ html[data-chrome="float"] {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 0 0 72px;
+  padding: 0;
   background: var(--ui-bg);
   color: var(--ui-text);
 }
@@ -1598,7 +1600,7 @@ html[data-chrome="float"] {
 }
 
 .gallery-thumb {
-  aspect-ratio: 4 / 3;
+  height: 120px;
   background: var(--ui-bg);
   overflow: hidden;
   display: grid;
@@ -1613,7 +1615,7 @@ html[data-chrome="float"] {
 .gallery-thumb-img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -1648,7 +1650,7 @@ html[data-chrome="float"] {
 .gallery-selection-bar {
   position: fixed;
   left: 50%;
-  bottom: 72px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   display: flex;
   align-items: center;
@@ -1675,16 +1677,37 @@ html[data-chrome="float"] {
   z-index: var(--ui-z-dock);
 }
 
-.gallery-fab {
+html[data-chrome="dock"] .gallery-new-primary {
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+html[data-chrome="float"] .gallery-new-primary {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: var(--ui-z-float);
   width: 52px;
   height: 52px;
-  border-radius: var(--ui-radius-pill);
+  padding: 0;
+  justify-content: center;
   border: none;
+  border-radius: var(--ui-radius-pill);
   background: var(--ui-accent);
   color: var(--ui-on-accent);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
+}
+
+html[data-chrome="float"] .gallery-new-primary > span {
+  display: none;
+}
+
+html[data-handset="1"] .gallery-doc-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+html[data-chrome="float"] .gallery-selection-bar {
+  bottom: calc(80px + env(safe-area-inset-bottom));
 }
 
 .gallery-fab-icon {
@@ -1884,6 +1907,141 @@ html[data-chrome="float"] {
   background: var(--ui-panel);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-3);
+}
+
+.ui-dialog.ui-dialog-canvas-size {
+  width: min(760px, 100%);
+}
+
+.canvas-size {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: var(--ui-space-4);
+  min-height: 280px;
+  margin-bottom: var(--ui-space-5);
+}
+
+.canvas-size-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.canvas-size-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  width: 100%;
+  box-sizing: border-box;
+  background: transparent;
+  color: var(--ui-text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.canvas-size-nav-btn:hover:not(:disabled) {
+  background: var(--ui-panel-2);
+}
+
+.canvas-size-nav-btn[aria-selected="true"] {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+.canvas-size-nav-btn:disabled {
+  color: var(--ui-muted);
+  cursor: default;
+}
+
+.canvas-size-nav-btn.is-reserved-first {
+  margin-top: var(--ui-space-3);
+}
+
+.canvas-size-later {
+  font-size: var(--ui-font-xs, 11px);
+  opacity: 0.8;
+}
+
+.canvas-size-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+  align-content: start;
+}
+
+.canvas-size-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 88px;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.canvas-size-card:hover {
+  background: var(--ui-panel-3);
+}
+
+.canvas-size-card.is-selected {
+  box-shadow: inset 0 0 0 2px var(--ui-accent);
+}
+
+.canvas-size-aspect {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  color: var(--ui-muted);
+}
+
+.canvas-size-aspect i {
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: 1px;
+}
+
+.canvas-size-name {
+  font-weight: 650;
+}
+
+.canvas-size-detail {
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+}
+
+@media (max-width: 640px) {
+  .canvas-size {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+
+  .canvas-size-nav {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .canvas-size-nav-btn {
+    flex: 0 0 auto;
+  }
 }
 
 .ui-dialog-title {
@@ -2252,4 +2410,142 @@ html[data-chrome="float"] {
 
 [data-theme="light"] .canvas-stage-surface {
   box-shadow: 0 0 0 1px var(--ui-line-strong);
+}
+
+/* 浮窗底边：粗细条在按钮上方，避免和左右两簇抢同一行。 */
+.mobile-size-bar {
+  display: none;
+}
+
+#mobileToolBtn {
+  display: none;
+}
+
+.engine-switch {
+  display: none;
+  gap: 6px;
+  cursor: pointer;
+}
+
+html[data-debug="1"] .engine-switch {
+  display: inline-flex;
+}
+
+.topbar-more {
+  display: contents;
+}
+
+.topbar-more-btn {
+  display: none;
+}
+
+.topbar-more-menu {
+  display: contents;
+}
+
+html[data-chrome="float"] .topbar-more {
+  position: relative;
+  display: inline-flex;
+}
+
+html[data-chrome="float"] .topbar-more-btn {
+  display: inline-flex;
+}
+
+html[data-chrome="float"] .topbar-more-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: var(--ui-z-float);
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+  padding: 8px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-line);
+  box-shadow: var(--ui-shadow-2);
+}
+
+html[data-chrome="float"] .topbar-more.is-open .topbar-more-menu {
+  display: flex;
+}
+
+html[data-chrome="float"] #backGalleryBtn > span,
+html[data-chrome="float"] #saveBtn > span {
+  display: none;
+}
+
+html[data-chrome="float"] .mobile-size-bar {
+  position: fixed;
+  z-index: var(--ui-z-sheet);
+  display: flex;
+  align-items: center;
+  right: calc(12px + env(safe-area-inset-right));
+  bottom: calc(12px + var(--float-corner-btn) + 8px + env(safe-area-inset-bottom));
+  width: min(168px, 46vw);
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line-strong);
+  background: var(--ui-panel-2);
+  box-shadow: var(--ui-shadow-2);
+}
+
+html[data-chrome="float"] .mobile-size-bar[hidden] {
+  display: none;
+}
+
+html[data-chrome="float"] .mobile-size-bar input[type="range"] {
+  width: 100%;
+  margin: 0;
+}
+
+html[data-handset="1"] #mobileToolBtn {
+  display: inline-flex;
+}
+
+/* 手机收起左轨，画布拿到整宽。工具轨改成左下角浮层。 */
+html[data-handset="1"] #collabWorkspace,
+html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"],
+html[data-handset="1"] #collabWorkspace[data-dock-right="collapsed"],
+html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"] {
+  grid-template-columns: 1fr;
+}
+
+html[data-handset="1"] #dockLeft {
+  display: none;
+}
+
+html[data-handset="1"][data-tool-menu="open"] #dockLeft {
+  display: flex;
+  position: fixed;
+  left: calc(12px + env(safe-area-inset-left));
+  bottom: calc(12px + var(--float-corner-btn) + 8px + env(safe-area-inset-bottom));
+  width: var(--ui-rail-w);
+  max-height: min(55vh, 440px);
+  z-index: var(--ui-z-float);
+}
+
+html[data-handset="1"] #dockCenter {
+  grid-column: 1;
+}
+
+.brush-pack {
+  margin-top: 8px;
+}
+
+.brush-pack-summary {
+  cursor: pointer;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  font-weight: 700;
+}
+
+#dockRight[data-context="view"] .color-mode-field,
+#dockRight[data-context="view"] #colorPickerMount,
+#dockRight[data-context="view"] .tool-opts,
+#dockRight[data-context="view"] .brush-pack,
+#dockRight[data-context="shape"] .brush-pack,
+#dockRight[data-context="brush"] .filled-row {
+  display: none;
 }

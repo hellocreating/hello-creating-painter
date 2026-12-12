@@ -16,10 +16,11 @@ import { confirmAction } from "./ui/confirm";
 import { pickCover, type CoverItem } from "./ui/cover-dialog";
 import { notify } from "./ui/feedback";
 import { pickFolder } from "./ui/folder-dialog";
+import { pickCanvasSize } from "./ui/canvas-size-dialog";
 import { askText } from "./ui/text-dialog";
 
 export type GalleryOpenRequest =
-  | { kind: "new"; folderId: string; title?: string }
+  | { kind: "new"; folderId: string; title?: string; width: number; height: number }
   | { kind: "open"; docId: string };
 
 export type GalleryHostOptions = {
@@ -117,7 +118,7 @@ export async function mountGalleryHost(options: GalleryHostOptions): Promise<{
         ? library.listTrash()
         : library.listDocuments(currentFolderId);
     if (!docs.length) {
-      gridEl.innerHTML = `<p class="gallery-empty">此文件夹为空。点下方 + 新建画布。</p>`;
+      gridEl.innerHTML = `<p class="gallery-empty">此文件夹为空。点「新建画布」开始。</p>`;
       return;
     }
     const cards = await Promise.all(docs.map((doc) => renderDocCard(doc)));
@@ -175,7 +176,10 @@ export async function mountGalleryHost(options: GalleryHostOptions): Promise<{
   /** Updates select-mode chrome and action buttons. */
   function updateSelectionChrome(): void {
     selectBtn?.classList.toggle("is-active", selectMode);
-    if (selectBtn) selectBtn.textContent = selectMode ? "取消选择" : "选择";
+    const selectLabel = selectBtn?.querySelector("[data-select-label]");
+    if (selectLabel) selectLabel.textContent = selectMode ? "取消选择" : "选择";
+    const emptyTrash = root.querySelector<HTMLElement>("[data-empty-trash]");
+    if (emptyTrash) emptyTrash.hidden = currentFolderId !== TRASH_FOLDER_ID;
     if (!selectionBar) return;
     const show = selectMode && selected.size > 0;
     selectionBar.classList.toggle("hidden", !show);
@@ -411,7 +415,11 @@ export async function mountGalleryHost(options: GalleryHostOptions): Promise<{
     if (currentFolderId === TRASH_FOLDER_ID) {
       currentFolderId = DEFAULT_FOLDER_ID;
     }
-    onOpenBoard({ kind: "new", folderId: currentFolderId });
+    const folderId = currentFolderId;
+    void pickCanvasSize().then((size) => {
+      if (!size) return;
+      onOpenBoard({ kind: "new", folderId, width: size.width, height: size.height });
+    });
   });
 
   root.querySelector("[data-new-folder]")?.addEventListener("click", () => {
@@ -510,7 +518,9 @@ function galleryLayoutHtml(): string {
         <button type="button" class="ws-btn" data-clear-recent>${iconHtml("history", "ws-btn-icon")}<span>清除最近</span></button>
         <button type="button" class="ws-btn" data-new-folder>${iconHtml("create_new_folder", "ws-btn-icon")}<span>新建文件夹</span></button>
         <button type="button" class="ws-btn" data-import>${iconHtml("upload", "ws-btn-icon")}<span>导入图片</span></button>
-        <button type="button" class="ws-btn" data-empty-trash>${iconHtml("delete_forever", "ws-btn-icon")}<span>清空回收站</span></button>
+        <button type="button" class="ws-btn" data-empty-trash hidden>${iconHtml("delete_forever", "ws-btn-icon")}<span>清空回收站</span></button>
+        <button type="button" class="ws-btn" data-select-toggle>${iconHtml("checklist", "ws-btn-icon")}<span data-select-label>选择</span></button>
+        <button type="button" class="ws-btn gallery-new-primary" data-new-doc>${iconHtml("add", "ws-btn-icon")}<span>新建画布</span></button>
         <input type="file" class="hidden" data-import-file accept="image/png,image/jpeg,image/webp" />
       </div>
     </header>
@@ -531,12 +541,6 @@ function galleryLayoutHtml(): string {
       <button type="button" class="ws-btn" data-sel-trash-only data-sel-restore>${iconHtml("restore_from_trash", "ws-btn-icon")}<span>恢复</span></button>
       <button type="button" class="ws-btn" data-sel-trash-only data-sel-delete>${iconHtml("delete_forever", "ws-btn-icon")}<span>永久删除</span></button>
     </div>
-
-    <footer class="gallery-bottombar">
-      <button type="button" class="ws-btn" data-select-toggle>${iconHtml("checklist", "ws-btn-icon")}<span>选择</span></button>
-      <button type="button" class="gallery-fab" data-new-doc aria-label="新建画布">${iconHtml("add", "gallery-fab-icon")}</button>
-      <span class="gallery-bottom-spacer"></span>
-    </footer>
   </div>`;
 }
 
