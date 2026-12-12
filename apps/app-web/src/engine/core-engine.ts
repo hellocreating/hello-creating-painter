@@ -17,10 +17,13 @@ import type {
 import { DEFAULT_BRUSH_PARAMS, isLayerBlendMode } from "@hcp/brush-api";
 import { initGalleryCore } from "@hcp/gallery";
 import {
+  core_blit,
   core_frame,
+  core_frame_rect,
   core_layer,
   core_load_rgba,
   core_open,
+  core_open_layer,
   core_picked,
   core_redo,
   core_stroke,
@@ -28,9 +31,13 @@ import {
   core_undo_label,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
+import type { MyPaintStroke } from "../brush/mypaint-module";
 
 /** One document-pixel sample stored on a stroke line. */
 type RecordedSample = { x: number; y: number; pressure: number };
+
+/** Pixels a brush sample changed, in document space. */
+type DirtyRect = { x: number; y: number; width: number; height: number };
 
 /** Stroke handed to the history log when the pen lifts. */
 export type RecordedStroke = {
@@ -57,10 +64,13 @@ type LayerRow = {
 
 /**
  * Creates the default engine. Ink vendor is not imported on this path.
+ * libmypaint loads here, after the gallery has opened its files.
  */
 export async function createCoreBrushEngine(options: WebBrushEngineOptions): Promise<WebBrushEngine> {
   await initGalleryCore();
-  return new CoreBrushEngine(options);
+  const { loadMyPaint } = await import("../brush/mypaint-module");
+  const mypaint = await loadMyPaint();
+  return new CoreBrushEngine(options, mypaint);
 }
 
 class CoreBrushEngine implements WebBrushEngine {
@@ -73,20 +83,29 @@ class CoreBrushEngine implements WebBrushEngine {
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
   private painting = false;
   private maskEditing = false;
+  private readonly mypaint: MyPaintStroke;
+  private layerPtr = 0;
+  private lastMs = 0;
+  private usingBrush = false;
   private openSamples: RecordedSample[] | null = null;
   private strokeSeed = 0;
   private strokeLayerId = "";
   private finishedStroke: RecordedStroke | null = null;
   private layerRecords: object[] = [];
+  /** One upload per frame. Pointer events only queue the rectangle they dirtied. */
+  private presentFrame: number | null = null;
+  private strokeDirty: DirtyRect | null = null;
+  private needsFullPresent = false;
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
    */
-  constructor(options: WebBrushEngineOptions) {
+  constructor(options: WebBrushEngineOptions, mypaint: MyPaintStroke) {
     this.canvas = options.canvas;
     const ctx = options.canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("core engine requires a 2d canvas context");
     this.ctx = ctx;
+    this.mypaint = mypaint;
     this.width = options.width || 1920;
     this.height = options.height || 1080;
     const [red, green, blue] = parseHex(options.background || "#ffffff");
@@ -102,7 +121,7 @@ class CoreBrushEngine implements WebBrushEngine {
   capabilities(): BrushCapabilities {
     return {
       pressure: true,
-      tilt: false,
+      tilt: true,
       eraser: true,
       layers: true,
       undo: true,
@@ -128,33 +147,58 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Starts a stroke or a one-shot tool. Gradient is left for a later round. */
   beginStroke(sample: PointerSample): void {
     if (!this.paints()) return;
+    this.usingBrush = this.params.tool === "brush" || this.params.tool === "eraser";
+    this.lastMs = performance.now();
     this.beginRecord(sample);
     this.painting = this.send(0, sample);
+    if (this.painting && this.usingBrush) this.paintBrush(0, sample);
     if (this.params.tool === "eyedropper") {
       const hex = core_picked();
       if (hex) this.params = { ...this.params, color: hex };
       this.painting = false;
       return;
     }
-    if (this.params.tool === "fill") this.painting = false;
-    if (this.params.tool === "fill" || this.painting) this.present();
+    if (this.params.tool === "fill") {
+      this.painting = false;
+      this.needsFullPresent = true;
+    } else if (this.painting && !this.usingBrush) {
+      this.needsFullPresent = true;
+    }
+    if (this.needsFullPresent || this.strokeDirty) this.schedulePresent();
   }
 
-  /** Extends the open stroke and refreshes the frame. */
+  /**
+   * Extends the open stroke. Brush pixels stay in the libmypaint buffer until
+   * the next frame copies the dirty rectangle onto the canvas.
+   */
   addSample(sample: PointerSample): void {
     if (!this.painting) return;
     this.capture(sample);
-    this.send(1, sample);
-    this.present();
+    if (this.usingBrush) this.paintBrush(1, sample);
+    else {
+      this.send(1, sample);
+      this.needsFullPresent = true;
+    }
+    this.schedulePresent();
   }
 
-  /** Commits the stroke so undo can remove it, and keeps one history line. */
+  /**
+   * Commits the stroke so undo can remove it, and keeps one history line.
+   * Brush pixels are copied into the document before the commit reads them.
+   */
   endStroke(sample?: PointerSample): void {
     const last = sample ?? { x: 0, y: 0 };
     if (this.painting) {
-      this.send(2, last);
+      if (this.usingBrush) {
+        this.paintBrush(2, last);
+        this.flushPresent();
+        this.send(2, last);
+      } else {
+        this.send(2, last);
+        this.needsFullPresent = true;
+        this.flushPresent();
+      }
       this.painting = false;
-      this.present();
     }
     this.finishRecord(last);
   }
@@ -162,6 +206,9 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Drops the open stroke without an undo step or a history line. */
   cancelStroke(): void {
     this.openSamples = null;
+    this.strokeDirty = null;
+    this.needsFullPresent = false;
+    this.cancelPresent();
     if (!this.painting) return;
     this.send(3, { x: 0, y: 0 });
     this.painting = false;
@@ -386,9 +433,51 @@ class CoreBrushEngine implements WebBrushEngine {
     this.present();
   }
 
-  /** Releases nothing beyond the canvas bitmap. The next open replaces the wasm document. */
+  /** Drops a queued frame upload. The next open replaces the wasm document. */
   destroy(): void {
     this.painting = false;
+    this.strokeDirty = null;
+    this.needsFullPresent = false;
+    this.cancelPresent();
+  }
+
+  /** Starts a history line for tools that change the picture. */
+  private beginRecord(sample: PointerSample): void {
+    if (this.params.tool === "eyedropper" || this.params.tool === "gradient") {
+      this.openSamples = null;
+      return;
+    }
+    this.openSamples = [];
+    this.strokeSeed = Math.floor(Math.random() * 0x100000000);
+    this.strokeLayerId = this.activeLayerId();
+    this.capture(sample);
+  }
+
+  /** Adds one document-pixel sample to the open line. */
+  private capture(sample: PointerSample): void {
+    if (!this.openSamples) return;
+    const pressure = this.usingBrush ? brushPressure(sample) : pressureOf(sample);
+    this.openSamples.push({
+      x: sample.x * this.width,
+      y: sample.y * this.height,
+      pressure,
+    });
+  }
+
+  /** Closes the open line so the shell can append it. */
+  private finishRecord(sample: PointerSample): void {
+    if (!this.openSamples) return;
+    this.capture(sample);
+    this.finishedStroke = {
+      tool: this.params.tool,
+      color: this.params.color,
+      size: this.params.size,
+      dynamics: { ...(this.params.dynamics ?? {}) },
+      seed: this.strokeSeed,
+      layerId: this.strokeLayerId,
+      samples: this.openSamples,
+    };
+    this.openSamples = null;
   }
 
   /** True when this engine paints the tool. Gradient is deferred. */
@@ -396,7 +485,96 @@ class CoreBrushEngine implements WebBrushEngine {
     return this.params.tool !== "gradient";
   }
 
-  /** Sends one sample. Tool 0 is the round brush; the erase flag selects the eraser. */
+  /**
+   * Paints one sample into the libmypaint layer and remembers its dirty rectangle.
+   * The first sample uses a gap above libmypaint's 5s stroke break so the pen
+   * teleports instead of drawing from the previous point. Later samples use the
+   * pointer timestamp, not the time this function runs. Missing pressure is 0.5.
+   * The picker color is the brush HSV for this sample. The canvas upload waits
+   * until `flushPresent`.
+   */
+  private paintBrush(phase: number, sample: PointerSample): void {
+    const bytes = this.width * this.height * 4;
+    if (this.layerPtr === 0) this.layerPtr = this.mypaint.module._malloc(bytes);
+    if (phase === 0) {
+      const opened = core_open_layer();
+      this.mypaint.module.HEAPU8.set(opened, this.layerPtr);
+    }
+    const now = sample.time ?? performance.now();
+    // libmypaint (mypaint-brush.c) treats dtime > 5 as a new stroke and does not
+    // draw the segment into this sample. Later samples keep the real gap.
+    const dtime = phase === 0 ? 5.001 : Math.max(0, (now - this.lastMs) / 1000);
+    this.lastMs = now;
+    const [red, green, blue] = this.rgba();
+    const dirty = this.mypaint.stroke(
+      this.layerPtr,
+      this.width,
+      this.height,
+      phase,
+      sample.x * this.width,
+      sample.y * this.height,
+      brushPressure(sample),
+      tiltUnit(sample.tiltX),
+      tiltUnit(sample.tiltY),
+      red / 255,
+      green / 255,
+      blue / 255,
+      dtime,
+    );
+    const clamped = clampDirty(dirty, this.width, this.height);
+    if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
+  }
+
+  /** Uploads the queued rectangle on the next frame, once. */
+  private schedulePresent(): void {
+    if (this.presentFrame != null) return;
+    this.presentFrame = requestAnimationFrame(() => {
+      this.presentFrame = null;
+      this.publish();
+    });
+  }
+
+  /** Uploads the queued rectangle now. Pen-up needs the document pixels before commit. */
+  private flushPresent(): void {
+    this.cancelPresent();
+    this.publish();
+  }
+
+  /** Drops a queued upload without writing it. Used when a stroke is cancelled. */
+  private cancelPresent(): void {
+    if (this.presentFrame == null) return;
+    cancelAnimationFrame(this.presentFrame);
+    this.presentFrame = null;
+  }
+
+  /**
+   * Copies the brush's dirty rectangle into the document and onto the canvas.
+   * A shape or a fill replaces the whole frame instead.
+   */
+  private publish(): void {
+    const dirty = this.strokeDirty;
+    this.strokeDirty = null;
+    if (dirty) this.blitDirty(dirty);
+    if (this.needsFullPresent) {
+      this.needsFullPresent = false;
+      this.present();
+      return;
+    }
+    if (dirty) this.presentRect(dirty);
+  }
+
+  /** Copies one rectangle from the libmypaint layer into the open document layer. */
+  private blitDirty(rect: DirtyRect): void {
+    const rgba = new Uint8Array(rect.width * rect.height * 4);
+    const src = this.mypaint.module.HEAPU8;
+    for (let row = 0; row < rect.height; row++) {
+      const from = this.layerPtr + ((rect.y + row) * this.width + rect.x) * 4;
+      rgba.set(src.subarray(from, from + rect.width * 4), row * rect.width * 4);
+    }
+    core_blit(rect.x, rect.y, rect.width, rect.height, rgba);
+  }
+
+  /** Sends one sample. Brush pixels are applied by `paintBrush`, not by this call. */
   private send(phase: number, sample: PointerSample): boolean {
     const erase = this.params.tool === "eraser";
     return core_stroke(
@@ -427,6 +605,18 @@ class CoreBrushEngine implements WebBrushEngine {
     this.ctx.putImageData(new ImageData(copy, this.width, this.height), 0, 0);
   }
 
+  /** Copies one composited rectangle onto the host canvas. Falls back to the full frame. */
+  private presentRect(rect: DirtyRect): void {
+    const frame = core_frame_rect(rect.x, rect.y, rect.width, rect.height);
+    if (frame.length !== rect.width * rect.height * 4) {
+      this.present();
+      return;
+    }
+    const copy = new Uint8ClampedArray(frame.length);
+    copy.set(frame);
+    this.ctx.putImageData(new ImageData(copy, rect.width, rect.height), rect.x, rect.y);
+  }
+
   /** Asks the core to change the layer stack and remembers structural edits. */
   private command(body: { op: string; [key: string]: unknown }): { ok: boolean; active: string; layers: LayerRow[] } {
     const answer = this.stack(body);
@@ -435,44 +625,6 @@ class CoreBrushEngine implements WebBrushEngine {
       this.layerRecords.push({ action: op, ...rest });
     }
     return answer;
-  }
-
-  /** Starts a history line for tools that change the picture. */
-  private beginRecord(sample: PointerSample): void {
-    if (this.params.tool === "eyedropper" || this.params.tool === "gradient") {
-      this.openSamples = null;
-      return;
-    }
-    this.openSamples = [];
-    this.strokeSeed = Math.floor(Math.random() * 0x100000000);
-    this.strokeLayerId = this.activeLayerId();
-    this.capture(sample);
-  }
-
-  /** Adds one document-pixel sample to the open line. */
-  private capture(sample: PointerSample): void {
-    if (!this.openSamples) return;
-    this.openSamples.push({
-      x: sample.x * this.width,
-      y: sample.y * this.height,
-      pressure: pressureOf(sample),
-    });
-  }
-
-  /** Closes the open line so the shell can append it. */
-  private finishRecord(sample: PointerSample): void {
-    if (!this.openSamples) return;
-    this.capture(sample);
-    this.finishedStroke = {
-      tool: this.params.tool,
-      color: this.params.color,
-      size: this.params.size,
-      dynamics: { ...(this.params.dynamics ?? {}) },
-      seed: this.strokeSeed,
-      layerId: this.strokeLayerId,
-      samples: this.openSamples,
-    };
-    this.openSamples = null;
   }
 
   /** Latest layer rows, bottom to top, plus the active id. */
@@ -514,7 +666,40 @@ function toolCode(tool: BrushTool): number {
   }
 }
 
-/** Pressure defaults to a full press when the device omits it. */
+/** Unions two document rectangles. An empty side is dropped. */
+function unionDirty(current: DirtyRect | null, next: DirtyRect): DirtyRect {
+  if (!current) return next;
+  const x0 = Math.min(current.x, next.x);
+  const y0 = Math.min(current.y, next.y);
+  const x1 = Math.max(current.x + current.width, next.x + next.width);
+  const y1 = Math.max(current.y + current.height, next.y + next.height);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** Clips a brush rectangle to the document. Returns null when nothing remains. */
+function clampDirty(rect: DirtyRect, width: number, height: number): DirtyRect | null {
+  const x0 = Math.max(0, rect.x);
+  const y0 = Math.max(0, rect.y);
+  const x1 = Math.min(width, rect.x + rect.width);
+  const y1 = Math.min(height, rect.y + rect.height);
+  if (x1 <= x0 || y1 <= y0) return null;
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** Missing pressure is a constant half press. Speed is not turned into pressure. */
+function brushPressure(sample: PointerSample): number {
+  const pressure = sample.pressure;
+  if (pressure == null || !Number.isFinite(pressure) || pressure <= 0) return 0.5;
+  return Math.min(1, pressure);
+}
+
+/** Pointer Events tilt is degrees. libmypaint wants -1..1. */
+function tiltUnit(degrees: number | undefined): number {
+  if (degrees == null || !Number.isFinite(degrees)) return 0;
+  return Math.max(-1, Math.min(1, degrees / 90));
+}
+
+/** Pressure defaults to a full press when a shape tool omits it. */
 function pressureOf(sample: PointerSample | undefined): number {
   const pressure = sample?.pressure;
   return pressure != null && pressure > 0 ? pressure : 1;

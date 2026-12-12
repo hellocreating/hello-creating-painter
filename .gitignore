@@ -8,5 +8,8 @@ node_modules/
 dist/
 target/
 packages/gallery/src/wasm/
+third_party/hcp-mypaint/out/
+third_party/hcp-mypaint/em-out/
+apps/app-web/src/brush/hcp-mypaint.js
 *.log
 .vite/

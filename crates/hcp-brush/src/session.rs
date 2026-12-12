@@ -1,12 +1,12 @@
 //! One open document plus the stroke the shell is currently dragging.
 //!
-//! `hcp-wasm` and `hcp-ffi` both call these methods. They do not keep a second
-//! copy of the dab rules.
+//! `hcp-wasm` and `hcp-ffi` both call these methods. Brush pixels come from
+//! libmypaint into the open layer. Fill and shapes stay in this crate.
 
 use hcp_document::{Document, LayerView};
 use serde_json::{json, Value};
 
-use crate::{dab, flood_fill, paint_ellipse, paint_line, paint_rect, radius_px};
+use crate::{flood_fill, paint_ellipse, paint_line, paint_rect};
 
 /// Which edge of a pointer gesture this sample is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,10 +147,12 @@ impl Session {
                 true
             }
             Tool::Brush | Tool::Eraser => {
+                // The dab comes from libmypaint, written into this open layer.
+                // This bracket is the one undo step for the whole stroke.
                 if !self.document.begin_stroke() {
                     return false;
                 }
-                self.last = Some(self.place(sample));
+                self.last = Some((sample.x, sample.y));
                 true
             }
         }
@@ -165,7 +167,7 @@ impl Session {
         if self.last.is_none() {
             return false;
         }
-        self.place(sample);
+        self.last = Some((sample.x, sample.y));
         true
     }
 
@@ -176,10 +178,10 @@ impl Session {
             self.shape = None;
             return self.document.end_stroke();
         }
-        if self.last.is_some() {
-            self.place(sample);
+        let open = self.last.take().is_some();
+        if !open {
+            return false;
         }
-        self.last = None;
         self.document.end_stroke()
     }
 
@@ -265,6 +267,11 @@ impl Session {
         self.document.composite().bytes
     }
 
+    /// Returns one source-over rectangle. Empty when the rectangle misses the document.
+    pub fn frame_rect(&self, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
+        self.document.composite_rect(x, y, width, height)
+    }
+
     /// Runs one layer command. The JSON shape is shared by wasm and the C ABI.
     pub fn layer(&mut self, command_json: &str) -> String {
         let command = match serde_json::from_str::<Value>(command_json) {
@@ -343,34 +350,63 @@ impl Session {
         self.document.active_id()
     }
 
-    /// Stamps from the previous point to this sample at a fixed fraction of the radius.
-    fn place(&mut self, sample: Sample) -> (f32, f32) {
-        let x = sample.x.clamp(0.0, 1.0) * self.document.width() as f32;
-        let y = sample.y.clamp(0.0, 1.0) * self.document.height() as f32;
-        let radius = radius_px(sample.diameter, sample.pressure);
-        let step = (radius * 0.5).max(1.0);
-        let start = self.last.unwrap_or((x, y));
-        let distance = ((x - start.0).powi(2) + (y - start.1).powi(2)).sqrt();
-        let count = (distance / step).floor() as i32;
-        let steps = count.max(1);
-        for index in 1..=steps {
-            let t = index as f32 / steps as f32;
-            let cx = start.0 + (x - start.0) * t;
-            let cy = start.1 + (y - start.1) * t;
-            let nx = cx / self.document.width() as f32;
-            let ny = cy / self.document.height() as f32;
-            dab(
-                &mut self.document,
-                nx,
-                ny,
-                sample.pressure,
-                sample.diameter,
-                sample.color,
-                sample.erase,
-            );
+    /// Document size in pixels. Brush coordinates for libmypaint use this space.
+    pub fn size(&self) -> (u32, u32) {
+        (self.document.width(), self.document.height())
+    }
+
+    /// Reads the active layer after a stroke has been committed.
+    pub fn snapshot_active_layer(&mut self) -> Option<Vec<u8>> {
+        if !self.document.begin_stroke() {
+            return None;
         }
-        self.last = Some((x, y));
-        (x, y)
+        let copied = self.copy_open_layer();
+        self.document.cancel_stroke();
+        copied
+    }
+
+    /// Gives the host the open layer's straight RGBA so a dab can write it in place.
+    pub fn paint_open<F>(&mut self, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
+        self.document.paint(paint)
+    }
+
+    /// Copies a straight-RGBA rectangle into the open layer. `rgba` is row-major.
+    pub fn blit_rgba(&mut self, x: u32, y: u32, width: u32, height: u32, rgba: &[u8]) -> bool {
+        if width == 0 || height == 0 || rgba.len() < (width as usize) * (height as usize) * 4 {
+            return false;
+        }
+        self.document.paint(|pixels, doc_w, doc_h| {
+            copy_rect(pixels, doc_w, doc_h, x, y, width, height, rgba);
+        })
+    }
+
+    /// Copies the open layer out so a brush module can keep painting the same pixels.
+    pub fn copy_open_layer(&mut self) -> Option<Vec<u8>> {
+        let mut copied = None;
+        let ok = self.document.paint(|pixels, _, _| copied = Some(pixels.to_vec()));
+        if ok { copied } else { None }
+    }
+}
+
+/// Copies one clipped rectangle of straight RGBA into a layer buffer.
+fn copy_rect(pixels: &mut [u8], doc_w: u32, doc_h: u32, x: u32, y: u32, width: u32, height: u32, rgba: &[u8]) {
+    for row in 0..height {
+        let dy = y + row;
+        if dy >= doc_h {
+            break;
+        }
+        for col in 0..width {
+            let dx = x + col;
+            if dx >= doc_w {
+                break;
+            }
+            let src = ((row * width + col) * 4) as usize;
+            let dst = ((dy * doc_w + dx) * 4) as usize;
+            pixels[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+        }
     }
 }
 

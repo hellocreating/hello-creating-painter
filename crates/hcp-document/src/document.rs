@@ -476,6 +476,22 @@ impl Document {
         }
     }
 
+    /// Composites only the rectangle at `x`, `y`. Empty when the rectangle misses the document.
+    /// The bytes are `width * height * 4` after clipping to the document edge.
+    pub fn composite_rect(&self, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
+        if x >= self.width || y >= self.height || width == 0 || height == 0 {
+            return Vec::new();
+        }
+        let width = width.min(self.width - x);
+        let height = height.min(self.height - y);
+        let mut bytes = vec![0u8; (width * height * 4) as usize];
+        for pixel in bytes.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&self.paper);
+        }
+        self.blend_children_rect(&mut bytes, "", 0, x, y, width, height);
+        bytes
+    }
+
     /// Sets the blend used when this layer is composited. Unknown names are rejected.
     pub fn set_blend(&mut self, id: &str, mode: &str) -> bool {
         let Some(mode) = BlendMode::parse(mode) else {
@@ -756,6 +772,25 @@ impl Document {
         }
     }
 
+    /// Blends the visible children of `parent_id` into `dst` for the document rectangle at `ox`, `oy`.
+    fn blend_children_rect(&self, dst: &mut [u8], parent_id: &str, depth: u8, ox: u32, oy: u32, width: u32, height: u32) {
+        if depth > 32 {
+            return;
+        }
+        for layer in self.layers.iter().filter(|layer| layer.parent_id == parent_id) {
+            if !layer.visible || layer.opacity <= 0.0 {
+                continue;
+            }
+            if layer.kind == LayerKind::Group {
+                let mut child = vec![0; (width * height * 4) as usize];
+                self.blend_children_rect(&mut child, &layer.id, depth + 1, ox, oy, width, height);
+                blend_buffer(dst, &child, width, height, layer.opacity, layer.blend);
+            } else {
+                blend_layer_rect(dst, layer, self.width, self.height, ox, oy, width, height);
+            }
+        }
+    }
+
     fn index_of(&self, id: &str) -> Option<usize> {
         self.layers.iter().position(|layer| layer.id == id)
     }
@@ -855,6 +890,49 @@ fn masked_pixels(layer: &Layer, width: u32, height: u32) -> Vec<u8> {
     pixels
 }
 
+/// Blends the pixels of `layer` that fall inside the document rectangle onto `dst`.
+fn blend_layer_rect(
+    dst: &mut [u8],
+    layer: &Layer,
+    doc_w: u32,
+    doc_h: u32,
+    ox: u32,
+    oy: u32,
+    width: u32,
+    height: u32,
+) {
+    let opacity_u8 = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+    for row in 0..height {
+        let sy = oy + row;
+        if sy >= doc_h {
+            break;
+        }
+        for col in 0..width {
+            let sx = ox + col;
+            if sx >= doc_w {
+                break;
+            }
+            let src_at = ((sy * doc_w + sx) * 4) as usize;
+            if src_at + 4 > layer.pixels.len() {
+                continue;
+            }
+            let mut pixel = [
+                layer.pixels[src_at],
+                layer.pixels[src_at + 1],
+                layer.pixels[src_at + 2],
+                layer.pixels[src_at + 3],
+            ];
+            if let Some(mask) = &layer.mask {
+                let mask_at = (sy * doc_w + sx) as usize;
+                let cover = mask.get(mask_at).copied().unwrap_or(255) as u32;
+                pixel[3] = (pixel[3] as u32 * cover / 255) as u8;
+            }
+            let dst_at = ((row * width + col) * 4) as usize;
+            blend_pixel(&mut dst[dst_at..dst_at + 4], pixel, opacity_u8, layer.blend);
+        }
+    }
+}
+
 fn blend_buffer(dst: &mut [u8], src: &[u8], width: u32, height: u32, opacity: f32, mode: BlendMode) {
     let opacity_u8 = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
     let count = (width * height) as usize;
@@ -884,6 +962,22 @@ mod tests {
         assert_eq!(document.active_id(), first);
         assert_eq!(document.redo(), Some(UndoKind::Structure));
         assert_eq!(document.active_id(), second);
+    }
+
+    #[test]
+    fn composite_rect_matches_the_same_window_of_the_full_frame() {
+        let mut document = doc();
+        let bottom = document.active_id().to_string();
+        document.poke(&bottom, 1, 1, [255, 0, 0, 255]);
+        let top = document.add_layer("上");
+        document.poke(&top, 2, 1, [0, 0, 255, 255]);
+        document.set_opacity(&top, 0.5);
+        let full = document.composite();
+        assert_eq!(document.composite_rect(0, 0, 4, 4), full.bytes);
+        let window = document.composite_rect(1, 1, 2, 1);
+        let left = ((1 * 4 + 1) * 4) as usize;
+        assert_eq!(window, full.bytes[left..left + 8]);
+        assert!(document.composite_rect(4, 0, 1, 1).is_empty());
     }
 
     #[test]

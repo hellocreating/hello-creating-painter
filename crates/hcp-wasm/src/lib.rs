@@ -177,6 +177,15 @@ mod bind {
         CORE.lock().ok().and_then(|guard| guard.as_ref().map(|session| session.frame())).unwrap_or_default()
     }
 
+    /// Returns one source-over rectangle as straight RGBA, clipped to the document.
+    #[wasm_bindgen]
+    pub fn core_frame_rect(x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.frame_rect(x, y, width, height)))
+            .unwrap_or_default()
+    }
+
     /// Replaces the picture with a flattened RGBA buffer of `width * height * 4` bytes.
     #[wasm_bindgen]
     pub fn core_load_rgba(bytes: &[u8]) -> bool {
@@ -187,6 +196,30 @@ mod bind {
             return false;
         };
         session.load_rgba(bytes)
+    }
+
+    /// Copies a straight-RGBA rectangle into the open layer.
+    #[wasm_bindgen]
+    pub fn core_blit(x: u32, y: u32, width: u32, height: u32, rgba: &[u8]) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.blit_rgba(x, y, width, height, rgba)
+    }
+
+    /// Copies the open layer's straight RGBA. Empty when no stroke is open.
+    #[wasm_bindgen]
+    pub fn core_open_layer() -> Vec<u8> {
+        let Ok(mut guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_mut() else {
+            return Vec::new();
+        };
+        session.copy_open_layer().unwrap_or_default()
     }
 
     /// Runs one view command. Both arguments are JSON; the result is the new view.

@@ -13,6 +13,8 @@ export interface PointerSample {
   pointerType?: string;
   buttons?: number;
   pointerId?: number;
+  /** `PointerEvent.timeStamp`, milliseconds. Engines use it as the dab interval. */
+  time?: number;
 }
 
 /**

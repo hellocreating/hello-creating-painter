@@ -5,6 +5,8 @@
 //! in `hcp-gallery` and `hcp-file`.
 
 mod core;
+#[cfg(test)]
+mod mypaint_match;
 
 use serde_json::Value;
 
