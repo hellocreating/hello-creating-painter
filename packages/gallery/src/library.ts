@@ -653,9 +653,6 @@ async function copyDirectory(
       continue;
     }
     const file = await (handle as FileSystemFileHandle).getFile();
-    const out = await target.getFileHandle(name, { create: true });
-    const writable = await out.createWritable();
-    await writable.write(file);
-    await writable.close();
+    await writeBlobFile(target, name, file);
   }
 }
