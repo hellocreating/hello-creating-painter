@@ -350,6 +350,20 @@ body.is-dock-split-dragging * {
 .tool-rail-group-main {
   flex: 1; min-height: var(--ui-hit-pointer); border-bottom: none !important;
   flex-direction: row; padding-top: 0; padding-bottom: 0;
+  position: relative;
+}
+/* 4px corner mark: the whole button is the hit target. */
+.tool-rail-group-main::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 0 4px 4px;
+  border-color: transparent transparent currentColor transparent;
+  pointer-events: none;
 }
 .tool-rail-flyout-toggle {
   width: 100%; height: 13px; flex-shrink: 0;

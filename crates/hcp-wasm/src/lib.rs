@@ -150,6 +150,15 @@ mod bind {
         }
     }
 
+    /// Name of the edit the next undo would reverse. Empty when the stack is clear.
+    #[wasm_bindgen]
+    pub fn core_undo_label() -> String {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().and_then(|session| session.undo_label().map(str::to_string)))
+            .unwrap_or_default()
+    }
+
     /// Undoes the last stroke or layer edit.
     #[wasm_bindgen]
     pub fn core_undo() -> bool {

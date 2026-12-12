@@ -1,7 +1,7 @@
 /**
- * Left tool rail with Aseprite-style flyouts: the main button applies the
- * group's remembered entry, the 13px chevron below it opens the entry grid.
- * The flyout is a fixed-position floating layer so docks / overflow never clip it.
+ * Left tool rail. The first click on a group applies its remembered entry.
+ * A second click on the group that is already current opens the entry grid.
+ * The flyout is a fixed-position floating layer so docks never clip it.
  */
 
 import { toolIconHtml } from "../icons";
@@ -29,7 +29,10 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
-/** One rail cell: single-tool button, or main button plus flyout chevron. */
+/**
+ * One rail cell. Groups with several entries get a corner mark; the whole
+ * button is the hit target, and a second click opens the flyout.
+ */
 function groupHtml(group: ToolGroup, activeEntryId: string): string {
   const entry = entryOfGroup(group, resolveGroupEntryId(group.id));
   const active = group.entries.some((item) => item.id === activeEntryId) ? " is-active" : "";
@@ -41,16 +44,10 @@ function groupHtml(group: ToolGroup, activeEntryId: string): string {
     </button>`;
   }
 
-  const groupLabel = escapeHtml(group.label);
   return `<div class="tool-rail-group" data-group="${group.id}">
-      <div class="tool-rail-group-cell">
-        <button type="button" class="tool-rail-btn tool-rail-group-main${active}" data-entry="${entry.id}" data-group="${group.id}" data-tooltip="${label}" aria-label="${label}">
-          ${toolIconHtml(entry)}
-        </button>
-        <button type="button" class="tool-rail-flyout-toggle" data-group="${group.id}" data-tooltip="展开${groupLabel}" aria-label="展开${groupLabel}" aria-expanded="false">
-          <span class="tool-rail-flyout-caret material-symbols-outlined" aria-hidden="true">arrow_drop_down</span>
-        </button>
-      </div>
+      <button type="button" class="tool-rail-btn tool-rail-group-main${active}" data-entry="${entry.id}" data-group="${group.id}" data-tooltip="${label}" aria-label="${label}" aria-haspopup="menu" aria-expanded="false">
+        ${toolIconHtml(entry)}
+      </button>
     </div>`;
 }
 
@@ -105,7 +102,7 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
     el.style.zIndex = "2000";
   }
 
-  /** Closes the flyout, optionally returning focus to its chevron. */
+  /** Closes the flyout, optionally returning focus to the group button. */
   function closeFlyout(restoreFocus = false): void {
     if (reposition) {
       window.removeEventListener("resize", reposition);
@@ -116,7 +113,7 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
     const groupId = openGroupId;
     wrap?.classList.remove("is-flyout-open");
     const toggle = groupId
-      ? mount.querySelector<HTMLElement>(`.tool-rail-flyout-toggle[data-group="${groupId}"]`)
+      ? mount.querySelector<HTMLElement>(`.tool-rail-group-main[data-group="${groupId}"]`)
       : null;
     toggle?.setAttribute("aria-expanded", "false");
     flyout?.remove();
@@ -147,8 +144,7 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
     document.body.appendChild(el);
     positionFlyout(el, wrap);
     wrap.classList.add("is-flyout-open");
-    const toggle = wrap.querySelector<HTMLElement>(".tool-rail-flyout-toggle");
-    toggle?.setAttribute("aria-expanded", "true");
+    wrap.querySelector<HTMLElement>(".tool-rail-group-main")?.setAttribute("aria-expanded", "true");
 
     flyout = el;
     openWrap = wrap;
@@ -184,29 +180,29 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
     return item;
   }
 
-  /** Chevron click toggles the matching flyout. */
-  function toggleFlyout(groupId: string): void {
-    if (openGroupId === groupId) {
-      closeFlyout(true);
-      return;
-    }
-    openFlyout(groupId);
-  }
-
+  /**
+   * First click selects the group's remembered tool. A click on the group
+   * that is already current opens or closes its flyout instead.
+   */
   const onMountClick = (event: MouseEvent): void => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
-    const toggle = target.closest<HTMLButtonElement>(".tool-rail-flyout-toggle");
-    if (toggle?.dataset.group) {
-      event.preventDefault();
-      toggleFlyout(toggle.dataset.group);
-      return;
-    }
     const btn = target.closest<HTMLButtonElement>(".tool-rail-btn[data-entry]");
-    if (btn?.dataset.entry) {
-      closeFlyout();
-      options.onSelect(btn.dataset.entry);
+    if (!btn?.dataset.entry) return;
+    const groupId = btn.dataset.group;
+    if (groupId) {
+      const group = findGroup(groupId);
+      const activeId = resolveActiveEntryId();
+      const already = Boolean(group?.entries.some((item) => item.id === activeId));
+      if (already && (group?.entries.length ?? 0) > 1) {
+        event.preventDefault();
+        if (openGroupId === groupId) closeFlyout(true);
+        else openFlyout(groupId);
+        return;
+      }
     }
+    closeFlyout();
+    options.onSelect(btn.dataset.entry);
   };
 
   const onDocPointer = (event: PointerEvent): void => {

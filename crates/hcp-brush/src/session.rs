@@ -245,6 +245,11 @@ impl Session {
         )
     }
 
+    /// Name of the edit the next undo would reverse.
+    pub fn undo_label(&self) -> Option<&str> {
+        self.document.peek_undo_label()
+    }
+
     /// Undoes the last stroke or layer edit.
     pub fn undo(&mut self) -> bool {
         self.document.undo().is_some()

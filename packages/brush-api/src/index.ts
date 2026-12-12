@@ -314,6 +314,8 @@ export interface BrushEngine {
 
   undo(): boolean;
   redo(): boolean;
+  /** Name of the edit the next undo would reverse, or null when the stack is empty. */
+  peekUndoLabel?(): string | null;
   /**
    * Optional: full document state for `.abccan` v1. Engines that only own a
    * bitmap leave this undefined and the host saves the composite instead.

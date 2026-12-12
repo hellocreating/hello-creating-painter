@@ -7,6 +7,8 @@
  * tag the root element and keep the native `color-scheme` in sync.
  */
 
+import { isStatusDebugEnabled } from "./util/debug";
+
 /** Values written to `<html data-platform>`; matches the token overrides in ui-tokens.css. */
 export type ShellPlatform = "ios" | "android" | "harmony" | "desktop";
 
@@ -18,6 +20,12 @@ export type ShellChrome = "float" | "dock";
  * Phones and tablets ignore it and always float.
  */
 export const NARROW_CHROME_MAX_PX = 900;
+
+/**
+ * Short edge below this is a phone, even in landscape.
+ * Tablets stay on the floating chrome but keep the tool rail.
+ */
+export const HANDSET_SHORT_EDGE_PX = 600;
 
 const THEME_KEY = "hcp-theme";
 
@@ -53,9 +61,21 @@ export function detectChrome(): ShellChrome {
   return coarse && noHover ? "float" : "dock";
 }
 
-/** Writes the current chrome choice onto `<html data-chrome>`. */
+/**
+ * Writes chrome and the phone flag onto `<html>`.
+ * `data-handset` is set only for floating chrome whose shorter side is under
+ * {@link HANDSET_SHORT_EDGE_PX}, so a landscape phone still drops the rail.
+ */
 function applyChrome(): void {
-  document.documentElement.dataset.chrome = detectChrome();
+  const root = document.documentElement;
+  const chrome = detectChrome();
+  root.dataset.chrome = chrome;
+  const shortEdge = Math.min(window.innerWidth, window.innerHeight);
+  if (chrome === "float" && shortEdge < HANDSET_SHORT_EDGE_PX) {
+    root.dataset.handset = "1";
+  } else {
+    delete root.dataset.handset;
+  }
 }
 
 /**
@@ -101,6 +121,8 @@ export function initShellPlatform(): void {
   root.dataset.theme = theme;
   root.dataset.platform = detectPlatform();
   applyChrome();
+  if (isStatusDebugEnabled()) root.dataset.debug = "1";
+  else delete root.dataset.debug;
   // Capture so the attribute is set before the board measures the stage.
   window.addEventListener("resize", applyChrome, true);
   const narrow = window.matchMedia(`(max-width: ${NARROW_CHROME_MAX_PX}px)`);

@@ -25,6 +25,7 @@ import {
   core_redo,
   core_stroke,
   core_undo,
+  core_undo_label,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 
@@ -321,6 +322,12 @@ class CoreBrushEngine implements WebBrushEngine {
     const ok = core_undo();
     if (ok) this.present();
     return ok;
+  }
+
+  /** Name of the edit the next undo would reverse. */
+  peekUndoLabel(): string | null {
+    const label = core_undo_label();
+    return label || null;
   }
 
   /** Replays the last undone step and redraws. */

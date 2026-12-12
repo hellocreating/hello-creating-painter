@@ -62,8 +62,8 @@ type StructuralSnapshot = {
 
 /** One undoable edit; strokes and layer edits share one ordered history. */
 type HistoryEntry =
-  | { kind: "stroke"; stroke: InkStroke }
-  | { kind: "structure"; snapshot: StructuralSnapshot };
+  | { kind: "stroke"; stroke: InkStroke; label: string }
+  | { kind: "structure"; snapshot: StructuralSnapshot; label: string };
 
 type DrawingBoardLike = {
   logicalWidth: number;
@@ -394,7 +394,7 @@ class InkBrushEngine implements WebBrushEngine {
    * layer panel's selected row implies.
    */
   addLayer(name?: string): string {
-    this.recordStructure();
+    this.recordStructure("新建图层");
     const id = `l_${Date.now().toString(36)}`;
     const parentId = this.layerModel.resolveNewLayerParentId(this.layers, this.activeLayer);
     const layer = this.layerModel.normalize({
@@ -417,7 +417,7 @@ class InkBrushEngine implements WebBrushEngine {
 
   /** Adds an empty group above the root stack and selects it. */
   createGroup(name?: string): string {
-    this.recordStructure();
+    this.recordStructure("新建组");
     const id = `g_${Date.now().toString(36)}`;
     const groups = this.layers.filter((l) => l.kind === "group").length;
     this.layers.push(
@@ -448,7 +448,7 @@ class InkBrushEngine implements WebBrushEngine {
     if (!layer || (parentId && (!parent || parent.kind !== "group"))) return false;
     if (parentId && (parentId === id || this.isDescendant(parentId, id))) return false;
     if ((layer.parent_id || "") === (parentId || "")) return false;
-    this.recordStructure();
+    this.recordStructure("移动图层");
     layer.parent_id = parentId || "";
     this.normalizeOrders();
     this.redraw();
@@ -469,7 +469,7 @@ class InkBrushEngine implements WebBrushEngine {
     if (parentId && (parentId === id || this.isDescendant(parentId, id))) return false;
     // A group can never land inside itself; the check above already covers the
     // direct case, this guards "drop into my own descendant" through the parent.
-    this.recordStructure();
+    this.recordStructure("移动图层");
     layer.parent_id = parentId || "";
     const siblings = this.childrenOf(layer.parent_id || "").filter(
       (item) => item.layer_id !== id,
@@ -527,7 +527,7 @@ class InkBrushEngine implements WebBrushEngine {
       // Same parent, same contiguous slot: don't push an empty undo step.
       if (alreadyThere) return true;
     }
-    this.recordStructure();
+    this.recordStructure("移动图层");
     for (const layer of moving) layer.parent_id = parentId || "";
     siblings.splice(at, 0, ...moving);
     siblings.forEach((item, position) => {
@@ -544,7 +544,7 @@ class InkBrushEngine implements WebBrushEngine {
     if (!layer || layer.kind === "group") return;
     const next = isLayerBlendMode(blend) ? blend : "source-over";
     if (layer.blend === next) return;
-    this.recordStructure();
+    this.recordStructure("混合模式");
     layer.blend = next;
     this.redraw();
   }
@@ -557,7 +557,7 @@ class InkBrushEngine implements WebBrushEngine {
     const layer = this.layers.find((l) => l.layer_id === id);
     if (!layer || layer.kind === "group") return;
     if (Boolean(layer.mask_enabled) === enabled) return;
-    this.recordStructure();
+    this.recordStructure("蒙版");
     layer.mask_enabled = enabled;
     if (enabled) this.board.ensureMaskInitialized?.(id);
     if (!enabled && this.activeLayer === id) this.maskEditing = false;
@@ -586,7 +586,7 @@ class InkBrushEngine implements WebBrushEngine {
     const layer = this.layers.find((l) => l.layer_id === id);
     if (!layer) return;
     if ((layer.visible !== false) === visible) return;
-    this.recordStructure();
+    this.recordStructure("图层显隐");
     layer.visible = visible;
     this.syncBoard();
     this.redraw();
@@ -602,7 +602,7 @@ class InkBrushEngine implements WebBrushEngine {
     const layer = this.layers.find((l) => l.layer_id === id);
     if (!layer || id === "l_background") return false;
     if (layer.kind === "group") {
-      this.recordStructure();
+      this.recordStructure("删除图层");
       this.layerModel.reparentChildren(this.layers, id, layer.parent_id || "");
       this.layers = this.layers.filter((l) => l.layer_id !== id);
       if (this.activeLayer === id) this.activeLayer = this.resolveActiveLayer("");
@@ -611,7 +611,7 @@ class InkBrushEngine implements WebBrushEngine {
       return true;
     }
     if (this.paintLayers().length <= 1) return false;
-    this.recordStructure();
+    this.recordStructure("删除图层");
     this.layers = this.layers.filter((l) => l.layer_id !== id);
     this.strokes = this.strokes.filter((s) => s.layer_id !== id);
     if (this.activeLayer === id) {
@@ -629,7 +629,7 @@ class InkBrushEngine implements WebBrushEngine {
     const layer = this.layers.find((l) => l.layer_id === id);
     const trimmed = name.trim();
     if (!layer || !trimmed || layer.name === trimmed) return;
-    this.recordStructure();
+    this.recordStructure("重命名图层");
     layer.name = trimmed;
   }
 
@@ -639,7 +639,7 @@ class InkBrushEngine implements WebBrushEngine {
     if (!layer) return;
     const next = Math.round(clamp01(opacity) * 255);
     if (layer.opacity === next) return;
-    this.recordStructure();
+    this.recordStructure("不透明度");
     layer.opacity = next;
     this.redraw();
   }
@@ -649,7 +649,7 @@ class InkBrushEngine implements WebBrushEngine {
     const layer = this.layers.find((l) => l.layer_id === id);
     if (!layer) return;
     if (layer.locked === locked) return;
-    this.recordStructure();
+    this.recordStructure("锁定图层");
     layer.locked = locked;
   }
 
@@ -665,7 +665,7 @@ class InkBrushEngine implements WebBrushEngine {
     const index = siblings.findIndex((l) => l.layer_id === id);
     const target = index + delta;
     if (index < 0 || target < 0 || target >= siblings.length) return false;
-    this.recordStructure();
+    this.recordStructure("移动图层");
     const currentOrder = siblings[index].order || index;
     siblings[index].order = siblings[target].order || target;
     siblings[target].order = currentOrder;
@@ -691,7 +691,7 @@ class InkBrushEngine implements WebBrushEngine {
     if (index <= 0) return false;
     const lower = siblings[index - 1];
     if (lower.kind === "group") return false;
-    this.recordStructure();
+    this.recordStructure("向下合并");
     const alpha = clamp01(Number(upper.opacity != null ? upper.opacity : 255) / 255);
     const upperStrokes = this.strokes.filter((s) => s.layer_id === upper.layer_id);
     const lowerStrokes = this.strokes.filter((s) => s.layer_id === lower.layer_id);
@@ -730,7 +730,7 @@ class InkBrushEngine implements WebBrushEngine {
       layer.kind === "group" ? this.descendantPaintIds(id) : [id];
     if (!targets.length) return false;
     if (!this.strokes.some((s) => targets.includes(s.layer_id))) return false;
-    this.recordStructure();
+    this.recordStructure("清空图层");
     this.strokes = this.strokes.filter((s) => !targets.includes(s.layer_id));
     for (const target of targets) this.board._clearLayerCache?.(target);
     this.redraw();
@@ -757,7 +757,7 @@ class InkBrushEngine implements WebBrushEngine {
       this.redraw();
       return true;
     }
-    this.future.push({ kind: "structure", snapshot: this.captureStructure() });
+    this.future.push({ kind: "structure", snapshot: this.captureStructure(), label: entry.label });
     this.restoreStructure(entry.snapshot);
     return true;
   }
@@ -772,7 +772,7 @@ class InkBrushEngine implements WebBrushEngine {
       this.redraw();
       return true;
     }
-    this.history.push({ kind: "structure", snapshot: this.captureStructure() });
+    this.history.push({ kind: "structure", snapshot: this.captureStructure(), label: entry.label });
     this.restoreStructure(entry.snapshot);
     return true;
   }
@@ -938,14 +938,19 @@ class InkBrushEngine implements WebBrushEngine {
   private pushStrokeHistory(stroke: InkStroke): void {
     const last = this.history[this.history.length - 1];
     if (last?.kind === "stroke" && last.stroke === stroke) return;
-    this.history.push({ kind: "stroke", stroke });
+    this.history.push({ kind: "stroke", stroke, label: "笔画" });
     this.future = [];
   }
 
   /** Captures the pre-edit document so one structural change is one undo step. */
-  private recordStructure(): void {
-    this.history.push({ kind: "structure", snapshot: this.captureStructure() });
+  private recordStructure(label: string): void {
+    this.history.push({ kind: "structure", snapshot: this.captureStructure(), label });
     this.future = [];
+  }
+
+  /** Name of the edit the next undo would reverse. */
+  peekUndoLabel(): string | null {
+    return this.history[this.history.length - 1]?.label ?? null;
   }
 
   /**

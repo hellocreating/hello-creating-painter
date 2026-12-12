@@ -28,10 +28,17 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
           <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
         </div>
         <div class="collab-topbar-right">
-          ${themeToggleHtml()}
-          <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
-            ${iconHtml("fullscreen", "ws-btn-icon")}<span data-ui-toggle-label>全屏</span>
-          </button>
+          <div class="topbar-more">
+            <button type="button" id="topbarMoreBtn" class="ws-btn topbar-more-btn" data-tooltip="更多" aria-label="更多" aria-haspopup="true" aria-expanded="false" aria-controls="topbarMoreMenu">
+              ${iconHtml("more_horiz", "ws-btn-icon")}
+            </button>
+            <div id="topbarMoreMenu" class="topbar-more-menu">
+              ${themeToggleHtml()}
+              <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
+                ${iconHtml("fullscreen", "ws-btn-icon")}<span data-ui-toggle-label>全屏</span>
+              </button>
+            </div>
+          </div>
           <button type="button" id="saveBtn" class="ws-btn" data-tooltip="保存" aria-label="保存">
             ${iconHtml("save", "ws-btn-icon")}<span>保存</span>
           </button>
@@ -41,7 +48,7 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
           <button type="button" id="redoBtn" class="ws-btn" data-tooltip="重做" aria-label="重做">
             ${iconHtml("redo", "ws-btn-icon")}<span>重做</span>
           </button>
-          <label class="ws-btn" style="gap:6px;cursor:pointer">
+          <label class="ws-btn engine-switch">
             ${iconHtml("tune", "ws-btn-icon")}
             <span>引擎</span>
             <select id="engineSelect" class="engine-select" aria-label="笔刷引擎">
@@ -78,7 +85,7 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
           </div>
         </div>
 
-        <aside id="dockRight" data-dock-slot="right">
+        <aside id="dockRight" data-dock-slot="right" data-context="brush">
           <button type="button" class="dock-collapse" data-dock-collapse="right" aria-label="收起右栏">
             ${iconHtml("chevron_right", "dock-collapse-icon")}
           </button>
@@ -111,15 +118,18 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
                   <span>矩形 / 圆形填充</span>
                 </label>
               </div>
-              <div class="brush-pack-row">
-                <button type="button" id="brushImportBtn" class="ws-btn brush-pack-btn" data-tooltip="导入 .abcbru 笔刷包" aria-label="导入笔刷包">
-                  ${iconHtml("upload", "ws-btn-icon")}<span>导入笔刷</span>
-                </button>
-                <button type="button" id="brushExportBtn" class="ws-btn brush-pack-btn" data-tooltip="导出当前笔刷为 .abcbru" aria-label="导出笔刷包">
-                  ${iconHtml("download", "ws-btn-icon")}<span>导出笔刷</span>
-                </button>
-                <input id="brushFileInput" type="file" accept=".abcbru,application/json" hidden />
-              </div>
+              <details class="brush-pack">
+                <summary class="brush-pack-summary">笔刷包</summary>
+                <div class="brush-pack-row">
+                  <button type="button" id="brushImportBtn" class="ws-btn brush-pack-btn" data-tooltip="导入 .abcbru 笔刷包" aria-label="导入笔刷包">
+                    ${iconHtml("upload", "ws-btn-icon")}<span>导入笔刷</span>
+                  </button>
+                  <button type="button" id="brushExportBtn" class="ws-btn brush-pack-btn" data-tooltip="导出当前笔刷为 .abcbru" aria-label="导出笔刷包">
+                    ${iconHtml("download", "ws-btn-icon")}<span>导出笔刷</span>
+                  </button>
+                  <input id="brushFileInput" type="file" accept=".abcbru,application/json" hidden />
+                </div>
+              </details>
             </div>
           </div>
           <div id="dockSplitter" role="separator" aria-orientation="horizontal" aria-hidden="true"></div>
@@ -182,7 +192,14 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
           </button>
         </aside>
 
+        <div id="mobileSizeBar" class="mobile-size-bar">
+          <input id="handsetBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
+        </div>
+
         <div id="mobileCornerLeft" class="mobile-corner-left">
+          <button type="button" id="mobileToolBtn" class="mobile-corner-btn" aria-label="工具" aria-expanded="false" aria-controls="dockLeft">
+            ${iconHtml("brush", "mobile-corner-icon")}
+          </button>
           <button type="button" id="mobileUndoBtn" class="mobile-corner-btn" aria-label="撤销" data-tooltip="撤销">
             ${iconHtml("undo", "mobile-corner-icon")}
           </button>

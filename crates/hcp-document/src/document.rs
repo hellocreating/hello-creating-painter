@@ -58,8 +58,15 @@ enum UndoStep {
         index: usize,
         before: Vec<u8>,
         before_mask: Option<Vec<u8>>,
+        /// Short name shown as “撤销 {label}”.
+        label: String,
     },
-    Structure { layers: Vec<Layer>, active: usize },
+    Structure {
+        layers: Vec<Layer>,
+        active: usize,
+        /// Short name shown as “撤销 {label}”.
+        label: String,
+    },
 }
 
 /// One still document. Index 0 is the bottom layer.
@@ -153,7 +160,7 @@ impl Document {
 
     /// Appends a transparent layer on top and selects it. Returns the new id.
     pub fn add_layer(&mut self, name: &str) -> String {
-        self.push_structure();
+        self.push_structure("新建图层");
         let id = self.alloc_id();
         let label = {
             let trimmed = name.trim();
@@ -179,7 +186,7 @@ impl Document {
         if kind == LayerKind::Paint && paint_count <= 1 {
             return false;
         }
-        self.push_structure();
+        self.push_structure("删除图层");
         let parent = self.layers[index].parent_id.clone();
         if kind == LayerKind::Group {
             let group_id = self.layers[index].id.clone();
@@ -200,7 +207,7 @@ impl Document {
 
     /// Shows or hides a layer. A no-op value does not enter the undo stack.
     pub fn set_visible(&mut self, id: &str, visible: bool) -> bool {
-        self.set_flag(id, |layer| {
+        self.set_flag(id, "图层显隐", |layer| {
             if layer.visible == visible {
                 return false;
             }
@@ -211,7 +218,7 @@ impl Document {
 
     /// Locks or unlocks a layer. Locked layers refuse dabs.
     pub fn set_locked(&mut self, id: &str, locked: bool) -> bool {
-        self.set_flag(id, |layer| {
+        self.set_flag(id, "锁定图层", |layer| {
             if layer.locked == locked {
                 return false;
             }
@@ -226,7 +233,7 @@ impl Document {
             return false;
         }
         let opacity = opacity.clamp(0.0, 1.0);
-        self.set_flag(id, |layer| {
+        self.set_flag(id, "不透明度", |layer| {
             if (layer.opacity - opacity).abs() < f32::EPSILON {
                 return false;
             }
@@ -242,7 +249,7 @@ impl Document {
             return false;
         }
         let trimmed = trimmed.to_string();
-        self.set_flag(id, |layer| {
+        self.set_flag(id, "重命名图层", |layer| {
             if layer.name == trimmed {
                 return false;
             }
@@ -269,7 +276,7 @@ impl Document {
             return false;
         }
         let dest = siblings[next as usize];
-        self.push_structure();
+        self.push_structure("移动图层");
         self.layers.swap(index, dest);
         if self.active == index {
             self.active = dest;
@@ -287,7 +294,7 @@ impl Document {
         if self.layers[index].pixels.iter().all(|byte| *byte == 0) {
             return true;
         }
-        self.push_structure();
+        self.push_structure("清空图层");
         self.layers[index].pixels.fill(0);
         true
     }
@@ -312,7 +319,7 @@ impl Document {
         if self.layers[lower].kind != LayerKind::Paint {
             return false;
         }
-        self.push_structure();
+        self.push_structure("向下合并");
         let upper = masked_pixels(&self.layers[index], self.width, self.height);
         let opacity = self.layers[index].opacity;
         let width = self.width;
@@ -413,6 +420,7 @@ impl Document {
             index: before.index,
             before: before.pixels,
             before_mask: before.mask,
+            label: "笔画".to_string(),
         });
         true
     }
@@ -473,7 +481,7 @@ impl Document {
         let Some(mode) = BlendMode::parse(mode) else {
             return false;
         };
-        self.set_flag(id, |layer| {
+        self.set_flag(id, "混合模式", |layer| {
             if layer.blend == mode {
                 return false;
             }
@@ -494,7 +502,7 @@ impl Document {
         if has == enabled {
             return true;
         }
-        self.push_structure();
+        self.push_structure("蒙版");
         if enabled {
             let len = (self.width * self.height) as usize;
             self.layers[index].mask = Some(vec![255; len]);
@@ -509,7 +517,7 @@ impl Document {
 
     /// Adds an empty group at the top of the root and selects it.
     pub fn create_group(&mut self, name: &str) -> String {
-        self.push_structure();
+        self.push_structure("新建组");
         let id = self.alloc_id();
         let label = {
             let trimmed = name.trim();
@@ -552,7 +560,7 @@ impl Document {
         if self.creates_cycle(id, parent_id) {
             return false;
         }
-        self.push_structure();
+        self.push_structure("移动图层");
         self.place(id, parent_id, index);
         true
     }
@@ -568,7 +576,7 @@ impl Document {
         if ids.iter().any(|id| self.creates_cycle(id, parent_id)) {
             return false;
         }
-        self.push_structure();
+        self.push_structure("移动图层");
         let active_id = self.layers[self.active].id.clone();
         let moving: Vec<Layer> = ids
             .iter()
@@ -753,7 +761,7 @@ impl Document {
     }
 
     /// Applies a metadata edit and records the previous stack when it changes something.
-    fn set_flag(&mut self, id: &str, edit: impl FnOnce(&mut Layer) -> bool) -> bool {
+    fn set_flag(&mut self, id: &str, label: &str, edit: impl FnOnce(&mut Layer) -> bool) -> bool {
         let Some(index) = self.index_of(id) else {
             return false;
         };
@@ -761,17 +769,27 @@ impl Document {
         if !edit(&mut draft) {
             return false;
         }
-        self.push_structure();
+        self.push_structure(label);
         self.layers[index] = draft;
         true
     }
 
-    fn push_structure(&mut self) {
+    /// Records the layer stack under a short undo name.
+    fn push_structure(&mut self, label: &str) {
         self.redo.clear();
         self.push_undo(UndoStep::Structure {
             layers: self.layers.clone(),
             active: self.active,
+            label: label.to_string(),
         });
+    }
+
+    /// Name of the edit that the next undo would reverse.
+    pub fn peek_undo_label(&self) -> Option<&str> {
+        let label = match self.undo.last()? {
+            UndoStep::Pixels { label, .. } | UndoStep::Structure { label, .. } => label.as_str(),
+        };
+        if label.is_empty() { None } else { Some(label) }
     }
 
     fn push_undo(&mut self, step: UndoStep) {
@@ -791,6 +809,7 @@ impl Document {
                 index,
                 before,
                 before_mask,
+                label,
             } => {
                 let current = std::mem::replace(&mut self.layers[index].pixels, before);
                 let current_mask = std::mem::replace(&mut self.layers[index].mask, before_mask);
@@ -798,14 +817,16 @@ impl Document {
                     index,
                     before: current,
                     before_mask: current_mask,
+                    label,
                 }
             }
-            UndoStep::Structure { layers, active } => {
+            UndoStep::Structure { layers, active, label } => {
                 let old_layers = std::mem::replace(&mut self.layers, layers);
                 let old_active = std::mem::replace(&mut self.active, active);
                 UndoStep::Structure {
                     layers: old_layers,
                     active: old_active,
+                    label,
                 }
             }
         };

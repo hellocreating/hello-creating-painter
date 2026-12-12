@@ -42,6 +42,7 @@ import {
   resolveActiveEntryId,
   resolveGroupEntryId,
 } from "./tools/tool-set";
+import { toolIconHtml } from "./icons";
 import { createToolRail, type ToolRailHandle } from "./tools/tool-rail";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { bindThemeToggle } from "./ui/theme-toggle";
@@ -246,6 +247,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /**
    * Appends a finished stroke or layer edit, then schedules the draft.
    * View changes have nothing to append and only refresh the draft.
+   * The undo button tooltip is updated to the step that was just recorded.
    */
   function noteEdit(): void {
     const history = engine as typeof engine & {
@@ -265,6 +267,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
     });
     autosave.schedule();
+    syncHistoryButtons();
   }
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
@@ -292,10 +295,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const mobilePairMount = root.querySelector<HTMLElement>('[data-color-pair="mobile"]');
   const mobileSizeInput = root.querySelector<HTMLInputElement>("#mobileBrushSize");
   const mobileSizeNumber = root.querySelector<HTMLInputElement>("#mobileBrushSizeNumber");
+  const handsetSizeInput = root.querySelector<HTMLInputElement>("#handsetBrushSize");
+  const mobileSizeBar = root.querySelector<HTMLElement>("#mobileSizeBar");
+  const mobileToolBtn = root.querySelector<HTMLButtonElement>("#mobileToolBtn");
+  const dockRight = root.querySelector<HTMLElement>("#dockRight");
+  const topbarMore = root.querySelector<HTMLElement>(".topbar-more");
+  const topbarMoreBtn = root.querySelector<HTMLButtonElement>("#topbarMoreBtn");
   const sizePreviewStrips = Array.from(root.querySelectorAll<HTMLElement>("[data-size-preview]"));
 
   // Dock and mobile sheet each own a copy of the size controls; keep them equal.
-  const sizeSliders = [sizeInput, mobileSizeInput].filter((el): el is HTMLInputElement => Boolean(el));
+  const sizeSliders = [sizeInput, mobileSizeInput, handsetSizeInput].filter(
+    (el): el is HTMLInputElement => Boolean(el),
+  );
   const sizeNumbers = [sizeNumber, mobileSizeNumber].filter((el): el is HTMLInputElement => Boolean(el));
 
   // Layer panels: the desktop dock pane and the mobile drawer body are two
@@ -518,8 +529,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       // Only one floating sheet at a time: opening layers folds the palette,
       // and a closing drawer takes its floating layer menu with it.
       onOpenChange: (isOpen) => {
-        if (isOpen) mobilePalette?.close();
-        else closeLayerDetails();
+        if (isOpen) {
+          mobilePalette?.close();
+          setToolMenu(false);
+        } else closeLayerDetails();
       },
     });
   }
@@ -639,6 +652,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         if (isOpen) {
           layerDrawer?.close();
           closeLayerDetails();
+          setToolMenu(false);
         }
       },
     });
@@ -674,8 +688,31 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
+   * Shows or hides the phone tool menu. The rail stays in the DOM and only
+   * becomes a fixed layer while `data-tool-menu` is open.
+   */
+  function setToolMenu(open: boolean): void {
+    if (open) document.documentElement.dataset.toolMenu = "open";
+    else delete document.documentElement.dataset.toolMenu;
+    mobileToolBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!open) toolRail.close();
+  }
+
+  /**
+   * Right-dock section for the current tool. View and the eyedropper keep
+   * only recent colours; shapes keep the fill toggle; everything else is a brush.
+   */
+  function dockContext(): "brush" | "shape" | "view" {
+    const entry = findEntry(activeEntryId);
+    if (!entry || entry.viewportTool || entry.tool === "eyedropper") return "view";
+    if (entry.tool === "rect" || entry.tool === "ellipse") return "shape";
+    return "brush";
+  }
+
+  /**
    * Applies a rail / flyout entry: engine params, persisted selection, UI sync.
    * `dynamics` is always written, so a plain tool never inherits a stale preset.
+   * Selecting a tool also folds the phone tool menu.
    */
   function applyEntry(entryId: string): void {
     const entry = findEntry(entryId);
@@ -701,6 +738,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       }
     }
     syncToolbarFromEngine();
+    setToolMenu(false);
     if (popupPalette?.isOpen()) popupPalette.refresh();
   }
 
@@ -744,6 +782,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     syncSizeInputs(params.size);
     syncSizePreview();
     toolRail.syncActive(activeEntryId);
+    const context = dockContext();
+    if (dockRight) dockRight.dataset.context = context;
+    mobileSizeBar?.toggleAttribute("hidden", context === "view");
+    const entry = findEntry(activeEntryId);
+    if (mobileToolBtn && entry) {
+      mobileToolBtn.innerHTML = toolIconHtml(entry, "mobile-corner-icon");
+    }
+    syncHistoryButtons();
     renderLayers();
     if (statusEl) {
       const caps = engine.capabilities();
@@ -765,9 +811,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     noteEdit();
   }
 
-  /** Undo one step. The history file only moves `head`. */
+  /** Undo one step and say which edit came back. */
   function performUndo(): void {
+    const label = engine.peekUndoLabel?.() ?? "";
     if (!engine.undo()) return;
+    notify(label ? `撤销 ${label}` : "撤销");
+    syncHistoryButtons();
     void library.stepHistory(documentId, -1);
     autosave.schedule();
     renderLayers();
@@ -776,9 +825,25 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Redo one step. The history file only moves `head`. */
   function performRedo(): void {
     if (!engine.redo()) return;
+    syncHistoryButtons();
     void library.stepHistory(documentId, 1);
     autosave.schedule();
     renderLayers();
+  }
+
+  /**
+   * Writes the next undo/redo name onto the toolbar buttons.
+   * Empty stacks keep the plain words.
+   */
+  function syncHistoryButtons(): void {
+    const undoLabel = engine.peekUndoLabel?.() ?? "";
+    const undoText = undoLabel ? `撤销 ${undoLabel}` : "撤销";
+    for (const id of ["#undoBtn", "#mobileUndoBtn"]) {
+      const button = root.querySelector<HTMLButtonElement>(id);
+      if (!button) continue;
+      button.dataset.tooltip = undoText;
+      button.setAttribute("aria-label", undoText);
+    }
   }
 
   /**
@@ -798,6 +863,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       layerDrawer?.close();
       closeLayerDetails();
       popupPalette?.close();
+      setToolMenu(false);
     }
     const toggle = root.querySelector<HTMLButtonElement>("#uiToggleBtn");
     if (toggle) {
@@ -1056,6 +1122,36 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#redoBtn")?.addEventListener("click", performRedo);
   root.querySelector("#mobileUndoBtn")?.addEventListener("click", performUndo);
   root.querySelector("#mobileRedoBtn")?.addEventListener("click", performRedo);
+
+  /** Toggles the phone tool menu. A second tap on the current group still opens its flyout. */
+  mobileToolBtn?.addEventListener("click", () => {
+    setToolMenu(document.documentElement.dataset.toolMenu !== "open");
+  });
+
+  /** Opens the float topbar menu that holds theme and fullscreen. */
+  topbarMoreBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const open = topbarMore?.classList.toggle("is-open") ?? false;
+    topbarMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+
+  /**
+   * Closes the topbar menu and the phone tool menu when the pointer lands
+   * outside them. Flyout items sit on document.body, so they count as inside.
+   */
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target;
+    if (!(target instanceof Node)) return;
+    if (topbarMore?.classList.contains("is-open") && !topbarMore.contains(target)) {
+      topbarMore.classList.remove("is-open");
+      topbarMoreBtn?.setAttribute("aria-expanded", "false");
+    }
+    if (document.documentElement.dataset.toolMenu !== "open") return;
+    if (target instanceof Element && target.closest(".tool-rail-flyout")) return;
+    const dockLeft = document.getElementById("dockLeft");
+    if (dockLeft?.contains(target) || mobileToolBtn?.contains(target)) return;
+    setToolMenu(false);
+  });
   root.querySelector("#saveBtn")?.addEventListener("click", () => {
     void saveDocument().catch((err) => {
       notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
