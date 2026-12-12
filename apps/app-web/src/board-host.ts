@@ -21,7 +21,6 @@ import {
 import { createEngineById } from "./engine-registry";
 import { workspaceMarkup } from "./board/workspace-markup";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
-import { saveHistoryEnabled, setSaveHistoryEnabled } from "./gallery/save-history";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import { createCanvasViewport } from "./canvas/viewport";
@@ -243,6 +242,27 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     onState: setAutosaveState,
   });
 
+  /** Appends a finished stroke or layer edit. View changes have nothing to append. */
+  function noteEdit(): void {
+    const history = engine as typeof engine & {
+      takeStrokeRecord?: () => object | null;
+      takeLayerRecords?: () => object[];
+    };
+    const stroke = history.takeStrokeRecord?.() ?? null;
+    const layers = history.takeLayerRecords?.() ?? [];
+    void (async () => {
+      if (stroke) {
+        await library.appendHistory(documentId, "stroke", { ...stroke, presetId: activeEntryId }, true);
+      }
+      for (const record of layers) {
+        await library.appendHistory(documentId, "layer", record, true);
+      }
+    })().catch((err) => {
+      notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    });
+    noteEdit();
+  }
+
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
   const sizeInput = root.querySelector<HTMLInputElement>("#brushSize");
   const sizeNumber = root.querySelector<HTMLInputElement>("#brushSizeNumber");
@@ -341,7 +361,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         }).then((ok) => {
           if (!ok) return;
           engine.clearLayer(active);
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         });
         return;
@@ -354,13 +374,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         }).then((ok) => {
           if (!ok) return;
           engine.deleteLayer(active);
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         });
         return;
     }
     // add / move / merge all changed the stack.
-    autosave.schedule();
+    noteEdit();
     renderLayers();
   }
 
@@ -384,29 +404,29 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           const layer = engine.listLayers().find((item) => item.id === id);
           if (!layer) return;
           engine.setLayerVisible(id, !layer.visible);
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onToggleLock: (id) => {
           const layer = engine.listLayers().find((item) => item.id === id);
           if (!layer) return;
           engine.setLayerLocked(id, !layer.locked);
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onRename: (id, name) => {
           engine.renameLayer(id, name);
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onOpacityCommit: (id, percent) => {
           engine.setLayerOpacity(id, percent / 100);
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onCreateGroup: () => {
           engine.createGroup?.();
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onWrapInGroup: (id) => {
@@ -414,7 +434,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           const groupId = engine.createGroup?.();
           if (groupId) engine.setLayerParent?.(id, groupId);
           engine.setActiveLayer(id);
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onUnparent: (id) => {
@@ -426,12 +446,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           } else {
             engine.setLayerParent?.(id, "");
           }
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onBlend: (id, mode) => {
           engine.setLayerBlend?.(id, mode);
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onToggleMask: (id) => {
@@ -443,7 +463,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           if (!enabled && engine.activeLayerId() === id && isMaskEditing()) {
             engine.setMaskEditing?.(false);
           }
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onToggleMaskEditing: (id) => {
@@ -451,7 +471,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           const next = !isMaskEditing();
           engine.setMaskEditing?.(next);
           if (next) ensureMaskCapableTool();
-          autosave.schedule();
+          noteEdit();
           renderLayers();
         },
         onAction: runLayerAction,
@@ -465,7 +485,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
                   : engine.insertLayer?.(ids[0] || "", parentId, index);
               if (!ok) return;
               engine.setActiveLayer(ids[ids.length - 1] || ids[0] || "");
-              autosave.schedule();
+              noteEdit();
               renderLayers();
             }
           : undefined,
@@ -738,19 +758,21 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Marks the viewport dirty so the next draft keeps pan / zoom / rotation. */
   function noteView(): void {
-    autosave.schedule();
+    noteEdit();
   }
 
-  /** Undo one step and mark the document dirty for autosave. */
+  /** Undo one step. The history file only moves `head`. */
   function performUndo(): void {
     if (!engine.undo()) return;
+    void library.stepHistory(documentId, -1);
     autosave.schedule();
     renderLayers();
   }
 
-  /** Redo one step; mirrors `performUndo` for every entry point. */
+  /** Redo one step. The history file only moves `head`. */
   function performRedo(): void {
     if (!engine.redo()) return;
+    void library.stepHistory(documentId, 1);
     autosave.schedule();
     renderLayers();
   }
@@ -847,7 +869,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
     noteView,
     syncToolbar: syncToolbarFromEngine,
-    commitEdit: () => autosave.schedule(),
+    commitEdit: () => noteEdit(),
     hideCursor: () => brushCursor.setVisible(false),
   });
 
@@ -894,7 +916,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // The badge doubles as a way out of mask mode without reopening the menu.
   maskBadge?.addEventListener("click", () => {
     engine.setMaskEditing?.(false);
-    autosave.schedule();
+    noteEdit();
     renderLayers();
   });
 
@@ -1030,11 +1052,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#redoBtn")?.addEventListener("click", performRedo);
   root.querySelector("#mobileUndoBtn")?.addEventListener("click", performUndo);
   root.querySelector("#mobileRedoBtn")?.addEventListener("click", performRedo);
-  const historyBox = root.querySelector<HTMLInputElement>("#saveHistory");
-  if (historyBox) {
-    historyBox.checked = saveHistoryEnabled();
-    historyBox.addEventListener("change", () => setSaveHistoryEnabled(historyBox.checked));
-  }
   root.querySelector("#saveBtn")?.addEventListener("click", () => {
     void saveDocument().catch((err) => {
       notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
@@ -1057,7 +1074,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       onCommit: (next) => {
         docTitle = next;
         titleEl.textContent = docTitle;
-        autosave.schedule();
+        noteEdit();
       },
     });
   });
@@ -1099,7 +1116,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       if (!engine.mergeLayerDown(engine.activeLayerId())) {
         notify("下方没有可合并的图层（组不能作为合并目标）", "info");
       } else {
-        autosave.schedule();
+        noteEdit();
         renderLayers();
       }
       return;

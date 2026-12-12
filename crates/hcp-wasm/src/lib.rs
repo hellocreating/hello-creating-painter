@@ -61,6 +61,12 @@ mod bind {
         hcp_file::decode_abcbru_json(text)
     }
 
+    /// Creates, appends, steps, or reads an `.hcpcan` zip.
+    #[wasm_bindgen]
+    pub fn file_hcpcan(request_json: &str) -> String {
+        hcp_file::hcpcan_json(request_json)
+    }
+
     use hcp_brush::{Phase, Sample, Session};
     use std::sync::Mutex;
 

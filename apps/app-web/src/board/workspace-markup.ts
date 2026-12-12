@@ -35,10 +35,6 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
           <button type="button" id="saveBtn" class="ws-btn" data-tooltip="保存" aria-label="保存">
             ${iconHtml("save", "ws-btn-icon")}<span>保存</span>
           </button>
-          <label class="ws-btn" data-tooltip="保存操作记录" title="保存操作记录">
-            <input id="saveHistory" type="checkbox" />
-            <span>记录</span>
-          </label>
           <button type="button" id="undoBtn" class="ws-btn" data-tooltip="撤销" aria-label="撤销">
             ${iconHtml("undo", "ws-btn-icon")}<span>撤销</span>
           </button>

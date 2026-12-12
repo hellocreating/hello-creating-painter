@@ -10,6 +10,7 @@ import {
   decodePackageV1,
   encodePackageV0,
   encodePackageV1,
+  hcpcan,
   initGalleryCore,
   loadGallery,
   queryGallery,
@@ -60,6 +61,8 @@ export class GalleryLibrary {
   private store: GalleryByteStore;
   private index: LibraryIndex;
   private indexRev: number;
+  /** Serializes history writes so an undo cannot replace a line still being appended. */
+  private historyChain: Promise<void> = Promise.resolve();
   private makeThumb: ThumbMaker | null;
 
   private constructor(
@@ -71,6 +74,7 @@ export class GalleryLibrary {
     this.store = store;
     this.index = index;
     this.indexRev = indexRev;
+    this.historyChain = Promise.resolve();
     this.makeThumb = makeThumb;
   }
 
@@ -211,7 +215,7 @@ export class GalleryLibrary {
       savedAt: new Date().toISOString(),
     };
     if (options.engineHint) manifest.engineHint = options.engineHint;
-    await this.writePackage(
+    const stored = await this.writePackage(
       projectKey(doc.id),
       encodePackageV0(
         JSON.stringify({
@@ -221,6 +225,7 @@ export class GalleryLibrary {
         }),
       ),
     );
+    await this.appendHistory(doc.id, "checkpoint", { psdSha256: await sha256Hex(stored) }, false);
     const result = await this.transition({
       op: "updateDocument",
       docId: doc.id,
@@ -268,10 +273,11 @@ export class GalleryLibrary {
     if (options.engineHint) manifest.engineHint = options.engineHint;
     const composite = options.composite ?? null;
     const thumb = composite ? await this.thumbOf(composite) : null;
-    await this.writePackage(
+    const stored = await this.writePackage(
       projectKey(doc.id),
       encodePackageV1(await this.v1Request(manifest, options.document, composite, thumb, false)),
     );
+    await this.appendHistory(doc.id, "checkpoint", { psdSha256: await sha256Hex(stored) }, false);
     const result = await this.transition({
       op: "updateDocument",
       docId: doc.id,
@@ -327,6 +333,78 @@ export class GalleryLibrary {
   async readDraft(docId: string): Promise<AbccanPackageV1 | null> {
     const bundle = await this.loadBundleAt(draftKey(docId));
     return bundle?.kind === "v1" ? bundle.pack : null;
+  }
+
+  /**
+   * Appends one operation to `doc/{id}/hcpcan`.
+   * Creates the archive on the first line. Earlier lines are not rewritten.
+   */
+  async appendHistory(
+    docId: string,
+    kind: "stroke" | "layer" | "checkpoint",
+    payload: object,
+    timelapse: boolean,
+  ): Promise<void> {
+    return this.enqueueHistory(() => this.writeHistoryLine(docId, kind, payload, timelapse));
+  }
+
+  /** Moves the history head. `-1` undoes and `1` redoes. A missing log is ignored. */
+  async stepHistory(docId: string, direction: -1 | 1): Promise<void> {
+    return this.enqueueHistory(() => this.moveHistoryHead(docId, direction));
+  }
+
+  /** Runs one history write after the previous one has finished. */
+  private enqueueHistory(work: () => Promise<void>): Promise<void> {
+    const run = this.historyChain.then(work, work);
+    this.historyChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** Appends one line onto the stored zip. */
+  private async writeHistoryLine(
+    docId: string,
+    kind: "stroke" | "layer" | "checkpoint",
+    payload: object,
+    timelapse: boolean,
+  ): Promise<void> {
+    const key = historyKey(docId);
+    const current = await this.store.read(key);
+    let zipBase64 = current ? bytesToBase64(current.bytes) : "";
+    if (!zipBase64) {
+      const doc = this.getDocument(docId);
+      const created = parseHcpcan(hcpcan(JSON.stringify({
+        op: "create",
+        documentId: docId,
+        width: doc?.width ?? 0,
+        height: doc?.height ?? 0,
+        background: "#ffffff",
+      })));
+      zipBase64 = created.zipBase64;
+    }
+    const appended = parseHcpcan(hcpcan(JSON.stringify({
+      op: "append",
+      zipBase64,
+      kind,
+      timelapse,
+      payload,
+    })));
+    await this.putBytes(key, base64ToBytes(appended.zipBase64));
+  }
+
+  /** Moves `head` without changing lines already stored. */
+  private async moveHistoryHead(docId: string, direction: -1 | 1): Promise<void> {
+    const key = historyKey(docId);
+    const current = await this.store.read(key);
+    if (!current) return;
+    const stepped = parseHcpcan(hcpcan(JSON.stringify({
+      op: "step",
+      zipBase64: bytesToBase64(current.bytes),
+      direction,
+    })));
+    await this.putBytes(key, base64ToBytes(stepped.zipBase64));
   }
 
   /** Drops a draft after a successful save or an explicit discard. */
@@ -518,19 +596,21 @@ export class GalleryLibrary {
   }
 
   /** Stores the file table Rust returned under one key, plus a thumbnail when present. */
-  private async writePackage(key: string, responseJson: string): Promise<void> {
+  private async writePackage(key: string, responseJson: string): Promise<Uint8Array> {
     const response = JSON.parse(responseJson) as {
       ok: boolean;
       error?: string;
       files?: { path: string; base64: string }[];
     };
     if (!response.ok || !response.files) throw new Error(response.error || "作品包编码失败");
-    await this.putBytes(key, new TextEncoder().encode(JSON.stringify({ files: response.files })));
+    const bytes = new TextEncoder().encode(JSON.stringify({ files: response.files }));
+    await this.putBytes(key, bytes);
     const thumb = response.files.find((file) => file.path === "thumb.png");
     const documentId = documentIdFromKey(key);
-    if (!thumb || !documentId) return;
-    const bytes = base64ToBytes(thumb.base64);
-    await this.putBytes(thumbKey(documentId), bytes);
+    if (thumb && documentId) {
+      await this.putBytes(thumbKey(documentId), base64ToBytes(thumb.base64));
+    }
+    return bytes;
   }
 
   /** Reads a stored package, preferring v1 over v0. */
@@ -600,6 +680,21 @@ export class GalleryLibrary {
     const current = await this.store.read(key);
     await this.store.write(key, bytes, current?.rev ?? 0);
   }
+}
+
+/** Reads a successful `.hcpcan` envelope. */
+function parseHcpcan(responseJson: string): { zipBase64: string } {
+  const response = JSON.parse(responseJson) as { ok?: boolean; error?: string; zipBase64?: string };
+  if (!response.ok || !response.zipBase64) throw new Error(response.error || "操作记录写入失败");
+  return { zipBase64: response.zipBase64 };
+}
+
+/** Hex sha256 of the bytes stored as the project file. */
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", copy);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** `doc/{id}/psd` yields the document id. Draft keys do not. */

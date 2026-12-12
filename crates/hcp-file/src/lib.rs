@@ -1,4 +1,4 @@
-//! In-memory `.abccan` and `.abcbru` codec.
+//! In-memory `.abccan`, `.abcbru`, and `.hcpcan` codecs.
 //!
 //! Callers hand in a relative-path → bytes table. Strokes and PNGs are opaque:
 //! gzip wraps the document bytes and unwraps them back to the same sequence.
@@ -10,6 +10,7 @@ mod abccan;
 mod abcbru;
 mod envelope;
 mod gzip;
+mod hcpcan;
 
 pub use abccan::{
     decode_v0, decode_v1, encode_v0, encode_v1, file_map, DecodedV0, DecodedV1, EncodedPackage,
@@ -21,6 +22,7 @@ pub use envelope::{
     encode_v1_json,
 };
 pub use gzip::GZIP_THRESHOLD;
+pub use hcpcan::hcpcan_json;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,459 @@
+//! `.hcpcan` operation log.
+//!
+//! A zip of `manifest.json` (rewritten) and `ops.jsonl` (append-only).
+//! Undo and redo change `head` and leave every existing line as it was.
+
+use std::io::{Read, Write};
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use flate2::read::DeflateDecoder;
+use flate2::write::DeflateEncoder;
+use flate2::Compression;
+use serde_json::{json, Value};
+
+const MANIFEST_NAME: &str = "manifest.json";
+const OPS_NAME: &str = "ops.jsonl";
+
+/// Runs one history command and returns a JSON envelope. `zipBase64` is the new archive.
+pub fn hcpcan_json(request: &str) -> String {
+    let value = match serde_json::from_str::<Value>(request) {
+        Ok(value) => value,
+        Err(err) => return fail(&err.to_string()),
+    };
+    let op = value.get("op").and_then(Value::as_str).unwrap_or("");
+    let result = match op {
+        "create" => create_archive(&value),
+        "append" => append_archive(&value),
+        "step" => step_archive(&value),
+        "read" => read_archive(&value),
+        _ => Err("bad_command".to_string()),
+    };
+    match result {
+        Ok(body) => body.to_string(),
+        Err(err) => fail(&err),
+    }
+}
+
+/// Builds an empty log for one document. `head` starts at 0.
+fn create_archive(value: &Value) -> Result<Value, String> {
+    let document_id = text(value, "documentId")?;
+    let width = value.get("width").and_then(Value::as_u64).unwrap_or(0);
+    let height = value.get("height").and_then(Value::as_u64).unwrap_or(0);
+    let background = value.get("background").and_then(Value::as_str).unwrap_or("#ffffff");
+    let manifest = json!({
+        "format": "hcpcan",
+        "version": 1,
+        "documentId": document_id,
+        "canvas": { "width": width, "height": height, "background": background },
+        "head": 0
+    });
+    let zip = encode_zip(&manifest.to_string(), b"")?;
+    Ok(json!({
+        "ok": true,
+        "zipBase64": STANDARD.encode(zip),
+        "head": 0
+    }))
+}
+
+/// Appends one line. Previous `ops.jsonl` bytes stay a prefix of the new file.
+fn append_archive(value: &Value) -> Result<Value, String> {
+    let zip = decode_field(value, "zipBase64")?;
+    let (manifest_text, ops) = decode_zip(&zip)?;
+    let mut manifest = serde_json::from_str::<Value>(&manifest_text).map_err(|err| err.to_string())?;
+    let kind = text(value, "kind")?;
+    if kind != "stroke" && kind != "layer" && kind != "checkpoint" {
+        return Err("bad_kind".to_string());
+    }
+    let payload = value.get("payload").cloned().unwrap_or_else(|| json!({}));
+    let timelapse = value.get("timelapse").and_then(Value::as_bool).unwrap_or(false);
+    let head = manifest.get("head").and_then(Value::as_u64).unwrap_or(0);
+    let rev = max_rev(&ops) + 1;
+    let line = json!({
+        "rev": rev,
+        "parent": head,
+        "kind": kind,
+        "timelapse": timelapse,
+        "payload": payload
+    });
+    let mut next_ops = ops.clone();
+    if !next_ops.is_empty() && !next_ops.ends_with(b"\n") {
+        next_ops.push(b'\n');
+    }
+    next_ops.extend(line.to_string().as_bytes());
+    next_ops.push(b'\n');
+    // The bytes that were already stored are still the leading bytes.
+    if !next_ops.starts_with(&ops) {
+        return Err("ops_rewritten".to_string());
+    }
+    manifest["head"] = json!(rev);
+    if kind == "checkpoint" {
+        let hash = payload.get("psdSha256").and_then(Value::as_str).unwrap_or("");
+        manifest["saved"] = json!({ "rev": rev, "psdSha256": hash });
+    }
+    let zip = encode_zip(&manifest.to_string(), &next_ops)?;
+    Ok(json!({
+        "ok": true,
+        "zipBase64": STANDARD.encode(zip),
+        "head": rev,
+        "rev": rev
+    }))
+}
+
+/// Moves `head` to its parent (`direction` -1) or to the latest child (`direction` 1).
+/// `ops.jsonl` is copied through unchanged.
+fn step_archive(value: &Value) -> Result<Value, String> {
+    let zip = decode_field(value, "zipBase64")?;
+    let (manifest_text, ops) = decode_zip(&zip)?;
+    let mut manifest = serde_json::from_str::<Value>(&manifest_text).map_err(|err| err.to_string())?;
+    let head = manifest.get("head").and_then(Value::as_u64).unwrap_or(0);
+    let direction = value.get("direction").and_then(Value::as_i64).unwrap_or(0);
+    let next = if direction < 0 {
+        parent_of(&ops, head).unwrap_or(head)
+    } else if direction > 0 {
+        latest_child(&ops, head).unwrap_or(head)
+    } else {
+        head
+    };
+    manifest["head"] = json!(next);
+    let zip = encode_zip(&manifest.to_string(), &ops)?;
+    let (_again, ops_again) = decode_zip(&zip)?;
+    if ops_again != ops {
+        return Err("ops_rewritten".to_string());
+    }
+    Ok(json!({
+        "ok": true,
+        "zipBase64": STANDARD.encode(zip),
+        "head": next
+    }))
+}
+
+/// Returns the manifest text and the raw `ops.jsonl` bytes as text.
+fn read_archive(value: &Value) -> Result<Value, String> {
+    let zip = decode_field(value, "zipBase64")?;
+    let (manifest_text, ops) = decode_zip(&zip)?;
+    let manifest = serde_json::from_str::<Value>(&manifest_text).map_err(|err| err.to_string())?;
+    let head = manifest.get("head").and_then(Value::as_u64).unwrap_or(0);
+    Ok(json!({
+        "ok": true,
+        "manifest": manifest_text,
+        "ops": String::from_utf8_lossy(&ops),
+        "head": head
+    }))
+}
+
+/// Highest `rev` in the log. Unreadable lines are ignored and left in place.
+fn max_rev(ops: &[u8]) -> u64 {
+    let text = String::from_utf8_lossy(ops);
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|line| line.get("rev").and_then(Value::as_u64))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Parent rev of the line whose `rev` is `head`.
+fn parent_of(ops: &[u8], head: u64) -> Option<u64> {
+    if head == 0 {
+        return None;
+    }
+    let text = String::from_utf8_lossy(ops);
+    for line in text.lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("rev").and_then(Value::as_u64) == Some(head) {
+            return Some(value.get("parent").and_then(Value::as_u64).unwrap_or(0));
+        }
+    }
+    None
+}
+
+/// Newest line that names `head` as its parent. That is the redo target.
+fn latest_child(ops: &[u8], head: u64) -> Option<u64> {
+    let text = String::from_utf8_lossy(ops);
+    let mut best: Option<u64> = None;
+    for line in text.lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("parent").and_then(Value::as_u64) != Some(head) {
+            continue;
+        }
+        let Some(rev) = value.get("rev").and_then(Value::as_u64) else {
+            continue;
+        };
+        if best.is_none_or(|current| rev > current) {
+            best = Some(rev);
+        }
+    }
+    best
+}
+
+fn text(value: &Value, key: &str) -> Result<String, String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| format!("missing_{key}"))
+}
+
+fn decode_field(value: &Value, key: &str) -> Result<Vec<u8>, String> {
+    let text = value.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing_{key}"))?;
+    STANDARD.decode(text).map_err(|err| err.to_string())
+}
+
+fn fail(error: &str) -> String {
+    json!({ "ok": false, "error": error }).to_string()
+}
+
+/// Writes the two members. `ops` is stored as given, including its newlines.
+fn encode_zip(manifest: &str, ops: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    let mut count = 0u16;
+    write_member(&mut out, &mut central, &mut count, MANIFEST_NAME, manifest.as_bytes())?;
+    write_member(&mut out, &mut central, &mut count, OPS_NAME, ops)?;
+    let central_offset = out.len() as u32;
+    out.extend_from_slice(&central);
+    let central_size = central.len() as u32;
+    push_u32(&mut out, 0x0605_4b50);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, count);
+    push_u16(&mut out, count);
+    push_u32(&mut out, central_size);
+    push_u32(&mut out, central_offset);
+    push_u16(&mut out, 0);
+    Ok(out)
+}
+
+/// Appends one local file and its central-directory entry.
+fn write_member(
+    out: &mut Vec<u8>,
+    central: &mut Vec<u8>,
+    count: &mut u16,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let (method, stored) = compress(bytes)?;
+    let offset = out.len() as u32;
+    let crc = crc32(bytes);
+    let name_bytes = name.as_bytes();
+    push_u32(out, 0x0403_4b50);
+    push_u16(out, 20);
+    push_u16(out, 0);
+    push_u16(out, method);
+    push_u16(out, 0);
+    push_u16(out, 0);
+    push_u32(out, crc);
+    push_u32(out, stored.len() as u32);
+    push_u32(out, bytes.len() as u32);
+    push_u16(out, name_bytes.len() as u16);
+    push_u16(out, 0);
+    out.extend_from_slice(name_bytes);
+    out.extend_from_slice(&stored);
+
+    push_u32(central, 0x0201_4b50);
+    push_u16(central, 20);
+    push_u16(central, 20);
+    push_u16(central, 0);
+    push_u16(central, method);
+    push_u16(central, 0);
+    push_u16(central, 0);
+    push_u32(central, crc);
+    push_u32(central, stored.len() as u32);
+    push_u32(central, bytes.len() as u32);
+    push_u16(central, name_bytes.len() as u16);
+    push_u16(central, 0);
+    push_u16(central, 0);
+    push_u16(central, 0);
+    push_u16(central, 0);
+    push_u32(central, 0);
+    push_u32(central, offset);
+    central.extend_from_slice(name_bytes);
+    *count += 1;
+    Ok(())
+}
+
+/// Deflates when that is smaller. Otherwise stores the bytes as they are.
+fn compress(bytes: &[u8]) -> Result<(u16, Vec<u8>), String> {
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(bytes).map_err(|err| err.to_string())?;
+    let deflated = encoder.finish().map_err(|err| err.to_string())?;
+    if deflated.len() < bytes.len() {
+        Ok((8, deflated))
+    } else {
+        Ok((0, bytes.to_vec()))
+    }
+}
+
+/// Reads `manifest.json` and `ops.jsonl`. Extra members are ignored.
+fn decode_zip(zip: &[u8]) -> Result<(String, Vec<u8>), String> {
+    let mut manifest: Option<Vec<u8>> = None;
+    let mut ops: Option<Vec<u8>> = None;
+    let mut offset = 0usize;
+    while offset + 4 <= zip.len() {
+        let sig = u32::from_le_bytes(zip[offset..offset + 4].try_into().unwrap());
+        if sig != 0x0403_4b50 {
+            break;
+        }
+        if offset + 30 > zip.len() {
+            return Err("truncated_zip".to_string());
+        }
+        let method = u16::from_le_bytes(zip[offset + 8..offset + 10].try_into().unwrap());
+        let comp_size = u32::from_le_bytes(zip[offset + 18..offset + 22].try_into().unwrap()) as usize;
+        let uncomp_size = u32::from_le_bytes(zip[offset + 22..offset + 26].try_into().unwrap()) as usize;
+        let name_len = u16::from_le_bytes(zip[offset + 26..offset + 28].try_into().unwrap()) as usize;
+        let extra_len = u16::from_le_bytes(zip[offset + 28..offset + 30].try_into().unwrap()) as usize;
+        let name_at = offset + 30;
+        let data_at = name_at + name_len + extra_len;
+        let data_end = data_at + comp_size;
+        if data_end > zip.len() || name_at + name_len > zip.len() {
+            return Err("truncated_zip".to_string());
+        }
+        let name = std::str::from_utf8(&zip[name_at..name_at + name_len]).map_err(|err| err.to_string())?;
+        let stored = &zip[data_at..data_end];
+        let bytes = inflate(method, stored, uncomp_size)?;
+        if name == MANIFEST_NAME {
+            manifest = Some(bytes);
+        } else if name == OPS_NAME {
+            ops = Some(bytes);
+        }
+        offset = data_end;
+    }
+    let manifest = manifest.ok_or_else(|| "missing_manifest".to_string())?;
+    let ops = ops.ok_or_else(|| "missing_ops".to_string())?;
+    let text = String::from_utf8(manifest).map_err(|err| err.to_string())?;
+    Ok((text, ops))
+}
+
+/// Inflates one member. Method 0 is stored, method 8 is raw deflate.
+fn inflate(method: u16, stored: &[u8], uncomp_size: usize) -> Result<Vec<u8>, String> {
+    let bytes = match method {
+        0 => stored.to_vec(),
+        8 => {
+            let mut decoder = DeflateDecoder::new(stored);
+            let mut out = Vec::new();
+            decoder.read_to_end(&mut out).map_err(|err| err.to_string())?;
+            out
+        }
+        _ => return Err("bad_method".to_string()),
+    };
+    if bytes.len() != uncomp_size {
+        return Err("bad_size".to_string());
+    }
+    Ok(bytes)
+}
+
+/// ISO-HDLC CRC-32 used by zip local headers.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn push_u16(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn create() -> String {
+        hcpcan_json(r##"{"op":"create","documentId":"doc-1","width":8,"height":4,"background":"#fff"}"##)
+    }
+
+    fn zip_of(response: &str) -> String {
+        let value: Value = serde_json::from_str(response).unwrap();
+        assert_eq!(value["ok"], true);
+        value["zipBase64"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn append_keeps_earlier_lines_and_undo_only_moves_head() {
+        let created = create();
+        let zip = zip_of(&created);
+        let first = hcpcan_json(&json!({
+            "op": "append",
+            "zipBase64": zip,
+            "kind": "stroke",
+            "timelapse": true,
+            "payload": { "tool": "brush", "seed": 7 }
+        }).to_string());
+        let first_zip = zip_of(&first);
+        let read_first = hcpcan_json(&json!({"op":"read","zipBase64": first_zip}).to_string());
+        let first_value: Value = serde_json::from_str(&read_first).unwrap();
+        let first_ops = first_value["ops"].as_str().unwrap().as_bytes().to_vec();
+        let first_line: Value = serde_json::from_str(first_value["ops"].as_str().unwrap().lines().next().unwrap()).unwrap();
+        assert_eq!(first_line["rev"], 1);
+        assert_eq!(first_line["timelapse"], true);
+
+        let second = hcpcan_json(&json!({
+            "op": "append",
+            "zipBase64": first_zip,
+            "kind": "layer",
+            "timelapse": true,
+            "payload": { "action": "add" }
+        }).to_string());
+        let second_zip = zip_of(&second);
+        let read_second = hcpcan_json(&json!({"op":"read","zipBase64": second_zip}).to_string());
+        let second_value: Value = serde_json::from_str(&read_second).unwrap();
+        let second_ops = second_value["ops"].as_str().unwrap().as_bytes();
+        assert!(second_ops.starts_with(&first_ops));
+        assert_eq!(second_value["head"], 2);
+
+        let undone = hcpcan_json(&json!({
+            "op": "step",
+            "zipBase64": second_zip,
+            "direction": -1
+        }).to_string());
+        let undone_zip = zip_of(&undone);
+        let read_undone = hcpcan_json(&json!({"op":"read","zipBase64": undone_zip}).to_string());
+        let undone_value: Value = serde_json::from_str(&read_undone).unwrap();
+        assert_eq!(undone_value["head"], 1);
+        assert_eq!(undone_value["ops"].as_str().unwrap().as_bytes(), second_ops);
+
+        let redone = hcpcan_json(&json!({
+            "op": "step",
+            "zipBase64": undone_zip,
+            "direction": 1
+        }).to_string());
+        let redone_value: Value = serde_json::from_str(&redone).unwrap();
+        assert_eq!(redone_value["head"], 2);
+    }
+
+    #[test]
+    fn a_new_line_parents_the_current_head() {
+        let zip = zip_of(&create());
+        let first = zip_of(&hcpcan_json(&json!({
+            "op": "append", "zipBase64": zip, "kind": "stroke", "timelapse": true, "payload": {}
+        }).to_string()));
+        let undone = zip_of(&hcpcan_json(&json!({
+            "op": "step", "zipBase64": first, "direction": -1
+        }).to_string()));
+        let branched = hcpcan_json(&json!({
+            "op": "append", "zipBase64": undone, "kind": "stroke", "timelapse": true, "payload": { "tool": "line" }
+        }).to_string());
+        let branched_zip = zip_of(&branched);
+        let read = hcpcan_json(&json!({"op":"read","zipBase64": branched_zip}).to_string());
+        let value: Value = serde_json::from_str(&read).unwrap();
+        let ops = value["ops"].as_str().unwrap();
+        let last: Value = serde_json::from_str(ops.lines().last().unwrap()).unwrap();
+        assert_eq!(last["parent"], 0);
+        assert_eq!(last["rev"], 2);
+        assert_eq!(value["head"], 2);
+    }
+}

@@ -5,6 +5,7 @@
 
 import type {
   BrushCapabilities,
+  BrushDynamics,
   BrushParams,
   BrushTool,
   LayerBlendMode,
@@ -26,6 +27,20 @@ import {
   core_undo,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
+
+/** One document-pixel sample stored on a stroke line. */
+type RecordedSample = { x: number; y: number; pressure: number };
+
+/** Stroke handed to the history log when the pen lifts. */
+export type RecordedStroke = {
+  tool: BrushTool;
+  color: string;
+  size: number;
+  dynamics: BrushDynamics;
+  seed: number;
+  layerId: string;
+  samples: RecordedSample[];
+};
 
 type LayerRow = {
   id: string;
@@ -57,6 +72,11 @@ class CoreBrushEngine implements WebBrushEngine {
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
   private painting = false;
   private maskEditing = false;
+  private openSamples: RecordedSample[] | null = null;
+  private strokeSeed = 0;
+  private strokeLayerId = "";
+  private finishedStroke: RecordedStroke | null = null;
+  private layerRecords: object[] = [];
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
@@ -107,6 +127,7 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Starts a stroke or a one-shot tool. Gradient is left for a later round. */
   beginStroke(sample: PointerSample): void {
     if (!this.paints()) return;
+    this.beginRecord(sample);
     this.painting = this.send(0, sample);
     if (this.params.tool === "eyedropper") {
       const hex = core_picked();
@@ -121,24 +142,43 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Extends the open stroke and refreshes the frame. */
   addSample(sample: PointerSample): void {
     if (!this.painting) return;
+    this.capture(sample);
     this.send(1, sample);
     this.present();
   }
 
-  /** Commits the stroke so undo can remove it. */
+  /** Commits the stroke so undo can remove it, and keeps one history line. */
   endStroke(sample?: PointerSample): void {
-    if (!this.painting) return;
-    this.send(2, sample ?? { x: 0, y: 0 });
-    this.painting = false;
-    this.present();
+    const last = sample ?? { x: 0, y: 0 };
+    if (this.painting) {
+      this.send(2, last);
+      this.painting = false;
+      this.present();
+    }
+    this.finishRecord(last);
   }
 
-  /** Drops the open stroke without an undo step. */
+  /** Drops the open stroke without an undo step or a history line. */
   cancelStroke(): void {
+    this.openSamples = null;
     if (!this.painting) return;
     this.send(3, { x: 0, y: 0 });
     this.painting = false;
     this.present();
+  }
+
+  /** Returns the stroke finished by the last pen-up, then clears it. */
+  takeStrokeRecord(): RecordedStroke | null {
+    const stroke = this.finishedStroke;
+    this.finishedStroke = null;
+    return stroke;
+  }
+
+  /** Returns layer edits since the last take, oldest first. */
+  takeLayerRecords(): object[] {
+    const records = this.layerRecords;
+    this.layerRecords = [];
+    return records;
   }
 
   /** Bottom-to-top layer rows for the still panel. */
@@ -380,9 +420,52 @@ class CoreBrushEngine implements WebBrushEngine {
     this.ctx.putImageData(new ImageData(copy, this.width, this.height), 0, 0);
   }
 
-  /** Asks the core to change the layer stack. */
-  private command(body: object): { ok: boolean; active: string; layers: LayerRow[] } {
-    return this.stack(body);
+  /** Asks the core to change the layer stack and remembers structural edits. */
+  private command(body: { op: string; [key: string]: unknown }): { ok: boolean; active: string; layers: LayerRow[] } {
+    const answer = this.stack(body);
+    if (answer.ok && recordedLayerOp(body.op)) {
+      const { op, ...rest } = body;
+      this.layerRecords.push({ action: op, ...rest });
+    }
+    return answer;
+  }
+
+  /** Starts a history line for tools that change the picture. */
+  private beginRecord(sample: PointerSample): void {
+    if (this.params.tool === "eyedropper" || this.params.tool === "gradient") {
+      this.openSamples = null;
+      return;
+    }
+    this.openSamples = [];
+    this.strokeSeed = Math.floor(Math.random() * 0x100000000);
+    this.strokeLayerId = this.activeLayerId();
+    this.capture(sample);
+  }
+
+  /** Adds one document-pixel sample to the open line. */
+  private capture(sample: PointerSample): void {
+    if (!this.openSamples) return;
+    this.openSamples.push({
+      x: sample.x * this.width,
+      y: sample.y * this.height,
+      pressure: pressureOf(sample),
+    });
+  }
+
+  /** Closes the open line so the shell can append it. */
+  private finishRecord(sample: PointerSample): void {
+    if (!this.openSamples) return;
+    this.capture(sample);
+    this.finishedStroke = {
+      tool: this.params.tool,
+      color: this.params.color,
+      size: this.params.size,
+      dynamics: { ...(this.params.dynamics ?? {}) },
+      seed: this.strokeSeed,
+      layerId: this.strokeLayerId,
+      samples: this.openSamples,
+    };
+    this.openSamples = null;
   }
 
   /** Latest layer rows, bottom to top, plus the active id. */
@@ -399,6 +482,11 @@ class CoreBrushEngine implements WebBrushEngine {
     };
     return { ok: Boolean(parsed.ok), active: parsed.active ?? "", layers: parsed.layers ?? [] };
   }
+}
+
+/** Layer commands that belong in the operation log. Selection and mask-edit mode do not. */
+function recordedLayerOp(op: string): boolean {
+  return op !== "list" && op !== "active" && op !== "maskEditing";
 }
 
 /** Integer tool code shared with `hcp_core_stroke`. */

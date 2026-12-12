@@ -5,6 +5,7 @@
 
 import init, {
   file_decode_abcbru,
+  file_hcpcan,
   file_decode_v0,
   file_decode_v1,
   file_encode_abcbru,
@@ -84,4 +85,10 @@ export function encodeAbcbru(requestJson: string): string {
 export function decodeAbcbru(text: string): string {
   assertReady();
   return file_decode_abcbru(text);
+}
+
+/** Creates, appends, steps, or reads an `.hcpcan` archive. */
+export function hcpcan(requestJson: string): string {
+  assertReady();
+  return file_hcpcan(requestJson);
 }
