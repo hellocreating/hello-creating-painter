@@ -72,6 +72,14 @@ export class RecentColors {
     this.onChange(this.getDisplayColors());
   }
 
+  /** Drops every remembered color. */
+  clear(): void {
+    if (this.colors.length === 0) return;
+    this.colors = [];
+    this._save();
+    this.onChange(this.getDisplayColors());
+  }
+
   /** Records a color (dedupe, insert front). */
   push(hex: string): void {
     const next = String(hex || "").toLowerCase();

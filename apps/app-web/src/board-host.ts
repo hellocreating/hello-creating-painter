@@ -608,6 +608,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       recentColors.push(color);
     },
     onModeChange: (mode) => applyPickerMode(mode),
+    onPickSwatch: (hex) => pickRecent(hex),
+    onClearSwatches: () => recentColors.clear(),
   });
   pickers.push(colorPicker);
 
@@ -622,6 +624,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           recentColors.push(color);
         },
         onModeChange: (mode) => applyPickerMode(mode),
+        onPickSwatch: (hex) => pickRecent(hex),
+        onClearSwatches: () => recentColors.clear(),
       })
     : null;
   if (mobileColorPicker) pickers.push(mobileColorPicker);
@@ -685,6 +689,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     for (const mount of [recentPaletteEl, mobileRecentEl]) {
       if (mount) mount.innerHTML = html;
     }
+    for (const picker of pickers) picker.setSwatches(colors);
   }
 
   /**
@@ -999,16 +1004,21 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     applyColorPair(colorPair.getSnapshot(), true);
   }
 
+  /** Applies a recent swatch to the active slot and both pickers. */
+  function pickRecent(hex: string): void {
+    colorPair.setActiveColor(hex);
+    pickers.forEach((picker) => picker.setColor(hex));
+    recentColors.push(hex);
+    applyColorPair(colorPair.getSnapshot(), false);
+  }
+
   /** Recent chips pick a colour for the active slot; mounts may be several. */
   function bindRecentPalette(mount: HTMLElement | null): void {
     mount?.addEventListener("click", (event) => {
       const btn = (event.target as HTMLElement).closest<HTMLElement>("[data-recent-color]");
       const hex = btn?.dataset.recentColor;
       if (!hex) return;
-      colorPair.setActiveColor(hex);
-      pickers.forEach((picker) => picker.setColor(hex));
-      recentColors.push(hex);
-      applyColorPair(colorPair.getSnapshot(), false);
+      pickRecent(hex);
     });
   }
 

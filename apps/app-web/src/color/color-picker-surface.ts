@@ -18,13 +18,22 @@ import { COLOR_PICKER_MODES, type ColorPickerMode } from "./color-settings";
 
 const WHEEL_SIZE = { normal: 160, compact: 120 };
 
+export type ColorPickerLayout = "plain" | "artistic";
+
 export type ColorPickerSurfaceOptions = {
   mode?: ColorPickerMode;
   color?: string;
   compact?: boolean;
   showRgbSliders?: boolean;
+  /**
+   * `artistic` is the square shade field: hue bar on top, recent colors
+   * beside it, and H/S/V sliders underneath. `plain` keeps the older stack.
+   */
+  layout?: ColorPickerLayout;
   onChange?: (hex: string) => void;
   onCommit?: (hex: string) => void;
+  onPickSwatch?: (hex: string) => void;
+  onClearSwatches?: () => void;
 };
 
 /** Renders interactive color controls into a mount node. */
@@ -33,9 +42,15 @@ export class ColorPickerSurface {
   private mode: ColorPickerMode;
   private compact: boolean;
   private showRgbSliders: boolean;
+  private layout: ColorPickerLayout;
   private onChange: (hex: string) => void;
   private onCommit: (hex: string) => void;
+  private onPickSwatch: (hex: string) => void;
+  private onClearSwatches: () => void;
   private color: string;
+  /** Last color a drag or an external set settled on. Revert returns here. */
+  private committed: string;
+  private swatches: string[] = [];
   private hsv: Hsv;
 
   private svArea: HTMLElement | null = null;
@@ -45,6 +60,8 @@ export class ColorPickerSurface {
   private wheelCanvas: HTMLCanvasElement | null = null;
   private wheelCursor: HTMLElement | null = null;
 
+  private historyList: HTMLElement | null = null;
+  private channelInputs: HTMLInputElement[] | null = null;
   private sliderInputs: NodeListOf<HTMLInputElement> | null = null;
   private numberInputs: NodeListOf<HTMLInputElement> | null = null;
   private rgbRangeInputs: NodeListOf<HTMLInputElement> | null = null;
@@ -57,9 +74,13 @@ export class ColorPickerSurface {
       : "hsv";
     this.compact = Boolean(options.compact);
     this.showRgbSliders = Boolean(options.showRgbSliders);
+    this.layout = options.layout === "artistic" ? "artistic" : "plain";
     this.onChange = options.onChange || (() => {});
     this.onCommit = options.onCommit || (() => {});
+    this.onPickSwatch = options.onPickSwatch || (() => {});
+    this.onClearSwatches = options.onClearSwatches || (() => {});
     this.color = String(options.color || "#111827").toLowerCase();
+    this.committed = this.color;
     const rgb = hexToRgb(this.color);
     this.hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
     this._renderMode();
@@ -88,13 +109,141 @@ export class ColorPickerSurface {
     const next = String(hex || "").toLowerCase();
     if (!/^#[0-9a-f]{6}$/.test(next)) return;
     this.color = next;
+    this.committed = next;
     const rgb = hexToRgb(this.color);
     this.hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
     this._syncFromColor(false);
   }
 
+  /** Replaces the vertical recent-color strip. No-op until the artistic layout is showing. */
+  setSwatches(colors: string[]): void {
+    this.swatches = colors.filter((hex) => /^#[0-9a-f]{6}$/.test(hex));
+    this._renderSwatches();
+  }
+
   private _emit(): void {
     this.onChange(this.color);
+  }
+
+  /** Stores the settled color, then tells the host the edit is finished. */
+  private _noteCommit(): void {
+    this.committed = this.color;
+    this.onCommit(this.color);
+  }
+
+  /**
+   * Square shade field: hue bar, saturation/value square, recent-color column,
+   * then H/S/V sliders. Same DOM on the dock and the phone sheet.
+   */
+  private _renderArtistic(): void {
+    this.mount.innerHTML = `
+      <div class="krita-picker">
+        <div class="krita-picker-field">
+          <div class="color-hue-bar" data-hue>
+            <span class="color-hue-cursor" data-hue-cursor aria-hidden="true"></span>
+          </div>
+          <div class="color-sv-area" data-sv>
+            <span class="color-sv-cursor" data-sv-cursor aria-hidden="true"></span>
+          </div>
+        </div>
+        <div class="krita-picker-history">
+          <button type="button" class="krita-history-clear" data-history-clear aria-label="清空最近颜色">
+            <span class="material-symbols-outlined" aria-hidden="true">block</span>
+          </button>
+          <div class="krita-history-list" data-history-list></div>
+        </div>
+        <div class="krita-picker-channels">
+          <button type="button" class="krita-revert" data-revert aria-label="还原颜色">
+            <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+          </button>
+          <div class="krita-channel-stack">
+            <input class="krita-channel" type="range" min="0" max="360" step="1" aria-label="色相" data-channel="h">
+            <input class="krita-channel" type="range" min="0" max="100" step="1" aria-label="饱和度" data-channel="s">
+            <input class="krita-channel" type="range" min="0" max="100" step="1" aria-label="明度" data-channel="v">
+          </div>
+        </div>
+      </div>`;
+    this.svArea = this.mount.querySelector("[data-sv]");
+    this.hueBar = this.mount.querySelector("[data-hue]");
+    this.svCursor = this.mount.querySelector("[data-sv-cursor]");
+    this.hueCursor = this.mount.querySelector("[data-hue-cursor]");
+    this.historyList = this.mount.querySelector("[data-history-list]");
+    this.channelInputs = [...this.mount.querySelectorAll<HTMLInputElement>("[data-channel]")];
+    if (this.svArea) {
+      this._bindSv(
+        this.svArea,
+        () => this.hsv,
+        (h, s, v) => {
+          this.hsv = { h, s, v };
+          this.color = hsvToRgb(h, s, v);
+        },
+      );
+    }
+    if (this.hueBar) this._bindHueBar(this.hueBar);
+    this._bindChannels();
+    this.mount.querySelector("[data-history-clear]")?.addEventListener("click", () => {
+      this.onClearSwatches();
+    });
+    this.mount.querySelector("[data-revert]")?.addEventListener("click", () => {
+      this._revert();
+    });
+    this.historyList?.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLElement>("[data-recent-color]");
+      const hex = button?.dataset.recentColor;
+      if (!hex) return;
+      this.onPickSwatch(hex);
+    });
+    this._renderSwatches();
+  }
+
+  /** Fills the side strip from the current recent-color list. */
+  private _renderSwatches(): void {
+    if (!this.historyList) return;
+    this.historyList.innerHTML = this.swatches
+      .map(
+        (hex) =>
+          `<button type="button" class="krita-history-swatch" data-recent-color="${hex}" style="background:${hex}" title="${hex}" aria-label="${hex}"></button>`,
+      )
+      .join("");
+  }
+
+  /** Puts the selector back on the last settled color. */
+  private _revert(): void {
+    if (this.committed === this.color) return;
+    this.setColor(this.committed);
+    this._emit();
+    this._noteCommit();
+  }
+
+  /** Hue, saturation, and value sliders under the square. */
+  private _bindChannels(): void {
+    if (!this.channelInputs) return;
+    this.channelInputs.forEach((input) => {
+      input.addEventListener("input", () => {
+        if (!this.channelInputs) return;
+        this.hsv = {
+          h: Number(this.channelInputs[0].value),
+          s: Number(this.channelInputs[1].value),
+          v: Number(this.channelInputs[2].value),
+        };
+        this.color = hsvToRgb(this.hsv.h, this.hsv.s, this.hsv.v);
+        this._syncFromColor(true);
+      });
+      input.addEventListener("change", () => this._noteCommit());
+    });
+  }
+
+  /** Moves the H/S/V sliders and repaints their tracks from the current color. */
+  private _syncChannels(): void {
+    if (!this.channelInputs) return;
+    const [hue, sat, val] = this.channelInputs;
+    hue.value = String(Math.round(this.hsv.h));
+    sat.value = String(Math.round(this.hsv.s));
+    val.value = String(Math.round(this.hsv.v));
+    const pure = hsvToRgb(this.hsv.h, 100, 100);
+    hue.style.background = "linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)";
+    sat.style.background = `linear-gradient(to right, #ffffff, ${pure})`;
+    val.style.background = `linear-gradient(to right, #000000, ${hsvToRgb(this.hsv.h, this.hsv.s, 100)})`;
   }
 
   private _syncFromColor(emit: boolean): void {
@@ -115,6 +264,14 @@ export class ColorPickerSurface {
     this.sliderInputs = null;
     this.numberInputs = null;
     this.mount.classList.toggle("is-compact", this.compact);
+    this.mount.classList.toggle("is-artistic", this.layout === "artistic" && this.mode === "hsv");
+    this.historyList = null;
+    this.channelInputs = null;
+
+    if (this.mode === "hsv" && this.layout === "artistic") {
+      this._renderArtistic();
+      return;
+    }
 
     if (this.mode === "hsv") {
       this.mount.innerHTML =
@@ -207,14 +364,14 @@ export class ColorPickerSurface {
         if (rgbUnderHsv) this._applyRgbChannelSliders();
         else this._onSliderInput(i);
       });
-      input.addEventListener("change", () => this.onCommit(this.color));
+      input.addEventListener("change", () => this._noteCommit());
     });
     numberInputs.forEach((input, i) => {
       input.addEventListener("change", () => {
         rangeInputs[i].value = input.value;
         if (rgbUnderHsv) this._applyRgbChannelSliders();
         else this._onNumberInput(i);
-        this.onCommit(this.color);
+        this._noteCommit();
       });
     });
     if (rgbUnderHsv) this._syncRgbChannelSliders();
@@ -297,6 +454,7 @@ export class ColorPickerSurface {
       hsvToRgb(h, 100, 100) +
       ")";
     this._updateHsvCursors();
+    this._syncChannels();
   }
 
   /** Positions HSV square / hue-bar cursors. */
@@ -323,7 +481,7 @@ export class ColorPickerSurface {
     const commit = () => {
       if (!dirty) return;
       dirty = false;
-      this.onCommit(this.color);
+      this._noteCommit();
     };
     el.addEventListener("pointerdown", (e) => {
       e.preventDefault();
@@ -362,7 +520,7 @@ export class ColorPickerSurface {
     const commit = () => {
       if (!dirty) return;
       dirty = false;
-      this.onCommit(this.color);
+      this._noteCommit();
     };
     el.addEventListener("pointerdown", (e) => {
       e.preventDefault();
@@ -449,7 +607,7 @@ export class ColorPickerSurface {
     const commit = () => {
       if (!dirty) return;
       dirty = false;
-      this.onCommit(this.color);
+      this._noteCommit();
     };
     canvas.addEventListener("pointerdown", (e) => {
       e.preventDefault();

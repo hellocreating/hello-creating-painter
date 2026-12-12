@@ -17,6 +17,8 @@ export type ColorPickerOptions = {
   onChange?: (hex: string) => void;
   onCommit?: (hex: string) => void;
   onModeChange?: (mode: ColorPickerMode) => void;
+  onPickSwatch?: (hex: string) => void;
+  onClearSwatches?: () => void;
 };
 
 /** Multi-mode color picker mounted into the right dock. */
@@ -25,6 +27,9 @@ export class ColorPicker {
   private onChange: (hex: string) => void;
   private onCommit: (hex: string) => void;
   private onModeChange: (mode: ColorPickerMode) => void;
+  private onPickSwatch: (hex: string) => void;
+  private onClearSwatches: () => void;
+  private swatches: string[] = [];
   private color: string;
   private mode: ColorPickerMode;
   private compact: boolean;
@@ -38,6 +43,8 @@ export class ColorPicker {
     this.onChange = options.onChange || (() => {});
     this.onCommit = options.onCommit || (() => {});
     this.onModeChange = options.onModeChange || (() => {});
+    this.onPickSwatch = options.onPickSwatch || (() => {});
+    this.onClearSwatches = options.onClearSwatches || (() => {});
     this.color = String(options.initialColor || "#111827").toLowerCase();
     this.mode = loadMode("hsv");
     this.compact = Boolean(options.compact);
@@ -68,8 +75,23 @@ export class ColorPicker {
     if (!COLOR_PICKER_MODES.includes(mode) || mode === this.mode) return;
     this.mode = mode;
     saveMode(this.mode);
+    this._markLayout();
     if (this.surface) this.surface.setMode(mode);
+    this.surface?.setSwatches(this.swatches);
     this.onModeChange(this.mode);
+  }
+
+  /** Updates the recent-color column beside the shade square. */
+  setSwatches(colors: string[]): void {
+    this.swatches = colors.slice();
+    this.surface?.setSwatches(this.swatches);
+  }
+
+  /** Tells CSS whether the artistic square is the active layout. */
+  private _markLayout(): void {
+    const artistic = this.mode === "hsv";
+    this.mount.dataset.pickerLayout = artistic ? "artistic" : "plain";
+    this.mount.querySelector(".color-picker-root")?.classList.toggle("is-artistic", artistic);
   }
 
   private _buildDom(): void {
@@ -83,6 +105,7 @@ export class ColorPicker {
       </div>
       <div data-mode-body></div>`;
     this.mount.appendChild(root);
+    this._markLayout();
     this.preview = root.querySelector("[data-preview]");
     this.hexInput = root.querySelector("[data-hex]");
     this.modeBody = root.querySelector("[data-mode-body]");
@@ -98,6 +121,9 @@ export class ColorPicker {
       mode: this.mode,
       color: this.color,
       compact: this.compact,
+      layout: "artistic",
+      onPickSwatch: (hex) => this.onPickSwatch(hex),
+      onClearSwatches: () => this.onClearSwatches(),
       onChange: (hex) => {
         this.color = hex;
         this._syncPreview(false);
