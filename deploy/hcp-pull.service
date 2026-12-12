@@ -1,0 +1,17 @@
+[Unit]
+Description=Pull the HCP static release
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hcp
+Group=hcp
+Environment=HCP_SITE_ROOT=/opt/1panel/www/sites/hcp/index
+Environment=HCP_STATE_DIR=/var/lib/hcp
+ExecStart=/usr/local/sbin/hcp-pull
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/1panel/www/sites/hcp/index /var/lib/hcp
