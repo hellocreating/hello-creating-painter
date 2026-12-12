@@ -12,8 +12,9 @@ import type { RecentColors } from "./recent-colors";
 
 const POPUP_SIZE = 360;
 const CENTER = POPUP_SIZE / 2;
-const TOOL_RADIUS = 150;
-const TOOL_BTN = 40;
+/** Outer ring the tool sectors share. Radial cuts sit on its edges, not on separate circles. */
+const TOOL_INNER = 132;
+const TOOL_OUTER = 174;
 const RECENT_INNER = 104;
 const RECENT_OUTER = 126;
 const RECENT_GAP = 0.04;
@@ -273,30 +274,70 @@ export class PopupPalette {
     this.fgBgMount.appendChild(wrap);
   }
 
+  /**
+   * Draws one annular sector per tool, split by radial cuts on the outer ring.
+   * The icon sits in the sector and does not take clicks itself.
+   */
   private _renderTools(): void {
     if (!this.toolsMount) return;
     const entries = this.getEntries();
     const activeId = this.getEntryId();
     this.toolsMount.innerHTML = "";
     const count = entries.length;
+    if (!count) return;
+
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "popup-palette-tool-ring");
+    svg.setAttribute("viewBox", `0 0 ${POPUP_SIZE} ${POPUP_SIZE}`);
+    svg.setAttribute("width", String(POPUP_SIZE));
+    svg.setAttribute("height", String(POPUP_SIZE));
+
+    const glyphs: HTMLElement[] = [];
+    const slice = (Math.PI * 2) / count;
     entries.forEach((entry, index) => {
-      const angle = -Math.PI / 2 + (index / count) * Math.PI * 2;
-      const x = CENTER + Math.cos(angle) * TOOL_RADIUS - TOOL_BTN / 2;
-      const y = CENTER + Math.sin(angle) * TOOL_RADIUS - TOOL_BTN / 2;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "popup-palette-tool-btn" + (entry.id === activeId ? " is-active" : "");
-      btn.style.left = `${x}px`;
-      btn.style.top = `${y}px`;
-      btn.title = entry.label;
-      btn.appendChild(createToolIconElement(entry, "popup-palette-tool-icon"));
-      btn.addEventListener("click", (event) => {
+      const start = -Math.PI / 2 + index * slice;
+      const end = start + slice;
+      const active = entry.id === activeId;
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", this._ringSegmentPath(CENTER, CENTER, TOOL_INNER, TOOL_OUTER, start, end));
+      path.setAttribute("class", "popup-palette-tool-seg" + (active ? " is-active" : ""));
+      path.setAttribute("role", "button");
+      path.setAttribute("tabindex", "0");
+      path.setAttribute("aria-label", entry.label);
+      path.setAttribute("aria-pressed", active ? "true" : "false");
+      const choose = (event: Event): void => {
         event.stopPropagation();
         this.setEntryId(entry.id);
         this._renderTools();
+      };
+      path.addEventListener("click", choose);
+      path.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        choose(event);
       });
-      this.toolsMount!.appendChild(btn);
+      svg.appendChild(path);
+
+      const cut = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      cut.setAttribute("class", "popup-palette-tool-cut");
+      cut.setAttribute("x1", String(CENTER + TOOL_INNER * Math.cos(start)));
+      cut.setAttribute("y1", String(CENTER + TOOL_INNER * Math.sin(start)));
+      cut.setAttribute("x2", String(CENTER + TOOL_OUTER * Math.cos(start)));
+      cut.setAttribute("y2", String(CENTER + TOOL_OUTER * Math.sin(start)));
+      svg.appendChild(cut);
+
+      const mid = start + slice / 2;
+      const iconR = (TOOL_INNER + TOOL_OUTER) / 2;
+      const glyph = document.createElement("span");
+      glyph.className = "popup-palette-tool-glyph" + (active ? " is-active" : "");
+      glyph.style.left = `${CENTER + Math.cos(mid) * iconR}px`;
+      glyph.style.top = `${CENTER + Math.sin(mid) * iconR}px`;
+      glyph.appendChild(createToolIconElement(entry, "popup-palette-tool-icon"));
+      glyphs.push(glyph);
     });
+
+    this.toolsMount.appendChild(svg);
+    for (const glyph of glyphs) this.toolsMount.appendChild(glyph);
   }
 
   private _renderRecent(): void {

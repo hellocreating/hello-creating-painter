@@ -1568,19 +1568,37 @@ body.is-dock-split-dragging * {
 .popup-palette-recent-seg:hover {
   filter: brightness(1.12);
 }
-.popup-palette-tool-btn {
-  position: absolute; pointer-events: auto; padding: 0;
-  border: 1px solid var(--ui-line-control);
-  background: var(--ui-panel-2); color: var(--ws-text); cursor: pointer;
-  box-shadow: var(--ui-shadow-1);
+.popup-palette-tool-ring {
+  display: block;
+  pointer-events: auto;
 }
-.popup-palette-tool-btn {
-  width: 40px; height: 40px; border-radius: var(--ui-radius-pill);
-  display: inline-flex; align-items: center; justify-content: center;
+.popup-palette-tool-seg {
+  fill: transparent;
+  cursor: pointer;
 }
-.popup-palette-tool-btn.is-active {
-  background: var(--ws-accent); border-color: var(--ws-accent); color: var(--ui-on-accent);
+.popup-palette-tool-seg:hover {
+  fill: var(--ui-panel-3);
 }
+.popup-palette-tool-seg.is-active,
+.popup-palette-tool-seg.is-active:hover {
+  fill: var(--ui-accent);
+}
+.popup-palette-tool-cut {
+  stroke: var(--ui-line-strong);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+.popup-palette-tool-glyph {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-text);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.popup-palette-tool-glyph.is-active { color: var(--ui-on-accent); }
 .popup-palette-tool-icon { font-size: var(--ui-icon-lg); }
 /* 主/背景色：轮盘外独立层（不受 overflow 裁切），叠在轮盘左上 */
 .popup-palette-fg-bg {
