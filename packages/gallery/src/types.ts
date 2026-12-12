@@ -1,5 +1,5 @@
 /**
- * Gallery index types for the Web OPFS library (aligns with future hcp-gallery).
+ * Gallery index types. Bytes are addressed by document id, not by a path field.
  */
 
 export const LIBRARY_INDEX_VERSION = 1;
@@ -27,8 +27,6 @@ export type GalleryDocument = {
   updatedAt: string;
   width: number;
   height: number;
-  /** Relative OPFS path to the .abccan package directory. */
-  abccanPath: string;
 };
 
 export type LibraryIndex = {

@@ -1,14 +1,14 @@
 /**
- * Debounced autosave into `drafts/{docId}/`.
+ * Debounced autosave into `draft/{docId}`.
  *
- * Drafts sit beside the document packages, never inside them: a quota error or
- * a half-written draft must not be able to damage a file the user saved on
- * purpose. The board decides at open time whether a draft is newer than the
- * package and offers recovery.
+ * The project bytes are not rewritten here. A quota error on the draft must
+ * not replace a save the user asked for. The board decides at open time
+ * whether a draft is newer than the package and offers recovery.
  */
 
 import type { BrushEngine, DocumentView } from "@hcp/brush-api";
 import type { GalleryLibrary } from "@hcp/gallery";
+import { saveHistoryEnabled } from "../gallery/save-history";
 
 /** Autosave state surfaced to the board chrome. */
 export type AutosaveState = "idle" | "saving" | "saved" | "error";
@@ -74,6 +74,11 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
     if (!exportSnapshot) {
       // Composite-only engine: autosave would duplicate the whole bitmap on
       // every edit for no recovery benefit, so it stays manual-save only.
+      dirty = false;
+      return true;
+    }
+    if (!saveHistoryEnabled()) {
+      // The checkbox is off: leave any existing draft alone and skip this write.
       dirty = false;
       return true;
     }

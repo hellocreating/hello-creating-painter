@@ -1,6 +1,6 @@
 /**
- * OPFS adapter for the gallery. Index rules and package layout live in Rust;
- * this class only reads and writes bytes, then applies the path effects Rust returns.
+ * Gallery adapter. Index rules live in Rust. Bytes go through `GalleryByteStore`
+ * under `doc/{id}/…` and `draft/{id}`. This class does not open OPFS itself.
  */
 
 import { base64ToBytes, blobFromBase64, bytesToBase64 } from "./bytes";
@@ -16,18 +16,15 @@ import {
 } from "./core";
 import { ALLOW_CROSS_FOLDER_COVER } from "./features";
 import type { AbccanDocumentV1, AbccanManifestV1, AbccanPackageV0, AbccanPackageV1 } from "./format";
+import { openHcpStore } from "./idb-store";
+import { migrateOpfsOnce } from "./migrate-opfs";
 import {
-  blobUrlFor,
-  ensureDir,
-  getDir,
-  getOpfsRoot,
-  readBlobFile,
-  readTextFile,
-  removeDir,
-  removeFile,
-  writeBlobFile,
-  writeTextFile,
-} from "./opfs";
+  draftKey,
+  historyKey,
+  projectKey,
+  thumbKey,
+  type GalleryByteStore,
+} from "./store";
 import {
   TRASH_FOLDER_ID,
   type AbccanManifestV0,
@@ -36,17 +33,11 @@ import {
   type LibraryIndex,
 } from "./types";
 
-const INDEX_PATH = "library.json";
-/** Autosave drafts live outside every document package so a bad write can't corrupt it. */
-const DRAFT_DIR = "drafts";
-
-type PathEffect =
-  | { op: "movePackage"; from: string; to: string }
-  | { op: "deletePackage"; path: string };
+type ByteEffect = { op: "deleteBytes"; documentId: string };
 
 type Transition = {
   index: LibraryIndex;
-  effects: PathEffect[];
+  effects: ByteEffect[];
   error?: string;
   folder?: GalleryFolder;
   document?: GalleryDocument;
@@ -54,44 +45,55 @@ type Transition = {
 
 type ThumbMaker = (composite: Blob) => Promise<Blob>;
 
-/** Package path of one document's autosave draft. */
-function draftPath(docId: string): string {
-  return `${DRAFT_DIR}/${docId}`;
-}
-
 /** Generates a short unique id with a prefix. The clock stays on this side. */
 function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** OPFS-backed gallery. Mutations go through `hcp-wasm`. */
+/** Stable id for a new document. Existing ids are left unchanged. */
+function newDocumentId(): string {
+  return crypto.randomUUID();
+}
+
+/** IndexedDB-backed gallery. Mutations go through `hcp-wasm`. */
 export class GalleryLibrary {
-  private root: FileSystemDirectoryHandle;
+  private store: GalleryByteStore;
   private index: LibraryIndex;
+  private indexRev: number;
   private makeThumb: ThumbMaker | null;
 
   private constructor(
-    root: FileSystemDirectoryHandle,
+    store: GalleryByteStore,
     index: LibraryIndex,
+    indexRev: number,
     makeThumb: ThumbMaker | null,
   ) {
-    this.root = root;
+    this.store = store;
     this.index = index;
+    this.indexRev = indexRev;
     this.makeThumb = makeThumb;
   }
 
   /**
-   * Opens the OPFS library. `makeThumb` is the shell's canvas thumbnail;
-   * the package codec never draws one.
+   * Opens the IndexedDB library. An empty store copies an old OPFS library once.
+   * `makeThumb` is the shell's canvas thumbnail; the package codec never draws one.
    */
   static async open(options: { makeThumb?: ThumbMaker } = {}): Promise<GalleryLibrary> {
     await initGalleryCore();
-    const root = await getOpfsRoot();
-    const raw = await readTextFile(root, INDEX_PATH);
+    const store = await openHcpStore();
     const now = new Date().toISOString();
-    const index = JSON.parse(loadGallery(raw ?? "", now)) as LibraryIndex;
-    const lib = new GalleryLibrary(root, index, options.makeThumb ?? null);
-    await lib.persist();
+    let saved = await store.readIndex();
+    if (!saved) {
+      const migrated = await migrateOpfsOnce(store);
+      if (migrated) {
+        const json = loadGallery(migrated, now);
+        const rev = await store.writeIndex(json, 0);
+        saved = { json, rev };
+      }
+    }
+    const index = JSON.parse(loadGallery(saved?.json ?? "", now)) as LibraryIndex;
+    const lib = new GalleryLibrary(store, index, saved?.rev ?? 0, options.makeThumb ?? null);
+    if (!saved) await lib.persist();
     return lib;
   }
 
@@ -164,7 +166,7 @@ export class GalleryLibrary {
     return answer.document;
   }
 
-  /** Registers a new empty document entry and package path (no pixels yet). */
+  /** Registers a new empty document. Its id stays fixed for the life of the work. */
   async createDocument(options: {
     folderId: string;
     title?: string;
@@ -173,7 +175,7 @@ export class GalleryLibrary {
   }): Promise<GalleryDocument> {
     const result = await this.transition({
       op: "createDocument",
-      id: newId("d"),
+      id: newDocumentId(),
       folderId: options.folderId,
       title: options.title?.trim() || `未命名 ${new Date().toLocaleString("zh-CN")}`,
       width: options.width,
@@ -209,8 +211,8 @@ export class GalleryLibrary {
       savedAt: new Date().toISOString(),
     };
     if (options.engineHint) manifest.engineHint = options.engineHint;
-    await this.writeEncoded(
-      doc.abccanPath,
+    await this.writePackage(
+      projectKey(doc.id),
       encodePackageV0(
         JSON.stringify({
           manifest: JSON.stringify(manifest),
@@ -266,8 +268,8 @@ export class GalleryLibrary {
     if (options.engineHint) manifest.engineHint = options.engineHint;
     const composite = options.composite ?? null;
     const thumb = composite ? await this.thumbOf(composite) : null;
-    await this.writeEncoded(
-      doc.abccanPath,
+    await this.writePackage(
+      projectKey(doc.id),
       encodePackageV1(await this.v1Request(manifest, options.document, composite, thumb, false)),
     );
     const result = await this.transition({
@@ -296,7 +298,7 @@ export class GalleryLibrary {
   > {
     const doc = this.getDocument(docId);
     if (!doc) return null;
-    return this.loadBundleAt(doc.abccanPath);
+    return this.loadBundleAt(projectKey(doc.id));
   }
 
   /** Writes an autosave draft for `docId` (document only, no previews). */
@@ -315,29 +317,33 @@ export class GalleryLibrary {
       documentFile: "document.json",
     };
     if (options.engineHint) manifest.engineHint = options.engineHint;
-    await this.writeEncoded(
-      draftPath(docId),
+    await this.writePackage(
+      draftKey(docId),
       encodePackageV1(await this.v1Request(manifest, options.document, null, null, true)),
     );
   }
 
   /** Reads the draft left by an interrupted session, if any. */
   async readDraft(docId: string): Promise<AbccanPackageV1 | null> {
-    const bundle = await this.loadBundleAt(draftPath(docId));
+    const bundle = await this.loadBundleAt(draftKey(docId));
     return bundle?.kind === "v1" ? bundle.pack : null;
   }
 
   /** Drops a draft after a successful save or an explicit discard. */
   async clearDraft(docId: string): Promise<void> {
-    await removeDir(this.root, draftPath(docId));
+    await this.store.delete(draftKey(docId));
   }
 
-  /** Object URL for thumb.png (revoke when done). */
+  /** Object URL for the stored thumbnail (revoke when done). */
   async thumbObjectUrl(doc: GalleryDocument): Promise<string | null> {
-    return blobUrlFor(this.root, `${doc.abccanPath}/thumb.png`);
+    const stored = await this.store.read(thumbKey(doc.id));
+    if (!stored) return null;
+    const buffer = new ArrayBuffer(stored.bytes.byteLength);
+    new Uint8Array(buffer).set(stored.bytes);
+    return URL.createObjectURL(new Blob([buffer], { type: "image/png" }));
   }
 
-  /** Soft-deletes documents into trash and moves their package directories. */
+  /** Soft-deletes documents. Their bytes stay until a permanent delete. */
   async moveToTrash(docIds: string[]): Promise<void> {
     await this.transition({ op: "moveToTrash", docIds, now: new Date().toISOString() });
   }
@@ -352,7 +358,7 @@ export class GalleryLibrary {
     });
   }
 
-  /** Permanently deletes trash entries and their packages. */
+  /** Permanently deletes trash entries and the bytes stored under those ids. */
   async deleteForever(docIds: string[]): Promise<void> {
     await this.transition({ op: "deleteForever", docIds });
   }
@@ -436,8 +442,8 @@ export class GalleryLibrary {
   }
 
   /**
-   * Applies a command. Path effects hit OPFS before the new index is stored,
-   * so a failed copy does not point the index at a missing package.
+   * Applies a command. Byte deletes run before the new index is stored,
+   * so a failed delete does not drop the row while the bytes remain.
    */
   private async transition(command: object): Promise<Transition> {
     const raw = applyGallery(JSON.stringify(this.index), JSON.stringify(command), ALLOW_CROSS_FOLDER_COVER);
@@ -454,21 +460,24 @@ export class GalleryLibrary {
     return result;
   }
 
-  /** Copies or deletes package directories named by Rust. */
-  private async applyEffects(effects: PathEffect[]): Promise<void> {
+  /** Deletes the bytes Rust named. Folder moves do not come through here. */
+  private async applyEffects(effects: ByteEffect[]): Promise<void> {
     for (const effect of effects) {
-      if (effect.op === "movePackage") {
-        await this.copyPackageDir(effect.from, effect.to);
-        await removeDir(this.root, effect.from);
-      } else {
-        await removeDir(this.root, effect.path);
-      }
+      if (effect.op === "deleteBytes") await this.deleteDocumentBytes(effect.documentId);
     }
   }
 
-  /** Persists library.json. */
+  /** Removes the project, history, thumbnail, and draft for one document. */
+  private async deleteDocumentBytes(documentId: string): Promise<void> {
+    await this.store.delete(projectKey(documentId));
+    await this.store.delete(historyKey(documentId));
+    await this.store.delete(thumbKey(documentId));
+    await this.store.delete(draftKey(documentId));
+  }
+
+  /** Persists the index JSON and bumps its revision. */
   private async persist(): Promise<void> {
-    await writeTextFile(this.root, INDEX_PATH, JSON.stringify(this.index, null, 2));
+    this.indexRev = await this.store.writeIndex(JSON.stringify(this.index), this.indexRev);
   }
 
   /** Uses the shell thumbnail callback. Saving a composite without one is a setup error. */
@@ -508,33 +517,41 @@ export class GalleryLibrary {
     });
   }
 
-  /** Writes the file table Rust returned and deletes the unused gzip sibling. */
-  private async writeEncoded(packageDir: string, responseJson: string): Promise<void> {
+  /** Stores the file table Rust returned under one key, plus a thumbnail when present. */
+  private async writePackage(key: string, responseJson: string): Promise<void> {
     const response = JSON.parse(responseJson) as {
       ok: boolean;
       error?: string;
-      remove?: string | null;
       files?: { path: string; base64: string }[];
     };
     if (!response.ok || !response.files) throw new Error(response.error || "作品包编码失败");
-    await ensureDir(this.root, packageDir);
-    if (response.remove) await removeFile(this.root, `${packageDir}/${response.remove}`);
-    for (const file of response.files) {
-      const blob = blobFromBase64(file.base64);
-      if (!blob) continue;
-      await writeBlobFile(this.root, `${packageDir}/${file.path}`, blob);
-    }
+    await this.putBytes(key, new TextEncoder().encode(JSON.stringify({ files: response.files })));
+    const thumb = response.files.find((file) => file.path === "thumb.png");
+    const documentId = documentIdFromKey(key);
+    if (!thumb || !documentId) return;
+    const bytes = base64ToBytes(thumb.base64);
+    await this.putBytes(thumbKey(documentId), bytes);
   }
 
-  /** Reads a package at an explicit path, preferring v1 over v0. */
+  /** Reads a stored package, preferring v1 over v0. */
   private async loadBundleAt(
-    packagePath: string,
+    key: string,
   ): Promise<
     | { kind: "v1"; pack: AbccanPackageV1 }
     | { kind: "v0"; pack: AbccanPackageV0; flat: true }
     | null
   > {
-    const files = await readPackageFiles(this.root, packagePath);
+    const stored = await this.store.read(key);
+    if (!stored) return null;
+    let files: { path: string; base64: string }[];
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(stored.bytes)) as {
+        files?: { path: string; base64: string }[];
+      };
+      files = parsed.files ?? [];
+    } catch {
+      return null;
+    }
     if (!files.length) return null;
     const request = JSON.stringify({ files });
     const v1 = JSON.parse(decodePackageV1(request)) as {
@@ -578,18 +595,17 @@ export class GalleryLibrary {
     };
   }
 
-  /** Recursively copies one package directory into another path. */
-  private async copyPackageDir(fromPath: string, toPath: string): Promise<void> {
-    if (fromPath === toPath) return;
-    let source: FileSystemDirectoryHandle;
-    try {
-      source = await getDir(this.root, fromPath);
-    } catch {
-      return;
-    }
-    const target = await ensureDir(this.root, toPath);
-    await copyDirectory(source, target);
+  /** Writes bytes and stores the revision the backend returns. */
+  private async putBytes(key: string, bytes: Uint8Array): Promise<void> {
+    const current = await this.store.read(key);
+    await this.store.write(key, bytes, current?.rev ?? 0);
   }
+}
+
+/** `doc/{id}/psd` yields the document id. Draft keys do not. */
+function documentIdFromKey(key: string): string | null {
+  const match = /^doc\/([^/]+)\/psd$/.exec(key);
+  return match?.[1] ?? null;
 }
 
 /** Turns a data URL into PNG bytes. Unusable URLs are skipped. */
@@ -599,60 +615,5 @@ async function dataUrlToBytes(dataUrl: string): Promise<Uint8Array | null> {
     return new Uint8Array(await blob.arrayBuffer());
   } catch {
     return null;
-  }
-}
-
-/** Lists every file under a package directory as base64, relative to that directory. */
-async function readPackageFiles(
-  root: FileSystemDirectoryHandle,
-  packagePath: string,
-): Promise<{ path: string; base64: string }[]> {
-  let source: FileSystemDirectoryHandle;
-  try {
-    source = await getDir(root, packagePath);
-  } catch {
-    return [];
-  }
-  const files: { path: string; base64: string }[] = [];
-  await collectFiles(source, "", files);
-  return files;
-}
-
-/** Walks an OPFS directory and records relative paths. */
-async function collectFiles(
-  dir: FileSystemDirectoryHandle,
-  prefix: string,
-  files: { path: string; base64: string }[],
-): Promise<void> {
-  for await (const [name, handle] of (dir as IterableDirectory).entries()) {
-    const path = prefix ? `${prefix}/${name}` : name;
-    if (handle.kind === "directory") {
-      await collectFiles(handle as FileSystemDirectoryHandle, path, files);
-      continue;
-    }
-    const blob = await readBlobFile(dir, name);
-    if (!blob) continue;
-    files.push({ path, base64: bytesToBase64(new Uint8Array(await blob.arrayBuffer())) });
-  }
-}
-
-/** OPFS directory iteration; the DOM lib omits async iterables without a lib flag. */
-type IterableDirectory = FileSystemDirectoryHandle & {
-  entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
-};
-
-/** Recursively copies files and subdirectories between OPFS handles. */
-async function copyDirectory(
-  source: FileSystemDirectoryHandle,
-  target: FileSystemDirectoryHandle,
-): Promise<void> {
-  for await (const [name, handle] of (source as IterableDirectory).entries()) {
-    if (handle.kind === "directory") {
-      const child = await target.getDirectoryHandle(name, { create: true });
-      await copyDirectory(handle as FileSystemDirectoryHandle, child);
-      continue;
-    }
-    const file = await (handle as FileSystemFileHandle).getFile();
-    await writeBlobFile(target, name, file);
   }
 }

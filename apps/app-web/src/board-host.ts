@@ -21,6 +21,7 @@ import {
 import { createEngineById } from "./engine-registry";
 import { workspaceMarkup } from "./board/workspace-markup";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
+import { saveHistoryEnabled, setSaveHistoryEnabled } from "./gallery/save-history";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import { createCanvasViewport } from "./canvas/viewport";
@@ -988,9 +989,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
 
   /**
-   * Saves the current document into the bound gallery package.
-   * Engines with snapshots write `.abccan` v1 (layers + strokes); bitmap-only
-   * engines keep the v0 composite path.
+   * Saves the current document under `doc/{id}/psd` and refreshes the thumbnail.
+   * This does not rewrite the project on every stroke.
    */
   async function saveDocument(): Promise<void> {
     const composite = await engine.exportComposite();
@@ -1030,6 +1030,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#redoBtn")?.addEventListener("click", performRedo);
   root.querySelector("#mobileUndoBtn")?.addEventListener("click", performUndo);
   root.querySelector("#mobileRedoBtn")?.addEventListener("click", performRedo);
+  const historyBox = root.querySelector<HTMLInputElement>("#saveHistory");
+  if (historyBox) {
+    historyBox.checked = saveHistoryEnabled();
+    historyBox.addEventListener("change", () => setSaveHistoryEnabled(historyBox.checked));
+  }
   root.querySelector("#saveBtn")?.addEventListener("click", () => {
     void saveDocument().catch((err) => {
       notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");

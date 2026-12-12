@@ -151,8 +151,7 @@ mod tests {
         index = index_of(&trashed);
         assert!(cover_id(&index, "f_default").is_none());
         assert!(index["recent"].as_array().unwrap().is_empty());
-        assert_eq!(trashed["effects"][0]["op"], "movePackage");
-        assert_eq!(trashed["effects"][0]["to"], "trash/d1.abccan");
+        assert!(trashed["effects"].as_array().unwrap().is_empty());
         assert!(query(&index, json!({"op":"folderCover","folderId":"f_default"}), true)["document"].is_null());
     }
 
@@ -180,7 +179,7 @@ mod tests {
             false,
         );
         assert!(cover_id(&index_of(&moved), "f_default").is_none());
-        assert_eq!(moved["effects"][0]["to"], "folders/f_b/d1.abccan");
+        assert!(moved["effects"].as_array().unwrap().is_empty());
 
         let kept = apply(
             &index,
@@ -218,7 +217,7 @@ mod tests {
                 {"id":"f_b","name":"乙","createdAt":"t0","coverDocId":"d1"}
             ],
             "documents": [
-                {"id":"d1","folderId":"f_default","title":"画","updatedAt":"t1","width":1,"height":1,"abccanPath":"folders/f_default/d1.abccan"}
+                {"id":"d1","folderId":"f_default","title":"画","updatedAt":"t1","width":1,"height":1}
             ],
             "trash": [],
             "recent": []
@@ -257,6 +256,25 @@ mod tests {
         assert_eq!(docs[0]["id"], "d25");
         assert!(docs.iter().all(|doc| doc["id"] != "d1"));
         assert_eq!(index["recent"].as_array().unwrap().len(), 24);
+    }
+
+    #[test]
+    fn emptying_trash_names_the_document_bytes() {
+        let mut index = load("");
+        index = index_of(&apply(
+            &index,
+            json!({"op":"createDocument","id":"d1","folderId":"f_default","title":"画","width":1,"height":1,"now":"t1"}),
+            false,
+        ));
+        index = index_of(&apply(
+            &index,
+            json!({"op":"moveToTrash","docIds":["d1"],"now":"t2"}),
+            false,
+        ));
+        let emptied = apply(&index, json!({"op":"emptyTrash"}), false);
+        assert!(index_of(&emptied)["trash"].as_array().unwrap().is_empty());
+        assert_eq!(emptied["effects"][0]["op"], "deleteBytes");
+        assert_eq!(emptied["effects"][0]["documentId"], "d1");
     }
 
     #[test]

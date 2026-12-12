@@ -1,6 +1,6 @@
 /**
  * Web gallery library. Rules live in `hcp-gallery` / `hcp-file`; this package
- * keeps OPFS byte IO and the wasm call.
+ * keeps the IndexedDB byte store and the wasm call.
  */
 
 export {
