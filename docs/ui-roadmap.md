@@ -30,7 +30,7 @@ UI 是否真的变好，只看四条，不看「像不像某某软件」：
 | 阴影策略 | 混用：`0 4px 12px / .35`、`0 3px 10px / .45`、`0 1px 4px / .55`、`inset 1px 1px 0 rgb(255 255 255 / .1)` | 两处 CSS 各写一套 |
 | 图标 | Material Symbols Outlined，字体按 `icon_names` 子集加载 | `apps/app-web/index.html`、`src/icons.ts` |
 | 桌面布局 | 左工具轨 + 中画布 + 右 dock（调色 / 粗细 / 图层） | `board-host.ts` |
-| 移动布局 | `@media (max-width:900px)`：右栏隐藏，右下调色 puck + 图层抽屉 | `styles.css:600`、`layers/layer-drawer.ts` |
+| 移动布局 | 手机和平板（`data-chrome="float"`）：右栏隐藏，右下调色 puck + 图层抽屉；电脑保持侧边栏 | `platform.ts`、`styles.css`、`layers/layer-drawer.ts` |
 | 移动浮窗 | 调色 sheet + 图层抽屉，`onOpenChange` 互斥 | `color/mobile-palette.ts`、`layers/layer-drawer.ts` |
 | 调色面板 | 叠放前景/背景色块（切角）+ 模式下拉同排 + 取色面 + 最近色条；粗细行左侧有直径预览环 | `color/color-pair-control.ts`、`ui/brush-size-preview.ts`、`board-host.ts` |
 | 手势 | `canvas/touch-gestures.ts`（2026-12-09）：两指捏合 / 拖动 / 扭转 + 2/3/4 指点按，捕获相先于笔刷 | `apps/app-web/src/canvas/touch-gestures.ts` |

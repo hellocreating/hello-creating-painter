@@ -126,17 +126,10 @@ export function createLayerDrawer(options: LayerDrawerOptions): LayerDrawerHandl
     trigger.focus();
   };
 
-  // The drawer only exists for the mobile breakpoint; drop the state when the
-  // layout goes back to desktop so it does not reappear open.
-  const onResize = (): void => {
-    if (window.innerWidth > 900) closeDrawer();
-  };
-
   trigger.addEventListener("click", onTriggerClick);
   sheet.addEventListener("click", onSheetClick);
   document.addEventListener("pointerdown", onDocPointerDown, true);
   document.addEventListener("keydown", onDocKey, true);
-  window.addEventListener("resize", onResize);
   render();
 
   return {
@@ -154,7 +147,6 @@ export function createLayerDrawer(options: LayerDrawerOptions): LayerDrawerHandl
       sheet.removeEventListener("click", onSheetClick);
       document.removeEventListener("pointerdown", onDocPointerDown, true);
       document.removeEventListener("keydown", onDocKey, true);
-      window.removeEventListener("resize", onResize);
     },
   };
 }

@@ -93,17 +93,10 @@ export function createMobilePalette(options: MobilePaletteOptions): MobilePalett
     puck.focus();
   };
 
-  // A resize past the mobile breakpoint hides the card via CSS; drop the state
-  // so it does not reappear open when the window narrows again.
-  const onResize = (): void => {
-    if (window.innerWidth > 900) closeSheet();
-  };
-
   puck.addEventListener("click", onPuckClick);
   sheet.addEventListener("click", onSheetClick);
   document.addEventListener("pointerdown", onDocPointerDown, true);
   document.addEventListener("keydown", onDocKey, true);
-  window.addEventListener("resize", onResize);
   render();
 
   return {
@@ -127,7 +120,6 @@ export function createMobilePalette(options: MobilePaletteOptions): MobilePalett
       sheet.removeEventListener("click", onSheetClick);
       document.removeEventListener("pointerdown", onDocPointerDown, true);
       document.removeEventListener("keydown", onDocKey, true);
-      window.removeEventListener("resize", onResize);
     },
   };
 }

@@ -417,9 +417,8 @@ body {
 }
 
 /* —— Mobile palette floater (Sketchbook-style) ——
- * The right dock is hidden under 900px, so phones get a compact colour puck
- * over the canvas that expands into a floating palette card. Desktop keeps the
- * dock and hides this block entirely. */
+ * Phones and tablets (`data-chrome="float"`) hide the right dock and use a
+ * compact colour puck over the canvas. Computers keep the dock and hide this. */
 .mobile-palette {
   display: none;
 }
@@ -963,8 +962,8 @@ body {
   outline-offset: -2px;
 }
 
-/* —— 画布优先（P1）：窄屏的左下撤销 / 重做与隐藏界面 ——
- * 移动端把「撤销 / 重做」放到拇指区；顶栏那一对在同一断点隐藏，只留一处。
+/* —— 画布优先（P1）：手机和平板的左下撤销 / 重做与隐藏界面 ——
+ * 浮窗布局把「撤销 / 重做」放到拇指区；顶栏那一对藏起来，只留一处。
  * 隐藏界面时 chrome 淡出、网格塌缩，画布拿到整宽，恢复角标是唯一出口。 */
 .mobile-corner-left {
   display: none;
@@ -1036,7 +1035,8 @@ body {
   display: inline-flex;
 }
 
-@media (max-width: 900px) {
+/* 手机和平板，不看窗口宽度。横屏平板往往宽过 900px，仍用浮窗。 */
+html[data-chrome="float"] {
   /* 撤销 / 重做只留在左下拇指区；顶栏那一对藏起来避免两处入口。 */
   #undoBtn,
   #redoBtn {
@@ -1227,8 +1227,8 @@ body {
   }
 
   /* —— Right-edge panel rail: layer drawer ——
-   * Same idea as the colour puck: the dock is hidden below 900px, so panel
-   * triggers float at the right edge and their sheet expands leftwards.
+   * Same idea as the colour puck: the dock is hidden on phones and tablets, so
+   * panel triggers float at the right edge and their sheet expands leftwards.
    * The rail sits just under the top bar, keeping the thumb clear of the
    * canvas centre and pairing with the palette puck down in the corner. */
   .mobile-panel-rail {
@@ -2215,7 +2215,7 @@ body {
   height: 100%;
 }
 
-@media (max-width: 900px) {
+html[data-chrome="float"] {
   /* 特异性要盖过上面的三列规则，否则隐藏的右栏仍占 280px。 */
   #collabWorkspace[data-dock-left="collapsed"]:not(.is-sides-swapped),
   #collabWorkspace.is-sides-swapped[data-dock-left="collapsed"],
@@ -2229,7 +2229,7 @@ body {
     grid-template-columns: var(--ws-left-w) 1fr;
   }
 
-  /* 窄屏右栏本来就隐藏，折叠态不能把它再撑出来。 */
+  /* 浮窗布局的右栏本来就隐藏，折叠态不能把它再撑出来。 */
   #collabWorkspace[data-dock-right="collapsed"] #dockRight,
   #collabWorkspace[data-dock-left="collapsed"] #dockRight {
     display: none;

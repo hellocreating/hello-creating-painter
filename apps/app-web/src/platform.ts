@@ -10,6 +10,9 @@
 /** Values written to `<html data-platform>`; matches the token overrides in ui-tokens.css. */
 export type ShellPlatform = "ios" | "android" | "harmony" | "desktop";
 
+/** Workspace chrome: floating panels on phones and tablets, side docks on computers. */
+export type ShellChrome = "float" | "dock";
+
 const THEME_KEY = "hcp-theme";
 
 /** True when the UA looks like an iPad pretending to be a Mac. */
@@ -28,6 +31,19 @@ export function detectPlatform(): ShellPlatform {
   if (/HarmonyOS|OpenHarmony|ArkWeb/.test(ua)) return "harmony";
   if (/Android/.test(ua)) return "android";
   return "desktop";
+}
+
+/**
+ * Chooses floating panels or side docks from the device, not the window width.
+ * Phones and tablets float. Computers keep the docks, including a narrow window.
+ * A desktop user agent whose only pointer is a touch screen (a Windows tablet)
+ * is treated as a tablet.
+ */
+export function detectChrome(): ShellChrome {
+  if (detectPlatform() !== "desktop") return "float";
+  const coarse = window.matchMedia("(pointer: coarse)").matches;
+  const noHover = window.matchMedia("(hover: none)").matches;
+  return coarse && noHover ? "float" : "dock";
 }
 
 /** Stored manual choice, or null when the user has not picked one. */
@@ -60,6 +76,7 @@ export function initShellPlatform(): void {
   const theme = resolveTheme();
   root.dataset.theme = theme;
   root.dataset.platform = detectPlatform();
+  root.dataset.chrome = detectChrome();
   // Native widgets and scrollbars follow color-scheme, not our CSS tokens.
   root.style.colorScheme = theme;
 }
