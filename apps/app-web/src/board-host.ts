@@ -242,7 +242,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     onState: setAutosaveState,
   });
 
-  /** Appends a finished stroke or layer edit. View changes have nothing to append. */
+  /**
+   * Appends a finished stroke or layer edit, then schedules the draft.
+   * View changes have nothing to append and only refresh the draft.
+   */
   function noteEdit(): void {
     const history = engine as typeof engine & {
       takeStrokeRecord?: () => object | null;
@@ -260,7 +263,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     })().catch((err) => {
       notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
     });
-    noteEdit();
+    autosave.schedule();
   }
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");

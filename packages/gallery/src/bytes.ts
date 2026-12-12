@@ -1,9 +1,12 @@
 /** Standard base64 for the JSON envelopes `hcp-wasm` and `hcp-ffi` share. */
 
-/** Encodes bytes as standard base64 without blowing the argument stack. */
+/**
+ * Encodes bytes as standard base64.
+ * Each spread stays at 1024 arguments so Safari does not overflow its call stack.
+ */
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
-  const size = 0x8000;
+  const size = 0x400;
   for (let offset = 0; offset < bytes.length; offset += size) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + size));
   }
