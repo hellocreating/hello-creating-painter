@@ -1885,12 +1885,13 @@ body.is-dock-split-dragging * {
 .room-perm-badge.is-on { border-color: var(--ui-ok); color: var(--ui-ok); }
 .room-perm-badge.is-off { border-color: var(--ui-danger); color: var(--ui-danger); }
 
-/* Phones and tablets drop the right dock. A narrow computer window keeps it. */
-html[data-chrome="float"] #collabWorkspace { grid-template-columns: var(--ws-left-w) 1fr; }
+/* Phones and tablets drop the right dock. The left rail overlays the canvas
+ * instead of reserving a grid column (that column was a tall empty strip). */
+html[data-chrome="float"] #collabWorkspace { grid-template-columns: 1fr; }
 html[data-chrome="float"] #dockGutterLeft,
 html[data-chrome="float"] #dockGutterRight,
 html[data-chrome="float"] #dockRight { display: none; }
-html[data-chrome="float"] #dockCenter { grid-column: 2; }
+html[data-chrome="float"] #dockCenter { grid-column: 1; }
 
 /* ── 触控命中区（§3.1 / §2.8）──
  * 只放大几何，不改配色与排布，保证两种输入模式仍是同一个产品。 */

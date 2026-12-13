@@ -2353,17 +2353,14 @@ html[data-chrome="float"] .gallery-selection-bar {
 }
 
 html[data-chrome="float"] {
-  /* 特异性要盖过上面的三列规则，否则隐藏的右栏仍占 280px。 */
+  /* 浮窗左轨叠在画布上，折叠也不能再留 28px/52px 空列。 */
   #collabWorkspace[data-dock-left="collapsed"]:not(.is-sides-swapped),
   #collabWorkspace.is-sides-swapped[data-dock-left="collapsed"],
   #collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"],
-  #collabWorkspace.is-sides-swapped[data-dock-left="collapsed"][data-dock-right="collapsed"] {
-    grid-template-columns: 28px 1fr;
-  }
-
+  #collabWorkspace.is-sides-swapped[data-dock-left="collapsed"][data-dock-right="collapsed"],
   #collabWorkspace[data-dock-right="collapsed"]:not(.is-sides-swapped):not([data-dock-left="collapsed"]),
   #collabWorkspace.is-sides-swapped[data-dock-right="collapsed"]:not([data-dock-left="collapsed"]) {
-    grid-template-columns: var(--ws-left-w) 1fr;
+    grid-template-columns: 1fr;
   }
 
   /* 浮窗布局的右栏本来就隐藏，折叠态不能把它再撑出来。 */
@@ -2827,33 +2824,52 @@ html[data-handset="1"] #mobileToolBtn {
   display: none;
 }
 
+html[data-chrome="float"] #collabWorkspace,
+html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"],
+html[data-chrome="float"] #collabWorkspace[data-dock-right="collapsed"],
+html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"],
 html[data-handset="1"] #collabWorkspace,
 html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"],
 html[data-handset="1"] #collabWorkspace[data-dock-right="collapsed"],
 html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"] {
-  grid-template-columns: var(--ws-left-w) 1fr;
+  grid-template-columns: 1fr;
 }
 
+/* 浮窗左轨：贴画布左上，高度跟工具走，避免整列空壳。 */
+html[data-chrome="float"] #dockLeft,
 html[data-handset="1"] #dockLeft {
   display: flex;
-  position: relative;
-  left: auto;
+  position: absolute;
+  left: 8px;
+  top: 8px;
   bottom: auto;
-  width: auto;
-  max-height: none;
-  z-index: auto;
+  width: var(--ui-rail-w);
+  height: max-content;
+  max-height: calc(100% - 16px);
+  z-index: var(--ui-z-dock);
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: color-mix(in srgb, var(--ui-panel) 94%, transparent);
+  box-shadow: var(--ui-shadow-2);
 }
 
-html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount {
+html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
+html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #chromeShelfMount,
+html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
+html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"] #chromeShelfMount {
   display: flex;
 }
 
+html[data-chrome="float"] .dock-collapse[data-dock-collapse="left"],
 html[data-handset="1"] .dock-collapse[data-dock-collapse="left"] {
   display: none;
 }
 
+html[data-chrome="float"] #dockCenter,
 html[data-handset="1"] #dockCenter {
-  grid-column: 2;
+  grid-column: 1;
 }
 
 .brush-pack {
