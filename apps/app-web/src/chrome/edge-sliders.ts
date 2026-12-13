@@ -1,7 +1,8 @@
 /**
- * Size and opacity controls that stick out of the tool rail as two small tabs.
- * Dragging a tab up or down changes the value and shows a square preview:
- * the number sits in the corner and a circle shows the diameter or the opacity.
+ * Size and opacity sliders pinned to the left dock's outer edge. Each slider
+ * owns half of the dock height; the tab thumb sits at the height that matches
+ * its value and follows the pointer while dragging. During a drag a square
+ * preview shows the number in the corner and a circle for diameter/opacity.
  */
 
 export type EdgeSliderOptions = {
@@ -16,7 +17,7 @@ export type EdgeSliderOptions = {
 };
 
 export type EdgeSliderHandle = {
-  /** Moves the tabs next to the brush button after the dock changes size. */
+  /** Re-anchors the tracks to the dock edge and refreshes the thumb positions. */
   place(): void;
   /** Drops the preview and the listeners when the board host is torn down. */
   close(): void;
@@ -24,39 +25,77 @@ export type EdgeSliderHandle = {
 
 type EdgeKind = "size" | "opacity";
 
+/** Brush diameter bounds; mapped exponentially so small sizes stay precise. */
+const MIN_SIZE = 1;
+const MAX_SIZE = 128;
+/** Thumb height in px; kept in sync with .edge-nub in styles.css. */
+const THUMB_H = 26;
+
 /** Clamps a finite number into an inclusive range. */
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/** Builds the two tabs and the preview card they share while dragging. */
+/** Maps a diameter to the 0..1 thumb fraction (bottom = MIN_SIZE). */
+function sizeToT(size: number): number {
+  return clamp(Math.log(clamp(size, MIN_SIZE, MAX_SIZE) / MIN_SIZE) / Math.log(MAX_SIZE / MIN_SIZE), 0, 1);
+}
+
+/** Maps a 0..1 thumb fraction back to a diameter in whole pixels. */
+function tToSize(t: number): number {
+  return clamp(Math.round(MIN_SIZE * Math.pow(MAX_SIZE / MIN_SIZE, clamp(t, 0, 1))), MIN_SIZE, MAX_SIZE);
+}
+
+/** Builds the two half-height tracks, their thumbs, and the shared preview card. */
 export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle {
   const root = document.createElement("div");
   root.className = "edge-sliders";
   root.innerHTML = `
-    <button type="button" class="edge-nub" data-edge="size" aria-label="粗细"><span class="edge-nub-tab"></span></button>
-    <button type="button" class="edge-nub" data-edge="opacity" aria-label="可见度"><span class="edge-nub-tab"></span></button>
+    <div class="edge-track" data-edge="size"><button type="button" class="edge-nub" data-edge="size" aria-label="粗细"><span class="edge-nub-tab"></span></button></div>
+    <div class="edge-track" data-edge="opacity"><button type="button" class="edge-nub" data-edge="opacity" aria-label="可见度"><span class="edge-nub-tab"></span></button></div>
   `;
   document.body.appendChild(root);
 
   let card: HTMLDivElement | null = null;
 
-  /** Puts the tabs on the right edge of the brush button, or the screen edge when the rail is hidden. */
+  /** Reads the 0..1 fraction a thumb should sit at for its current value. */
+  function valueT(kind: EdgeKind): number {
+    if (kind === "size") return sizeToT(options.getSize());
+    return clamp(options.getOpacity(), 0, 1);
+  }
+
+  /** Writes the value a 0..1 thumb fraction stands for. */
+  function applyT(kind: EdgeKind, t: number): void {
+    if (kind === "size") options.setSize(tToSize(t));
+    else options.setOpacity(clamp(t, 0, 1));
+  }
+
+  /** Moves every thumb to the height its value maps to. */
+  function syncThumbs(): void {
+    root.querySelectorAll<HTMLElement>(".edge-nub").forEach((nub) => {
+      const kind = nub.dataset.edge === "opacity" ? "opacity" : "size";
+      nub.style.bottom = `calc((100% - ${THUMB_H}px) * ${valueT(kind)})`;
+    });
+  }
+
+  /** Stretches the two tracks over the dock edge (screen edge when the rail is hidden). */
   function place(): void {
     const dock = document.getElementById("dockLeft");
-    const brush = dock?.querySelector<HTMLElement>(".tool-rail-btn");
-    const rect = brush?.getBoundingClientRect();
+    const rect = dock?.getBoundingClientRect();
     const dockOpen = Boolean(dock && getComputedStyle(dock).display !== "none" && rect && rect.width > 8);
     if (dockOpen && rect) {
       root.style.left = `${Math.round(rect.right - 2)}px`;
-      root.style.top = `${Math.round(rect.top + 6)}px`;
-      return;
+      root.style.top = `${Math.round(rect.top)}px`;
+      root.style.height = `${Math.round(rect.height)}px`;
+    } else {
+      root.style.left = "2px";
+      root.style.top = "8px";
+      root.style.height = `${Math.max(120, window.innerHeight - 16)}px`;
     }
-    root.style.left = "2px";
-    root.style.top = "96px";
+    syncThumbs();
   }
 
-  /** Shows the square preview beside the tab that is being dragged. */
+  /** Shows the square preview beside the thumb that is being dragged. */
   function showCard(kind: EdgeKind, anchor: HTMLElement): void {
     if (!card) {
       card = document.createElement("div");
@@ -99,12 +138,20 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     root.querySelectorAll(".edge-nub.is-active").forEach((node) => node.classList.remove("is-active"));
   }
 
-  /** Dragging up increases size or opacity. The card stays up until the pointer lifts. */
+  /** Converts a pointer Y into the 0..1 fraction of the track that owns the thumb. */
+  function tFromPointer(track: HTMLElement, clientY: number): number {
+    const rect = track.getBoundingClientRect();
+    if (rect.height <= 0) return 0;
+    return clamp((rect.bottom - clientY) / rect.height, 0, 1);
+  }
+
+  /** Dragging a thumb moves it with the pointer and writes the value it passes. */
   function onPointerDown(event: PointerEvent): void {
     if (document.documentElement.dataset.layoutEdit === "1") return;
     const nub = (event.target as HTMLElement | null)?.closest<HTMLElement>(".edge-nub");
     const kind = nub?.dataset.edge;
-    if (!nub || (kind !== "size" && kind !== "opacity")) return;
+    const track = nub?.closest<HTMLElement>(".edge-track");
+    if (!nub || !track || (kind !== "size" && kind !== "opacity")) return;
     event.preventDefault();
     nub.classList.add("is-active");
     try {
@@ -112,19 +159,14 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     } catch {
       // A cancelled pointer still updates the value through the move listener.
     }
-    const startY = event.clientY;
-    const startSize = options.getSize();
-    const startOpacity = options.getOpacity();
+    applyT(kind, tFromPointer(track, event.clientY));
+    syncThumbs();
     showCard(kind, nub);
 
-    /** Applies the vertical drag to the value the tab owns. */
+    /** Applies the pointer height to the value the thumb owns. */
     const onMove = (move: PointerEvent): void => {
-      const dy = startY - move.clientY;
-      if (kind === "size") {
-        options.setSize(clamp(startSize * Math.exp(dy * 0.012), 1, 128));
-      } else {
-        options.setOpacity(clamp(startOpacity + dy / 160, 0, 1));
-      }
+      applyT(kind, tFromPointer(track, move.clientY));
+      syncThumbs();
       paintCard(kind);
     };
     /** Ends the drag and hides the preview. */
@@ -145,7 +187,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
 
   return {
     place,
-    /** Removes the tabs, the preview, and the resize listener. */
+    /** Removes the tracks, the preview, and the resize listener. */
     close(): void {
       hideCard();
       root.removeEventListener("pointerdown", onPointerDown);

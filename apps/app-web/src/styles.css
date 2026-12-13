@@ -2698,45 +2698,71 @@ html[data-layout-edit="1"] .chrome-shelf-btn.is-drop {
   font-size: var(--ui-font-xs);
 }
 
-/* Tiny tabs on the rail edge. The visible nub is a few pixels; the button is the hit target. */
+/* Two half-height tracks on the rail edge; only the tabs catch the pointer. */
 .edge-sliders {
   position: fixed;
   z-index: 40;
   display: flex;
   flex-direction: column;
-  gap: 2px;
   width: 28px;
+  pointer-events: none;
+}
+
+.edge-track {
+  position: relative;
+  flex: 1 1 50%;
+  min-height: 0;
+}
+
+/* Faint guide line so each track reads as a slider lane. */
+.edge-track::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--ui-text);
+  opacity: 0.16;
 }
 
 .edge-nub {
+  position: absolute;
+  left: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
   width: 28px;
-  height: 28px;
+  height: 26px;
   margin: 0;
   padding: 0;
   border: none;
   background: transparent;
-  cursor: ns-resize;
+  cursor: grab;
+  pointer-events: auto;
   touch-action: none;
 }
 
+.edge-nub.is-active {
+  cursor: grabbing;
+}
+
 .edge-nub-tab {
-  width: 10px;
-  height: 18px;
-  border-radius: 0 4px 4px 0;
+  width: 12px;
+  height: 22px;
+  border-radius: 0 5px 5px 0;
   background: var(--ui-accent);
   pointer-events: none;
 }
 
 .edge-nub[data-edge="opacity"] .edge-nub-tab {
-  height: 14px;
   background: var(--ui-text);
   opacity: 0.55;
 }
 
 .edge-nub.is-active .edge-nub-tab {
-  width: 12px;
+  width: 14px;
   background: var(--ui-accent);
   opacity: 1;
 }
