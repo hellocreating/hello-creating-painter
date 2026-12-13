@@ -190,7 +190,6 @@ function clearPad(): void {
 
 onBeforeUnmount(() => {
   drawing = false;
-  cancelFade();
 });
 </script>
 
