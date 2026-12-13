@@ -89,29 +89,98 @@ function setHex(hex: string): void {
 
 /**
  * Shared pointer-capture drag for the hue bar, the SV square, and the wheel.
- * Commits once when the pointer releases after any movement.
+ * Touch/pen waits for a short movement gate so a vertical swipe can scroll a
+ * parent sheet (mobile palette) instead of always stealing the gesture.
+ * Commits once when the pointer releases after a real colour drag or tap.
  */
-function useDrag(pick: (e: PointerEvent, el: HTMLElement) => void) {
+function useDrag(
+  pick: (e: PointerEvent, el: HTMLElement) => void,
+  opts: { axis?: "x" | "xy" } = {},
+) {
+  const axis = opts.axis ?? "xy";
+  const GATE = 8;
   let dirty = false;
-  const down = (e: PointerEvent) => {
-    const el = e.currentTarget as HTMLElement;
+  let phase: "idle" | "pending" | "dragging" | "scrolling" = "idle";
+  let startX = 0;
+  let startY = 0;
+  let startScroll = 0;
+  let host: HTMLElement | null = null;
+  let sheet: HTMLElement | null = null;
+
+  /** Starts a colour drag and locks the pointer to the control. */
+  function engage(e: PointerEvent): void {
+    if (!host) return;
+    phase = "dragging";
     e.preventDefault();
     e.stopPropagation();
-    pick(e, el);
+    host.setPointerCapture(e.pointerId);
+    pick(e, host);
     dirty = true;
-    el.setPointerCapture(e.pointerId);
-  };
-  const move = (e: PointerEvent) => {
-    const el = e.currentTarget as HTMLElement;
-    if (el.hasPointerCapture(e.pointerId)) pick(e, el);
-  };
-  const up = (e: PointerEvent) => {
-    const el = e.currentTarget as HTMLElement;
-    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
-    if (!dirty) return;
+  }
+
+  const down = (e: PointerEvent) => {
+    host = e.currentTarget as HTMLElement;
+    startX = e.clientX;
+    startY = e.clientY;
     dirty = false;
-    noteCommit();
+    sheet = host.closest(".mobile-palette-sheet");
+    startScroll = sheet?.scrollTop ?? 0;
+    // Desktop mouse keeps the old immediate grab; touch/pen may be a sheet scroll.
+    if (e.pointerType === "mouse") {
+      engage(e);
+      return;
+    }
+    phase = "pending";
   };
+
+  const move = (e: PointerEvent) => {
+    if (!host || phase === "idle") return;
+    if (phase === "pending") {
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) < GATE) return;
+      const vertical = Math.abs(dy) > Math.abs(dx);
+      const canScroll = !!sheet && sheet.scrollHeight > sheet.clientHeight + 1;
+      // 1D hue: vertical swipe scrolls. 2D SV: strong vertical swipe scrolls too.
+      const preferScroll =
+        canScroll &&
+        ((axis === "x" && vertical) ||
+          (axis === "xy" && vertical && Math.abs(dy) > Math.abs(dx) * 1.6));
+      if (preferScroll) {
+        phase = "scrolling";
+        host.setPointerCapture(e.pointerId);
+        sheet!.scrollTop = startScroll + (startY - e.clientY);
+        return;
+      }
+      engage(e);
+      return;
+    }
+    if (phase === "scrolling" && sheet) {
+      sheet.scrollTop = startScroll + (startY - e.clientY);
+      return;
+    }
+    if (phase === "dragging" && host.hasPointerCapture(e.pointerId)) {
+      pick(e, host);
+    }
+  };
+
+  const up = (e: PointerEvent) => {
+    if (host?.hasPointerCapture(e.pointerId)) host.releasePointerCapture(e.pointerId);
+    // Touch tap (no meaningful move) still picks; a scroll that never armed must not.
+    if (phase === "pending" && host) {
+      const moved = Math.hypot(e.clientX - startX, e.clientY - startY);
+      if (moved < GATE) {
+        pick(e, host);
+        dirty = true;
+      }
+    }
+    if (dirty) noteCommit();
+    dirty = false;
+    phase = "idle";
+    host = null;
+    sheet = null;
+  };
+
   return { down, move, up };
 }
 
@@ -120,13 +189,13 @@ const svDrag = useDrag((e, el) => {
   const s = snapPercent((e.clientX - rect.left) / rect.width);
   const v = snapPercent(1 - (e.clientY - rect.top) / rect.height);
   setHsv(hsv.value.h, s, v);
-});
+}, { axis: "xy" });
 
 const hueDrag = useDrag((e, el) => {
   const rect = el.getBoundingClientRect();
   const t = snapUnit((e.clientX - rect.left) / rect.width);
   setHsv(t * 360, hsv.value.s, hsv.value.v);
-});
+}, { axis: "x" });
 
 const hueBarStyle = computed(() => ({
   background: `linear-gradient(to right, ${[0, 60, 120, 180, 240, 300, 360]
