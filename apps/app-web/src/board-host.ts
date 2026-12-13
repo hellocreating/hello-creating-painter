@@ -64,7 +64,7 @@ import { saveBlobAs } from "./util/download";
  */
 const TOOL_KEYS: Record<string, string> = {
   b: "core.brush.round",
-  e: "core.eraser",
+  e: "core.eraser.hard",
   g: "core.fill.bucket",
   i: "core.eyedropper",
   l: "core.line",

@@ -87,6 +87,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private layerPtr = 0;
   /** Layer pixels at stroke start, used to fade the stroke by its opacity. */
   private strokeBase: Uint8Array | null = null;
+  /** Previous eraser sample, so a fast stroke stays a continuous trail. */
+  private eraserFrom: { x: number; y: number } | null = null;
   private lastMs = 0;
   private usingBrush = false;
   private openSamples: RecordedSample[] | null = null;
@@ -193,8 +195,14 @@ class CoreBrushEngine implements WebBrushEngine {
     if (this.painting) {
       if (this.usingBrush) {
         this.paintBrush(2, last);
+        const erased = this.params.tool === "eraser" ? this.strokeDirty : null;
         this.flushPresent();
         this.send(2, last);
+        // The core stroke still drops a paint dab on pen-up. Put the erase back.
+        if (erased) {
+          this.strokeDirty = erased;
+          this.flushPresent();
+        }
       } else {
         this.send(2, last);
         this.needsFullPresent = true;
@@ -208,6 +216,7 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Drops the open stroke without an undo step or a history line. */
   cancelStroke(): void {
+    this.eraserFrom = null;
     this.strokeBase = null;
     this.openSamples = null;
     this.strokeDirty = null;
@@ -498,6 +507,10 @@ class CoreBrushEngine implements WebBrushEngine {
    * until `flushPresent`.
    */
   private paintBrush(phase: number, sample: PointerSample): void {
+    if (this.params.tool === "eraser") {
+      this.paintEraser(phase, sample);
+      return;
+    }
     const bytes = this.width * this.height * 4;
     if (this.layerPtr === 0) this.layerPtr = this.mypaint.module._malloc(bytes);
     if (phase === 0) {
@@ -530,6 +543,83 @@ class CoreBrushEngine implements WebBrushEngine {
     );
     const clamped = clampDirty(dirty, this.width, this.height);
     if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
+  }
+
+  /**
+   * Erases along the pointer with the brush diameter.
+   * Hardness 1 clears every pixel inside the disk. A lower hardness keeps that
+   * full clear in the core and fades it out to the rim.
+   */
+  private paintEraser(phase: number, sample: PointerSample): void {
+    const bytes = this.width * this.height * 4;
+    if (this.layerPtr === 0) this.layerPtr = this.mypaint.module._malloc(bytes);
+    if (phase === 0) {
+      const opened = core_open_layer();
+      this.strokeBase = opened.slice();
+      this.mypaint.module.HEAPU8.set(opened, this.layerPtr);
+      this.eraserFrom = null;
+    }
+    const x = sample.x * this.width;
+    const y = sample.y * this.height;
+    const radius = Math.max(0.5, this.params.size / 2);
+    const hardness = clampUnit(this.params.dynamics?.hardness ?? 1);
+    const from = this.eraserFrom ?? { x, y };
+    const travel = Math.hypot(x - from.x, y - from.y);
+    const step = Math.max(1, radius * 0.35);
+    const steps = Math.max(1, Math.ceil(travel / step));
+    const start = phase === 0 ? 0 : 1;
+    for (let index = start; index <= steps; index++) {
+      const t = index / steps;
+      this.stampEraser(from.x + (x - from.x) * t, from.y + (y - from.y) * t, radius, hardness);
+    }
+    this.eraserFrom = phase === 2 ? null : { x, y };
+    const pad = Math.ceil(radius) + 1;
+    const dirty = clampDirty(
+      {
+        x: Math.floor(Math.min(from.x, x) - pad),
+        y: Math.floor(Math.min(from.y, y) - pad),
+        width: Math.ceil(Math.abs(x - from.x) + pad * 2),
+        height: Math.ceil(Math.abs(y - from.y) + pad * 2),
+      },
+      this.width,
+      this.height,
+    );
+    if (dirty) this.strokeDirty = unionDirty(this.strokeDirty, dirty);
+  }
+
+  /**
+   * Clears one eraser dab in the layer buffer.
+   * Full erase zeroes the pixel. A partial erase only lowers straight alpha.
+   */
+  private stampEraser(cx: number, cy: number, radius: number, hardness: number): void {
+    const src = this.mypaint.module.HEAPU8;
+    const x0 = Math.max(0, Math.floor(cx - radius));
+    const y0 = Math.max(0, Math.floor(cy - radius));
+    const x1 = Math.min(this.width - 1, Math.ceil(cx + radius));
+    const y1 = Math.min(this.height - 1, Math.ceil(cy + radius));
+    const limit = radius * radius;
+    const feather = Math.max(1 - hardness, 0.0001);
+    for (let py = y0; py <= y1; py++) {
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const dy = py + 0.5 - cy;
+        const dist2 = dx * dx + dy * dy;
+        if (dist2 > limit) continue;
+        const reach = Math.sqrt(dist2) / radius;
+        const erase = reach > hardness ? (1 - reach) / feather : 1;
+        if (erase <= 0) continue;
+        const index = this.layerPtr + (py * this.width + px) * 4 + 3;
+        const alpha = src[index] ?? 0;
+        if (erase >= 0.999 || alpha === 0) {
+          src[index] = 0;
+          src[index - 3] = 0;
+          src[index - 2] = 0;
+          src[index - 1] = 0;
+          continue;
+        }
+        src[index] = Math.round(alpha * (1 - erase));
+      }
+    }
   }
 
   /** Uploads the queued rectangle on the next frame, once. */
@@ -703,6 +793,12 @@ function clampDirty(rect: DirtyRect, width: number, height: number): DirtyRect |
   const y1 = Math.min(height, rect.y + rect.height);
   if (x1 <= x0 || y1 <= y0) return null;
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** Clamps a unit fraction. Missing or broken numbers become 0. */
+function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
 }
 
 /** Missing pressure is a constant half press. Speed is not turned into pressure. */

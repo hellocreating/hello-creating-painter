@@ -109,6 +109,11 @@ export interface BrushDynamics {
   streamline?: number;
   /** Stroke alpha for the baked segment (0..1). */
   opacity?: number;
+  /**
+   * Solid core of a dab, as a fraction of the radius (0..1).
+   * 1 clears the whole disk. Lower values fade from a full erase out to the rim.
+   */
+  hardness?: number;
   /** Per-dab paint amount (0..1); <1 lets overlapping dabs build up. */
   flow?: number;
   /** Dab spacing as a multiple of stroke radius. */

@@ -123,6 +123,7 @@ function dynamicsFields(dynamics: BrushDynamics | undefined): Record<string, unk
   if (dynamics.smoothing != null) fields.smoothing = dynamics.smoothing;
   if (dynamics.streamline != null) fields.streamline = dynamics.streamline;
   if (dynamics.opacity != null) fields.opacity = dynamics.opacity;
+  if (dynamics.hardness != null) fields.hardness = dynamics.hardness;
   if (dynamics.flow != null) fields.flow = dynamics.flow;
   if (dynamics.spacing != null) fields.spacing = dynamics.spacing;
   if (dynamics.randomJitter != null) fields.randomJitter = dynamics.randomJitter;

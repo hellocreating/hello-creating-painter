@@ -12,6 +12,7 @@ import {
 } from "@hcp/gallery";
 import {
   SVG_ERASER,
+  SVG_ERASER_SOFT,
   SVG_HIGHLIGHTER,
   SVG_LINE,
   SVG_PAINT_BUCKET,
@@ -156,8 +157,26 @@ const groups: ToolGroup[] = [
   {
     id: "eraser",
     label: "橡皮",
-    defaultEntryId: "core.eraser",
-    entries: [{ id: "core.eraser", label: "橡皮", tool: "eraser", icon: "ink_eraser", svgHtml: SVG_ERASER }],
+    defaultEntryId: "core.eraser.hard",
+    entries: [
+      {
+        id: "core.eraser.hard",
+        label: "硬橡皮",
+        tool: "eraser",
+        icon: "ink_eraser",
+        svgHtml: SVG_ERASER,
+        dynamics: { hardness: 1, opacity: 1 },
+      },
+      {
+        id: "core.eraser.soft",
+        label: "软橡皮",
+        tool: "eraser",
+        icon: "ink_eraser",
+        svgHtml: SVG_ERASER_SOFT,
+        // Inner third is fully cleared; the rest fades out to the rim.
+        dynamics: { hardness: 0.3, opacity: 1 },
+      },
+    ],
   },
   {
     id: "fill",

@@ -32,6 +32,11 @@ export const SVG_ERASER = lucideSvgHtml(
   `<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>`,
 );
 
+/** Soft eraser: a solid core with a faded rim. Original mark, not a Lucide path. */
+export const SVG_ERASER_SOFT = lucideSvgHtml(
+  `<circle cx="12" cy="12" r="8" fill="currentColor" stroke="none" opacity="0.28"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/>`,
+);
+
 /** Diagonal stroke for the straight-line tool (Material timeline is a chart). */
 export const SVG_LINE = lucideSvgHtml(`<path d="M5 19 19 5"/>`);
 
