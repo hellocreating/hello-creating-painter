@@ -34,11 +34,14 @@ export function openTimelapseExportDialog(
   const strokeCount = Math.max(0, Math.floor(options.strokeCount));
   if (strokeCount <= 0) return Promise.resolve(null);
 
+  /** Default final length when the user exports with 最终时长. */
+  const DEFAULT_DURATION_SEC = 30;
+
   let format: TimelapseFormat = "webm";
   let frameCount = strokeCount;
   let mode: TimingMode = "rate";
   let rate = 12;
-  let duration = frameCount / rate;
+  let duration = DEFAULT_DURATION_SEC;
 
   const body = document.createElement("div");
   body.className = "ui-dialog-field timelapse-export-body";
@@ -170,7 +173,8 @@ export function openTimelapseExportDialog(
       durationPreview.textContent = `导出时长 ${formatDurationPreview(duration)}`;
     } else {
       const rawDuration = Number(durationInput.value);
-      duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : frameCount / 12;
+      duration =
+        Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : DEFAULT_DURATION_SEC;
       const resolved = resolveTiming({ mode: "duration", frameCount, rate, duration });
       rate = resolved.rate;
       duration = resolved.duration;
@@ -185,14 +189,22 @@ export function openTimelapseExportDialog(
     }
   }
 
-  /** Switches timing mode while keeping the would-be export result unchanged. */
+  /**
+   * Switches timing mode. Entering 最终时长 seeds duration to 30s; entering
+   * 每秒笔画数 keeps the current pair so a quick toggle does not thrash rate.
+   */
   function setMode(next: TimingMode): void {
     if (next === mode) return;
     syncUi();
-    const resolved = resolveTiming({ mode, frameCount, rate, duration });
     mode = next;
-    rate = resolved.rate;
-    duration = resolved.duration;
+    if (next === "duration") {
+      duration = DEFAULT_DURATION_SEC;
+      rate = resolveTiming({ mode: "duration", frameCount, rate, duration }).rate;
+    } else {
+      const resolved = resolveTiming({ mode: "duration", frameCount, rate, duration });
+      duration = resolved.duration;
+      rate = resolved.rate;
+    }
     rateRadio.input.checked = mode === "rate";
     durationRadio.input.checked = mode === "duration";
     rateInput.value = String(rate);
