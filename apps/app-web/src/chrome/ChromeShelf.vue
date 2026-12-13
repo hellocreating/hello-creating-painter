@@ -8,6 +8,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
+import { setScaledDragImage } from "../shell-scale";
 import { entryOfGroup, findGroup, resolveGroupEntryId } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
 
@@ -269,6 +270,9 @@ function onDragStart(id: ChromeItemId, event: DragEvent): void {
   draggingId.value = id;
   event.dataTransfer?.setData("text/plain", id);
   if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  // Chromium ignores the shell's scale transform in the native drag image;
+  // swap in a scale-corrected clone so the ghost matches the on-screen button.
+  if (event.currentTarget instanceof HTMLElement) setScaledDragImage(event, event.currentTarget);
 }
 
 function onRowDragOver(id: ChromeItemId, event: DragEvent): void {

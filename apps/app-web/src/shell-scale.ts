@@ -35,3 +35,37 @@ export function applyShellScale(): void {
   if (scale >= 1) root.style.removeProperty("--shell-scale");
   else root.style.setProperty("--shell-scale", scale.toFixed(4));
 }
+
+/**
+ * Replaces the native HTML5 drag image with a clone corrected for the shell
+ * scale. Chromium snapshots the dragged element at its UNSCALED layout size,
+ * ignoring the body's transform, so under `--shell-scale` the ghost looms
+ * ~1/scale larger than the source and hides the drop targets. A clone sized
+ * in layout px with its own `transform: scale(s)` is snapshotted at the
+ * on-screen size instead. The cursor offset stays where the grab happened.
+ */
+export function setScaledDragImage(event: DragEvent, source: HTMLElement): void {
+  const dt = event.dataTransfer;
+  if (!dt) return;
+  const rect = source.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const scale = shellScale();
+
+  const ghost = source.cloneNode(true) as HTMLElement;
+  ghost.style.position = "fixed";
+  ghost.style.left = "-10000px";
+  ghost.style.top = "0";
+  ghost.style.margin = "0";
+  // Clone is detached from its layout context (flex/grid), so pin the size.
+  ghost.style.width = `${rect.width / scale}px`;
+  ghost.style.height = `${rect.height / scale}px`;
+  ghost.style.boxSizing = "border-box";
+  if (scale !== 1) {
+    ghost.style.transform = `scale(${scale})`;
+    ghost.style.transformOrigin = "top left";
+  }
+  document.body.append(ghost);
+  // Grab point in visual px; the snapshot is at visual size, so it maps 1:1.
+  dt.setDragImage(ghost, event.clientX - rect.left, event.clientY - rect.top);
+  requestAnimationFrame(() => ghost.remove());
+}
