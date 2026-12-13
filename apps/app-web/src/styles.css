@@ -2341,12 +2341,12 @@ html[data-chrome="float"] .gallery-selection-bar {
   font-size: var(--ui-font-sm);
 }
 
-/* 延时摄影生成中的整体进度条。 */
-.ui-dialog.ui-dialog-timelapse-progress {
+/* 阻塞式进度条（保存、返回图库、延时摄影等）。 */
+.ui-dialog.ui-dialog-progress {
   width: min(360px, calc(100vw - 32px));
 }
 
-.timelapse-progress-track {
+.ui-progress-track {
   height: 10px;
   margin: var(--ui-space-3) 0 var(--ui-space-2);
   overflow: hidden;
@@ -2355,7 +2355,7 @@ html[data-chrome="float"] .gallery-selection-bar {
   border: 1px solid var(--ui-line);
 }
 
-.timelapse-progress-fill {
+.ui-progress-fill {
   height: 100%;
   width: 0%;
   border-radius: inherit;
@@ -2363,7 +2363,7 @@ html[data-chrome="float"] .gallery-selection-bar {
   transition: width 120ms linear;
 }
 
-.timelapse-progress-percent {
+.ui-progress-percent {
   margin: 0;
   color: var(--ui-muted);
   font-size: var(--ui-font-sm);

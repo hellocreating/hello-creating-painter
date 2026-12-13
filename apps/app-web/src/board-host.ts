@@ -38,8 +38,10 @@ import { createBrushCursor } from "./ui/brush-cursor";
 import { createBrushSizePreview } from "./ui/brush-size-preview";
 import { watchChrome } from "./platform";
 import { confirmAction } from "./ui/confirm";
+import { openDialog } from "./ui/dialog";
 import { notify } from "./ui/feedback";
 import { startInlineEdit } from "./ui/inline-edit";
+import { openProgressDialog, yieldForProgressPaint } from "./ui/progress-dialog";
 import {
   countReplayableStrokes,
   openTimelapseExportDialog,
@@ -89,6 +91,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const width = options.width || 1920;
   const height = options.height || 1080;
   let docTitle = options.title || "未命名";
+  /**
+   * True when the package on disk is behind the in-session edits (or a
+   * restored draft). Cleared only by a successful manual save.
+   */
+  let packageDirty = false;
+  /** Prevents double-tap on back / save while a blocking dialog is up. */
+  let leaveOrSaveBusy = false;
 
   const statusDebug = isStatusDebugEnabled();
 
@@ -220,6 +229,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         if (titleEl) titleEl.textContent = docTitle;
         rememberView(draft.document);
         await engine.importSnapshot?.(draft.document as DocumentSnapshot);
+        // Restored draft is newer than the package until the user saves.
+        packageDirty = true;
       } else {
         await library.clearDraft(documentId);
       }
@@ -244,6 +255,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * does not stall the next stroke on low-end phones.
    */
   function noteEdit(): void {
+    packageDirty = true;
     const history = engine as typeof engine & {
       takeStrokeRecord?: () => object | null;
       takeLayerRecords?: () => object[];
@@ -1390,6 +1402,91 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (statusEl) setStatus(`已保存 ${docTitle} · ${new Date(saved.updatedAt).toLocaleString("zh-CN")}`);
     // The package now holds everything the draft did.
     await autosave.discard();
+    packageDirty = false;
+  }
+
+  /**
+   * Runs `saveDocument` under a blocking progress bar so export stalls are visible.
+   */
+  async function saveDocumentWithProgress(title = "保存作品"): Promise<void> {
+    const progress = openProgressDialog({ title, message: "正在导出…" });
+    try {
+      progress.setProgress("正在导出画布…", 0.15);
+      await yieldForProgressPaint();
+      progress.setProgress("正在写入图库…", 0.55);
+      await saveDocument();
+      progress.setProgress("已保存", 1);
+      await yieldForProgressPaint();
+    } finally {
+      progress.close();
+    }
+  }
+
+  /**
+   * Asks whether to keep unsaved edits, then leaves with a blocking progress bar.
+   * Clean documents skip the prompt and only show the return progress.
+   */
+  async function leaveBoardToGallery(): Promise<void> {
+    if (leaveOrSaveBusy) return;
+    leaveOrSaveBusy = true;
+    try {
+      let shouldSave = false;
+      if (packageDirty) {
+        const choice = await openDialog({
+          title: "作品尚未保存",
+          message: "返回图库前要保存当前修改吗？不保存会丢掉这次打开后的改动。",
+          role: "alertdialog",
+          buttons: [
+            { label: "取消", value: "cancel" },
+            { label: "不保存", value: "discard", danger: true },
+            { label: "保存", value: "save", primary: true },
+          ],
+        }).result;
+        if (choice === "cancel" || choice == null) return;
+        shouldSave = choice === "save";
+        if (choice === "discard") {
+          const progress = openProgressDialog({ title: "返回图库", message: "正在丢弃未保存修改…" });
+          try {
+            progress.setProgress("正在清理草稿…", 0.35);
+            await yieldForProgressPaint();
+            await autosave.discard();
+            packageDirty = false;
+            progress.setProgress("正在返回图库…", 0.85);
+            await yieldForProgressPaint();
+          } finally {
+            progress.close();
+          }
+          onCloseToGallery();
+          return;
+        }
+      }
+
+      const progress = openProgressDialog({
+        title: "返回图库",
+        message: shouldSave ? "正在保存…" : "正在返回…",
+      });
+      try {
+        if (shouldSave) {
+          progress.setProgress("正在导出画布…", 0.2);
+          await yieldForProgressPaint();
+          progress.setProgress("正在写入图库…", 0.6);
+          await saveDocument();
+        } else {
+          progress.setProgress("正在返回图库…", 0.5);
+          await yieldForProgressPaint();
+        }
+        progress.setProgress("完成", 1);
+        await yieldForProgressPaint();
+      } catch (err) {
+        notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        return;
+      } finally {
+        progress.close();
+      }
+      onCloseToGallery();
+    } finally {
+      leaveOrSaveBusy = false;
+    }
   }
 
   root.querySelector("#uiToggleBtn")?.addEventListener("click", () => setUiHidden(!uiHidden));
@@ -1464,19 +1561,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setToolMenu(false);
   });
   root.querySelector("#saveBtn")?.addEventListener("click", () => {
-    void saveDocument().catch((err) => {
-      notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
-    });
+    if (leaveOrSaveBusy) return;
+    leaveOrSaveBusy = true;
+    void saveDocumentWithProgress()
+      .catch((err) => {
+        notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      })
+      .finally(() => {
+        leaveOrSaveBusy = false;
+      });
   });
   root.querySelector("#backGalleryBtn")?.addEventListener("click", () => {
-    void (async () => {
-      try {
-        await saveDocument();
-      } catch {
-        /* still return */
-      }
-      onCloseToGallery();
-    })();
+    void leaveBoardToGallery().catch((err) => {
+      notify(`返回图库失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    });
   });
   root.querySelector("[data-doc-title]")?.addEventListener("click", (event) => {
     const titleEl = event.currentTarget as HTMLElement;
