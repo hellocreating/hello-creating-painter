@@ -14,12 +14,31 @@ body,
   background: var(--ui-bg);
   color: var(--ui-text);
   font-family: var(--ui-font-ui);
+  /* Painting shell: no page zoom, text selection, or iOS callouts on chrome. */
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Homepage ICP strip. #app keeps the rest of the viewport. */
 body {
   display: flex;
   flex-direction: column;
+  /* Blocks double-tap zoom; canvas/tools set touch-action: none themselves. */
+  touch-action: manipulation;
+}
+
+input,
+textarea,
+select,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 #app {

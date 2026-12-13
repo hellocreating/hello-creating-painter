@@ -10,11 +10,13 @@ import "element-plus/dist/index.css";
 import "element-plus/theme-chalk/dark/css-vars.css";
 import "./styles.css";
 import App from "./App.vue";
+import { installBrowserGuards } from "./browser-guards";
 import { initShellPlatform } from "./platform";
 
 // Theme and platform must be tagged before the first shell renders, otherwise
 // the platform token overrides and color-scheme arrive a frame late.
 initShellPlatform();
+installBrowserGuards();
 
 const appRoot = document.querySelector<HTMLElement>("#app");
 if (!appRoot) {
