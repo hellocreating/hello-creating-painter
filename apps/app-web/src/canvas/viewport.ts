@@ -85,6 +85,8 @@ export type CanvasViewportHandle = {
   apply(): void;
   /** Drops the transform and the change subscription. */
   destroy(): void;
+  /** Clears the cached stage client rect (chrome show/hide, float rail). */
+  invalidateLayout(): void;
 };
 
 const DEFAULT_MIN_SCALE = 0.02;
@@ -194,6 +196,9 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
   }
 
   window.addEventListener("resize", invalidateStageBox);
+  // iOS URL bar / float chrome can move the stage without a window resize.
+  window.visualViewport?.addEventListener("resize", invalidateStageBox);
+  window.visualViewport?.addEventListener("scroll", invalidateStageBox);
 
   return {
     state(): CanvasViewState {
@@ -287,8 +292,13 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
 
     destroy(): void {
       window.removeEventListener("resize", invalidateStageBox);
+      window.visualViewport?.removeEventListener("resize", invalidateStageBox);
+      window.visualViewport?.removeEventListener("scroll", invalidateStageBox);
       if (notifyRaf) cancelAnimationFrame(notifyRaf);
       surface.style.transform = "";
     },
+
+    /** Drops the cached stage rect after chrome layout changes. */
+    invalidateLayout: invalidateStageBox,
   };
 }
