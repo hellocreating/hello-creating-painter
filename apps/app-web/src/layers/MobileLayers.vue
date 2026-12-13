@@ -1,8 +1,8 @@
 <!--
   Vue port of layer-drawer.ts: floating layer sheet for float chrome.
   The trigger is BoardView's #cornerLayersBtn (studio cluster); there is no
-  second mobile layers button. Single tap opens transiently (picking a layer
-  closes it), double tap pins it. The sheet is anchored under that button.
+  second mobile layers button. First tap opens immediately (transient; picking
+  a layer closes it). A quick second tap pins it. Anchored under that button.
 -->
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
@@ -13,8 +13,11 @@ import LayerStrip from "./LayerStrip.vue";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
-/** Window that separates a single tap from a double tap. */
-const DOUBLE_TAP_MS = 260;
+/**
+ * Window after an immediate open in which a second tap upgrades to pinned.
+ * Must not delay the first open — tablets make a 260ms wait feel broken.
+ */
+const DOUBLE_TAP_MS = 280;
 /** Gap between the studio-cluster layers button and the sheet. */
 const ANCHOR_GAP_PX = 8;
 
@@ -23,8 +26,8 @@ const pinned = ref(false);
 const sheetEl = ref<HTMLElement>();
 const sheetPos = ref({ top: "52px", right: "8px" });
 let triggerEl: HTMLButtonElement | null = null;
-let tapTimer = 0;
-let tapCount = 0;
+/** Arms after an immediate open so a quick second tap can pin. */
+let pinWindowTimer = 0;
 
 /** True while float chrome is using this sheet instead of the right dock. */
 function isFloatChrome(): boolean {
@@ -69,45 +72,43 @@ function setOpen(nextOpen: boolean, nextPinned = false): void {
 }
 
 function closeDrawer(): void {
+  clearPinWindow();
   if (!open.value) return;
   setOpen(false);
 }
 
-/** One tap: plain toggle. */
-function singleTap(): void {
-  if (open.value) closeDrawer();
-  else setOpen(true, false);
-}
-
-/** Two taps: pin an open drawer, open it pinned, or close a pinned one. */
-function doubleTap(): void {
-  if (open.value && pinned.value) closeDrawer();
-  else setOpen(true, true);
+/** Clears the post-open pin window without changing drawer state. */
+function clearPinWindow(): void {
+  if (!pinWindowTimer) return;
+  window.clearTimeout(pinWindowTimer);
+  pinWindowTimer = 0;
 }
 
 /**
- * Fires the single-tap action after DOUBLE_TAP_MS unless a second tap lands
- * first, which cancels the timer and runs the double-tap action instead.
- * Dock chrome leaves the click for board-host (right dock).
+ * Float chrome trigger: act on the first tap immediately so tablets do not
+ * wait for a double-tap timeout. A second tap inside DOUBLE_TAP_MS pins the
+ * already-open sheet. Dock chrome leaves the click for board-host.
  */
 function onTriggerClick(event: MouseEvent): void {
   if (!isFloatChrome()) return;
   event.preventDefault();
   event.stopPropagation();
-  if (tapTimer) {
-    window.clearTimeout(tapTimer);
-    tapTimer = 0;
-  }
-  tapCount += 1;
-  if (tapCount >= 2) {
-    tapCount = 0;
-    doubleTap();
+
+  // Second tap in the pin window → keep the sheet open and pin it.
+  if (pinWindowTimer) {
+    clearPinWindow();
+    if (open.value) setOpen(true, true);
     return;
   }
-  tapTimer = window.setTimeout(() => {
-    tapTimer = 0;
-    tapCount = 0;
-    singleTap();
+
+  if (open.value) {
+    closeDrawer();
+    return;
+  }
+
+  setOpen(true, false);
+  pinWindowTimer = window.setTimeout(() => {
+    pinWindowTimer = 0;
   }, DOUBLE_TAP_MS);
 }
 
@@ -160,7 +161,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  if (tapTimer) window.clearTimeout(tapTimer);
+  clearPinWindow();
   triggerEl?.removeEventListener("click", onTriggerClick);
   triggerEl?.removeAttribute("aria-expanded");
   triggerEl?.removeAttribute("aria-controls");
