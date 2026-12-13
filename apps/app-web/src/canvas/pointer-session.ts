@@ -6,6 +6,7 @@
  */
 
 import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
+import { mapPressure } from "./pressure-settings";
 import type { CanvasViewportHandle } from "./viewport";
 
 /** Paint tools that yield to a still long-press and sample a colour instead. */
@@ -96,7 +97,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       buttons: event.buttons,
       pointerId: event.pointerId,
     };
-    if (event.pressure > 0) sample.pressure = event.pressure;
+    // Device pressure runs through the user's curve (or a full press when off).
+    if (event.pressure > 0) sample.pressure = mapPressure(event.pressure);
     if ("tiltX" in event) sample.tiltX = event.tiltX;
     if ("tiltY" in event) sample.tiltY = event.tiltY;
     if (Number.isFinite(event.timeStamp)) sample.time = event.timeStamp;

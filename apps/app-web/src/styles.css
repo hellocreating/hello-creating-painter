@@ -2486,6 +2486,98 @@ html[data-debug="1"] .engine-switch {
   display: flex;
 }
 
+/* 压感开关与曲线编辑器，在设置菜单底部。 */
+.pressure-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.pressure-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.pressure-row .pressure-label {
+  flex: 1;
+}
+
+.pressure-curve {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.pressure-curve.is-disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.pressure-curve-svg {
+  width: 148px;
+  height: 148px;
+  align-self: center;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-line);
+  border-radius: 6px;
+  touch-action: none;
+}
+
+.pc-grid {
+  stroke: var(--ui-line);
+  stroke-width: 0.5;
+}
+
+.pc-identity {
+  stroke: var(--ui-line);
+  stroke-width: 0.5;
+  stroke-dasharray: 2 2;
+}
+
+.pc-arm {
+  stroke: var(--ui-text);
+  stroke-width: 0.75;
+  opacity: 0.35;
+}
+
+.pc-path {
+  stroke: var(--ui-accent);
+  stroke-width: 1.6;
+}
+
+.pc-handle {
+  fill: var(--ui-panel);
+  stroke: var(--ui-accent);
+  stroke-width: 1.5;
+  cursor: grab;
+}
+
+.pc-handle:active {
+  cursor: grabbing;
+}
+
+.pressure-curve-reset {
+  align-self: flex-end;
+  padding: 2px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pressure-curve-reset:hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
 /* 画布右上角合集：撤销、重做、图层、设置、返回图库。 */
 #dockCenter {
   position: relative;
