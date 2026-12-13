@@ -1806,17 +1806,17 @@ html[data-chrome="float"] .gallery-selection-bar {
  * 自绘反馈层（§4.4）：替代 window.alert / window.confirm
  * ═══════════════════════════════════════════════════════════════ */
 
-/* L1/L2 状态条：底部居中，绝不遮挡画布中部。 */
+/* L1/L2 状态条：水平居中、竖直落在屏幕中线上方；同一时间只挂一条。 */
 .ui-toast-host {
   position: fixed;
   left: 50%;
-  bottom: calc(24px + env(safe-area-inset-bottom));
+  top: 38%;
+  bottom: auto;
   z-index: var(--ui-z-tooltip);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--ui-space-2);
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
 
@@ -1882,7 +1882,7 @@ html[data-chrome="float"] .gallery-selection-bar {
 }
 
 @keyframes ui-toast-in {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
