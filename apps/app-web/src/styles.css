@@ -1299,10 +1299,6 @@ html[data-chrome="float"] {
     z-index: var(--ui-z-sheet);
   }
 
-  .studio-cluster-btn.is-layers-open {
-    color: var(--ui-accent);
-  }
-
   .mobile-layers-sheet {
     position: fixed;
     z-index: var(--ui-z-sheet);
@@ -2987,34 +2983,56 @@ html[data-debug="1"] .engine-switch {
 
 .studio-cluster {
   position: absolute;
-  /* Flush with #canvasStage top-right; square that corner so radius doesn't leave a gap. */
+  /* Flush with #dockCenter / canvas top-right; right edge is square against the frame. */
   top: 0;
   right: 0;
   z-index: 6;
   display: flex;
   align-items: center;
+  box-sizing: border-box;
   height: 36px;
   padding: 0 2px;
+  overflow: hidden;
   background: var(--ui-panel);
+  /* Seat into the top-right frame: no top/right border (avoids a 1px seam gap). */
   border: 1px solid var(--ui-line);
-  border-radius: 8px 0 8px 8px;
+  border-top: none;
+  border-right: none;
+  /* Left side rounded; both right corners square so the bar seats into the frame. */
+  border-radius: 8px 0 0 8px;
   box-shadow: var(--ui-shadow-2);
 }
 
-.studio-cluster-btn {
+/* Beat coarse-pointer `.ws-btn { min-height: 44px }` so open/hover chrome stays inside the 36px bar. */
+.ws-btn.studio-cluster-btn {
+  box-sizing: border-box;
   width: 32px;
   height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
   /* .ws-btn 只给了 align-items:center，定宽正方形还要水平居中，否则图标贴左。 */
   justify-content: center;
   border: none;
+  border-radius: 4px;
   background: transparent;
   color: var(--ui-muted);
+  box-shadow: none;
 }
 
-.studio-cluster-btn:hover {
+.ws-btn.studio-cluster-btn:hover,
+.ws-btn.studio-cluster-btn.is-layers-open {
   color: var(--ui-text);
   background: var(--ui-panel-3);
+  box-shadow: none;
+}
+
+.ws-btn.studio-cluster-btn.is-layers-open {
+  color: var(--ui-accent);
+}
+
+.ws-btn.studio-cluster-btn:active {
+  box-shadow: none;
 }
 
 .studio-cluster-sep {
