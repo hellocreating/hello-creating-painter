@@ -4,7 +4,7 @@
  * and the still board. BoardView owns the workspace markup; the board
  * controller (board-host.ts) attaches to it once it is mounted.
  */
-import { nextTick, onMounted, ref, shallowRef } from "vue";
+import { nextTick, onMounted, ref, shallowRef, watch } from "vue";
 import { GalleryLibrary, initGalleryCore } from "@hcp/gallery";
 import GalleryView from "./gallery/GalleryView.vue";
 import type { GalleryOpenRequest } from "./gallery/open-request";
@@ -136,6 +136,19 @@ async function boot(): Promise<void> {
     await openBoard({ kind: "open", docId });
   }
 }
+
+/**
+ * ICP footer stays on the gallery (homepage). The board is an in-app
+ * workspace — hiding the strip there frees canvas height without dropping
+ * the 主页备案号 required by the filing rules.
+ */
+watch(
+  mode,
+  (next) => {
+    document.documentElement.dataset.appMode = next;
+  },
+  { immediate: true },
+);
 
 onMounted(() => {
   boot().catch((error) => {
