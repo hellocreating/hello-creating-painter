@@ -111,7 +111,7 @@ defineExpose({ rootEl });
               <span class="material-symbols-outlined" aria-hidden="true">redo</span>
             </button>
             <span class="studio-cluster-sep" aria-hidden="true"></span>
-            <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层">
+            <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span class="material-symbols-outlined" aria-hidden="true">layers</span>
             </button>
             <div class="topbar-more">

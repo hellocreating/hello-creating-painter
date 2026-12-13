@@ -1246,86 +1246,23 @@ html[data-chrome="float"] {
     margin: 0 0 2px;
   }
 
-  /* 图层贴在调色 puck 左侧，和撤销一起落在底边拇指区。 */
+  /* Sheet is a fixed overlay; JS anchors it under #cornerLayersBtn. */
   .mobile-panel-rail {
-    position: fixed;
-    right: calc(12px + var(--float-puck-w) + 8px + env(safe-area-inset-right));
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    top: auto;
+    display: block;
+    position: static;
     z-index: var(--ui-z-sheet);
-    display: flex;
-    flex-direction: column;
-    gap: var(--ui-space-2);
   }
 
-  .mobile-panel-btn {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    /* §3.1: touch targets are 44px minimum. */
-    width: var(--ui-hit-touch);
-    height: var(--ui-hit-touch);
-    padding: 0;
-    border: 1px solid var(--ui-line);
-    background: var(--ui-panel-2);
-    color: var(--ui-text);
-    box-shadow: var(--ui-shadow-1);
-    cursor: pointer;
-    touch-action: manipulation;
-  }
-
-  .mobile-panel-btn:hover {
-    background: var(--ui-panel-3);
-  }
-
-  .mobile-panel-btn:active {
-    background: var(--ui-panel);
-  }
-
-  .mobile-panel-rail.is-open .mobile-panel-btn {
-    border-color: var(--ui-accent);
+  .studio-cluster-btn.is-layers-open {
     color: var(--ui-accent);
   }
 
-  .mobile-panel-icon {
-    font-size: var(--ui-icon-md) !important;
-  }
-
-  /* Pin badge, shown only while the drawer is locked open. */
-  .mobile-panel-lock {
-    position: absolute;
-    right: -6px;
-    bottom: -6px;
-    display: none;
-    width: 18px;
-    height: 18px;
-    border: 1px solid var(--ui-bg);
-    background: var(--ui-accent);
-    color: var(--ui-on-accent);
-    font-size: var(--ui-font-sm) !important;
-    line-height: 18px !important;
-    text-align: center;
-    box-shadow: var(--ui-shadow-1);
-  }
-
-  .mobile-panel-rail.is-pinned .mobile-panel-lock {
-    display: block;
-  }
-
-  /* Opens level with the layer button. Size and opacity live on the left edge,
-   * so this card no longer has to clear a slider on the right. */
   .mobile-layers-sheet {
-    position: absolute;
-    right: calc(100% + 10px);
-    top: auto;
-    bottom: 0;
+    position: fixed;
     z-index: var(--ui-z-sheet);
     display: none;
     flex-direction: column;
-    /* Leaves room for the trigger on the right and the tool rail on the left,
-     * so the card never sits on top of either. */
-    width: min(272px, calc(100vw - 116px));
+    width: min(272px, calc(100vw - 24px));
     /* §9.3: floating sheets stay under 55% of the viewport height. */
     max-height: min(55vh, 440px);
     padding: var(--ui-space-3);

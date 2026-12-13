@@ -604,7 +604,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   applyColorPair(colorPair.getSnapshot());
   bridge.ui.recentColors = recentColors.getDisplayColors();
 
-  /** Opens the layer list already on screen: the phone sheet, or the right dock. */
+  /** Opens the layer list: float sheet under #cornerLayersBtn, or the right dock. */
   function openLayersSurface(): void {
     if (document.documentElement.dataset.chrome === "float") bridge.apis.layerDrawer?.open(true);
     else revealRightDock("#dockRightBottom");
@@ -638,7 +638,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
     openLayers: () => openLayersSurface(),
   };
-  root.querySelector("#cornerLayersBtn")?.addEventListener("click", () => openLayersSurface());
+  // Float chrome: MobileLayers.vue owns this click so the sheet can toggle
+  // and pin under the button. Dock chrome still scrolls the right pane in.
+  root.querySelector("#cornerLayersBtn")?.addEventListener("click", () => {
+    if (document.documentElement.dataset.chrome === "float") return;
+    openLayersSurface();
+  });
   edgeSliders = createEdgeSliders({
     getSize: () => engine.getParams().size,
     setSize: (size) => applySize(String(size)),
