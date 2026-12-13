@@ -2896,10 +2896,12 @@ html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"][data-dock-ri
   grid-template-columns: 1fr;
 }
 
-/* 浮窗左轨：左缘贴紧屏幕左边（响应式也不留缝），高度跟工具走，避免整列空壳。 */
+/* 浮窗左轨：左缘贴紧屏幕左边（响应式也不留缝），高度跟工具走，避免整列空壳。
+   Pro 滑块开启时拉满到下边，把剩余高度交给 S/O 胶囊。 */
 html[data-chrome="float"] #dockLeft,
 html[data-handset="1"] #dockLeft {
   display: flex;
+  flex-direction: column;
   position: absolute;
   left: 0;
   top: 8px;
@@ -2915,6 +2917,21 @@ html[data-handset="1"] #dockLeft {
   border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
   background: color-mix(in srgb, var(--ui-panel) 94%, transparent);
   box-shadow: var(--ui-shadow-2);
+}
+
+html[data-chrome="float"] #dockLeft.is-pro-sliders,
+html[data-handset="1"] #dockLeft.is-pro-sliders {
+  bottom: 8px;
+  height: auto;
+  max-height: none;
+  overflow: hidden;
+}
+
+html[data-chrome="float"] #dockLeft.is-pro-sliders #toolRailMount,
+html[data-chrome="float"] #dockLeft.is-pro-sliders #chromeShelfMount,
+html[data-handset="1"] #dockLeft.is-pro-sliders #toolRailMount,
+html[data-handset="1"] #dockLeft.is-pro-sliders #chromeShelfMount {
+  flex: 0 0 auto;
 }
 
 html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
@@ -3069,9 +3086,8 @@ html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
   padding: 8px;
 }
 
-/* Handset keeps the left rail open; edge size/opacity nubs only fight the
-   shelf button and are redundant with the palette size row. */
-html[data-handset="1"] .edge-sliders {
+/* Pro capsules under the float rail replace Sketchbook edge tabs. */
+html[data-slider-skin="pro"] .edge-sliders {
   display: none;
 }
 
@@ -3167,6 +3183,68 @@ html[data-handset="1"] .edge-sliders {
   width: 14px;
   background: var(--ui-accent);
   opacity: 1;
+}
+
+/* 画世界 Pro：浮窗轨下方 S / O 胶囊竖滑条（空间够才显示）。 */
+.pro-rail-sliders {
+  display: none;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin-top: 4px;
+  padding: 6px 7px 10px;
+  border-top: 1px solid var(--ui-line);
+}
+
+#dockLeft.is-pro-sliders .pro-rail-sliders {
+  display: flex;
+}
+
+.pro-rail-track {
+  position: relative;
+  flex: 1 1 50%;
+  min-height: 48px;
+  border-radius: var(--ui-radius-pill);
+  background: color-mix(in srgb, var(--ui-panel-3) 88%, var(--ui-ink));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-line) 70%, transparent);
+}
+
+.pro-rail-thumb {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid color-mix(in srgb, var(--ui-text) 75%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ui-panel) 92%, transparent);
+  color: var(--ui-text);
+  transform: translateX(-50%);
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.pro-rail-thumb.is-active {
+  cursor: grabbing;
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+.pro-rail-glyph {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
 }
 
 /* Square readout: value in the corner, a circle for the current size or opacity. */

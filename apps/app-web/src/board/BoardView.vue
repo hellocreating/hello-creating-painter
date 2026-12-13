@@ -96,6 +96,15 @@ defineExpose({ rootEl });
         <aside id="dockLeft" data-dock-slot="left">
           <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
+          <!-- Float chrome: 画世界 Pro S/O capsules when leftover under tools is tall enough. -->
+          <div id="proRailSliders" class="pro-rail-sliders" hidden aria-hidden="true">
+            <div class="pro-rail-track" data-edge="size">
+              <button type="button" class="pro-rail-thumb" data-edge="size" aria-label="粗细"><span class="pro-rail-glyph" aria-hidden="true">S</span></button>
+            </div>
+            <div class="pro-rail-track" data-edge="opacity">
+              <button type="button" class="pro-rail-thumb" data-edge="opacity" aria-label="可见度"><span class="pro-rail-glyph" aria-hidden="true">O</span></button>
+            </div>
+          </div>
           <button type="button" class="dock-collapse" data-dock-collapse="left" aria-label="收起工具轨">
             <span class="dock-collapse-icon material-symbols-outlined" aria-hidden="true">chevron_left</span>
           </button>
