@@ -208,4 +208,68 @@ mod tests {
         let cleared = session.snapshot_active_layer().expect("layer after undo");
         assert_eq!(cleared[mid + 3], 0);
     }
+
+    /// Large-canvas stroke uses stroke-base seed (no intermediate paint `to_vec`).
+    #[test]
+    fn large_canvas_brush_begin_and_undo() {
+        let mut session = Session::open(1640, 1640, [255, 255, 255]).unwrap();
+        let sample = |phase: Phase, x: f32, dtime: f64| Sample {
+            phase,
+            x,
+            y: 0.5,
+            pressure: 1.0,
+            diameter: 24.0,
+            color: [200, 40, 40, 255],
+            erase: false,
+            tool: Tool::Brush,
+            filled: false,
+            dtime,
+            xtilt: 0.0,
+            ytilt: 0.0,
+        };
+        assert!(session.stroke(sample(Phase::Begin, 0.45, 6.0)));
+        assert!(session.stroke(sample(Phase::Move, 0.55, 0.016)));
+        assert!(session.stroke(sample(Phase::End, 0.55, 0.016)));
+        assert!(session.undo());
+    }
+
+    /// Eyedropper samples through `composite_rect` after a committed dab.
+    #[test]
+    fn eyedropper_picks_painted_pixel() {
+        let mut session = Session::open(32, 32, [255, 255, 255]).unwrap();
+        let paint = |phase: Phase, x: f32, dtime: f64| Sample {
+            phase,
+            x,
+            y: 0.5,
+            pressure: 1.0,
+            diameter: 12.0,
+            color: [10, 20, 30, 255],
+            erase: false,
+            tool: Tool::Brush,
+            filled: false,
+            dtime,
+            xtilt: 0.0,
+            ytilt: 0.0,
+        };
+        assert!(session.stroke(paint(Phase::Begin, 0.4, 6.0)));
+        assert!(session.stroke(paint(Phase::Move, 0.6, 0.016)));
+        assert!(session.stroke(paint(Phase::End, 0.6, 0.016)));
+        let pick = Sample {
+            phase: Phase::Begin,
+            x: 0.5,
+            y: 0.5,
+            pressure: 1.0,
+            diameter: 1.0,
+            color: [0, 0, 0, 255],
+            erase: false,
+            tool: Tool::Eyedropper,
+            filled: false,
+            dtime: 0.0,
+            xtilt: 0.0,
+            ytilt: 0.0,
+        };
+        assert!(session.stroke(pick));
+        let color = session.picked_color().expect("picked");
+        assert!(color[3] > 0, "eyedropper should see coverage");
+    }
 }

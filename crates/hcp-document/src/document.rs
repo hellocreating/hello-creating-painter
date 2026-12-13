@@ -1208,6 +1208,36 @@ mod tests {
         assert!(document.composite_rect(4, 0, 1, 1).is_empty());
     }
 
+    /// Keeps peak RAM bounded: more than MAX_UNDO pixel steps drop the oldest.
+    #[test]
+    fn undo_stack_caps_at_max_undo_pixel_steps() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        for i in 0..30 {
+            assert!(document.begin_stroke());
+            document.poke(&id, (i % 4) as u32, ((i / 4) % 4) as u32, [u8::try_from(i).unwrap_or(255), 0, 0, 255]);
+            assert!(document.end_stroke());
+        }
+        let mut undone = 0;
+        while document.undo().is_some() {
+            undone += 1;
+        }
+        assert_eq!(undone, 24);
+    }
+
+    /// Stroke-base borrow stays available while a stroke is open.
+    #[test]
+    fn stroke_base_pixels_match_layer_at_begin() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        document.poke(&id, 0, 0, [1, 2, 3, 255]);
+        assert!(document.begin_stroke());
+        let base = document.stroke_base_pixels().expect("open stroke");
+        assert_eq!(&base[0..4], &[1, 2, 3, 255]);
+        document.cancel_stroke();
+        assert!(document.stroke_base_pixels().is_none());
+    }
+
     #[test]
     fn source_over_scales_the_upper_alpha() {
         let mut document = doc();
