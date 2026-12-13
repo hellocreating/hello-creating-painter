@@ -5,17 +5,22 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "build": "vue-tsc -p tsconfig.json --noEmit && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
     "@hcp/brush-api": "0.1.0",
     "@hcp/brush-engine-ink": "0.1.0",
     "@hcp/brush-engine-stub": "0.1.0",
-    "@hcp/gallery": "0.1.0"
+    "@hcp/gallery": "0.1.0",
+    "element-plus": "^2.14.9",
+    "vue": "^3.5.47"
   },
   "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.1",
     "typescript": "^5.9.2",
-    "vite": "^7.1.7"
+    "vite": "^7.1.7",
+    "vue-tsc": "^2.2.12"
   }
 }

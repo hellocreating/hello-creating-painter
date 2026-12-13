@@ -129,6 +129,8 @@ export function initShellPlatform(): void {
   narrow.addEventListener("change", applyChrome);
   // Native widgets and scrollbars follow color-scheme, not our CSS tokens.
   root.style.colorScheme = theme;
+  // Element Plus dark variables key off the `dark` class, not data-theme.
+  root.classList.toggle("dark", theme === "dark");
 }
 
 /** Persists and applies a theme choice made from the topbar toggle. */
@@ -140,4 +142,6 @@ export function setTheme(theme: "dark" | "light"): void {
   }
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
+  // Element Plus dark variables key off the `dark` class, not data-theme.
+  document.documentElement.classList.toggle("dark", theme === "dark");
 }
