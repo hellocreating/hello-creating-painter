@@ -1680,7 +1680,7 @@ html[data-chrome="float"] .gallery-new-primary {
   color: var(--ui-on-accent);
 }
 
-html[data-chrome="float"] .gallery-new-primary > span {
+html[data-chrome="float"] .gallery-new-primary > span:not(.ws-btn-icon) {
   display: none;
 }
 
