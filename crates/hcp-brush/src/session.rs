@@ -388,9 +388,13 @@ impl Session {
     /// Writes dirty tiles into the open layer and unions the dirty rectangle.
     fn flush_surface(&mut self) {
         let mut rect = None;
-        self.document.paint(|pixels, width, height| {
+        self.document.paint_unclipped(|pixels, width, height| {
             rect = self.surface.flush_dirty_into(pixels, width, height);
         });
+        if let Some(piece) = rect {
+            self.document
+                .clip_open_color(Some((piece.x, piece.y, piece.width, piece.height)));
+        }
         if let Some(piece) = rect {
             self.stroke_dirty = Some(match self.stroke_dirty {
                 Some(existing) => existing.union(piece),
@@ -414,7 +418,9 @@ impl Session {
         };
         let (x1, y1) = self.to_px(shape.start_x, shape.start_y);
         let (x2, y2) = self.to_px(x, y);
-        self.document.paint(|pixels, width, height| match shape.tool {
+        let bounds = Self::shape_dirty_rect(x1, y1, x2, y2, shape.diameter, self.document.width(), self.document.height());
+        self.stroke_dirty = Some(bounds);
+        self.document.paint_bounded(Some((bounds.x, bounds.y, bounds.width, bounds.height)), |pixels, width, height| match shape.tool {
             Tool::Line => paint_line(pixels, width, height, x1, y1, x2, y2, shape.diameter, shape.color, shape.erase),
             Tool::Rect => paint_rect(
                 pixels,
@@ -463,7 +469,22 @@ impl Session {
         Some([bytes[0], bytes[1], bytes[2], bytes[3]])
     }
 
-    fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
+    /// Document rectangle covered by a shape stroke, including half the stroke width.
+fn shape_dirty_rect(x1: f32, y1: f32, x2: f32, y2: f32, diameter: f32, width: u32, height: u32) -> DirtyRect {
+    let pad = (diameter.max(1.0) * 0.5).ceil() + 1.0;
+    let min_x = (x1.min(x2) - pad).floor().max(0.0) as u32;
+    let min_y = (y1.min(y2) - pad).floor().max(0.0) as u32;
+    let max_x = ((x1.max(x2) + pad).ceil() as u32).saturating_add(1).min(width);
+    let max_y = ((y1.max(y2) + pad).ceil() as u32).saturating_add(1).min(height);
+    DirtyRect {
+        x: min_x.min(max_x),
+        y: min_y.min(max_y),
+        width: max_x.saturating_sub(min_x),
+        height: max_y.saturating_sub(min_y),
+    }
+}
+
+fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
         (
             x.clamp(0.0, 1.0) * self.document.width() as f32,
             y.clamp(0.0, 1.0) * self.document.height() as f32,

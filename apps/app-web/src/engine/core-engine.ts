@@ -80,6 +80,8 @@ type LayerRow = {
  */
 export async function createCoreBrushEngine(options: WebBrushEngineOptions): Promise<WebBrushEngine> {
   await initGalleryCore();
+  // Class body is hoisted for `new`; ESLint still flags the factory line — not a let TDZ risk.
+  // eslint-disable-next-line @typescript-eslint/no-use-before-define -- see above
   return new CoreBrushEngine(options);
 }
 
@@ -112,8 +114,10 @@ class CoreBrushEngine implements WebBrushEngine {
   private frameImage: ImageData | null = null;
   private rectScratch: Uint8ClampedArray | null = null;
   private rectImage: ImageData | null = null;
-  private rectW = 0;
-  private rectH = 0;
+  /** Capacity of `rectImage`. Grows to the largest dirty rect and never shrinks. */
+  private rectCapW = 0;
+  private rectCapH = 0;
+  private thumbCanvas: HTMLCanvasElement | null = null;
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
@@ -191,8 +195,8 @@ class CoreBrushEngine implements WebBrushEngine {
     if (this.params.tool === "fill" || this.params.tool === "selectWand") {
       this.painting = false;
       this.needsFullPresent = this.params.tool === "fill";
-    } else if (this.painting && !this.usingBrush) {
-      this.needsFullPresent = !isSelectTool(this.params.tool);
+    } else if (this.painting && !this.usingBrush && !this.strokeDirty && !isSelectTool(this.params.tool)) {
+      this.needsFullPresent = true;
     }
     if (this.needsFullPresent || this.strokeDirty) this.schedulePresent();
   }
@@ -207,7 +211,7 @@ class CoreBrushEngine implements WebBrushEngine {
     if (this.usingBrush) this.feedBrush(1, sample);
     else {
       this.send(1, sample);
-      this.needsFullPresent = true;
+      if (!this.strokeDirty && !isSelectTool(this.params.tool)) this.needsFullPresent = true;
     }
     this.schedulePresent();
   }
@@ -223,7 +227,7 @@ class CoreBrushEngine implements WebBrushEngine {
         this.flushPresent();
       } else {
         this.send(2, last);
-        this.needsFullPresent = true;
+        if (!this.strokeDirty && !isSelectTool(this.params.tool)) this.needsFullPresent = true;
         this.flushPresent();
       }
       this.painting = false;
@@ -257,6 +261,39 @@ class CoreBrushEngine implements WebBrushEngine {
     const records = this.layerRecords;
     this.layerRecords = [];
     return records;
+  }
+
+  /**
+   * Small preview of one paint layer for the layer strip.
+   * Nearest-neighbor sample of `core_layer_rgba`; callers must stay off the stroke path.
+   */
+  layerThumbnail(id: string, maxSize = 96): string | null {
+    const rgba = core_layer_rgba(id);
+    const expected = this.width * this.height * 4;
+    if (rgba.length !== expected || this.width === 0 || this.height === 0) return null;
+    const scale = Math.min(1, maxSize / Math.max(this.width, this.height));
+    const tw = Math.max(1, Math.round(this.width * scale));
+    const th = Math.max(1, Math.round(this.height * scale));
+    const out = new Uint8ClampedArray(tw * th * 4);
+    for (let y = 0; y < th; y += 1) {
+      const sy = Math.min(this.height - 1, Math.floor((y * this.height) / th));
+      for (let x = 0; x < tw; x += 1) {
+        const sx = Math.min(this.width - 1, Math.floor((x * this.width) / tw));
+        const src = (sy * this.width + sx) * 4;
+        const dst = (y * tw + x) * 4;
+        out[dst] = rgba[src]!;
+        out[dst + 1] = rgba[src + 1]!;
+        out[dst + 2] = rgba[src + 2]!;
+        out[dst + 3] = rgba[src + 3]!;
+      }
+    }
+    if (!this.thumbCanvas) this.thumbCanvas = document.createElement("canvas");
+    this.thumbCanvas.width = tw;
+    this.thumbCanvas.height = th;
+    const ctx = this.thumbCanvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.putImageData(new ImageData(out, tw, th), 0, 0);
+    return this.thumbCanvas.toDataURL("image/png");
   }
 
   /** Bottom-to-top layer rows for the still panel. */
@@ -778,18 +815,20 @@ class CoreBrushEngine implements WebBrushEngine {
       xtilt,
       ytilt,
     );
-    if (ok && this.usingBrush) {
-      const dirty = core_last_dirty();
-      if (dirty.length === 4) {
-        const clamped = clampDirty(
-          { x: dirty[0]!, y: dirty[1]!, width: dirty[2]!, height: dirty[3]! },
-          this.width,
-          this.height,
-        );
-        if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
-      }
-    }
+    if (ok) this.noteDirty();
     return ok;
+  }
+
+  /** Unions the core's latest dirty rectangle into the pending present. */
+  private noteDirty(): void {
+    const dirty = core_last_dirty();
+    if (dirty.length !== 4) return;
+    const clamped = clampDirty(
+      { x: dirty[0]!, y: dirty[1]!, width: dirty[2]!, height: dirty[3]! },
+      this.width,
+      this.height,
+    );
+    if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
   }
 
   /** Current brush color as straight RGBA. */
@@ -829,14 +868,28 @@ class CoreBrushEngine implements WebBrushEngine {
       this.present();
       return;
     }
-    if (!this.rectImage || this.rectW !== rect.width || this.rectH !== rect.height) {
-      this.rectImage = new ImageData(rect.width, rect.height);
-      this.rectScratch = this.rectImage.data;
-      this.rectW = rect.width;
-      this.rectH = rect.height;
+    this.ensureRectPool(rect.width, rect.height);
+    const stride = this.rectCapW * 4;
+    const rowBytes = rect.width * 4;
+    const scratch = this.rectScratch!;
+    for (let y = 0; y < rect.height; y += 1) {
+      scratch.set(frame.subarray(y * rowBytes, (y + 1) * rowBytes), y * stride);
     }
-    this.rectScratch!.set(frame);
-    this.ctx.putImageData(this.rectImage, rect.x, rect.y);
+    this.ctx.putImageData(this.rectImage!, rect.x, rect.y, 0, 0, rect.width, rect.height);
+  }
+
+  /**
+   * Grows the dirty-rect upload buffer up to the canvas size.
+   * Smaller rects reuse it; the buffer is not shrunk.
+   */
+  private ensureRectPool(width: number, height: number): void {
+    const capW = Math.min(this.width, Math.max(this.rectCapW, width));
+    const capH = Math.min(this.height, Math.max(this.rectCapH, height));
+    if (this.rectImage && this.rectCapW === capW && this.rectCapH === capH) return;
+    this.rectImage = new ImageData(capW, capH);
+    this.rectScratch = this.rectImage.data;
+    this.rectCapW = capW;
+    this.rectCapH = capH;
   }
 
   /** Asks the core to change the layer stack and remembers structural edits. */

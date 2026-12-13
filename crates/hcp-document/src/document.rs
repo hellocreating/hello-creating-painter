@@ -6,6 +6,18 @@ use crate::blend::{blend_pixel, BlendMode};
 /// steps blew past phone RAM on large canvases. Persist still caps at 16.
 const MAX_UNDO: usize = 24;
 
+/// Turns an optional dirty rectangle into an exclusive pixel span inside the document.
+fn clip_span(bounds: Option<(u32, u32, u32, u32)>, width: u32, height: u32) -> (u32, u32, u32, u32) {
+    let Some((x, y, w, h)) = bounds else {
+        return (0, 0, width, height);
+    };
+    let x0 = x.min(width);
+    let y0 = y.min(height);
+    let x1 = x.saturating_add(w).min(width).max(x0);
+    let y1 = y.saturating_add(h).min(height).max(y0);
+    (x0, y0, x1, y1)
+}
+
 /// Paint layer or an organisational group. Groups have no pixels of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayerKind {
@@ -391,7 +403,41 @@ impl Document {
 
     /// Writes color into the open layer. Does nothing when no stroke is open.
     /// When a selection exists, pixels outside it stay at the stroke base.
+    /// `bounds` limits that restore to one rectangle; `None` scans the layer.
     pub fn paint<F>(&mut self, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
+        self.paint_bounded(None, paint)
+    }
+
+    /// Same as `paint`, but selection restore only walks `bounds` (x, y, w, h).
+    pub fn paint_bounded<F>(&mut self, bounds: Option<(u32, u32, u32, u32)>, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
+        self.write_color(bounds, true, paint)
+    }
+
+    /// Writes color and skips selection restore so the caller can clip a known rectangle.
+    pub fn paint_unclipped<F>(&mut self, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
+        self.write_color(None, false, paint)
+    }
+
+    /// Restores the open stroke's color outside the selection, limited to `bounds`.
+    pub fn clip_open_color(&mut self, bounds: Option<(u32, u32, u32, u32)>) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let index = live.index;
+        self.clip_layer_to_selection(index, bounds);
+    }
+
+    /// Writes the open layer, optionally restoring selection outside `bounds`.
+    fn write_color<F>(&mut self, bounds: Option<(u32, u32, u32, u32)>, clip: bool, paint: F) -> bool
     where
         F: FnOnce(&mut [u8], u32, u32),
     {
@@ -405,13 +451,23 @@ impl Document {
         let width = self.width;
         let height = self.height;
         paint(&mut self.layers[index].pixels, width, height);
-        self.clip_layer_to_selection(index);
+        if clip {
+            self.clip_layer_to_selection(index, bounds);
+        }
         true
     }
 
     /// Writes the mask of the open layer. 0 hides the color, 255 reveals it.
     /// When a selection exists, mask bytes outside it stay at the stroke base.
     pub fn paint_mask<F>(&mut self, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
+        self.paint_mask_bounded(None, paint)
+    }
+
+    /// Same as `paint_mask`, but selection restore only walks `bounds`.
+    pub fn paint_mask_bounded<F>(&mut self, bounds: Option<(u32, u32, u32, u32)>, paint: F) -> bool
     where
         F: FnOnce(&mut [u8], u32, u32),
     {
@@ -426,7 +482,7 @@ impl Document {
         let height = self.height;
         let mask = self.layers[index].mask.as_mut().expect("mask checked");
         paint(mask, width, height);
-        self.clip_layer_mask_to_selection(index);
+        self.clip_layer_mask_to_selection(index, bounds);
         true
     }
 
@@ -990,7 +1046,8 @@ impl Document {
     }
 
     /// After a paint callback, restores pixels outside the selection from the stroke base.
-    fn clip_layer_to_selection(&mut self, index: usize) {
+    /// `bounds` is an inclusive-start exclusive-end walk; `None` scans every pixel.
+    fn clip_layer_to_selection(&mut self, index: usize, bounds: Option<(u32, u32, u32, u32)>) {
         let Some(sel) = self.selection.as_ref() else {
             return;
         };
@@ -1000,29 +1057,39 @@ impl Document {
         if live.index != index {
             return;
         }
+        let (x0, y0, x1, y1) = clip_span(bounds, self.width, self.height);
+        let width = self.width;
         let base = &live.pixels;
         let pixels = &mut self.layers[index].pixels;
-        let count = sel.len().min(base.len() / 4).min(pixels.len() / 4);
-        for i in 0..count {
-            let coverage = sel[i];
-            if coverage == 255 {
-                continue;
-            }
-            let at = i * 4;
-            if coverage == 0 {
-                pixels[at..at + 4].copy_from_slice(&base[at..at + 4]);
-                continue;
-            }
-            for channel in 0..4 {
-                let from = base[at + channel] as u32;
-                let to = pixels[at + channel] as u32;
-                pixels[at + channel] = ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y * width + x) as usize;
+                if i >= sel.len() {
+                    continue;
+                }
+                let coverage = sel[i];
+                if coverage == 255 {
+                    continue;
+                }
+                let at = i * 4;
+                if at + 4 > base.len() || at + 4 > pixels.len() {
+                    continue;
+                }
+                if coverage == 0 {
+                    pixels[at..at + 4].copy_from_slice(&base[at..at + 4]);
+                    continue;
+                }
+                for channel in 0..4 {
+                    let from = base[at + channel] as u32;
+                    let to = pixels[at + channel] as u32;
+                    pixels[at + channel] = ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
+                }
             }
         }
     }
 
     /// After a mask paint callback, restores mask bytes outside the selection.
-    fn clip_layer_mask_to_selection(&mut self, index: usize) {
+    fn clip_layer_mask_to_selection(&mut self, index: usize, bounds: Option<(u32, u32, u32, u32)>) {
         let Some(sel) = self.selection.as_ref() else {
             return;
         };
@@ -1038,19 +1105,26 @@ impl Document {
         let Some(mask) = self.layers[index].mask.as_mut() else {
             return;
         };
-        let count = sel.len().min(base_mask.len()).min(mask.len());
-        for i in 0..count {
-            let coverage = sel[i];
-            if coverage == 255 {
-                continue;
+        let (x0, y0, x1, y1) = clip_span(bounds, self.width, self.height);
+        let width = self.width;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y * width + x) as usize;
+                if i >= sel.len() || i >= base_mask.len() || i >= mask.len() {
+                    continue;
+                }
+                let coverage = sel[i];
+                if coverage == 255 {
+                    continue;
+                }
+                if coverage == 0 {
+                    mask[i] = base_mask[i];
+                    continue;
+                }
+                let from = base_mask[i] as u32;
+                let to = mask[i] as u32;
+                mask[i] = ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
             }
-            if coverage == 0 {
-                mask[i] = base_mask[i];
-                continue;
-            }
-            let from = base_mask[i] as u32;
-            let to = mask[i] as u32;
-            mask[i] = ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
         }
     }
 

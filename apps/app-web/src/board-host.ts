@@ -148,6 +148,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   if (!workspace) throw new Error("board host markup missing collabWorkspace");
 
   let edgeSliders: EdgeSliderHandle | null = null;
+  /** Stroke routing; assigned once the chrome exists (callbacks above may read it). */
+  let canvasPointer: CanvasPointerHandle | null = null;
+  /** Marching ants + invert/clear chrome for the document selection. */
+  let selectionOverlay: SelectionOverlayHandle | null = null;
+  /** Chrome hidden for canvas-first painting (also toggled by a four-finger tap). */
+  let uiHidden = false;
   /** Coalesced size UI; must be initialized before any applyEntry → syncToolbar. */
   let pendingSizeUi: number | null = null;
   let sizeUiRaf = 0;
@@ -249,6 +255,46 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     onState: setAutosaveState,
   });
 
+  type PendingHistoryLine = {
+    kind: "stroke" | "layer";
+    payload: object;
+    timelapse: boolean;
+  };
+  /** Strokes waiting for one zip write instead of a rewrite per pen-up. */
+  const pendingHistory: PendingHistoryLine[] = [];
+  let historyFlushTimer = 0;
+
+  /** Writes every queued history line in one zip pass. */
+  async function flushPendingHistory(): Promise<void> {
+    if (historyFlushTimer) {
+      window.clearTimeout(historyFlushTimer);
+      historyFlushTimer = 0;
+    }
+    const lines = pendingHistory.splice(0);
+    if (!lines.length) return;
+    await library.appendHistoryBatch(documentId, lines);
+  }
+
+  /**
+   * Coalesces a short burst of pen-ups, then writes the log when the browser is idle.
+   */
+  function scheduleHistoryFlush(): void {
+    if (historyFlushTimer) return;
+    historyFlushTimer = window.setTimeout(() => {
+      historyFlushTimer = 0;
+      const requestIdle = (window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }).requestIdleCallback;
+      const run = () => {
+        void flushPendingHistory().catch((err) => {
+          notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        });
+      };
+      if (requestIdle) requestIdle(run, { timeout: 1200 });
+      else run();
+    }, 400);
+  }
+
   /**
    * Appends a finished stroke or layer edit, then schedules the draft.
    * History zip rewrite and selection overlay sync run on idle so pen-up
@@ -263,23 +309,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const stroke = history.takeStrokeRecord?.() ?? null;
     const layers = history.takeLayerRecords?.() ?? [];
     const presetId = activeEntryId;
-    const runHistory = () => {
-      void (async () => {
-        if (stroke) {
-          await library.appendHistory(documentId, "stroke", { ...stroke, presetId }, true);
-        }
-        for (const record of layers) {
-          await library.appendHistory(documentId, "layer", record, true);
-        }
-      })().catch((err) => {
-        notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
-      });
-    };
-    const requestIdle = (window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-    }).requestIdleCallback;
-    if (requestIdle) requestIdle(runHistory, { timeout: 1200 });
-    else window.setTimeout(runHistory, 0);
+    if (stroke) pendingHistory.push({ kind: "stroke", payload: { ...stroke, presetId }, timelapse: true });
+    for (const record of layers) {
+      pendingHistory.push({ kind: "layer", payload: record, timelapse: true });
+    }
+    scheduleHistoryFlush();
     autosave.schedule();
     syncHistoryButtons();
     // Selection ants can wait a frame; mask bytes are unchanged by a paint stroke.
@@ -619,11 +653,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       setToolMenu(false);
     } else closeLayerDetails();
   };
-
-  /** Stroke routing lives in the pointer session; assigned once the chrome exists. */
-  let canvasPointer: CanvasPointerHandle | null = null;
-  /** Marching ants + invert/clear chrome for the document selection. */
-  let selectionOverlay: SelectionOverlayHandle | null = null;
 
   // The popup palette (Vue) refuses to open mid-stroke or on a viewport tool.
   bridge.hooks.isDrawing = () => (canvasPointer?.isDrawing() ?? false) || Boolean(stage.dataset.tool);
@@ -999,6 +1028,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const dir: -1 | 1 = logDelta < 0 ? -1 : 1;
       const count = Math.abs(logDelta);
       void (async () => {
+        await flushPendingHistory();
         for (let i = 0; i < count; i++) {
           await library.stepHistory(documentId, dir);
         }
@@ -1071,8 +1101,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   let spaceDown = false;
-  /** Chrome hidden for canvas-first painting (also toggled by a four-finger tap). */
-  let uiHidden = false;
 
   /** True when typing in a field, so view shortcuts must not steal the key. */
   function isTextTarget(target: EventTarget | null): boolean {
@@ -1373,6 +1401,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * This does not rewrite the project on every stroke.
    */
   async function saveDocument(): Promise<void> {
+    await flushPendingHistory();
     const composite = await engine.exportComposite();
     const snapshot = engine.exportSnapshot ? await engine.exportSnapshot() : null;
     if (snapshot) snapshot.view = viewport.state();

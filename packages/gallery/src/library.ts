@@ -355,7 +355,19 @@ export class GalleryLibrary {
     payload: object,
     timelapse: boolean,
   ): Promise<void> {
-    return this.enqueueHistory(() => this.writeHistoryLine(docId, kind, payload, timelapse));
+    return this.appendHistoryBatch(docId, [{ kind, payload, timelapse }]);
+  }
+
+  /**
+   * Appends several lines with one zip read and one zip write.
+   * Used to coalesce a short burst of strokes off the pen-up path.
+   */
+  async appendHistoryBatch(
+    docId: string,
+    lines: { kind: "stroke" | "layer" | "checkpoint"; payload: object; timelapse: boolean }[],
+  ): Promise<void> {
+    if (lines.length === 0) return;
+    return this.enqueueHistory(() => this.writeHistoryLines(docId, lines));
   }
 
   /** Moves the history head. `-1` undoes and `1` redoes. A missing log is ignored. */
@@ -414,12 +426,10 @@ export class GalleryLibrary {
     return run;
   }
 
-  /** Appends one line onto the stored zip. */
-  private async writeHistoryLine(
+  /** Appends every line onto one in-memory zip, then stores it once. */
+  private async writeHistoryLines(
     docId: string,
-    kind: "stroke" | "layer" | "checkpoint",
-    payload: object,
-    timelapse: boolean,
+    lines: { kind: "stroke" | "layer" | "checkpoint"; payload: object; timelapse: boolean }[],
   ): Promise<void> {
     const key = historyKey(docId);
     const current = await this.store.read(key);
@@ -435,14 +445,17 @@ export class GalleryLibrary {
       })));
       zipBase64 = created.zipBase64;
     }
-    const appended = parseHcpcan(hcpcan(JSON.stringify({
-      op: "append",
-      zipBase64,
-      kind,
-      timelapse,
-      payload,
-    })));
-    await this.putBytes(key, base64ToBytes(appended.zipBase64));
+    for (const line of lines) {
+      const appended = parseHcpcan(hcpcan(JSON.stringify({
+        op: "append",
+        zipBase64,
+        kind: line.kind,
+        timelapse: line.timelapse,
+        payload: line.payload,
+      })));
+      zipBase64 = appended.zipBase64;
+    }
+    await this.putBytes(key, base64ToBytes(zipBase64));
   }
 
   /** Moves `head` without changing lines already stored. */
