@@ -139,6 +139,9 @@ defineExpose({ rootEl });
                 <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
                   <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">fullscreen</span><span data-ui-toggle-label>全屏</span>
                 </button>
+                <button type="button" id="timelapseExportBtn" class="ws-btn" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
+                  <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">movie</span><span>延时摄影</span>
+                </button>
                 <SettingsDialog :bridge="bridge" />
               </div>
             </div>

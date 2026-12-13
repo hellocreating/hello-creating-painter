@@ -34,6 +34,15 @@ import {
   type LibraryIndex,
 } from "./types";
 
+/** One parsed line from `doc/{id}/hcpcan` `ops.jsonl`. */
+export type HcpcanHistoryLine = {
+  rev: number;
+  parent: number;
+  kind: "stroke" | "layer" | "checkpoint";
+  timelapse: boolean;
+  payload: object;
+};
+
 type ByteEffect = { op: "deleteBytes"; documentId: string };
 
 type Transition = {
@@ -352,6 +361,47 @@ export class GalleryLibrary {
   /** Moves the history head. `-1` undoes and `1` redoes. A missing log is ignored. */
   async stepHistory(docId: string, direction: -1 | 1): Promise<void> {
     return this.enqueueHistory(() => this.moveHistoryHead(docId, direction));
+  }
+
+  /**
+   * Reads every `.hcpcan` operation line for a document.
+   * Missing archives return an empty list; corrupt lines are skipped.
+   */
+  async readHistory(docId: string): Promise<HcpcanHistoryLine[]> {
+    const key = historyKey(docId);
+    const current = await this.store.read(key);
+    if (!current) return [];
+    const response = JSON.parse(
+      hcpcan(JSON.stringify({ op: "read", zipBase64: bytesToBase64(current.bytes) })),
+    ) as { ok?: boolean; error?: string; ops?: string; head?: number };
+    if (!response.ok || typeof response.ops !== "string") {
+      throw new Error(response.error || "操作记录读取失败");
+    }
+    const lines: HcpcanHistoryLine[] = [];
+    for (const raw of response.ops.split("\n")) {
+      const text = raw.trim();
+      if (!text) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object") continue;
+      const row = parsed as Record<string, unknown>;
+      const kind = row.kind;
+      if (kind !== "stroke" && kind !== "layer" && kind !== "checkpoint") continue;
+      const rev = typeof row.rev === "number" ? row.rev : Number(row.rev);
+      if (!Number.isFinite(rev)) continue;
+      lines.push({
+        rev,
+        parent: typeof row.parent === "number" ? row.parent : Number(row.parent) || 0,
+        kind,
+        timelapse: row.timelapse === true,
+        payload: row.payload && typeof row.payload === "object" ? (row.payload as object) : {},
+      });
+    }
+    return lines;
   }
 
   /** Runs one history write after the previous one has finished. */

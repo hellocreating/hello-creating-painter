@@ -40,6 +40,11 @@ import { watchChrome } from "./platform";
 import { confirmAction } from "./ui/confirm";
 import { notify } from "./ui/feedback";
 import { startInlineEdit } from "./ui/inline-edit";
+import {
+  countReplayableStrokes,
+  openTimelapseExportDialog,
+  runTimelapseExport,
+} from "./timelapse";
 import { isStatusDebugEnabled } from "./util/debug";
 import { saveBlobAs } from "./util/download";
 
@@ -1036,6 +1041,40 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
 
   /**
+   * Reads `.hcpcan` history, opens the export dialog, encodes a video, and saves it.
+   * Shows a Chinese tip when there are no replayable strokes.
+   */
+  async function exportTimelapse(): Promise<void> {
+    const lines = await library.readHistory(documentId);
+    const strokeCount = countReplayableStrokes(lines);
+    if (strokeCount <= 0) {
+      notify("没有可回放的笔画，无法导出延时摄影", "info");
+      return;
+    }
+    const settings = await openTimelapseExportDialog({ strokeCount });
+    if (!settings) return;
+    notify("正在生成延时摄影…", "info");
+    const result = await runTimelapseExport({
+      lines,
+      width,
+      height,
+      background: "#ffffff",
+      frameCount: settings.frameCount,
+      mode: settings.mode,
+      rate: settings.rate,
+      duration: settings.duration,
+      format: settings.format,
+      onProgress: (message, ratio) => {
+        if (statusEl) setStatus(`${message} ${Math.round(ratio * 100)}%`);
+      },
+    });
+    const saved = await saveBlobAs(result.blob, result.fileName);
+    if (saved) {
+      notify(`已导出 ${result.fileName}`, "success");
+    }
+  }
+
+  /**
    * Saves the current document under `doc/{id}/psd` and refreshes the thumbnail.
    * This does not rewrite the project on every stroke.
    */
@@ -1107,6 +1146,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#settingsBtn")?.addEventListener("click", () => {
     topbarMore?.classList.remove("is-open");
     topbarMoreBtn?.setAttribute("aria-expanded", "false");
+  });
+  root.querySelector("#timelapseExportBtn")?.addEventListener("click", () => {
+    topbarMore?.classList.remove("is-open");
+    topbarMoreBtn?.setAttribute("aria-expanded", "false");
+    void exportTimelapse().catch((err) => {
+      notify(`延时摄影失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    });
   });
   root.querySelector("#layoutEditDone")?.addEventListener("click", () => setLayoutEdit(false));
 

@@ -2091,6 +2091,37 @@ html[data-chrome="float"] .gallery-selection-bar {
   font-size: var(--ui-font-sm);
 }
 
+/* 延时摄影导出：格式 / 定时模式单选行与只读预览。 */
+.ui-dialog.ui-dialog-timelapse {
+  width: min(420px, calc(100vw - 32px));
+}
+
+.timelapse-radio-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}
+
+.timelapse-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: var(--ui-hit-touch);
+  color: var(--ui-text);
+  font-size: var(--ui-font-md);
+  cursor: pointer;
+}
+
+.timelapse-radio input {
+  margin: 0;
+}
+
+.timelapse-preview {
+  margin: var(--ui-space-2) 0 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+}
+
 /* 文件夹选择列表：单选行，限高滚动，触控每行 44。 */
 .ui-folder-list {
   display: flex;
