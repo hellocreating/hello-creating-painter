@@ -7,10 +7,12 @@
 
 mod blend;
 mod document;
+mod persist;
 mod view;
 
 pub use blend::BlendMode;
 pub use document::{Composite, Document, LayerKind, LayerView, UndoKind};
+pub use persist::PERSIST_UNDO_CAP;
 pub use view::{contain_layout, CanvasView, ViewFrame, ViewMetrics};
 
 /// Identifier for a paint layer. Kept so `hcp-brush-api` can name a target.

@@ -261,4 +261,53 @@ mod bind {
         };
         session.layer(command_json)
     }
+
+    /// Exports layers plus capped undo/redo as an `HCPD` binary blob.
+    #[wasm_bindgen]
+    pub fn core_document_export() -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        session.export_state()
+    }
+
+    /// Restores an `HCPD` blob from [`core_document_export`]. Returns false on failure.
+    #[wasm_bindgen]
+    pub fn core_document_import(bytes: &[u8]) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.import_state(bytes)
+    }
+
+    /// Straight RGBA of one paint layer. Empty when missing or a group.
+    #[wasm_bindgen]
+    pub fn core_layer_rgba(id: &str) -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        session.layer_rgba(id).unwrap_or_default()
+    }
+
+    /// Paper color as `#rrggbb`. Empty when no session is open.
+    #[wasm_bindgen]
+    pub fn core_paper_hex() -> String {
+        let Ok(guard) = CORE.lock() else {
+            return String::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return String::new();
+        };
+        let [r, g, b, _] = session.paper();
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
 }

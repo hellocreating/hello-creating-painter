@@ -8,8 +8,10 @@ import type {
   BrushDynamics,
   BrushParams,
   BrushTool,
+  DocumentSnapshot,
   LayerBlendMode,
   LayerInfo,
+  LayerSnapshot,
   PointerSample,
   WebBrushEngine,
   WebBrushEngineOptions,
@@ -18,12 +20,16 @@ import { DEFAULT_BRUSH_PARAMS, isLayerBlendMode } from "@hcp/brush-api";
 import { initGalleryCore } from "@hcp/gallery";
 import { clampMappedPressure } from "../canvas/pressure-settings";
 import {
+  core_document_export,
+  core_document_import,
   core_frame,
   core_frame_rect,
   core_last_dirty,
   core_layer,
+  core_layer_rgba,
   core_load_rgba,
   core_open,
+  core_paper_hex,
   core_picked,
   core_redo,
   core_stroke,
@@ -31,6 +37,9 @@ import {
   core_undo_label,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
+
+/** Engine-private stroke entry that carries the `HCPD` undo blob. */
+type CoreHistoryStroke = { kind: "core-history-v1"; data: string };
 
 /** One document-pixel sample stored on a stroke line. */
 type RecordedSample = { x: number; y: number; pressure: number };
@@ -440,6 +449,85 @@ class CoreBrushEngine implements WebBrushEngine {
     this.present();
   }
 
+  /**
+   * Serializes layers and capped undo/redo for package / draft saves.
+   * History rides in `strokes` as `core-history-v1` so board-host needs no fork.
+   */
+  async exportSnapshot(opts?: { previews?: boolean }): Promise<DocumentSnapshot> {
+    this.flushPresent();
+    const withPreviews = opts?.previews !== false;
+    const rows = this.rows();
+    const layers: LayerSnapshot[] = rows.map((layer, order) => {
+      const kind = layer.kind === "group" ? "group" : "paint";
+      const entry: LayerSnapshot = {
+        id: layer.id,
+        name: layer.name,
+        kind,
+        parentId: layer.parentId || "",
+        visible: layer.visible,
+        locked: layer.locked,
+        opacity: layer.opacity,
+        order,
+        blend: isLayerBlendMode(layer.blend) ? layer.blend : "source-over",
+        maskEnabled: Boolean(layer.maskEnabled),
+      };
+      if (kind === "paint" && withPreviews) {
+        const png = this.layerPngDataUrl(layer.id);
+        if (png) entry.png = png;
+      }
+      return entry;
+    });
+    const bytes = core_document_export();
+    const strokes: unknown[] = [{ kind: "core-history-v1", data: bytesToBase64(bytes) } satisfies CoreHistoryStroke];
+    return {
+      version: 1,
+      width: this.width,
+      height: this.height,
+      background: core_paper_hex() || "#ffffff",
+      activeLayerId: this.activeLayerId(),
+      layers,
+      strokes,
+      params: { ...this.params },
+    };
+  }
+
+  /**
+   * Restores a prior exportSnapshot. Prefers the `core-history-v1` blob so undo
+   * returns; without it, flattens layer PNG previews into one layer (no history).
+   */
+  async importSnapshot(snap: DocumentSnapshot): Promise<void> {
+    this.cancelStroke();
+    const history = (snap.strokes || []).find(isCoreHistoryStroke);
+    if (history) {
+      if (!core_document_import(base64ToBytes(history.data))) {
+        throw new Error("无法恢复文档快照");
+      }
+      this.present();
+      return;
+    }
+    const fallback = await flattenLayerPngs(snap, this.width, this.height);
+    if (fallback) {
+      core_load_rgba(fallback);
+      this.present();
+      return;
+    }
+    throw new Error("快照缺少可恢复的图层数据");
+  }
+
+  /** Encodes one paint layer as a PNG data URL for gallery / package previews. */
+  private layerPngDataUrl(id: string): string | null {
+    const rgba = core_layer_rgba(id);
+    const expected = this.width * this.height * 4;
+    if (rgba.length !== expected) return null;
+    const scratch = document.createElement("canvas");
+    scratch.width = this.width;
+    scratch.height = this.height;
+    const ctx = scratch.getContext("2d");
+    if (!ctx) return null;
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), this.width, this.height), 0, 0);
+    return scratch.toDataURL("image/png");
+  }
+
   /** Drops a queued frame upload. The next open replaces the wasm document. */
   destroy(): void {
     this.painting = false;
@@ -735,4 +823,62 @@ function parseHex(hex: string): [number, number, number] {
   const full = text.length === 3 ? text.split("").map((ch) => ch + ch).join("") : text;
   if (!/^[0-9a-fA-F]{6}$/.test(full)) return [0, 0, 0];
   return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)];
+}
+
+/** Narrows snapshot stroke entries that hold the core undo blob. */
+function isCoreHistoryStroke(value: unknown): value is CoreHistoryStroke {
+  if (!value || typeof value !== "object") return false;
+  const row = value as { kind?: unknown; data?: unknown };
+  return row.kind === "core-history-v1" && typeof row.data === "string";
+}
+
+/** Encodes wasm bytes for JSON-safe storage inside DocumentSnapshot.strokes. */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    const slice = bytes.subarray(offset, offset + chunk);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+/** Decodes a `core-history-v1` payload back into wasm import bytes. */
+function base64ToBytes(data: string): Uint8Array {
+  const binary = atob(data);
+  const out = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) {
+    out[index] = binary.charCodeAt(index);
+  }
+  return out;
+}
+
+/**
+ * Draws visible paint-layer PNG previews bottom-to-top onto one RGBA buffer.
+ * Used only when a snapshot lacks `core-history-v1` (no undo restore).
+ */
+async function flattenLayerPngs(
+  snap: DocumentSnapshot,
+  width: number,
+  height: number,
+): Promise<Uint8Array | null> {
+  const layers = (snap.layers || []).filter((layer) => layer.kind !== "group" && layer.png);
+  if (!layers.length) return null;
+  const scratch = document.createElement("canvas");
+  scratch.width = width;
+  scratch.height = height;
+  const ctx = scratch.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = snap.background || "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  const ordered = [...layers].sort((a, b) => a.order - b.order);
+  for (const layer of ordered) {
+    if (layer.visible === false || !layer.png) continue;
+    const bitmap = await createImageBitmap(await (await fetch(layer.png)).blob());
+    ctx.globalAlpha = Number.isFinite(layer.opacity) ? Math.min(1, Math.max(0, layer.opacity)) : 1;
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+  }
+  ctx.globalAlpha = 1;
+  return new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer);
 }

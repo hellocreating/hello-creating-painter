@@ -871,7 +871,10 @@ class InkBrushEngine implements WebBrushEngine {
       })),
     );
     this.strokes = (snap.strokes || []).map((stroke) => stroke as InkStroke);
-    this.history = [];
+    // Rebuild undo from active strokes so reopen can still step back through them.
+    this.history = this.strokes
+      .filter((stroke) => stroke.active !== false)
+      .map((stroke) => ({ kind: "stroke" as const, stroke, label: "笔画" }));
     this.future = [];
     this.maskEditing = false;
     this.normalizeOrders();

@@ -33,27 +33,27 @@ pub enum UndoKind {
 }
 
 #[derive(Clone)]
-struct Layer {
-    id: String,
-    name: String,
-    visible: bool,
-    locked: bool,
-    opacity: f32,
-    kind: LayerKind,
-    parent_id: String,
-    blend: BlendMode,
-    pixels: Vec<u8>,
+pub(crate) struct Layer {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) visible: bool,
+    pub(crate) locked: bool,
+    pub(crate) opacity: f32,
+    pub(crate) kind: LayerKind,
+    pub(crate) parent_id: String,
+    pub(crate) blend: BlendMode,
+    pub(crate) pixels: Vec<u8>,
     /// One byte per pixel. `None` means the mask is off. 0 hides, 255 reveals.
-    mask: Option<Vec<u8>>,
+    pub(crate) mask: Option<Vec<u8>>,
 }
 
-struct StrokeBase {
-    index: usize,
-    pixels: Vec<u8>,
-    mask: Option<Vec<u8>>,
+pub(crate) struct StrokeBase {
+    pub(crate) index: usize,
+    pub(crate) pixels: Vec<u8>,
+    pub(crate) mask: Option<Vec<u8>>,
 }
 
-enum UndoStep {
+pub(crate) enum UndoStep {
     Pixels {
         index: usize,
         before: Vec<u8>,
@@ -71,18 +71,18 @@ enum UndoStep {
 
 /// One still document. Index 0 is the bottom layer.
 pub struct Document {
-    width: u32,
-    height: u32,
-    paper: [u8; 4],
-    layers: Vec<Layer>,
-    active: usize,
-    next_id: u32,
-    undo: Vec<UndoStep>,
-    redo: Vec<UndoStep>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) paper: [u8; 4],
+    pub(crate) layers: Vec<Layer>,
+    pub(crate) active: usize,
+    pub(crate) next_id: u32,
+    pub(crate) undo: Vec<UndoStep>,
+    pub(crate) redo: Vec<UndoStep>,
     /// Pixels captured at `begin_stroke`. `None` while no stroke is open.
-    live: Option<StrokeBase>,
+    pub(crate) live: Option<StrokeBase>,
     /// When set, dabs write the mask of the open layer instead of its color.
-    mask_editing: bool,
+    pub(crate) mask_editing: bool,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -124,6 +124,34 @@ impl Document {
     /// Document height in pixels.
     pub fn height(&self) -> u32 {
         self.height
+    }
+
+    /// Opaque paper color under the layer stack.
+    pub fn paper(&self) -> [u8; 4] {
+        self.paper
+    }
+
+    /// Straight RGBA of one paint layer. Groups and unknown ids return `None`.
+    pub fn layer_rgba(&self, id: &str) -> Option<Vec<u8>> {
+        let layer = self.layers.iter().find(|layer| layer.id == id)?;
+        if layer.kind != LayerKind::Paint {
+            return None;
+        }
+        let expected = (self.width * self.height * 4) as usize;
+        if layer.pixels.len() != expected {
+            return None;
+        }
+        Some(layer.pixels.clone())
+    }
+
+    /// Serializes layers plus capped undo/redo for snapshot round-trips.
+    pub fn export_state(&self) -> Vec<u8> {
+        crate::persist::encode(self)
+    }
+
+    /// Restores a prior [`export_state`](Self::export_state) blob. Fails while a stroke is open.
+    pub fn import_state(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
+        crate::persist::decode(self, bytes)
     }
 
     /// Id of the layer that receives dabs.

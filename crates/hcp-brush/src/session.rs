@@ -487,6 +487,28 @@ impl Session {
         self.document.load_rgba(bytes)
     }
 
+    /// Serializes layers and capped undo/redo for document snapshots.
+    pub fn export_state(&self) -> Vec<u8> {
+        self.document.export_state()
+    }
+
+    /// Restores a prior [`export_state`](Self::export_state) blob into this session.
+    pub fn import_state(&mut self, bytes: &[u8]) -> bool {
+        self.last = None;
+        self.shape = None;
+        self.document.import_state(bytes).is_ok()
+    }
+
+    /// Opaque paper RGBA under the stack.
+    pub fn paper(&self) -> [u8; 4] {
+        self.document.paper()
+    }
+
+    /// Straight RGBA of one paint layer, if it exists.
+    pub fn layer_rgba(&self, id: &str) -> Option<Vec<u8>> {
+        self.document.layer_rgba(id)
+    }
+
     /// Active layer id.
     pub fn active_id(&self) -> &str {
         self.document.active_id()
