@@ -68,6 +68,17 @@ body {
   user-select: none;
 }
 
+/* APP 化桌面壳：dock 模式下窗口窄于设计宽度时（platform.ts 写入
+   --shell-scale < 1）整体等比缩小，不换行、不换布局。transform 使 body 成为
+   fixed 元素的包含块，全屏浮层 inset:0 自动跟随；混用 clientX/rect 与
+   CSS px 的 JS 必须经 shellScale() 换算（shell-scale.ts）。 */
+html[data-chrome="dock"] body {
+  transform: scale(var(--shell-scale, 1));
+  transform-origin: top left;
+  width: calc(100% / var(--shell-scale, 1));
+  height: calc(100% / var(--shell-scale, 1));
+}
+
 .hcp-shell input,
 .hcp-shell select,
 .hcp-shell textarea {
@@ -1401,9 +1412,11 @@ html[data-chrome="float"] {
 
 .gallery-topbar-right {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   justify-content: flex-end;
+  min-width: 0;
+  overflow-x: auto;
 }
 
 .gallery-recent-block {
@@ -1981,13 +1994,15 @@ html[data-chrome="float"] .gallery-selection-bar {
   font-size: var(--ui-font-sm);
 }
 
+/* Narrow-window dialog layout is a float (phone/tablet) behavior only; dock
+   chrome scales the shell instead of reflowing (see the body scale rule). */
 @media (max-width: 640px) {
-  .canvas-size {
+  html[data-chrome="float"] .canvas-size {
     grid-template-columns: 1fr;
     min-height: 0;
   }
 
-  .canvas-size-nav {
+  html[data-chrome="float"] .canvas-size-nav {
     flex-direction: row;
     align-items: center;
     gap: 6px;
@@ -1995,14 +2010,14 @@ html[data-chrome="float"] .gallery-selection-bar {
   }
 
   /* Size to the label so several categories share the row. */
-  .canvas-size-nav-btn {
+  html[data-chrome="float"] .canvas-size-nav-btn {
     flex: 0 0 auto;
     width: auto;
     justify-content: center;
     padding: 6px 12px;
   }
 
-  .canvas-size-nav-btn.is-reserved-first {
+  html[data-chrome="float"] .canvas-size-nav-btn.is-reserved-first {
     margin-top: 0;
     margin-left: 4px;
   }
@@ -2731,13 +2746,14 @@ html[data-debug="1"] .engine-switch {
   color: var(--ui-accent);
 }
 
+/* Float-only narrow layout; dock chrome scales instead of stacking. */
 @media (max-width: 640px) {
-  .pressure-work {
+  html[data-chrome="float"] .pressure-work {
     grid-template-columns: 1fr;
     justify-items: center;
   }
 
-  .pressure-meters {
+  html[data-chrome="float"] .pressure-meters {
     width: 100%;
   }
 }

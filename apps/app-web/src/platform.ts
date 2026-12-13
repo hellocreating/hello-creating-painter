@@ -8,6 +8,7 @@
  */
 
 import { isStatusDebugEnabled } from "./util/debug";
+import { applyShellScale, SHELL_LAYOUT_MIN_WIDTH_PX } from "./shell-scale";
 
 /** Values written to `<html data-platform>`; matches the token overrides in ui-tokens.css. */
 export type ShellPlatform = "ios" | "android" | "harmony" | "desktop";
@@ -16,10 +17,11 @@ export type ShellPlatform = "ios" | "android" | "harmony" | "desktop";
 export type ShellChrome = "float" | "dock";
 
 /**
- * Computer windows at or below this width cannot hold the side docks.
- * Phones and tablets ignore it and always float.
+ * Design minimum width of the dock shell. Desktop windows narrower than this
+ * keep the docks and scale down uniformly (see shell-scale.ts); they no longer
+ * jump to floating chrome. Phones and tablets ignore it and always float.
  */
-export const NARROW_CHROME_MAX_PX = 900;
+export const NARROW_CHROME_MAX_PX = SHELL_LAYOUT_MIN_WIDTH_PX;
 
 /**
  * Short edge below this is a phone, even in landscape.
@@ -49,13 +51,13 @@ export function detectPlatform(): ShellPlatform {
 
 /**
  * Chooses floating panels or side docks.
- * Phones and tablets always float. A computer uses the docks only while the
- * window is wider than `NARROW_CHROME_MAX_PX`. A desktop user agent whose only
- * pointer is a touch screen (a Windows tablet) is treated as a tablet.
+ * Phones and tablets always float. A desktop user agent keeps the docks at
+ * every window width; a too-narrow window scales the whole shell instead of
+ * reflowing it (shell-scale.ts). A desktop user agent whose only pointer is a
+ * touch screen (a Windows tablet) is treated as a tablet.
  */
 export function detectChrome(): ShellChrome {
   if (detectPlatform() !== "desktop") return "float";
-  if (window.matchMedia(`(max-width: ${NARROW_CHROME_MAX_PX}px)`).matches) return "float";
   const coarse = window.matchMedia("(pointer: coarse)").matches;
   const noHover = window.matchMedia("(hover: none)").matches;
   return coarse && noHover ? "float" : "dock";
@@ -76,6 +78,7 @@ function applyChrome(): void {
   } else {
     delete root.dataset.handset;
   }
+  applyShellScale();
 }
 
 /**

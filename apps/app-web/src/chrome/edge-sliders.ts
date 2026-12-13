@@ -5,6 +5,8 @@
  * preview shows the number in the corner and a circle for diameter/opacity.
  */
 
+import { shellScale } from "../shell-scale";
+
 export type EdgeSliderOptions = {
   /** Current brush diameter in pixels. */
   getSize: () => number;
@@ -87,14 +89,17 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     const dock = document.getElementById("dockLeft");
     const rect = dock?.getBoundingClientRect();
     const dockOpen = Boolean(dock && getComputedStyle(dock).display !== "none" && rect && rect.width > 8);
+    // The root is fixed on <body> (pre-scale CSS px); rects are visual, so
+    // positions divide by the shell scale while pixel offsets stay local.
+    const inv = 1 / shellScale();
     if (dockOpen && rect) {
-      root.style.left = `${Math.round(rect.right - 2)}px`;
-      root.style.top = `${Math.round(rect.top)}px`;
-      root.style.height = `${Math.round(rect.height)}px`;
+      root.style.left = `${Math.round(rect.right * inv - 2)}px`;
+      root.style.top = `${Math.round(rect.top * inv)}px`;
+      root.style.height = `${Math.round(rect.height * inv)}px`;
     } else {
       root.style.left = "2px";
       root.style.top = "8px";
-      root.style.height = `${Math.max(120, window.innerHeight - 16)}px`;
+      root.style.height = `${Math.max(120, window.innerHeight * inv - 16)}px`;
     }
     syncThumbs();
   }
@@ -108,8 +113,10 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       document.body.appendChild(card);
     }
     const rect = anchor.getBoundingClientRect();
-    card.style.left = `${Math.round(rect.right + 10)}px`;
-    card.style.top = `${Math.round(rect.top + rect.height / 2 - 60)}px`;
+    // The card is fixed on <body>; the anchor rect is visual (see place()).
+    const inv = 1 / shellScale();
+    card.style.left = `${Math.round(rect.right * inv + 10)}px`;
+    card.style.top = `${Math.round((rect.top + rect.height / 2) * inv - 60)}px`;
     paintCard(kind);
   }
 

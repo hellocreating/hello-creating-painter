@@ -7,6 +7,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { toolIconHtml } from "../icons";
+import { shellScale } from "../shell-scale";
 import { entryOfGroup, getToolGroups, type ToolEntry } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
 import type { ColorSlot } from "./color-pair-state";
@@ -141,9 +142,12 @@ function openAt(clientX: number, clientY: number): void {
   if (props.bridge.hooks.isDrawing()) return;
   const margin = 12;
   const half = POPUP_SIZE / 2;
+  // The popup is fixed on <body> (pre-scale CSS px); client coords and
+  // innerWidth/innerHeight are visual, so convert through the shell scale.
+  const inv = 1 / shellScale();
   pos.value = {
-    left: Math.max(margin, Math.min(window.innerWidth - POPUP_SIZE - margin, clientX - half)),
-    top: Math.max(margin, Math.min(window.innerHeight - POPUP_SIZE - margin, clientY - half)),
+    left: Math.max(margin, Math.min(window.innerWidth * inv - POPUP_SIZE - margin, clientX * inv - half)),
+    top: Math.max(margin, Math.min(window.innerHeight * inv - POPUP_SIZE - margin, clientY * inv - half)),
   };
   open.value = true;
 }

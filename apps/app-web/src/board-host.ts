@@ -28,6 +28,7 @@ import {
   resolveActiveEntryId,
 } from "./tools/tool-set";
 import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
+import { shellScale } from "./shell-scale";
 import type { BoardBridge } from "./board/board-ui";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { createBrushCursor } from "./ui/brush-cursor";
@@ -793,7 +794,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
     /** One pinch step: drag by the midpoint, zoom and rotate around it. */
     onPinch(change): void {
-      viewport.panBy(change.dx, change.dy);
+      // Gesture deltas arrive in client (visual) px; panBy wants stage px.
+      const inv = 1 / shellScale();
+      viewport.panBy(change.dx * inv, change.dy * inv);
       viewport.zoomBy(change.scale, { clientX: change.clientX, clientY: change.clientY });
       if (change.rotation !== 0) {
         viewport.setRotation(viewport.state().rotation + change.rotation);
@@ -841,7 +844,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const deltaX = event.deltaX * unit;
     const deltaY = event.deltaY * unit;
     if (event.shiftKey || Math.abs(deltaX) > Math.abs(deltaY)) {
-      viewport.panBy(-(event.shiftKey && deltaX === 0 ? deltaY : deltaX), 0);
+      // Wheel deltas are client (visual) px; panBy wants stage px.
+      viewport.panBy(-(event.shiftKey && deltaX === 0 ? deltaY : deltaX) / shellScale(), 0);
       noteView();
       return;
     }

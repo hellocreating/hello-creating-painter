@@ -10,6 +10,7 @@
  */
 
 import { view_command } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
+import { shellScale } from "../shell-scale";
 
 export type CanvasViewState = {
   /** Screen pixels per document pixel (1 = 100%). */
@@ -136,12 +137,15 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     options.onChange?.({ ...view });
   }
 
-  /** Offset of a client point from the stage centre, in stage pixels. */
+  /** Offset of a client point from the stage centre, in stage (layout) pixels. */
   function fromCenter(clientX: number, clientY: number): { x: number; y: number } {
     const rect = stage.getBoundingClientRect();
+    // Client coordinates and rects are post-shell-scale (visual); the view
+    // math works in pre-scale stage pixels, so convert at the boundary.
+    const inv = 1 / shellScale();
     return {
-      x: clientX - (rect.left + rect.width / 2),
-      y: clientY - (rect.top + rect.height / 2),
+      x: (clientX - (rect.left + rect.width / 2)) * inv,
+      y: (clientY - (rect.top + rect.height / 2)) * inv,
     };
   }
 

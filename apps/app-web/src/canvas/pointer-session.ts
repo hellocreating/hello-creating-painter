@@ -7,6 +7,7 @@
 
 import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
 import { mapPressure } from "./pressure-settings";
+import { shellScale } from "../shell-scale";
 import type { CanvasViewportHandle } from "./viewport";
 
 /** Paint tools that yield to a still long-press and sample a colour instead. */
@@ -151,10 +152,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       document.body.appendChild(zoomMarquee);
       stage.classList.add("is-zoom-marquee");
     }
-    zoomMarquee.style.left = `${Math.min(x0, x1)}px`;
-    zoomMarquee.style.top = `${Math.min(y0, y1)}px`;
-    zoomMarquee.style.width = `${Math.abs(x1 - x0)}px`;
-    zoomMarquee.style.height = `${Math.abs(y1 - y0)}px`;
+    // The marquee is fixed on <body> (pre-scale CSS px); client coords are visual.
+    const inv = 1 / shellScale();
+    zoomMarquee.style.left = `${Math.min(x0, x1) * inv}px`;
+    zoomMarquee.style.top = `${Math.min(y0, y1) * inv}px`;
+    zoomMarquee.style.width = `${Math.abs(x1 - x0) * inv}px`;
+    zoomMarquee.style.height = `${Math.abs(y1 - y0) * inv}px`;
   }
 
   /**
@@ -266,7 +269,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return true;
     }
     if (panPointerId === event.pointerId) {
-      viewport.panBy(event.clientX - lastPanX, event.clientY - lastPanY);
+      // Client deltas are visual px; panBy wants pre-scale stage px.
+      const inv = 1 / shellScale();
+      viewport.panBy((event.clientX - lastPanX) * inv, (event.clientY - lastPanY) * inv);
       lastPanX = event.clientX;
       lastPanY = event.clientY;
       return true;

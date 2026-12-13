@@ -9,6 +9,7 @@
  */
 
 import type { BrushTool } from "@hcp/brush-api";
+import { shellScale } from "../shell-scale";
 
 /** Tools whose footprint is a circle the ring can honestly represent. */
 const SIZED_TOOLS: ReadonlySet<BrushTool> = new Set<BrushTool>([
@@ -92,8 +93,10 @@ export function createBrushCursor(stage: HTMLElement): BrushCursorHandle {
 
     moveTo(clientX: number, clientY: number): void {
       const rect = stage.getBoundingClientRect();
-      const x = clientX - rect.left;
-      const y = clientY - rect.top;
+      // Client coords and the rect are visual; the ring lives in pre-scale stage px.
+      const inv = 1 / shellScale();
+      const x = (clientX - rect.left) * inv;
+      const y = (clientY - rect.top) * inv;
       ring.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
     },
 
