@@ -2762,6 +2762,12 @@ html[data-debug="1"] .engine-switch {
   cursor: crosshair;
 }
 
+/* Transition lives only on .is-fading so removing the class snaps back instantly. */
+.pressure-pad.is-fading {
+  opacity: 0;
+  transition: opacity 0.65s ease 0.4s;
+}
+
 .pressure-pad-actions {
   display: flex;
   align-items: center;
