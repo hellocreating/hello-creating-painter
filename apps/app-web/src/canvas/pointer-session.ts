@@ -8,6 +8,7 @@
 import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
 import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
+import { createPickLoupe } from "./pick-loupe";
 import type { CanvasViewportHandle } from "./viewport";
 
 /** Paint tools that yield to a still long-press and sample a colour instead. */
@@ -87,6 +88,23 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   /** Zoom-tool drag. A short press still steps zoom; a real rectangle fits. */
   let zoomDrag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
   let zoomMarquee: HTMLElement | null = null;
+  const loupe = createPickLoupe();
+
+  /**
+   * Samples the canvas under the pointer with the eyedropper and refreshes
+   * the loupe ring / magnifier. Used on hold-start and while dragging.
+   */
+  function sampleWithLoupe(clientX: number, clientY: number, sample: PointerSample): void {
+    engine.beginStroke(sample);
+    loupe.update({
+      clientX,
+      clientY,
+      newColor: engine.getParams().color,
+      canvas,
+      canvasX01: sample.x,
+      canvasY01: sample.y,
+    });
+  }
 
   /** Converts a pointer event into a normalized sample for the engine. */
   function sampleFromEvent(event: PointerEvent): PointerSample {
@@ -188,7 +206,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function clearArmed(): void {
     if (!armed) return;
     window.clearTimeout(armed.timer);
-    if (armed.picking) engine.setParams({ tool: armed.tool });
+    if (armed.picking) {
+      loupe.hide();
+      engine.setParams({ tool: armed.tool });
+    }
     armed = null;
   }
 
@@ -246,8 +267,25 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
           if (!armed || armed.pointerId !== pointerId || armed.picking) return;
           armed.picking = true;
           const latest = armed.samples[armed.samples.length - 1] || sample;
+          const oldColor = engine.getParams().color;
           engine.setParams({ tool: "eyedropper" });
           engine.beginStroke(latest);
+          loupe.show({
+            clientX: armed.x,
+            clientY: armed.y,
+            oldColor,
+            canvas,
+            canvasX01: latest.x,
+            canvasY01: latest.y,
+          });
+          loupe.update({
+            clientX: armed.x,
+            clientY: armed.y,
+            newColor: engine.getParams().color,
+            canvas,
+            canvasX01: latest.x,
+            canvasY01: latest.y,
+          });
           deps.syncToolbar();
         }, HOLD_PICK_MS),
       };
@@ -287,7 +325,14 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) return;
     if (panPointerId === event.pointerId) return;
     if (armed && armed.pointerId === event.pointerId) {
-      if (armed.picking) return;
+      if (armed.picking) {
+        // Drag while picking: keep sampling under the finger and move the loupe.
+        // Defer chrome sync to pointer-up so float UI does not thrash every move.
+        const latest = sampleFromEvent(event);
+        armed.samples.push(latest);
+        sampleWithLoupe(event.clientX, event.clientY, latest);
+        return;
+      }
       const incoming = freshSamples(samplesFromEvent(event));
       const moved = Math.hypot(event.clientX - armed.x, event.clientY - armed.y);
       if (moved < HOLD_PICK_SLOP) {
@@ -353,11 +398,15 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       window.clearTimeout(press.timer);
       armed = null;
       if (event.type === "pointercancel") {
-        if (press.picking) engine.setParams({ tool: press.tool });
+        if (press.picking) {
+          loupe.hide();
+          engine.setParams({ tool: press.tool });
+        }
         return;
       }
       if (press.picking) {
         // Colour stays; the tool the user was holding comes back.
+        loupe.hide();
         engine.setParams({ tool: press.tool });
         // Eyedropper changed chrome colours — full toolbar sync is warranted.
         deps.syncToolbar();
@@ -411,9 +460,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       activePointerId = null;
       drawing = false;
     },
-    /** Removes listeners and any zoom overlay. */
+    /** Removes listeners and any zoom / loupe overlay. */
     destroy(): void {
       clearArmed();
+      loupe.hide();
       zoomDrag = null;
       clearZoomMarquee();
       canvas.removeEventListener("pointerdown", onPointerDown);
