@@ -34,13 +34,15 @@ export function openTimelapseExportDialog(
   const strokeCount = Math.max(0, Math.floor(options.strokeCount));
   if (strokeCount <= 0) return Promise.resolve(null);
 
+  /** Default strokes/sec when the user exports with 每秒笔画数. */
+  const DEFAULT_RATE = 60;
   /** Default final length when the user exports with 最终时长. */
   const DEFAULT_DURATION_SEC = 30;
 
   let format: TimelapseFormat = "webm";
   let frameCount = strokeCount;
   let mode: TimingMode = "rate";
-  let rate = 12;
+  let rate = DEFAULT_RATE;
   let duration = DEFAULT_DURATION_SEC;
 
   const body = document.createElement("div");
@@ -159,7 +161,7 @@ export function openTimelapseExportDialog(
 
     if (mode === "rate") {
       const rawRate = Number(rateInput.value);
-      rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 12;
+      rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : DEFAULT_RATE;
       const resolved = resolveTiming({ mode: "rate", frameCount, rate, duration });
       rate = resolved.rate;
       duration = resolved.duration;
@@ -190,8 +192,8 @@ export function openTimelapseExportDialog(
   }
 
   /**
-   * Switches timing mode. Entering 最终时长 seeds duration to 30s; entering
-   * 每秒笔画数 keeps the current pair so a quick toggle does not thrash rate.
+   * Switches timing mode. Entering 最终时长 seeds 30s; entering 每秒笔画数
+   * seeds 60 strokes/s.
    */
   function setMode(next: TimingMode): void {
     if (next === mode) return;
@@ -201,9 +203,8 @@ export function openTimelapseExportDialog(
       duration = DEFAULT_DURATION_SEC;
       rate = resolveTiming({ mode: "duration", frameCount, rate, duration }).rate;
     } else {
-      const resolved = resolveTiming({ mode: "duration", frameCount, rate, duration });
-      duration = resolved.duration;
-      rate = resolved.rate;
+      rate = DEFAULT_RATE;
+      duration = resolveTiming({ mode: "rate", frameCount, rate, duration }).duration;
     }
     rateRadio.input.checked = mode === "rate";
     durationRadio.input.checked = mode === "duration";
