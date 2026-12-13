@@ -306,16 +306,45 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     return Boolean(engine.isMaskEditing?.());
   }
 
+  /** Compact fingerprint so identical layer snapshots skip Vue writes. */
+  function layersFingerprint(
+    views: LayerView[],
+    active: string,
+    maskEditing: boolean,
+    caps: { groups: boolean; blend: boolean; masks: boolean },
+  ): string {
+    return [
+      active,
+      maskEditing ? "1" : "0",
+      caps.groups ? "g" : "",
+      caps.blend ? "b" : "",
+      caps.masks ? "m" : "",
+      views
+        .map(
+          (layer) =>
+            `${layer.id}:${layer.name}:${layer.visible ? 1 : 0}${layer.locked ? 1 : 0}:${layer.opacity}:${layer.kind}:${layer.parentId}:${layer.blend}:${layer.maskEnabled ? 1 : 0}:${layer.thumbnail ? 1 : 0}`,
+        )
+        .join("|"),
+    ].join(";");
+  }
+
+  let lastLayersFp = "";
+
   /** Pushes the engine's layer state onto the bridge for both Vue strips. */
   function renderLayers(): void {
     const views = layerViews();
     const active = engine.activeLayerId();
     const maskEditing = isMaskEditing();
-    bridge.ui.layers = views;
-    bridge.ui.activeLayerId = active;
-    bridge.ui.maskEditing = maskEditing;
     const caps = engine.capabilities();
-    bridge.ui.layerCaps = { groups: caps.groups, blend: caps.blend, masks: caps.masks };
+    const layerCaps = { groups: caps.groups, blend: caps.blend, masks: caps.masks };
+    const fp = layersFingerprint(views, active, maskEditing, layerCaps);
+    if (fp !== lastLayersFp) {
+      lastLayersFp = fp;
+      bridge.ui.layers = views;
+      bridge.ui.activeLayerId = active;
+      bridge.ui.maskEditing = maskEditing;
+      bridge.ui.layerCaps = layerCaps;
+    }
     if (maskBadge) {
       const masking = views.find((view) => view.id === active);
       maskBadge.hidden = !(maskEditing && masking?.maskEnabled);
@@ -536,7 +565,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     selectSlot: (slot) => selectColorSlot(slot),
     swap: () => colorPair.swap(),
     pick: (hex) => colorPair.setActiveColor(hex),
-    commit: (hex) => recentColors.push(hex),
+    commit: (hex) => {
+      recentColors.push(hex);
+      colorPair.persistNow();
+    },
     pickRecent: (hex) => pickRecent(hex),
     clearRecent: () => recentColors.clear(),
     setMode: (mode) => applyPickerMode(mode),
@@ -553,12 +585,36 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   };
 
   /**
-   * Pushes fg/bg into the brush engine and onto the bridge; every Vue colour
-   * surface (swatches, pickers, popup palette) renders from that snapshot.
+   * Engine colour updates immediately; Vue `bridge.ui.colorPair` is coalesced
+   * to one assignment per frame so mobile SV/hue drags do not re-render every
+   * colour surface (puck, sheet, dock, popup) on each pointermove.
    */
+  let pendingColorSnap: ColorPairSnapshot | null = null;
+  let colorUiRaf = 0;
+
+  /** Flushes the coalesced colour snapshot into the reactive bridge. */
+  function flushColorUi(): void {
+    colorUiRaf = 0;
+    if (!pendingColorSnap) return;
+    const snap = pendingColorSnap;
+    pendingColorSnap = null;
+    const cur = bridge.ui.colorPair;
+    if (
+      cur.foreground === snap.foreground &&
+      cur.background === snap.background &&
+      cur.activeSlot === snap.activeSlot &&
+      cur.activeColor === snap.activeColor
+    ) {
+      return;
+    }
+    bridge.ui.colorPair = snap;
+  }
+
+  /** Pushes fg/bg into the brush engine and schedules a Vue colour sync. */
   function applyColorPair(snap: ColorPairSnapshot): void {
     engine.setParams({ color: snap.foreground, color2: snap.background });
-    bridge.ui.colorPair = snap;
+    pendingColorSnap = snap;
+    if (!colorUiRaf) colorUiRaf = requestAnimationFrame(flushColorUi);
   }
 
   /**
@@ -689,6 +745,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setSize: (size) => applySize(String(size)),
     getOpacity: () => engine.getParams().dynamics?.opacity ?? 1,
     setOpacity: (opacity) => {
+      const current = engine.getParams().dynamics?.opacity ?? 1;
+      if (Math.round(current * 100) === Math.round(opacity * 100)) return;
       const dynamics = engine.getParams().dynamics ?? {};
       engine.setParams({ dynamics: { ...dynamics, opacity } });
     },
@@ -712,7 +770,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const params = engine.getParams();
     if (params.color !== colorPair.foreground) colorPair.setColor("fg", params.color);
     if (params.color2 !== colorPair.background) colorPair.setColor("bg", params.color2);
-    applyColorPair(colorPair.getSnapshot());
+    // Eyedropper / tool switches need the colour UI this frame, not next rAF.
+    if (colorUiRaf) {
+      cancelAnimationFrame(colorUiRaf);
+      colorUiRaf = 0;
+    }
+    pendingColorSnap = null;
+    bridge.ui.colorPair = colorPair.getSnapshot();
+    engine.setParams({ color: colorPair.foreground, color2: colorPair.background });
     if (filledInput) filledInput.checked = params.filled;
     bridge.ui.brushSize = params.size;
     pendingSizeUi = null;
@@ -915,8 +980,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Keeps the ring on the pointer and hides it on touch or view tools. */
   function onCursorMove(event: PointerEvent): void {
+    // Touch never shows the ring; bail before layout reads.
+    if (event.pointerType === "touch") {
+      brushCursor.setVisible(false);
+      return;
+    }
     const paused = Boolean(stage.dataset.tool) || spaceDown || gestures.isPinching();
-    if (paused || event.pointerType === "touch") {
+    if (paused) {
       brushCursor.setVisible(false);
       return;
     }
@@ -1403,6 +1473,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     edgeSliders?.close();
     if (sizeUiRaf) cancelAnimationFrame(sizeUiRaf);
     pendingSizeUi = null;
+    if (colorUiRaf) cancelAnimationFrame(colorUiRaf);
+    pendingColorSnap = null;
+    colorPair.persistNow();
     delete document.documentElement.dataset.layoutEdit;
     autosave.destroy();
     for (const preview of sizePreviews) preview.destroy();

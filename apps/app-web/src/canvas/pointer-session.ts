@@ -359,6 +359,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       if (press.picking) {
         // Colour stays; the tool the user was holding comes back.
         engine.setParams({ tool: press.tool });
+        // Eyedropper changed chrome colours — full toolbar sync is warranted.
         deps.syncToolbar();
         deps.commitEdit();
         return;
@@ -370,16 +371,18 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       engine.endStroke(dot);
       drawing = false;
       deps.commitEdit();
-      deps.syncToolbar();
+      // Paint strokes already refresh undo via commitEdit; skip full syncToolbar
+      // (Vue colour + layers + edge place) which froze float/mobile chrome.
       return;
     }
     if (activePointerId !== event.pointerId) return;
+    const endedTool = engine.getParams().tool;
     engine.endStroke(sampleFromEvent(event));
     seenSamples.clear();
     activePointerId = null;
     drawing = false;
     deps.commitEdit();
-    deps.syncToolbar();
+    if (endedTool === "eyedropper") deps.syncToolbar();
   }
 
   canvas.addEventListener("pointerdown", onPointerDown);
