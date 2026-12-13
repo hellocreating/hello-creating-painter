@@ -53,6 +53,11 @@ export type ToolGroup = {
   label: string;
   defaultEntryId: string;
   entries: ToolEntry[];
+  /**
+   * When set, the group's main rail button always shows this entry's glyph
+   * (flyout items keep their own icons). Use when variants share one chrome look.
+   */
+  railIconEntryId?: string;
 };
 
 /** Extra glyphs for presets whose Material ligature alone reads poorly. */
@@ -164,6 +169,8 @@ const groups: ToolGroup[] = [
     id: "eraser",
     label: "橡皮",
     defaultEntryId: "core.eraser.hard",
+    // Soft/hard share one rail glyph; soft keeps its flyout circle.
+    railIconEntryId: "core.eraser.hard",
     entries: [
       {
         id: "core.eraser.hard",
@@ -272,6 +279,12 @@ export function findEntry(entryId: string): ToolEntry | undefined {
 export function entryOfGroup(group: ToolGroup, entryId?: string): ToolEntry {
   const wanted = entryId || group.defaultEntryId;
   return group.entries.find((entry) => entry.id === wanted) || group.entries[0];
+}
+
+/** Glyph entry for a group's main rail button (honors `railIconEntryId`). */
+export function railIconEntryOfGroup(group: ToolGroup, activeEntryId?: string): ToolEntry {
+  if (group.railIconEntryId) return entryOfGroup(group, group.railIconEntryId);
+  return entryOfGroup(group, activeEntryId);
 }
 
 /** Remembered entry for a group's main button, validated against the registry. */

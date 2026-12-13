@@ -11,6 +11,7 @@ import {
   entryOfGroup,
   findGroup,
   getToolGroups,
+  railIconEntryOfGroup,
   type ToolEntry,
   type ToolGroup,
 } from "../tools/tool-set";
@@ -30,6 +31,11 @@ const groups = computed(() => {
 /** Entry a group's main button currently stands for. */
 function groupEntry(group: ToolGroup): ToolEntry {
   return entryOfGroup(group, props.bridge.ui.groupEntries[group.id]);
+}
+
+/** Glyph for the main rail button (may stay fixed while the active entry changes). */
+function groupRailIcon(group: ToolGroup): ToolEntry {
+  return railIconEntryOfGroup(group, props.bridge.ui.groupEntries[group.id]);
 }
 
 /** Whether any entry of the group is the one driving the engine. */
@@ -184,7 +190,7 @@ onBeforeUnmount(() => {
         :data-tooltip="groupEntry(group).label"
         :aria-label="groupEntry(group).label"
         @click="onGroupClick(group)"
-        v-html="toolIconHtml(groupEntry(group))"
+        v-html="toolIconHtml(groupRailIcon(group))"
       ></button>
       <div v-else class="tool-rail-group" :data-group="group.id">
         <button
@@ -198,7 +204,7 @@ onBeforeUnmount(() => {
           aria-haspopup="menu"
           :aria-expanded="openGroupId === group.id ? 'true' : 'false'"
           @click="onGroupClick(group)"
-          v-html="toolIconHtml(groupEntry(group))"
+          v-html="toolIconHtml(groupRailIcon(group))"
         ></button>
       </div>
     </template>

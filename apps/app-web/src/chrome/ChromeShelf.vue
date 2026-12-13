@@ -10,7 +10,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
 import { setScaledDragImage } from "../shell-scale";
-import { entryOfGroup, findGroup, resolveGroupEntryId } from "../tools/tool-set";
+import { entryOfGroup, findGroup, railIconEntryOfGroup, resolveGroupEntryId } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
 
 const props = defineProps<{ bridge: BoardBridge }>();
@@ -148,8 +148,9 @@ function itemIcon(item: ChromeItem): string {
     const entryId = entryIdOf(item);
     if (entryId) {
       const group = findGroup(item.id);
-      const entry = group?.entries.find((e) => e.id === entryId);
-      if (entry) return toolIconHtml(entry, "tool-rail-icon");
+      if (group) {
+        return toolIconHtml(railIconEntryOfGroup(group, entryId), "tool-rail-icon");
+      }
     }
   }
   return iconHtml(item.icon, "tool-rail-icon");
