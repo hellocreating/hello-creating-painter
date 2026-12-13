@@ -26,6 +26,9 @@ const padCanvas = ref<HTMLCanvasElement | null>(null);
 let drawing = false;
 let lastX = 0;
 let lastY = 0;
+let idleClearTimer = 0;
+/** Wipe the pad after this much idle time with no pointer input. */
+const IDLE_CLEAR_MS = 500;
 
 /** Polyline of the baked curve in SVG coordinates (y grows downward). */
 const path = computed(() =>
@@ -121,6 +124,22 @@ function strokeTo(x: number, y: number, mapped: number): void {
   lastY = y;
 }
 
+/** Cancels a pending idle wipe so a new stroke is not erased mid-draw. */
+function cancelIdleClear(): void {
+  if (!idleClearTimer) return;
+  window.clearTimeout(idleClearTimer);
+  idleClearTimer = 0;
+}
+
+/** Schedules an instant wipe once the user has stopped drawing for IDLE_CLEAR_MS. */
+function scheduleIdleClear(): void {
+  cancelIdleClear();
+  idleClearTimer = window.setTimeout(() => {
+    idleClearTimer = 0;
+    clearPadInk();
+  }, IDLE_CLEAR_MS);
+}
+
 /** Wipes the pad ink without touching the live meters. */
 function clearPadInk(): void {
   const canvas = padCanvas.value;
@@ -130,20 +149,34 @@ function clearPadInk(): void {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
+/** Maps a pointer event into canvas-local coordinates. */
+function padLocal(event: PointerEvent): { x: number; y: number } | null {
+  const canvas = padCanvas.value;
+  if (!canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * canvas.width,
+    y: ((event.clientY - rect.top) / rect.height) * canvas.height,
+  };
+}
+
 /** Starts a temporary stroke on the scratch pad. */
 function onPadDown(event: PointerEvent): void {
   const canvas = padCanvas.value;
   if (!canvas) return;
   event.preventDefault();
-  clearPadInk();
+  event.stopPropagation();
+  cancelIdleClear();
   try {
     canvas.setPointerCapture(event.pointerId);
   } catch {
     // Synthetic or already-released pointers cannot be captured.
   }
-  const rect = canvas.getBoundingClientRect();
-  lastX = event.clientX - rect.left;
-  lastY = event.clientY - rect.top;
+  const local = padLocal(event);
+  if (!local) return;
+  lastX = local.x;
+  lastY = local.y;
   drawing = true;
   const raw = devicePressure(event);
   reportLive(raw || 0.5);
@@ -159,17 +192,15 @@ function onPadDown(event: PointerEvent): void {
 /** Continues the scratch stroke and refreshes the meters. */
 function onPadMove(event: PointerEvent): void {
   if (!drawing) return;
-  const canvas = padCanvas.value;
-  if (!canvas) return;
-  const rect = canvas.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
+  event.preventDefault();
+  const local = padLocal(event);
+  if (!local) return;
   const raw = devicePressure(event);
   reportLive(raw || 0.5);
-  strokeTo(x, y, mapPressure(raw || 0.5));
+  strokeTo(local.x, local.y, mapPressure(raw || 0.5));
 }
 
-/** Ends the scratch stroke; meters keep the last reading and ink stays until cleared. */
+/** Ends the scratch stroke and starts the 0.5s idle wipe timer. */
 function onPadUp(event: PointerEvent): void {
   if (!drawing) return;
   drawing = false;
@@ -178,10 +209,12 @@ function onPadUp(event: PointerEvent): void {
   } catch {
     // Capture may already be cleared.
   }
+  scheduleIdleClear();
 }
 
 /** Clears the scratch pad ink and resets the meters. */
 function clearPad(): void {
+  cancelIdleClear();
   clearPadInk();
   live.active = false;
   live.raw = 0;
@@ -190,6 +223,7 @@ function clearPad(): void {
 
 onBeforeUnmount(() => {
   drawing = false;
+  cancelIdleClear();
 });
 </script>
 
@@ -289,7 +323,7 @@ onBeforeUnmount(() => {
           @pointercancel="onPadUp"
         />
         <div class="pressure-pad-actions">
-          <span class="pressure-pad-hint">试笔区</span>
+          <span class="pressure-pad-hint">试笔区 · 停笔 0.5s 清空</span>
           <button type="button" class="pressure-curve-reset" @click="clearPad">清空</button>
         </div>
       </div>
