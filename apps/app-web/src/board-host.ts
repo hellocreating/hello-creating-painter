@@ -139,6 +139,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   if (!workspace) throw new Error("board host markup missing collabWorkspace");
 
   let edgeSliders: EdgeSliderHandle | null = null;
+  /** Coalesced size UI; must be initialized before any applyEntry → syncToolbar. */
+  let pendingSizeUi: number | null = null;
+  let sizeUiRaf = 0;
 
   // Folding a dock changes the stage size; refreshBase keeps an absolute zoom.
   const unmountDocks = mountDockCollapse(workspace, () => {
@@ -1046,15 +1049,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
-   * Vue / native size widgets are coalesced to one update per frame.
+   * Flushes the coalesced size into Vue bindings and mirrored inputs.
    * Dragging the S capsule used to assign `bridge.ui.brushSize` on every
-   * pointermove, which re-rendered `el-slider` + `el-input-number` and could
-   * lock the main thread; the engine and local rings still update immediately.
+   * pointermove; engine and local rings still update immediately in applySize.
    */
-  let pendingSizeUi: number | null = null;
-  let sizeUiRaf = 0;
-
-  /** Flushes the coalesced size into Vue bindings and mirrored inputs. */
   function flushSizeUi(): void {
     sizeUiRaf = 0;
     if (pendingSizeUi == null) return;
