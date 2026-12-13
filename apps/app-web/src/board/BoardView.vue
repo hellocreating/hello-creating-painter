@@ -85,7 +85,7 @@ defineExpose({ rootEl });
         <aside id="dockLeft" data-dock-slot="left">
           <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
-          <!-- Float chrome: 画世界 Pro S/O capsules when leftover under tools is tall enough. -->
+          <!-- 画世界 Pro S/O：桌面左栏常驻；浮窗轨在工具下方空间够时才显示。 -->
           <div id="proRailSliders" class="pro-rail-sliders" hidden aria-hidden="true">
             <div class="pro-rail-track" data-edge="size">
               <button type="button" class="pro-rail-thumb" data-edge="size" aria-label="粗细"><span class="pro-rail-glyph" aria-hidden="true">S</span></button>

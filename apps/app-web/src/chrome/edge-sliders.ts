@@ -2,9 +2,9 @@
  * Size and opacity sliders for the board chrome.
  *
  * Two skins share the same value mapping:
- * - Sketchbook: thin tabs on the left dock's outer edge (desktop / tight float).
- * - 画世界 Pro: S / O capsule tracks under the float tool rail when the space
- *   below the tools is tall enough on phone and tablet.
+ * - 画世界 Pro: S / O capsule tracks under the left tool rail (desktop dock, and
+ *   float chrome when leftover under the tools is tall enough).
+ * - Sketchbook: thin edge tabs — float/handset fallback only when Pro won’t fit.
  */
 
 import { shellScale } from "../shell-scale";
@@ -127,8 +127,8 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
   }
 
   /**
-   * Picks Pro when float chrome has enough room under the tool stack; otherwise
-   * Sketchbook edge tabs (including handset when the leftover is too short).
+   * Desktop dock always uses Pro S/O. Float chrome uses Pro when leftover under
+   * the tool stack is tall enough; otherwise Sketchbook edge tabs.
    */
   function place(): void {
     const dock = document.getElementById("dockLeft");
@@ -137,18 +137,23 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     const inv = 1 / shellScale();
 
     let next: SliderSkin = "edge";
-    if (isFloatChrome() && dock && dockOpen && rect) {
-      // Measure tools only (Pro slot excluded) so leftover is honest.
-      const wasPro = dock.classList.contains("is-pro-sliders");
-      if (wasPro) dock.classList.remove("is-pro-sliders");
-      if (proRoot) proRoot.hidden = true;
-      const toolsBottom = Math.max(
-        document.getElementById("toolRailMount")?.getBoundingClientRect().bottom ?? rect.top,
-        document.getElementById("chromeShelfMount")?.getBoundingClientRect().bottom ?? rect.top,
-      );
-      const maxBottom = window.innerHeight - 8;
-      const leftover = (maxBottom - toolsBottom) * inv;
-      next = leftover >= PRO_MIN_LEFTOVER_PX ? "pro" : "edge";
+    if (dock && dockOpen && rect) {
+      if (!isFloatChrome()) {
+        // Dock chrome: full-height left column — always host S/O under the tools.
+        next = "pro";
+      } else {
+        // Measure tools only (Pro slot excluded) so leftover is honest.
+        const wasPro = dock.classList.contains("is-pro-sliders");
+        if (wasPro) dock.classList.remove("is-pro-sliders");
+        if (proRoot) proRoot.hidden = true;
+        const toolsBottom = Math.max(
+          document.getElementById("toolRailMount")?.getBoundingClientRect().bottom ?? rect.top,
+          document.getElementById("chromeShelfMount")?.getBoundingClientRect().bottom ?? rect.top,
+        );
+        const maxBottom = window.innerHeight - 8;
+        const leftover = (maxBottom - toolsBottom) * inv;
+        next = leftover >= PRO_MIN_LEFTOVER_PX ? "pro" : "edge";
+      }
     }
 
     applySkin(next);

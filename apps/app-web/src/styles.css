@@ -3217,9 +3217,19 @@ html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
   padding: 8px;
 }
 
-/* Pro capsules under the float rail replace Sketchbook edge tabs. */
+/* Pro S/O capsules replace Sketchbook edge tabs (desktop dock + roomy float). */
 html[data-slider-skin="pro"] .edge-sliders {
   display: none;
+}
+
+/* Desktop dock chrome: give leftover column height to the S/O tracks. */
+html[data-chrome="dock"] #dockLeft.is-pro-sliders {
+  overflow: hidden;
+}
+
+html[data-chrome="dock"] #dockLeft.is-pro-sliders #toolRailMount,
+html[data-chrome="dock"] #dockLeft.is-pro-sliders #chromeShelfMount {
+  flex: 0 0 auto;
 }
 
 .chrome-shelf-grid {
