@@ -1920,7 +1920,8 @@ html[data-chrome="float"] .gallery-selection-bar {
   gap: var(--ui-space-2);
   padding: 8px 10px;
   border: 0;
-  border-radius: var(--ui-radius-control);
+  /* Gallery dialog: soft pill highlight (control token is 0 for board chrome). */
+  border-radius: var(--ui-radius-card);
   width: 100%;
   box-sizing: border-box;
   background: transparent;
