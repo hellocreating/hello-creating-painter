@@ -67,6 +67,11 @@ pub(crate) enum UndoStep {
         /// Short name shown as “撤销 {label}”.
         label: String,
     },
+    /// Document-level selection mask before the edit (`None` = no selection).
+    Selection {
+        before: Option<Vec<u8>>,
+        label: String,
+    },
 }
 
 /// One still document. Index 0 is the bottom layer.
@@ -83,6 +88,8 @@ pub struct Document {
     pub(crate) live: Option<StrokeBase>,
     /// When set, dabs write the mask of the open layer instead of its color.
     pub(crate) mask_editing: bool,
+    /// Document selection (A8, 255 = selected). `None` means the whole canvas is editable.
+    pub(crate) selection: Option<Vec<u8>>,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -110,6 +117,7 @@ impl Document {
             redo: Vec::new(),
             live: None,
             mask_editing: false,
+            selection: None,
         };
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));
@@ -380,6 +388,7 @@ impl Document {
     }
 
     /// Writes color into the open layer. Does nothing when no stroke is open.
+    /// When a selection exists, pixels outside it stay at the stroke base.
     pub fn paint<F>(&mut self, paint: F) -> bool
     where
         F: FnOnce(&mut [u8], u32, u32),
@@ -394,10 +403,12 @@ impl Document {
         let width = self.width;
         let height = self.height;
         paint(&mut self.layers[index].pixels, width, height);
+        self.clip_layer_to_selection(index);
         true
     }
 
     /// Writes the mask of the open layer. 0 hides the color, 255 reveals it.
+    /// When a selection exists, mask bytes outside it stay at the stroke base.
     pub fn paint_mask<F>(&mut self, paint: F) -> bool
     where
         F: FnOnce(&mut [u8], u32, u32),
@@ -413,6 +424,7 @@ impl Document {
         let height = self.height;
         let mask = self.layers[index].mask.as_mut().expect("mask checked");
         paint(mask, width, height);
+        self.clip_layer_mask_to_selection(index);
         true
     }
 
@@ -661,9 +673,101 @@ impl Document {
         self.layers[0].blend = BlendMode::SourceOver;
         self.layers[0].mask = None;
         self.mask_editing = false;
+        self.selection = None;
         self.active = 0;
         self.undo.clear();
         self.redo.clear();
+        true
+    }
+
+    /// True when a selection mask is active (painting is clipped to it).
+    pub fn has_selection(&self) -> bool {
+        self.selection.is_some()
+    }
+
+    /// Borrow the A8 selection mask when present.
+    pub fn selection_mask(&self) -> Option<&[u8]> {
+        self.selection.as_deref()
+    }
+
+    /// Axis-aligned bounds of selected pixels, or `None` when empty / absent.
+    pub fn selection_bounds(&self) -> Option<(u32, u32, u32, u32)> {
+        let sel = self.selection.as_ref()?;
+        let mut min_x = self.width;
+        let mut min_y = self.height;
+        let mut max_x = 0u32;
+        let mut max_y = 0u32;
+        let mut any = false;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if sel[(y * self.width + x) as usize] == 0 {
+                    continue;
+                }
+                any = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+        if !any {
+            return None;
+        }
+        Some((min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
+    }
+
+    /// Replaces the selection mask (must be `width * height` bytes). Records undo.
+    pub fn replace_selection(&mut self, mask: Vec<u8>) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        if mask.len() != (self.width * self.height) as usize {
+            return false;
+        }
+        if mask.iter().all(|&value| value == 0) {
+            self.clear_selection();
+            return true;
+        }
+        self.push_selection_undo("选区");
+        self.selection = Some(mask);
+        true
+    }
+
+    /// Removes the selection so the whole canvas is editable again.
+    pub fn clear_selection(&mut self) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        if self.selection.is_none() {
+            return false;
+        }
+        self.push_selection_undo("取消选区");
+        self.selection = None;
+        true
+    }
+
+    /// Inverts selected ↔ unselected. Creating a full-canvas selection when none exists.
+    pub fn invert_selection(&mut self) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        let count = (self.width * self.height) as usize;
+        self.push_selection_undo("反选");
+        let next = match &self.selection {
+            Some(sel) => {
+                let mut out = vec![0u8; count];
+                for (index, value) in sel.iter().enumerate() {
+                    out[index] = 255 - *value;
+                }
+                if out.iter().all(|&value| value == 0) {
+                    None
+                } else {
+                    Some(out)
+                }
+            }
+            None => Some(vec![255u8; count]),
+        };
+        self.selection = next;
         true
     }
 
@@ -850,7 +954,9 @@ impl Document {
     /// Name of the edit that the next undo would reverse.
     pub fn peek_undo_label(&self) -> Option<&str> {
         let label = match self.undo.last()? {
-            UndoStep::Pixels { label, .. } | UndoStep::Structure { label, .. } => label.as_str(),
+            UndoStep::Pixels { label, .. }
+            | UndoStep::Structure { label, .. }
+            | UndoStep::Selection { label, .. } => label.as_str(),
         };
         if label.is_empty() { None } else { Some(label) }
     }
@@ -862,10 +968,85 @@ impl Document {
         }
     }
 
+    /// Records the current selection so the next change can be undone.
+    fn push_selection_undo(&mut self, label: &str) {
+        self.redo.clear();
+        self.push_undo(UndoStep::Selection {
+            before: self.selection.clone(),
+            label: label.to_string(),
+        });
+    }
+
+    /// After a paint callback, restores pixels outside the selection from the stroke base.
+    fn clip_layer_to_selection(&mut self, index: usize) {
+        let Some(sel) = self.selection.as_ref() else {
+            return;
+        };
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        if live.index != index {
+            return;
+        }
+        let base = &live.pixels;
+        let pixels = &mut self.layers[index].pixels;
+        let count = sel.len().min(base.len() / 4).min(pixels.len() / 4);
+        for i in 0..count {
+            let coverage = sel[i];
+            if coverage == 255 {
+                continue;
+            }
+            let at = i * 4;
+            if coverage == 0 {
+                pixels[at..at + 4].copy_from_slice(&base[at..at + 4]);
+                continue;
+            }
+            for channel in 0..4 {
+                let from = base[at + channel] as u32;
+                let to = pixels[at + channel] as u32;
+                pixels[at + channel] = ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
+            }
+        }
+    }
+
+    /// After a mask paint callback, restores mask bytes outside the selection.
+    fn clip_layer_mask_to_selection(&mut self, index: usize) {
+        let Some(sel) = self.selection.as_ref() else {
+            return;
+        };
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        if live.index != index {
+            return;
+        }
+        let Some(base_mask) = live.mask.as_ref() else {
+            return;
+        };
+        let Some(mask) = self.layers[index].mask.as_mut() else {
+            return;
+        };
+        let count = sel.len().min(base_mask.len()).min(mask.len());
+        for i in 0..count {
+            let coverage = sel[i];
+            if coverage == 255 {
+                continue;
+            }
+            if coverage == 0 {
+                mask[i] = base_mask[i];
+                continue;
+            }
+            let from = base_mask[i] as u32;
+            let to = mask[i] as u32;
+            mask[i] = ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
+        }
+    }
+
     fn apply_inverse(&mut self, step: UndoStep, into_redo: bool) -> UndoKind {
         let kind = match &step {
             UndoStep::Pixels { .. } => UndoKind::Pixels,
             UndoStep::Structure { .. } => UndoKind::Structure,
+            UndoStep::Selection { .. } => UndoKind::Structure,
         };
         let inverse = match step {
             UndoStep::Pixels {
@@ -889,6 +1070,13 @@ impl Document {
                 UndoStep::Structure {
                     layers: old_layers,
                     active: old_active,
+                    label,
+                }
+            }
+            UndoStep::Selection { before, label } => {
+                let current = std::mem::replace(&mut self.selection, before);
+                UndoStep::Selection {
+                    before: current,
                     label,
                 }
             }

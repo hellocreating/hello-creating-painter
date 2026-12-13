@@ -310,4 +310,60 @@ mod bind {
         let [r, g, b, _] = session.paper();
         format!("#{r:02x}{g:02x}{b:02x}")
     }
+
+    /// JSON `{ active, x, y, width, height }` for the document selection.
+    #[wasm_bindgen]
+    pub fn core_selection_info() -> String {
+        let Ok(guard) = CORE.lock() else {
+            return "{\"active\":false}".to_string();
+        };
+        let Some(session) = guard.as_ref() else {
+            return "{\"active\":false}".to_string();
+        };
+        if !session.has_selection() {
+            return "{\"active\":false}".to_string();
+        }
+        match session.selection_bounds() {
+            Some((x, y, width, height)) => format!(
+                "{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}}}"
+            ),
+            None => "{\"active\":false}".to_string(),
+        }
+    }
+
+    /// Full A8 selection mask, or empty when none.
+    #[wasm_bindgen]
+    pub fn core_selection_mask() -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        session.selection_mask()
+    }
+
+    /// Inverts the document selection.
+    #[wasm_bindgen]
+    pub fn core_selection_invert() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.invert_selection()
+    }
+
+    /// Clears the document selection.
+    #[wasm_bindgen]
+    pub fn core_selection_clear() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.clear_selection()
+    }
 }

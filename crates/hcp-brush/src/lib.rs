@@ -6,6 +6,7 @@
 
 mod fill;
 mod mypaint_stroke;
+mod selection;
 mod session;
 mod shape;
 mod surface;

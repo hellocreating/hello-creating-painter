@@ -32,6 +32,10 @@ import {
   core_paper_hex,
   core_picked,
   core_redo,
+  core_selection_clear,
+  core_selection_info,
+  core_selection_invert,
+  core_selection_mask,
   core_stroke,
   core_undo,
   core_undo_label,
@@ -174,11 +178,11 @@ class CoreBrushEngine implements WebBrushEngine {
       this.painting = false;
       return;
     }
-    if (this.params.tool === "fill") {
+    if (this.params.tool === "fill" || this.params.tool === "selectWand") {
       this.painting = false;
-      this.needsFullPresent = true;
+      this.needsFullPresent = this.params.tool === "fill";
     } else if (this.painting && !this.usingBrush) {
-      this.needsFullPresent = true;
+      this.needsFullPresent = !isSelectTool(this.params.tool);
     }
     if (this.needsFullPresent || this.strokeDirty) this.schedulePresent();
   }
@@ -400,6 +404,37 @@ class CoreBrushEngine implements WebBrushEngine {
     return ok;
   }
 
+  /** True when a document selection mask is active. */
+  hasSelection(): boolean {
+    return selectionInfo().active;
+  }
+
+  /** Axis-aligned selection bounds in document pixels. */
+  selectionBounds(): { x: number; y: number; width: number; height: number } | null {
+    const info = selectionInfo();
+    if (!info.active || info.x == null || info.y == null || info.width == null || info.height == null) {
+      return null;
+    }
+    return { x: info.x, y: info.y, width: info.width, height: info.height };
+  }
+
+  /** A8 selection mask copy, or null when none. */
+  selectionMask(): Uint8Array | null {
+    const mask = core_selection_mask();
+    if (!mask.length || mask.length !== this.width * this.height) return null;
+    return new Uint8Array(mask);
+  }
+
+  /** Inverts the document selection. */
+  invertSelection(): boolean {
+    return core_selection_invert();
+  }
+
+  /** Clears the document selection. */
+  clearSelection(): boolean {
+    return core_selection_clear();
+  }
+
   /**
    * Keeps the bitmap at document resolution and writes the CSS box from Rust.
    * The viewport then scales that box; this method does not resample pixels.
@@ -539,7 +574,13 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Starts a history line for tools that change the picture. */
   private beginRecord(sample: PointerSample): void {
-    if (this.params.tool === "eyedropper" || this.params.tool === "gradient") {
+    if (
+      this.params.tool === "eyedropper" ||
+      this.params.tool === "gradient" ||
+      this.params.tool === "selectRect" ||
+      this.params.tool === "selectLasso" ||
+      this.params.tool === "selectWand"
+    ) {
       this.openSamples = null;
       return;
     }
@@ -775,9 +816,41 @@ function toolCode(tool: BrushTool): number {
       return 5;
     case "eyedropper":
       return 6;
+    case "selectRect":
+      return 7;
+    case "selectLasso":
+      return 8;
+    case "selectWand":
+      return 9;
     default:
       return 0;
   }
+}
+
+/** Parses `core_selection_info` JSON into a typed row. */
+function selectionInfo(): {
+  active: boolean;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+} {
+  try {
+    return JSON.parse(core_selection_info()) as {
+      active: boolean;
+      x?: number;
+      y?: number;
+      width?: number;
+      height?: number;
+    };
+  } catch {
+    return { active: false };
+  }
+}
+
+/** True for document-selection tools that do not write layer pixels. */
+function isSelectTool(tool: BrushTool): boolean {
+  return tool === "selectRect" || tool === "selectLasso" || tool === "selectWand";
 }
 
 /** Unions two document rectangles. An empty side is dropped. */

@@ -9,12 +9,12 @@ use crate::document::{Document, Layer, LayerKind, UndoStep};
 
 /// Bytes written at the start of every snapshot blob.
 const MAGIC: &[u8; 4] = b"HCPD";
-/// Snapshot format version encoded after the magic.
-const VERSION: u8 = 1;
+/// Snapshot format version encoded after the magic (2 adds selection).
+const VERSION: u8 = 2;
 /// Max undo/redo steps written to disk (memory may keep more).
 pub const PERSIST_UNDO_CAP: usize = 16;
 
-/// Encodes the live document into an `HCPD` v1 blob.
+/// Encodes the live document into an `HCPD` v2 blob (layers, selection, undo/redo).
 pub fn encode(doc: &Document) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
@@ -29,12 +29,13 @@ pub fn encode(doc: &Document) -> Vec<u8> {
     for layer in &doc.layers {
         write_layer(&mut out, layer, doc.width, doc.height);
     }
+    write_optional_mask(&mut out, doc.selection.as_deref(), doc.width, doc.height);
     write_steps(&mut out, &doc.undo, doc.width, doc.height);
     write_steps(&mut out, &doc.redo, doc.width, doc.height);
     out
 }
 
-/// Replaces `doc` with the contents of an `HCPD` v1 blob.
+/// Replaces `doc` with the contents of an `HCPD` v1/v2 blob.
 pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if doc.live.is_some() {
         return Err("stroke open");
@@ -46,7 +47,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if version != VERSION {
+    if version != 1 && version != 2 {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -70,6 +71,11 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if active >= layers.len() {
         return Err("bad active");
     }
+    let selection = if version >= 2 {
+        read_optional_mask(&mut cur, width, height)?
+    } else {
+        None
+    };
     let undo = read_steps(&mut cur, width, height)?;
     let redo = read_steps(&mut cur, width, height)?;
     if cur.remaining() != 0 {
@@ -82,6 +88,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     doc.active = active;
     doc.next_id = next_id.max(1);
     doc.mask_editing = mask_editing;
+    doc.selection = selection;
     doc.undo = undo;
     doc.redo = redo;
     doc.live = None;
@@ -125,6 +132,11 @@ fn write_step(out: &mut Vec<u8>, step: &UndoStep, width: u32, height: u32) {
             for layer in layers {
                 write_layer(out, layer, width, height);
             }
+        }
+        UndoStep::Selection { before, label } => {
+            out.push(2);
+            write_string(out, label);
+            write_optional_mask(out, before.as_deref(), width, height);
         }
     }
 }
@@ -177,8 +189,37 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
                 label,
             })
         }
+        2 => {
+            let label = read_string(cur)?;
+            let before = read_optional_mask(cur, width, height)?;
+            Ok(UndoStep::Selection { before, label })
+        }
         _ => Err("bad step"),
     }
+}
+
+/// Writes an optional A8 mask sized to the document.
+fn write_optional_mask(out: &mut Vec<u8>, mask: Option<&[u8]>, width: u32, height: u32) {
+    let expected = (width * height) as usize;
+    match mask {
+        Some(bytes) if bytes.len() == expected => {
+            out.push(1);
+            out.extend_from_slice(bytes);
+        }
+        _ => out.push(0),
+    }
+}
+
+/// Reads an optional A8 mask sized to the document.
+fn read_optional_mask(
+    cur: &mut Cursor<'_>,
+    width: u32,
+    height: u32,
+) -> Result<Option<Vec<u8>>, &'static str> {
+    if cur.read_u8()? == 0 {
+        return Ok(None);
+    }
+    Ok(Some(cur.read_vec((width * height) as usize)?))
 }
 
 /// Encodes one layer row including optional mask.

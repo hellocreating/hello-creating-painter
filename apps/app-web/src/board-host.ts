@@ -18,6 +18,7 @@ import {
 import { createEngineById } from "./engine-registry";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
+import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import { createCanvasViewport } from "./canvas/viewport";
 import type { LayerAction, LayerView } from "./layers/layer-types";
@@ -54,6 +55,7 @@ const TOOL_KEYS: Record<string, string> = {
   l: "core.line",
   r: "core.shape.rect",
   o: "core.shape.ellipse",
+  m: "core.select.rect",
   v: "core.view.hand",
   z: "core.view.zoom",
 };
@@ -250,6 +252,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
     autosave.schedule();
     syncHistoryButtons();
+    selectionOverlay?.sync();
   }
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
@@ -486,6 +489,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Stroke routing lives in the pointer session; assigned once the chrome exists. */
   let canvasPointer: CanvasPointerHandle | null = null;
+  /** Marching ants + invert/clear chrome for the document selection. */
+  let selectionOverlay: SelectionOverlayHandle | null = null;
 
   // The popup palette (Vue) refuses to open mid-stroke or on a viewport tool.
   bridge.hooks.isDrawing = () => (canvasPointer?.isDrawing() ?? false) || Boolean(stage.dataset.tool);
@@ -576,7 +581,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   function dockContext(): "brush" | "shape" | "view" {
     const entry = findEntry(activeEntryId);
-    if (!entry || entry.viewportTool || entry.tool === "eyedropper") return "view";
+    if (
+      !entry ||
+      entry.viewportTool ||
+      entry.tool === "eyedropper" ||
+      entry.tool === "selectRect" ||
+      entry.tool === "selectLasso" ||
+      entry.tool === "selectWand"
+    ) {
+      return "view";
+    }
     if (entry.tool === "rect" || entry.tool === "ellipse") return "shape";
     return "brush";
   }
@@ -729,6 +743,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     void library.stepHistory(documentId, -1);
     autosave.schedule();
     renderLayers();
+    selectionOverlay?.sync();
   }
 
   /** Redo one step. The history file only moves `head`. */
@@ -738,6 +753,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     void library.stepHistory(documentId, 1);
     autosave.schedule();
     renderLayers();
+    selectionOverlay?.sync();
   }
 
   /**
@@ -853,6 +869,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     commitEdit: () => noteEdit(),
     hideCursor: () => brushCursor.setVisible(false),
   });
+
+  selectionOverlay = createSelectionOverlay({
+    stage,
+    engine,
+    getSize: () => ({ width: canvas.width, height: canvas.height }),
+    onChanged: () => {
+      autosave.schedule();
+      syncHistoryButtons();
+    },
+  });
+  selectionOverlay.sync();
 
   /** Wheel: ctrl/trackpad pinch zooms, shift or horizontal delta pans. */
   function onWheel(event: WheelEvent): void {
@@ -1150,6 +1177,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       event.preventDefault();
       return;
     }
+    if (event.key === "Escape" && engine.hasSelection?.()) {
+      event.preventDefault();
+      if (engine.clearSelection?.()) {
+        selectionOverlay?.sync();
+        autosave.schedule();
+        syncHistoryButtons();
+      }
+      return;
+    }
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === "z" && !event.shiftKey) {
       event.preventDefault();
@@ -1256,6 +1292,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     engine.resizeToStage(stage);
     viewport.refreshBase();
     edgeSliders?.place();
+    selectionOverlay?.sync();
   };
   window.addEventListener("resize", onResize);
   // Crossing the narrow threshold changes the stage width without a second resize.
@@ -1267,6 +1304,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   return () => {
     canvasPointer?.destroy();
+    selectionOverlay?.destroy();
     unmountDocks();
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("keyup", onKeyUp);

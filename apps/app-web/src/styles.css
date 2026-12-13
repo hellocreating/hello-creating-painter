@@ -2447,6 +2447,55 @@ html[data-chrome="float"] {
   z-index: var(--ui-z-float);
 }
 
+.selection-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.selection-overlay-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.selection-actions-bar {
+  position: absolute;
+  display: flex;
+  gap: 2px;
+  transform: translateX(-50%);
+  padding: 2px;
+  border-radius: 4px;
+  background: #3d3d3d;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+  z-index: 5;
+}
+
+.selection-actions-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #f3f3f3;
+  cursor: pointer;
+}
+
+.selection-actions-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.selection-actions-btn .material-symbols-outlined {
+  font-size: 18px;
+}
+
 .canvas-stage.is-zoom-marquee,
 .canvas-stage.is-zoom-marquee * {
   cursor: crosshair !important;

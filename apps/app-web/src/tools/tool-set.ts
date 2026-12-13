@@ -215,6 +215,16 @@ const groups: ToolGroup[] = [
     ],
   },
   {
+    id: "selection",
+    label: "选区",
+    defaultEntryId: "core.select.rect",
+    entries: [
+      { id: "core.select.rect", label: "框选", tool: "selectRect", icon: "crop_free" },
+      { id: "core.select.lasso", label: "套索", tool: "selectLasso", icon: "gesture" },
+      { id: "core.select.wand", label: "魔棒", tool: "selectWand", icon: "wand_stars" },
+    ],
+  },
+  {
     id: "view",
     label: "视图",
     defaultEntryId: "core.view.hand",

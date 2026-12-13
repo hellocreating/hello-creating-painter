@@ -94,7 +94,10 @@ export type BrushTool =
   | "line"
   | "rect"
   | "ellipse"
-  | "eyedropper";
+  | "eyedropper"
+  | "selectRect"
+  | "selectLasso"
+  | "selectWand";
 
 /**
  * Per-stroke shaping parameters handed to the engine's stroke renderer.
@@ -323,6 +326,16 @@ export interface BrushEngine {
   redo(): boolean;
   /** Name of the edit the next undo would reverse, or null when the stack is empty. */
   peekUndoLabel?(): string | null;
+  /** Optional: whether a document selection mask is active. */
+  hasSelection?(): boolean;
+  /** Optional: axis-aligned selection bounds in document pixels. */
+  selectionBounds?(): { x: number; y: number; width: number; height: number } | null;
+  /** Optional: A8 selection mask copy, or null when none. */
+  selectionMask?(): Uint8Array | null;
+  /** Optional: invert the document selection. */
+  invertSelection?(): boolean;
+  /** Optional: clear the document selection. */
+  clearSelection?(): boolean;
   /**
    * Optional: full document state for `.abccan` v1. Engines that only own a
    * bitmap leave this undefined and the host saves the composite instead.

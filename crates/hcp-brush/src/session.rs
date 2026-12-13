@@ -8,6 +8,7 @@ use hokusai::{Brush, BrushState, TiledSurface};
 use serde_json::{json, Value};
 
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
+use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand};
 use crate::surface::{DirtyRect, LayerTileSurface};
 use crate::{dab, flood_fill, paint_ellipse, paint_line, paint_rect};
 
@@ -30,6 +31,9 @@ pub enum Tool {
     Rect,
     Ellipse,
     Eyedropper,
+    SelectRect,
+    SelectLasso,
+    SelectWand,
 }
 
 impl Tool {
@@ -41,6 +45,9 @@ impl Tool {
             4 => Self::Rect,
             5 => Self::Ellipse,
             6 => Self::Eyedropper,
+            7 => Self::SelectRect,
+            8 => Self::SelectLasso,
+            9 => Self::SelectWand,
             _ => {
                 if erase {
                     Self::Eraser
@@ -82,11 +89,20 @@ struct ShapeDrag {
     filled: bool,
 }
 
+/// In-progress selection gesture (rect corner or lasso polyline).
+struct SelectDrag {
+    tool: Tool,
+    start_x: f32,
+    start_y: f32,
+    points: Vec<(f32, f32)>,
+}
+
 /// The document a shell is painting. Only one stroke is open at a time.
 pub struct Session {
     document: Document,
     last: Option<(f32, f32)>,
     shape: Option<ShapeDrag>,
+    select: Option<SelectDrag>,
     picked: Option<[u8; 4]>,
     brush: Brush,
     brush_state: BrushState,
@@ -102,6 +118,7 @@ impl Session {
             document: Document::new(width, height, [paper[0], paper[1], paper[2], 255])?,
             last: None,
             shape: None,
+            select: None,
             picked: None,
             brush: load_default_brush(),
             brush_state: BrushState::default(),
@@ -125,6 +142,7 @@ impl Session {
             Phase::Cancel => {
                 self.last = None;
                 self.shape = None;
+                self.select = None;
                 self.painting_brush = false;
                 self.stroke_dirty = None;
                 self.surface.clear();
@@ -144,10 +162,29 @@ impl Session {
         self.document.cancel_stroke();
         self.last = None;
         self.shape = None;
+        self.select = None;
         match sample.tool {
             Tool::Eyedropper => {
                 self.picked = self.sample_color(sample.x, sample.y);
                 self.picked.is_some()
+            }
+            Tool::SelectWand => {
+                let mask = mask_from_wand(&self.document, sample.x, sample.y);
+                if mask.iter().all(|&value| value == 0) {
+                    return false;
+                }
+                self.document.replace_selection(mask)
+            }
+            Tool::SelectRect | Tool::SelectLasso => {
+                let (px, py) = self.to_px(sample.x, sample.y);
+                self.select = Some(SelectDrag {
+                    tool: sample.tool,
+                    start_x: px,
+                    start_y: py,
+                    points: vec![(px, py)],
+                });
+                self.last = Some((sample.x, sample.y));
+                true
             }
             Tool::Fill => {
                 if !self.document.begin_stroke() {
@@ -208,6 +245,22 @@ impl Session {
             self.draw_shape(sample.x, sample.y);
             return true;
         }
+        if self.select.is_some() {
+            let (px, py) = self.to_px(sample.x, sample.y);
+            if let Some(select) = self.select.as_mut() {
+                if matches!(select.tool, Tool::SelectLasso) {
+                    if let Some(last) = select.points.last() {
+                        if (last.0 - px).hypot(last.1 - py) >= 1.0 {
+                            select.points.push((px, py));
+                        }
+                    } else {
+                        select.points.push((px, py));
+                    }
+                }
+            }
+            self.last = Some((sample.x, sample.y));
+            return true;
+        }
         if self.last.is_none() {
             return false;
         }
@@ -234,6 +287,24 @@ impl Session {
             self.draw_shape(sample.x, sample.y);
             self.shape = None;
             return self.document.end_stroke();
+        }
+        if let Some(mut select) = self.select.take() {
+            let (px, py) = self.to_px(sample.x, sample.y);
+            let (width, height) = self.size();
+            let mask = match select.tool {
+                Tool::SelectRect => mask_from_rect(width, height, select.start_x, select.start_y, px, py),
+                Tool::SelectLasso => {
+                    if let Some(last) = select.points.last() {
+                        if (last.0 - px).hypot(last.1 - py) >= 0.5 {
+                            select.points.push((px, py));
+                        }
+                    }
+                    mask_from_lasso(width, height, &select.points)
+                }
+                _ => return false,
+            };
+            self.last = None;
+            return self.document.replace_selection(mask);
         }
         let open = self.last.take().is_some();
         if !open {
@@ -484,7 +555,35 @@ impl Session {
     pub fn load_rgba(&mut self, bytes: &[u8]) -> bool {
         self.last = None;
         self.shape = None;
+        self.select = None;
         self.document.load_rgba(bytes)
+    }
+
+    /// True when a document selection is active.
+    pub fn has_selection(&self) -> bool {
+        self.document.has_selection()
+    }
+
+    /// Selection bounds as `(x, y, width, height)` in document pixels.
+    pub fn selection_bounds(&self) -> Option<(u32, u32, u32, u32)> {
+        self.document.selection_bounds()
+    }
+
+    /// Copies the A8 selection mask, or empty when none.
+    pub fn selection_mask(&self) -> Vec<u8> {
+        self.document.selection_mask().map(|mask| mask.to_vec()).unwrap_or_default()
+    }
+
+    /// Inverts the document selection.
+    pub fn invert_selection(&mut self) -> bool {
+        self.select = None;
+        self.document.invert_selection()
+    }
+
+    /// Clears the document selection.
+    pub fn clear_selection(&mut self) -> bool {
+        self.select = None;
+        self.document.clear_selection()
     }
 
     /// Serializes layers and capped undo/redo for document snapshots.
@@ -496,6 +595,7 @@ impl Session {
     pub fn import_state(&mut self, bytes: &[u8]) -> bool {
         self.last = None;
         self.shape = None;
+        self.select = None;
         self.document.import_state(bytes).is_ok()
     }
 

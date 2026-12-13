@@ -24,6 +24,7 @@ type ChromeItemId =
   | "eyedropper"
   | "line"
   | "shape"
+  | "selection"
   | "view";
 
 type ChromeKind = "widget" | "tool";
@@ -42,6 +43,7 @@ const ITEMS: ChromeItem[] = [
   { id: "eyedropper", label: "吸管", icon: "colorize", kind: "tool" },
   { id: "line", label: "直线", icon: "timeline", kind: "tool" },
   { id: "shape", label: "形状", icon: "crop_square", kind: "tool" },
+  { id: "selection", label: "选区", icon: "crop_free", kind: "tool" },
   { id: "view", label: "视图", icon: "pan_tool", kind: "tool" },
   { id: "color", label: "调色", icon: "palette", kind: "widget" },
   { id: "layers", label: "图层", icon: "layers", kind: "widget" },
