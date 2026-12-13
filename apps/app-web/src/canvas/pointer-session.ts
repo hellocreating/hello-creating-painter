@@ -249,7 +249,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
 
+    // Primary contact only. Touch/pen often report button 0; ignore barrel/eraser tips.
     if (event.button !== 0) return;
+    // Tablets (esp. iPadOS) cancel the pointer for scroll/zoom unless the down
+    // is marked handled — touch-action alone is not always enough with capture.
+    event.preventDefault();
     capturePointer(event.pointerId);
     const tool = engine.getParams().tool;
     if (LONG_PRESS_PICK_TOOLS.has(tool)) {
@@ -372,7 +376,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Frame-rate move for view drags. Strokes also arrive here when raw events are absent. */
   function onPointerMove(event: PointerEvent): void {
-    if (onViewDrag(event)) return;
+    if (onViewDrag(event)) {
+      event.preventDefault();
+      return;
+    }
+    if (drawing || armed) event.preventDefault();
     onDrawMove(event);
   }
 
@@ -397,23 +405,18 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const press = armed;
       window.clearTimeout(press.timer);
       armed = null;
-      if (event.type === "pointercancel") {
-        if (press.picking) {
-          loupe.hide();
-          engine.setParams({ tool: press.tool });
-        }
-        return;
-      }
       if (press.picking) {
-        // Colour stays; the tool the user was holding comes back.
+        // Colour stays on a clean release; cancel restores the tool without a
+        // dangling eyedropper stroke (begin already cancelled any open live).
         loupe.hide();
         engine.setParams({ tool: press.tool });
-        // Eyedropper changed chrome colours — full toolbar sync is warranted.
+        if (event.type === "pointercancel") return;
         deps.syncToolbar();
         deps.commitEdit();
         return;
       }
-      // Released before the hold: a single dot at the latest point inside the slop.
+      // pointercancel on tablets often replaces pointerup when the browser
+      // briefly considered a scroll — still commit the buffered tap/stroke.
       const dot = press.samples[press.samples.length - 1];
       drawing = true;
       engine.beginStroke(dot);
@@ -434,8 +437,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (endedTool === "eyedropper") deps.syncToolbar();
   }
 
-  canvas.addEventListener("pointerdown", onPointerDown);
-  canvas.addEventListener("pointermove", onPointerMove);
+  // passive:false so preventDefault on down actually sticks on touch browsers.
+  canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
+  canvas.addEventListener("pointermove", onPointerMove, { passive: false });
   canvas.addEventListener("pointerrawupdate", onPointerRaw);
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("pointercancel", onPointerUp);
