@@ -1,0 +1,15 @@
+---
+description: hello-creating-painter 的 main 只能经 PR 更新
+alwaysApply: true
+---
+
+# main 必须走 PR
+
+仓库 [hellocreating/hello-creating-painter](https://github.com/hellocreating/hello-creating-painter)。`main` 已开分支保护，管理员也不能直接推。
+
+## 硬规则
+
+1. **禁止** `git push` 到 `main` / `master`，包括收工时的常驻推送授权。当前分支是 `main` 时，把改动放到功能分支再开 PR。
+2. 进 `main` 的唯一路径是 Pull Request，然后合并。不要求第二个人批准，作者可以合并自己的 PR。
+3. **禁止** force push、删除 `main`。
+4. `spike` 和其它功能分支仍可以直接推当前分支。网站发布会跟着这些分支的推送走，不要为了更新网站而推 `main`。
