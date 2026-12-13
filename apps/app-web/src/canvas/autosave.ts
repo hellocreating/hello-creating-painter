@@ -20,7 +20,7 @@ export type AutosaveOptions = {
   getTitle: () => string;
   /** Viewport at write time, stored on the draft next to the engine snapshot. */
   getView?: () => DocumentView;
-  /** True while a stroke or gesture is live; writes are deferred until it ends. */
+  /** True while a stroke or S/O drag is live; writes are deferred until it ends. */
   isDrawing: () => boolean;
   /** Called on every write attempt; errors are throttled to one per episode. */
   onState?: (state: AutosaveState, detail?: string) => void;

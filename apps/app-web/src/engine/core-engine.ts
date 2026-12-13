@@ -107,6 +107,13 @@ class CoreBrushEngine implements WebBrushEngine {
   private presentFrame: number | null = null;
   private strokeDirty: DirtyRect | null = null;
   private needsFullPresent = false;
+  /** Reused host buffers so thick strokes do not allocate a full frame every tick. */
+  private frameScratch: Uint8ClampedArray | null = null;
+  private frameImage: ImageData | null = null;
+  private rectScratch: Uint8ClampedArray | null = null;
+  private rectImage: ImageData | null = null;
+  private rectW = 0;
+  private rectH = 0;
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
@@ -490,6 +497,8 @@ class CoreBrushEngine implements WebBrushEngine {
    */
   async exportSnapshot(opts?: { previews?: boolean }): Promise<DocumentSnapshot> {
     this.flushPresent();
+    // Yield so a pending S/O drag or pointer frame can run before the sync export.
+    await yieldToUi();
     const withPreviews = opts?.previews !== false;
     const rows = this.rows();
     const layers: LayerSnapshot[] = rows.map((layer, order) => {
@@ -512,7 +521,9 @@ class CoreBrushEngine implements WebBrushEngine {
       }
       return entry;
     });
+    await yieldToUi();
     const bytes = core_document_export();
+    await yieldToUi();
     const strokes: unknown[] = [{ kind: "core-history-v1", data: bytesToBase64(bytes) } satisfies CoreHistoryStroke];
     return {
       version: 1,
@@ -627,6 +638,7 @@ class CoreBrushEngine implements WebBrushEngine {
    * spacing stays even when the browser drops points. Dirty rects come from core.
    * Splits are capped: a tiny brush + long jump otherwise floods wasm and freezes
    * the page (often right after the user dragged S down then painted a fast stroke).
+   * Thick brushes use a lower cap — each dab already dirties a large rectangle.
    */
   private feedBrush(phase: number, sample: PointerSample): void {
     const now = sample.time ?? performance.now();
@@ -637,10 +649,12 @@ class CoreBrushEngine implements WebBrushEngine {
     const tiltY = tiltUnit(sample.tiltY);
     const from = this.brushFrom;
     const travel = from ? Math.hypot(x - from.x, y - from.y) : 0;
-    const step = Math.max(1.5, this.params.size * 0.25);
+    const size = this.params.size;
+    const step = Math.max(1.5, size * 0.25);
     const rawSplits = !from || phase === 0 ? 1 : Math.max(1, Math.ceil(travel / step));
     // Hard cap: each split is a full hokusai stroke_to + tile flush.
-    const splits = Math.min(48, rawSplits);
+    const maxSplits = size >= 64 ? 16 : size >= 24 ? 24 : 32;
+    const splits = Math.min(maxSplits, rawSplits);
     const totalDt = phase === 0 ? 5.001 : Math.max(0, (now - (from?.time ?? this.lastMs)) / 1000);
     for (let index = 1; index <= splits; index++) {
       const t = index / splits;
@@ -758,22 +772,42 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Copies the Rust frame onto the host canvas. */
   private present(): void {
     const frame = core_frame();
-    if (frame.length !== this.width * this.height * 4) return;
-    const copy = new Uint8ClampedArray(frame.length);
-    copy.set(frame);
-    this.ctx.putImageData(new ImageData(copy, this.width, this.height), 0, 0);
+    const need = this.width * this.height * 4;
+    if (frame.length !== need) return;
+    if (!this.frameImage || this.frameImage.width !== this.width || this.frameImage.height !== this.height) {
+      this.frameImage = new ImageData(this.width, this.height);
+      this.frameScratch = this.frameImage.data;
+    }
+    this.frameScratch!.set(frame);
+    this.ctx.putImageData(this.frameImage, 0, 0);
   }
 
-  /** Copies one composited rectangle onto the host canvas. Falls back to the full frame. */
+  /**
+   * Copies one composited rectangle onto the host canvas.
+   * Oversized dirty unions (thick strokes) fall back to a full present so we
+   * do not allocate a near-canvas ImageData on every frame.
+   */
   private presentRect(rect: DirtyRect): void {
-    const frame = core_frame_rect(rect.x, rect.y, rect.width, rect.height);
-    if (frame.length !== rect.width * rect.height * 4) {
+    const area = rect.width * rect.height;
+    const full = this.width * this.height;
+    if (area <= 0) return;
+    if (area > full * 0.35) {
       this.present();
       return;
     }
-    const copy = new Uint8ClampedArray(frame.length);
-    copy.set(frame);
-    this.ctx.putImageData(new ImageData(copy, rect.width, rect.height), rect.x, rect.y);
+    const frame = core_frame_rect(rect.x, rect.y, rect.width, rect.height);
+    if (frame.length !== area * 4) {
+      this.present();
+      return;
+    }
+    if (!this.rectImage || this.rectW !== rect.width || this.rectH !== rect.height) {
+      this.rectImage = new ImageData(rect.width, rect.height);
+      this.rectScratch = this.rectImage.data;
+      this.rectW = rect.width;
+      this.rectH = rect.height;
+    }
+    this.rectScratch!.set(frame);
+    this.ctx.putImageData(this.rectImage, rect.x, rect.y);
   }
 
   /** Asks the core to change the layer stack and remembers structural edits. */
@@ -850,6 +884,13 @@ function selectionInfo(): {
   } catch {
     return { active: false };
   }
+}
+
+/** Lets the browser paint / handle input before the next sync wasm chunk. */
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 /** True for document-selection tools that do not write layer pixels. */

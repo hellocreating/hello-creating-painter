@@ -232,8 +232,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     engine,
     getTitle: () => docTitle,
     getView: () => viewport.state(),
-    // Only a live stroke defers the write; a selected pan/zoom tool does not.
-    isDrawing: () => canvasPointer?.isDrawing() ?? false,
+    // Defer while painting or while S/O is mid-drag so exportSnapshot cannot
+    // stall the main thread under the user's finger.
+    isDrawing: () => (canvasPointer?.isDrawing() ?? false) || (edgeSliders?.isDragging() ?? false),
     onState: setAutosaveState,
   });
 
@@ -1060,7 +1061,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     pendingSizeUi = null;
     if (bridge.ui.brushSize !== size) bridge.ui.brushSize = size;
     syncSizeInputs(size);
-    edgeSliders?.sync();
+    syncSizePreview();
+    // Thumb position is already updated by the active drag; avoid a second pass.
+    if (!edgeSliders?.isDragging()) edgeSliders?.sync();
   }
 
   /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */
@@ -1070,7 +1073,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const current = engine.getParams().size;
     if (current === size && bridge.ui.brushSize === size && pendingSizeUi == null) return;
     engine.setParams({ size });
-    syncSizePreview();
+    // Cursor / Vue / mirrored inputs coalesce to one frame so S-drags stay smooth.
     pendingSizeUi = size;
     if (!sizeUiRaf) sizeUiRaf = requestAnimationFrame(flushSizeUi);
   }

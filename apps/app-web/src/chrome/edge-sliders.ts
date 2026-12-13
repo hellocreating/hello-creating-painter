@@ -25,6 +25,8 @@ export type EdgeSliderHandle = {
   place(): void;
   /** Moves thumbs to the current size/opacity without re-measuring the dock. */
   sync(): void;
+  /** True while a size/opacity thumb is mid-drag (autosave should wait). */
+  isDragging(): boolean;
   /** Drops the preview and the listeners when the board host is torn down. */
   close(): void;
 };
@@ -90,6 +92,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
   const proRoot = document.getElementById("proRailSliders");
   let skin: SliderSkin = "edge";
   let card: HTMLDivElement | null = null;
+  let dragging = false;
 
   /** Reads the 0..1 fraction a thumb should sit at for its current value. */
   function valueT(kind: EdgeKind): number {
@@ -243,6 +246,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     if (!nub || !track || (kind !== "size" && kind !== "opacity")) return;
     event.preventDefault();
     event.stopPropagation();
+    dragging = true;
     nub.classList.add("is-active");
     try {
       nub.setPointerCapture(event.pointerId);
@@ -262,12 +266,13 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       const nextT = tFromPointer(track, move.clientY);
       const prev = valueT(kind);
       if (kind === "size" && tToSize(nextT) === tToSize(prev)) {
-        syncThumbs();
+        // Same size: keep the thumb under the finger without re-entering the engine.
+        nub.style.bottom = `calc((100% - ${skin === "pro" ? PRO_THUMB_H : EDGE_THUMB_H}px) * ${nextT})`;
         paintCard(kind);
         return;
       }
       if (kind === "opacity" && Math.round(nextT * 100) === Math.round(prev * 100)) {
-        syncThumbs();
+        nub.style.bottom = `calc((100% - ${skin === "pro" ? PRO_THUMB_H : EDGE_THUMB_H}px) * ${nextT})`;
         paintCard(kind);
         return;
       }
@@ -283,6 +288,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       lastClientY = up.clientY || lastClientY;
       // Final write so coalesced size UI flushes even if the last move was a no-op.
       applyT(kind, tFromPointer(track, lastClientY));
+      dragging = false;
       hideCard();
     };
     nub.addEventListener("pointermove", onMove);
@@ -298,8 +304,12 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
   return {
     place,
     sync: syncThumbs,
+    isDragging(): boolean {
+      return dragging;
+    },
     /** Removes the tracks, the preview, and the resize listener. */
     close(): void {
+      dragging = false;
       hideCard();
       edgeRoot.removeEventListener("pointerdown", onPointerDown);
       proRoot?.removeEventListener("pointerdown", onPointerDown);
