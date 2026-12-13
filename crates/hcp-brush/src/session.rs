@@ -1,12 +1,15 @@
 //! One open document plus the stroke the shell is currently dragging.
 //!
-//! `hcp-wasm` and `hcp-ffi` both call these methods. Brush pixels come from
-//! libmypaint into the open layer. Fill and shapes stay in this crate.
+//! `hcp-wasm` and `hcp-ffi` both call these methods. Brush and eraser dabs come
+//! from hokusai into the open layer. Fill and shapes stay in this crate.
 
 use hcp_document::{Document, LayerView};
+use hokusai::{Brush, BrushState, TiledSurface};
 use serde_json::{json, Value};
 
-use crate::{flood_fill, paint_ellipse, paint_line, paint_rect};
+use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
+use crate::surface::{DirtyRect, LayerTileSurface};
+use crate::{dab, flood_fill, paint_ellipse, paint_line, paint_rect};
 
 /// Which edge of a pointer gesture this sample is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +65,11 @@ pub struct Sample {
     pub erase: bool,
     pub tool: Tool,
     pub filled: bool,
+    /// Seconds since the previous sample. Begin often uses >5 so tracking resets.
+    pub dtime: f64,
+    /// Pen tilt in libmypaint's -1..1 range.
+    pub xtilt: f32,
+    pub ytilt: f32,
 }
 
 struct ShapeDrag {
@@ -80,6 +88,11 @@ pub struct Session {
     last: Option<(f32, f32)>,
     shape: Option<ShapeDrag>,
     picked: Option<[u8; 4]>,
+    brush: Brush,
+    brush_state: BrushState,
+    surface: LayerTileSurface,
+    stroke_dirty: Option<DirtyRect>,
+    painting_brush: bool,
 }
 
 impl Session {
@@ -90,7 +103,17 @@ impl Session {
             last: None,
             shape: None,
             picked: None,
+            brush: load_default_brush(),
+            brush_state: BrushState::default(),
+            surface: LayerTileSurface::new(),
+            stroke_dirty: None,
+            painting_brush: false,
         })
+    }
+
+    /// Rectangle dirtied by the last brush/eraser samples, then cleared.
+    pub fn take_dirty_rect(&mut self) -> Option<DirtyRect> {
+        self.stroke_dirty.take()
     }
 
     /// Feeds one pointer sample. Shapes preview until end; fill and the eyedropper finish on begin.
@@ -102,6 +125,10 @@ impl Session {
             Phase::Cancel => {
                 self.last = None;
                 self.shape = None;
+                self.painting_brush = false;
+                self.stroke_dirty = None;
+                self.surface.clear();
+                self.brush_state.reset();
                 self.document.cancel_stroke();
                 true
             }
@@ -147,11 +174,28 @@ impl Session {
                 true
             }
             Tool::Brush | Tool::Eraser => {
-                // The dab comes from libmypaint, written into this open layer.
-                // This bracket is the one undo step for the whole stroke.
+                // One undo step covers the whole stroke; dabs write via hokusai.
                 if !self.document.begin_stroke() {
                     return false;
                 }
+                if self.document.writes_mask() {
+                    self.painting_brush = false;
+                    self.last = Some((sample.x, sample.y));
+                    return dab(
+                        &mut self.document,
+                        sample.x,
+                        sample.y,
+                        sample.pressure,
+                        sample.diameter,
+                        sample.color,
+                        sample.erase || matches!(sample.tool, Tool::Eraser),
+                    );
+                }
+                self.painting_brush = true;
+                self.stroke_dirty = None;
+                self.brush_state.reset();
+                self.seed_surface_from_layer();
+                self.apply_brush_sample(sample, true);
                 self.last = Some((sample.x, sample.y));
                 true
             }
@@ -166,6 +210,19 @@ impl Session {
         }
         if self.last.is_none() {
             return false;
+        }
+        if self.painting_brush {
+            self.apply_brush_sample(sample, false);
+        } else if self.document.writes_mask() {
+            dab(
+                &mut self.document,
+                sample.x,
+                sample.y,
+                sample.pressure,
+                sample.diameter,
+                sample.color,
+                sample.erase || matches!(sample.tool, Tool::Eraser),
+            );
         }
         self.last = Some((sample.x, sample.y));
         true
@@ -182,7 +239,92 @@ impl Session {
         if !open {
             return false;
         }
+        if self.painting_brush {
+            self.apply_brush_sample(sample, false);
+            self.finish_brush_stroke();
+        } else if self.document.writes_mask() {
+            dab(
+                &mut self.document,
+                sample.x,
+                sample.y,
+                sample.pressure,
+                sample.diameter,
+                sample.color,
+                sample.erase || matches!(sample.tool, Tool::Eraser),
+            );
+        }
+        self.painting_brush = false;
         self.document.end_stroke()
+    }
+
+    /// Copies the open layer into the tile surface so eraser/smudge see prior paint.
+    fn seed_surface_from_layer(&mut self) {
+        let mut copied = None;
+        let width = self.document.width();
+        let height = self.document.height();
+        self.document.paint(|pixels, _, _| copied = Some(pixels.to_vec()));
+        if let Some(pixels) = copied {
+            self.surface.begin_stroke(&pixels, width, height);
+        }
+    }
+
+    /// Runs one hokusai stroke_to and flushes dirty tiles into the open layer.
+    fn apply_brush_sample(&mut self, sample: Sample, is_begin: bool) {
+        let erase = sample.erase || matches!(sample.tool, Tool::Eraser);
+        apply_stroke_style(&mut self.brush, sample.diameter, sample.color, erase);
+        let (width, height) = (self.document.width(), self.document.height());
+        let x = sample.x.clamp(0.0, 1.0) * width as f32;
+        let y = sample.y.clamp(0.0, 1.0) * height as f32;
+        let pressure = if sample.pressure > 0.0 {
+            sample.pressure.min(1.0)
+        } else {
+            0.5
+        };
+        let dtime = if is_begin {
+            sample.dtime.max(5.001)
+        } else if sample.dtime <= 0.0 {
+            0.0001
+        } else {
+            sample.dtime
+        };
+        self.surface.begin_atomic();
+        self.brush.stroke_to(
+            &mut self.brush_state,
+            &mut self.surface,
+            x,
+            y,
+            pressure,
+            sample.xtilt,
+            sample.ytilt,
+            dtime,
+        );
+        let _ = self.surface.end_atomic();
+        self.flush_surface();
+    }
+
+    /// Flushes slow_tracking lag on pen-up before the document stroke commits.
+    fn finish_brush_stroke(&mut self) {
+        self.surface.begin_atomic();
+        self.brush
+            .finish_stroke(&mut self.brush_state, &mut self.surface);
+        let _ = self.surface.end_atomic();
+        self.flush_surface();
+        self.surface.clear();
+        self.brush_state.reset();
+    }
+
+    /// Writes dirty tiles into the open layer and unions the dirty rectangle.
+    fn flush_surface(&mut self) {
+        let mut rect = None;
+        self.document.paint(|pixels, width, height| {
+            rect = self.surface.flush_dirty_into(pixels, width, height);
+        });
+        if let Some(piece) = rect {
+            self.stroke_dirty = Some(match self.stroke_dirty {
+                Some(existing) => existing.union(piece),
+                None => piece,
+            });
+        }
     }
 
     fn draw_shape(&mut self, x: f32, y: f32) {

@@ -54,7 +54,7 @@
   hcp-gallery    库索引
   hcp-file       .abccan / .abcbru
   hcp-document   图层树、RGBA 缓冲、撤销
-  hcp-brush      纯 Rust 笔刷（圆头、橡皮，其后补工具）
+  hcp-brush      纯 Rust 笔刷（hokusai + `.myb` dab → 图层 RGBA；形状/填充仍在本 crate）
   hcp-brush-api  笔刷契约
   hcp-input      指针与视图数学
 ```
@@ -72,7 +72,7 @@
 | `library.ts` 的夹、回收站、最近、封面是否失效 | `hcp-gallery` | 按相对路径读写字节 |
 | `abccan-*.ts` / `abcbru.ts` 的目录布局、gzip、字段 | `hcp-file` | 把编好的字节写入存储；PNG 预览由壳画好再交进去 |
 | 图层树、蒙版、混合、撤销、笔画记录 | `hcp-document` | 无 |
-| dab、橡皮、填充、形状、吸管、合成 | `hcp-brush`（纯 Rust，输出 RGBA） | 把核心返回的缓冲贴到窗口 |
+| dab、橡皮、填充、形状、吸管、合成 | `hcp-brush`（hokusai + `.myb`，输出图层 RGBA） | 把核心返回的缓冲贴到窗口；Web 不再走 Emscripten libmypaint |
 | `apps/app-web` 的面板、对话框、手势、主题 | 不进核心 | 各端自己的界面 |
 | `brush-engine-ink` 与 vendor | **退出权威**。切片 4 从默认引擎移除 | 不留第二套图层或像素规则 |
 

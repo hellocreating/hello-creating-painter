@@ -18,13 +18,12 @@ import { DEFAULT_BRUSH_PARAMS, isLayerBlendMode } from "@hcp/brush-api";
 import { initGalleryCore } from "@hcp/gallery";
 import { clampMappedPressure } from "../canvas/pressure-settings";
 import {
-  core_blit,
   core_frame,
   core_frame_rect,
+  core_last_dirty,
   core_layer,
   core_load_rgba,
   core_open,
-  core_open_layer,
   core_picked,
   core_redo,
   core_stroke,
@@ -32,7 +31,6 @@ import {
   core_undo_label,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
-import type { MyPaintStroke } from "../brush/mypaint-module";
 
 /** One document-pixel sample stored on a stroke line. */
 type RecordedSample = { x: number; y: number; pressure: number };
@@ -65,13 +63,11 @@ type LayerRow = {
 
 /**
  * Creates the default engine. Ink vendor is not imported on this path.
- * libmypaint loads here, after the gallery has opened its files.
+ * Brush dabs land in the Rust core via hokusai; the canvas only presents frames.
  */
 export async function createCoreBrushEngine(options: WebBrushEngineOptions): Promise<WebBrushEngine> {
   await initGalleryCore();
-  const { loadMyPaint } = await import("../brush/mypaint-module");
-  const mypaint = await loadMyPaint();
-  return new CoreBrushEngine(options, mypaint);
+  return new CoreBrushEngine(options);
 }
 
 class CoreBrushEngine implements WebBrushEngine {
@@ -84,14 +80,9 @@ class CoreBrushEngine implements WebBrushEngine {
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
   private painting = false;
   private maskEditing = false;
-  private readonly mypaint: MyPaintStroke;
-  private layerPtr = 0;
-  /** Layer pixels at stroke start, used to fade the stroke by its opacity. */
-  private strokeBase: Uint8Array | null = null;
-  /** Previous eraser sample, so a fast stroke stays a continuous trail. */
-  private eraserFrom: { x: number; y: number } | null = null;
   /** Previous paint sample in document pixels, for gap fill on sparse devices. */
-  private brushFrom: { x: number; y: number; pressure: number; tiltX: number; tiltY: number } | null = null;
+  private brushFrom: { x: number; y: number; pressure: number; tiltX: number; tiltY: number; time: number } | null =
+    null;
   private lastMs = 0;
   private usingBrush = false;
   private openSamples: RecordedSample[] | null = null;
@@ -107,12 +98,11 @@ class CoreBrushEngine implements WebBrushEngine {
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
    */
-  constructor(options: WebBrushEngineOptions, mypaint: MyPaintStroke) {
+  constructor(options: WebBrushEngineOptions) {
     this.canvas = options.canvas;
     const ctx = options.canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("core engine requires a 2d canvas context");
     this.ctx = ctx;
-    this.mypaint = mypaint;
     this.width = options.width || 1920;
     this.height = options.height || 1080;
     const [red, green, blue] = parseHex(options.background || "#ffffff");
@@ -155,10 +145,20 @@ class CoreBrushEngine implements WebBrushEngine {
   beginStroke(sample: PointerSample): void {
     if (!this.paints()) return;
     this.usingBrush = this.params.tool === "brush" || this.params.tool === "eraser";
-    this.lastMs = performance.now();
+    this.lastMs = sample.time ?? performance.now();
+    this.brushFrom = null;
     this.beginRecord(sample);
     this.painting = this.send(0, sample);
-    if (this.painting && this.usingBrush) this.paintBrush(0, sample);
+    if (this.painting && this.usingBrush) {
+      this.brushFrom = {
+        x: sample.x * this.width,
+        y: sample.y * this.height,
+        pressure: brushPressure(sample),
+        tiltX: tiltUnit(sample.tiltX),
+        tiltY: tiltUnit(sample.tiltY),
+        time: this.lastMs,
+      };
+    }
     if (this.params.tool === "eyedropper") {
       const hex = core_picked();
       if (hex) this.params = { ...this.params, color: hex };
@@ -175,13 +175,13 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Extends the open stroke. Brush pixels stay in the libmypaint buffer until
-   * the next frame copies the dirty rectangle onto the canvas.
+   * Extends the open stroke. Brush samples go through the Rust core; the next
+   * frame uploads only the dirtied rectangle onto the canvas.
    */
   addSample(sample: PointerSample): void {
     if (!this.painting) return;
     this.capture(sample);
-    if (this.usingBrush) this.paintBrush(1, sample);
+    if (this.usingBrush) this.feedBrush(1, sample);
     else {
       this.send(1, sample);
       this.needsFullPresent = true;
@@ -191,21 +191,13 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /**
    * Commits the stroke so undo can remove it, and keeps one history line.
-   * Brush pixels are copied into the document before the commit reads them.
    */
   endStroke(sample?: PointerSample): void {
     const last = sample ?? { x: 0, y: 0 };
     if (this.painting) {
       if (this.usingBrush) {
-        this.paintBrush(2, last);
-        const erased = this.params.tool === "eraser" ? this.strokeDirty : null;
+        this.feedBrush(2, last);
         this.flushPresent();
-        this.send(2, last);
-        // The core stroke still drops a paint dab on pen-up. Put the erase back.
-        if (erased) {
-          this.strokeDirty = erased;
-          this.flushPresent();
-        }
       } else {
         this.send(2, last);
         this.needsFullPresent = true;
@@ -214,14 +206,12 @@ class CoreBrushEngine implements WebBrushEngine {
       this.painting = false;
     }
     this.finishRecord(last);
-    this.strokeBase = null;
+    this.brushFrom = null;
   }
 
   /** Drops the open stroke without an undo step or a history line. */
   cancelStroke(): void {
-    this.eraserFrom = null;
     this.brushFrom = null;
-    this.strokeBase = null;
     this.openSamples = null;
     this.strokeDirty = null;
     this.needsFullPresent = false;
@@ -454,7 +444,6 @@ class CoreBrushEngine implements WebBrushEngine {
   destroy(): void {
     this.painting = false;
     this.brushFrom = null;
-    this.eraserFrom = null;
     this.strokeDirty = null;
     this.needsFullPresent = false;
     this.cancelPresent();
@@ -505,45 +494,21 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Paints one sample into the libmypaint layer and remembers its dirty rectangle.
-   * The first sample uses a gap above libmypaint's 5s stroke break so the pen
-   * teleports instead of drawing from the previous point. Later samples use the
-   * pointer timestamp, not the time this function runs. A long jump between
-   * samples is split so dab spacing stays even when the browser drops points.
-   * Missing pressure is 0.5. The picker color is the brush HSV for this sample.
-   * The canvas upload waits until `flushPresent`.
+   * Feeds brush/eraser samples into the Rust core, splitting long jumps so dab
+   * spacing stays even when the browser drops points. Dirty rects come from core.
    */
-  private paintBrush(phase: number, sample: PointerSample): void {
-    if (this.params.tool === "eraser") {
-      this.paintEraser(phase, sample);
-      return;
-    }
-    const bytes = this.width * this.height * 4;
-    if (this.layerPtr === 0) this.layerPtr = this.mypaint.module._malloc(bytes);
-    if (phase === 0) {
-      const opened = core_open_layer();
-      // Kept so a lower stroke opacity can fade the new dabs against the
-      // pixels that were already on the layer, without compounding each frame.
-      this.strokeBase = opened.slice();
-      this.mypaint.module.HEAPU8.set(opened, this.layerPtr);
-      this.brushFrom = null;
-    }
+  private feedBrush(phase: number, sample: PointerSample): void {
     const now = sample.time ?? performance.now();
-    // libmypaint (mypaint-brush.c) treats dtime > 5 as a new stroke and does not
-    // draw the segment into this sample. Later samples keep the real gap.
-    const dtime = phase === 0 ? 5.001 : Math.max(0, (now - this.lastMs) / 1000);
-    this.lastMs = now;
     const x = sample.x * this.width;
     const y = sample.y * this.height;
     const pressure = brushPressure(sample);
     const tiltX = tiltUnit(sample.tiltX);
     const tiltY = tiltUnit(sample.tiltY);
-    const [red, green, blue] = this.rgba();
     const from = this.brushFrom;
     const travel = from ? Math.hypot(x - from.x, y - from.y) : 0;
-    // About half a brush radius keeps dabs dense when a device skips samples.
     const step = Math.max(1.5, this.params.size * 0.25);
-    const splits = phase === 0 || !from ? 1 : Math.max(1, Math.ceil(travel / step));
+    const splits = !from || phase === 0 ? 1 : Math.max(1, Math.ceil(travel / step));
+    const totalDt = phase === 0 ? 5.001 : Math.max(0, (now - (from?.time ?? this.lastMs)) / 1000);
     for (let index = 1; index <= splits; index++) {
       const t = index / splits;
       const px = from ? from.x + (x - from.x) * t : x;
@@ -551,104 +516,12 @@ class CoreBrushEngine implements WebBrushEngine {
       const pp = from ? from.pressure + (pressure - from.pressure) * t : pressure;
       const ptx = from ? from.tiltX + (tiltX - from.tiltX) * t : tiltX;
       const pty = from ? from.tiltY + (tiltY - from.tiltY) * t : tiltY;
-      const slicePhase = phase === 0 ? 0 : phase === 2 && index === splits ? 2 : 1;
-      const sliceTime = splits === 1 ? dtime : dtime / splits;
-      const dirty = this.mypaint.stroke(
-        this.layerPtr,
-        this.width,
-        this.height,
-        slicePhase,
-        px,
-        py,
-        pp,
-        ptx,
-        pty,
-        red / 255,
-        green / 255,
-        blue / 255,
-        sliceTime,
-      );
-      const clamped = clampDirty(dirty, this.width, this.height);
-      if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
+      const slicePhase = phase === 2 && index === splits ? 2 : 1;
+      const sliceTime = splits === 1 ? totalDt : totalDt / splits;
+      this.sendCore(slicePhase, px / this.width, py / this.height, pp, ptx, pty, sliceTime);
     }
-    this.brushFrom = phase === 2 ? null : { x, y, pressure, tiltX, tiltY };
-  }
-
-  /**
-   * Erases along the pointer with the brush diameter.
-   * Hardness 1 clears every pixel inside the disk. A lower hardness keeps that
-   * full clear in the core and fades it out to the rim.
-   */
-  private paintEraser(phase: number, sample: PointerSample): void {
-    const bytes = this.width * this.height * 4;
-    if (this.layerPtr === 0) this.layerPtr = this.mypaint.module._malloc(bytes);
-    if (phase === 0) {
-      const opened = core_open_layer();
-      this.strokeBase = opened.slice();
-      this.mypaint.module.HEAPU8.set(opened, this.layerPtr);
-      this.eraserFrom = null;
-    }
-    const x = sample.x * this.width;
-    const y = sample.y * this.height;
-    const radius = Math.max(0.5, this.params.size / 2);
-    const hardness = clampUnit(this.params.dynamics?.hardness ?? 1);
-    const from = this.eraserFrom ?? { x, y };
-    const travel = Math.hypot(x - from.x, y - from.y);
-    const step = Math.max(1, radius * 0.35);
-    const steps = Math.max(1, Math.ceil(travel / step));
-    const start = phase === 0 ? 0 : 1;
-    for (let index = start; index <= steps; index++) {
-      const t = index / steps;
-      this.stampEraser(from.x + (x - from.x) * t, from.y + (y - from.y) * t, radius, hardness);
-    }
-    this.eraserFrom = phase === 2 ? null : { x, y };
-    const pad = Math.ceil(radius) + 1;
-    const dirty = clampDirty(
-      {
-        x: Math.floor(Math.min(from.x, x) - pad),
-        y: Math.floor(Math.min(from.y, y) - pad),
-        width: Math.ceil(Math.abs(x - from.x) + pad * 2),
-        height: Math.ceil(Math.abs(y - from.y) + pad * 2),
-      },
-      this.width,
-      this.height,
-    );
-    if (dirty) this.strokeDirty = unionDirty(this.strokeDirty, dirty);
-  }
-
-  /**
-   * Clears one eraser dab in the layer buffer.
-   * Full erase zeroes the pixel. A partial erase only lowers straight alpha.
-   */
-  private stampEraser(cx: number, cy: number, radius: number, hardness: number): void {
-    const src = this.mypaint.module.HEAPU8;
-    const x0 = Math.max(0, Math.floor(cx - radius));
-    const y0 = Math.max(0, Math.floor(cy - radius));
-    const x1 = Math.min(this.width - 1, Math.ceil(cx + radius));
-    const y1 = Math.min(this.height - 1, Math.ceil(cy + radius));
-    const limit = radius * radius;
-    const feather = Math.max(1 - hardness, 0.0001);
-    for (let py = y0; py <= y1; py++) {
-      for (let px = x0; px <= x1; px++) {
-        const dx = px + 0.5 - cx;
-        const dy = py + 0.5 - cy;
-        const dist2 = dx * dx + dy * dy;
-        if (dist2 > limit) continue;
-        const reach = Math.sqrt(dist2) / radius;
-        const erase = reach > hardness ? (1 - reach) / feather : 1;
-        if (erase <= 0) continue;
-        const index = this.layerPtr + (py * this.width + px) * 4 + 3;
-        const alpha = src[index] ?? 0;
-        if (erase >= 0.999 || alpha === 0) {
-          src[index] = 0;
-          src[index - 3] = 0;
-          src[index - 2] = 0;
-          src[index - 1] = 0;
-          continue;
-        }
-        src[index] = Math.round(alpha * (1 - erase));
-      }
-    }
+    this.lastMs = now;
+    this.brushFrom = phase === 2 ? null : { x, y, pressure, tiltX, tiltY, time: now };
   }
 
   /** Uploads the queued rectangle on the next frame, once. */
@@ -660,7 +533,7 @@ class CoreBrushEngine implements WebBrushEngine {
     });
   }
 
-  /** Uploads the queued rectangle now. Pen-up needs the document pixels before commit. */
+  /** Uploads the queued rectangle now. Pen-up needs the canvas current before history. */
   private flushPresent(): void {
     this.cancelPresent();
     this.publish();
@@ -674,13 +547,12 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Copies the brush's dirty rectangle into the document and onto the canvas.
-   * A shape or a fill replaces the whole frame instead.
+   * Presents the dirtied rectangle (or the full frame for shapes/fill).
+   * Brush pixels are already in the document layer via the Rust core.
    */
   private publish(): void {
     const dirty = this.strokeDirty;
     this.strokeDirty = null;
-    if (dirty) this.blitDirty(dirty);
     if (this.needsFullPresent) {
       this.needsFullPresent = false;
       this.present();
@@ -689,43 +561,59 @@ class CoreBrushEngine implements WebBrushEngine {
     if (dirty) this.presentRect(dirty);
   }
 
-  /** Copies one rectangle from the libmypaint layer into the open document layer. */
-  private blitDirty(rect: DirtyRect): void {
-    const rgba = new Uint8Array(rect.width * rect.height * 4);
-    const src = this.mypaint.module.HEAPU8;
-    const fade = this.params.dynamics?.opacity;
-    const base = this.strokeBase;
-    const scale = fade != null && fade < 0.999 && base ? fade : 1;
-    for (let row = 0; row < rect.height; row++) {
-      const from = this.layerPtr + ((rect.y + row) * this.width + rect.x) * 4;
-      if (scale === 1 || !base) {
-        rgba.set(src.subarray(from, from + rect.width * 4), row * rect.width * 4);
-        continue;
-      }
-      const origin = ((rect.y + row) * this.width + rect.x) * 4;
-      const dest = row * rect.width * 4;
-      for (let col = 0; col < rect.width * 4; col++) {
-        const before = base[origin + col] ?? src[from + col];
-        rgba[dest + col] = Math.round(before + (src[from + col] - before) * scale);
-      }
-    }
-    core_blit(rect.x, rect.y, rect.width, rect.height, rgba);
-  }
-
-  /** Sends one sample. Brush pixels are applied by `paintBrush`, not by this call. */
+  /** Sends one sample with default pressure/tilt/dtime for shapes and one-shots. */
   private send(phase: number, sample: PointerSample): boolean {
-    const erase = this.params.tool === "eraser";
-    return core_stroke(
+    const now = sample.time ?? performance.now();
+    const dtime = phase === 0 ? 5.001 : Math.max(0, (now - this.lastMs) / 1000);
+    this.lastMs = now;
+    return this.sendCore(
       phase,
       sample.x,
       sample.y,
-      pressureOf(sample),
+      this.usingBrush ? brushPressure(sample) : pressureOf(sample),
+      tiltUnit(sample.tiltX),
+      tiltUnit(sample.tiltY),
+      dtime,
+    );
+  }
+
+  /** Forwards one sample to wasm and unions any brush dirty rectangle. */
+  private sendCore(
+    phase: number,
+    x: number,
+    y: number,
+    pressure: number,
+    xtilt: number,
+    ytilt: number,
+    dtime: number,
+  ): boolean {
+    const erase = this.params.tool === "eraser";
+    const ok = core_stroke(
+      phase,
+      x,
+      y,
+      pressure,
       this.params.size,
       ...this.rgba(),
       erase,
       toolCode(this.params.tool),
       this.params.filled,
+      dtime,
+      xtilt,
+      ytilt,
     );
+    if (ok && this.usingBrush) {
+      const dirty = core_last_dirty();
+      if (dirty.length === 4) {
+        const clamped = clampDirty(
+          { x: dirty[0]!, y: dirty[1]!, width: dirty[2]!, height: dirty[3]! },
+          this.width,
+          this.height,
+        );
+        if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
+      }
+    }
+    return ok;
   }
 
   /** Current brush color as straight RGBA. */
@@ -822,12 +710,6 @@ function clampDirty(rect: DirtyRect, width: number, height: number): DirtyRect |
   const y1 = Math.min(height, rect.y + rect.height);
   if (x1 <= x0 || y1 <= y0) return null;
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-}
-
-/** Clamps a unit fraction. Missing or broken numbers become 0. */
-function clampUnit(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(1, Math.max(0, value));
 }
 
 /** Missing pressure is a constant half press. Speed is not turned into pressure. */

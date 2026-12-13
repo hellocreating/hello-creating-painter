@@ -1,73 +1,12 @@
 //! C ABI for the still-image core. One session per process.
 //!
 //! The composite frame is the only bulk buffer. Stroke inputs are plain numbers
-//! so a shell does not have to build JSON for every dab.
+//! so a shell does not have to build JSON for every dab. Brush pixels come from
+//! hokusai inside `Session::stroke`.
 
 use std::sync::Mutex;
 
 use hcp_brush::{Phase, Sample, Session, Tool};
-
-extern "C" {
-    /// One libmypaint sample. The pixels are the open layer's straight RGBA.
-    fn hcp_mp_stroke(
-        pixels: *mut u8,
-        width: i32,
-        height: i32,
-        phase: i32,
-        x: f32,
-        y: f32,
-        pressure: f32,
-        xtilt: f32,
-        ytilt: f32,
-        red: f32,
-        green: f32,
-        blue: f32,
-        dtime: f64,
-        dirty_x: *mut i32,
-        dirty_y: *mut i32,
-        dirty_w: *mut i32,
-        dirty_h: *mut i32,
-    ) -> i32;
-}
-
-/// Writes the current sample through libmypaint into the open layer.
-/// The sample's RGB becomes the brush color for that dab.
-fn paint_mypaint(session: &mut Session, phase: Phase, sample: Sample, dtime: f64, xtilt: f32, ytilt: f32) {
-    let phase = match phase {
-        Phase::Begin => 0,
-        Phase::Move => 1,
-        Phase::End => 2,
-        Phase::Cancel => return,
-    };
-    let (width, height) = session.size();
-    let _ = session.paint_open(|pixels, _, _| {
-        let mut dirty_x = 0;
-        let mut dirty_y = 0;
-        let mut dirty_w = 0;
-        let mut dirty_h = 0;
-        unsafe {
-            hcp_mp_stroke(
-                pixels.as_mut_ptr(),
-                width as i32,
-                height as i32,
-                phase,
-                sample.x * width as f32,
-                sample.y * height as f32,
-                sample.pressure,
-                xtilt,
-                ytilt,
-                sample.color[0] as f32 / 255.0,
-                sample.color[1] as f32 / 255.0,
-                sample.color[2] as f32 / 255.0,
-                dtime,
-                &mut dirty_x,
-                &mut dirty_y,
-                &mut dirty_w,
-                &mut dirty_h,
-            );
-        }
-    });
-}
 
 use super::{read_text, write_out, HCP_BAD_INPUT, HCP_OK, HCP_REJECTED};
 
@@ -98,7 +37,7 @@ pub unsafe extern "C" fn hcp_core_open(width: u32, height: u32, red: u8, green: 
     }
 }
 
-/// Feeds one sample. Brush and eraser go through `mypaint_brush_stroke_to`.
+/// Feeds one sample through `Session::stroke` (hokusai for brush/eraser).
 /// `phase` is 0 begin, 1 move, 2 end, 3 cancel.
 /// `dtime` is seconds. `xtilt` and `ytilt` are the library's -1..1 range.
 ///
@@ -140,30 +79,43 @@ pub unsafe extern "C" fn hcp_core_stroke(
         erase: erase != 0,
         tool,
         filled: filled != 0,
+        dtime,
+        xtilt,
+        ytilt,
     };
-    let Some(ok) = with_session(|session| {
-        let brush = matches!(tool, Tool::Brush | Tool::Eraser);
-        let ok = match phase {
-            Phase::Begin => {
-                let opened = session.stroke(sample);
-                if opened && brush {
-                    paint_mypaint(session, phase, sample, dtime, xtilt, ytilt);
-                }
-                opened
+    let Some(ok) = with_session(|session| session.stroke(sample)) else {
+        return HCP_BAD_INPUT;
+    };
+    if ok {
+        HCP_OK
+    } else {
+        HCP_REJECTED
+    }
+}
+
+/// Writes the last brush dirty rectangle as four i32s: x, y, width, height.
+/// When nothing was dirtied, `needed` is 0 and the call returns OK with empty output.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_last_dirty(out_ptr: *mut u8, out_len: usize, needed: *mut usize) -> i32 {
+    let Some(bytes) = with_session(|session| {
+        match session.take_dirty_rect() {
+            Some(rect) => {
+                let mut raw = [0u8; 16];
+                raw[0..4].copy_from_slice(&rect.x.to_le_bytes());
+                raw[4..8].copy_from_slice(&rect.y.to_le_bytes());
+                raw[8..12].copy_from_slice(&rect.width.to_le_bytes());
+                raw[12..16].copy_from_slice(&rect.height.to_le_bytes());
+                raw.to_vec()
             }
-            Phase::Move | Phase::End => {
-                if brush {
-                    paint_mypaint(session, phase, sample, dtime, xtilt, ytilt);
-                }
-                session.stroke(sample)
-            }
-            Phase::Cancel => session.stroke(sample),
-        };
-        ok
+            None => Vec::new(),
+        }
     }) else {
         return HCP_BAD_INPUT;
     };
-    if ok { HCP_OK } else { HCP_REJECTED }
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
 }
 
 /// Copies the active layer's straight RGBA. `needed` is `width * height * 4`.
@@ -280,7 +232,11 @@ pub unsafe extern "C" fn hcp_core_layer(
         return written;
     }
     if body.contains("\"ok\":false") {
-        if body.contains("rejected") { HCP_REJECTED } else { HCP_BAD_INPUT }
+        if body.contains("rejected") {
+            HCP_REJECTED
+        } else {
+            HCP_BAD_INPUT
+        }
     } else {
         HCP_OK
     }

@@ -1,0 +1,11 @@
+[package]
+name = "hokusai-tile-mem"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+description = "In-memory HashMap-backed TiledSurface for hokusai"
+repository = "https://github.com/reearth/hokusai"
+
+[dependencies]
+hokusai-core = { path = "../hokusai-core" }

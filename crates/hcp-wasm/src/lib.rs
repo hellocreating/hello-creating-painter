@@ -98,6 +98,7 @@ mod bind {
     }
 
     /// Feeds one pointer sample. `phase` is 0 begin, 1 move, 2 end, 3 cancel.
+    /// `dtime` is seconds; `xtilt` / `ytilt` use libmypaint's -1..1 range.
     #[wasm_bindgen]
     pub fn core_stroke(
         phase: u32,
@@ -112,6 +113,9 @@ mod bind {
         erase: bool,
         tool: u32,
         filled: bool,
+        dtime: f64,
+        xtilt: f32,
+        ytilt: f32,
     ) -> bool {
         let Some(phase) = phase_of(phase) else {
             return false;
@@ -132,7 +136,25 @@ mod bind {
             erase,
             tool: hcp_brush::Tool::from_code(tool, erase),
             filled,
+            dtime,
+            xtilt,
+            ytilt,
         })
+    }
+
+    /// Last brush dirty rectangle as `[x, y, width, height]`, or empty when none.
+    #[wasm_bindgen]
+    pub fn core_last_dirty() -> Vec<u32> {
+        let Ok(mut guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_mut() else {
+            return Vec::new();
+        };
+        match session.take_dirty_rect() {
+            Some(rect) => vec![rect.x, rect.y, rect.width, rect.height],
+            None => Vec::new(),
+        }
     }
 
     /// Hex color from the last eyedropper sample, or an empty string.

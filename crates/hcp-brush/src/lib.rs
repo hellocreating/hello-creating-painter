@@ -1,13 +1,14 @@
-//! Round brush and eraser.
+//! Brush session that stamps hokusai `.myb` dabs into an hcp-document layer.
 //!
-//! Dabs are hard disks in document pixels. This crate does not call
-//! perfect-freehand or read a canvas. Shells pass normalized pointer samples.
+//! Shells pass normalized pointer samples. Shape tools still use hard disks.
 
 #![forbid(unsafe_code)]
 
 mod fill;
+mod mypaint_stroke;
 mod session;
 mod shape;
+mod surface;
 mod view_cmd;
 
 pub use view_cmd::view_command;
@@ -15,6 +16,7 @@ pub use view_cmd::view_command;
 pub use fill::flood_fill;
 pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use shape::{paint_ellipse, paint_line, paint_rect};
+pub use surface::DirtyRect;
 use hcp_document::Document;
 
 /// Covers a disk in a straight-RGBA buffer. `erase` clears alpha inside the disk.
@@ -175,5 +177,34 @@ mod tests {
         assert!(!document.begin_stroke());
         assert!(!dab(&mut document, 0.5, 0.5, 1.0, 4.0, [1, 2, 3, 255], false));
         assert_eq!(document.layer_pixel(&id, 4, 4), Some([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn hokusai_session_stroke_writes_layer_pixels() {
+        let mut session = Session::open(64, 64, [255, 255, 255]).unwrap();
+        let sample = |phase: Phase, x: f32, dtime: f64| Sample {
+            phase,
+            x,
+            y: 0.5,
+            pressure: 1.0,
+            diameter: 20.0,
+            color: [30, 60, 200, 255],
+            erase: false,
+            tool: Tool::Brush,
+            filled: false,
+            dtime,
+            xtilt: 0.0,
+            ytilt: 0.0,
+        };
+        assert!(session.stroke(sample(Phase::Begin, 0.2, 6.0)));
+        assert!(session.stroke(sample(Phase::Move, 0.8, 0.016)));
+        assert!(session.stroke(sample(Phase::End, 0.8, 0.016)));
+        let layer = session.snapshot_active_layer().expect("layer after stroke");
+        let mid = ((32u32 * 64 + 32) * 4) as usize;
+        assert!(layer[mid + 3] > 0, "center dab should leave coverage");
+        assert!(layer[mid] < 200 || layer[mid + 2] > 100, "paint should tint toward brush blue");
+        assert!(session.undo());
+        let cleared = session.snapshot_active_layer().expect("layer after undo");
+        assert_eq!(cleared[mid + 3], 0);
     }
 }
