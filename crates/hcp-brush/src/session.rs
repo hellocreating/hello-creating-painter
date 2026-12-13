@@ -328,15 +328,16 @@ impl Session {
         self.document.end_stroke()
     }
 
-    /// Copies the open layer into the tile surface so eraser/smudge see prior paint.
+    /// Seeds the tile surface from the stroke-base snapshot already taken by
+    /// `begin_stroke`. Avoids a second full-layer `to_vec` via `paint` before
+    /// `surface.begin_stroke` copies into its own base buffer (2 copies total).
     fn seed_surface_from_layer(&mut self) {
-        let mut copied = None;
         let width = self.document.width();
         let height = self.document.height();
-        self.document.paint(|pixels, _, _| copied = Some(pixels.to_vec()));
-        if let Some(pixels) = copied {
-            self.surface.begin_stroke(&pixels, width, height);
-        }
+        let Some(pixels) = self.document.stroke_base_pixels() else {
+            return;
+        };
+        self.surface.begin_stroke(pixels, width, height);
     }
 
     /// Runs one hokusai stroke_to and flushes dirty tiles into the open layer.
@@ -445,12 +446,21 @@ impl Session {
         });
     }
 
+    /// Samples one document pixel via a 1×1 composite instead of blending the
+    /// whole frame (eyedropper / long-press pick on mobile).
     fn sample_color(&self, x: f32, y: f32) -> Option<[u8; 4]> {
-        let frame = self.document.composite();
-        let px = ((x.clamp(0.0, 1.0) * frame.width as f32).floor() as u32).min(frame.width - 1);
-        let py = ((y.clamp(0.0, 1.0) * frame.height as f32).floor() as u32).min(frame.height - 1);
-        let at = ((py * frame.width + px) * 4) as usize;
-        Some([frame.bytes[at], frame.bytes[at + 1], frame.bytes[at + 2], frame.bytes[at + 3]])
+        let width = self.document.width();
+        let height = self.document.height();
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let px = ((x.clamp(0.0, 1.0) * width as f32).floor() as u32).min(width - 1);
+        let py = ((y.clamp(0.0, 1.0) * height as f32).floor() as u32).min(height - 1);
+        let bytes = self.document.composite_rect(px, py, 1, 1);
+        if bytes.len() < 4 {
+            return None;
+        }
+        Some([bytes[0], bytes[1], bytes[2], bytes[3]])
     }
 
     fn to_px(&self, x: f32, y: f32) -> (f32, f32) {

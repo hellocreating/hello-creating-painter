@@ -38,13 +38,28 @@ function load(): StoredState {
   return cached;
 }
 
+/** Pending disk flush; memory state is already updated by the setters. */
+let saveTimer: number | null = null;
+
 /** Writes the cached state back; failures are non-fatal. */
-function save(): void {
+function persistNow(): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(load()));
   } catch {
     // Quota / private mode: keep the in-memory copy only.
   }
+}
+
+/**
+ * Coalesces tool-switch writes so rapid rail taps do not sync-write
+ * localStorage on every click (main-thread jank on mobile).
+ */
+function save(): void {
+  if (saveTimer != null) return;
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null;
+    persistNow();
+  }, 250);
 }
 
 /** Last entry chosen inside a group, or "" when never chosen. */

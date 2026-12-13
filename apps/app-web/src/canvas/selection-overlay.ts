@@ -19,6 +19,8 @@ type SelectionOverlayDeps = {
   getSize(): { width: number; height: number };
   /** Called after invert / clear so the host can autosave and refresh history. */
   onChanged(): void;
+  /** When true, ants pause painting so strokes keep the main thread. */
+  isBusy?: () => boolean;
 };
 
 /**
@@ -53,6 +55,10 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   let bounds: { x: number; y: number; width: number; height: number } | null = null;
   let docW = 0;
   let docH = 0;
+  /** Reused doc-sized scratch so ants do not allocate a canvas every frame. */
+  let scratch: HTMLCanvasElement | null = null;
+  let scratchCtx: CanvasRenderingContext2D | null = null;
+  let dimImage: ImageData | null = null;
 
   /** Stops the ants animation loop. */
   function stopAnim(): void {
@@ -60,10 +66,33 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     raf = 0;
   }
 
-  /** Advances the dashed offset and repaints. */
+  /** Ensures scratch canvas + ImageData match the current document size. */
+  function ensureScratch(): boolean {
+    if (docW <= 0 || docH <= 0) return false;
+    if (!scratch) {
+      scratch = document.createElement("canvas");
+      scratchCtx = scratch.getContext("2d");
+    }
+    if (!scratchCtx) return false;
+    if (scratch.width !== docW || scratch.height !== docH) {
+      scratch.width = docW;
+      scratch.height = docH;
+      dimImage = null;
+    }
+    if (!dimImage || dimImage.width !== docW || dimImage.height !== docH) {
+      dimImage = scratchCtx.createImageData(docW, docH);
+    }
+    return true;
+  }
+
+  /** Advances the dashed offset and repaints (skipped while drawing). */
   function tick(): void {
     raf = 0;
     if (!mask || !bounds) return;
+    if (deps.isBusy?.()) {
+      raf = requestAnimationFrame(tick);
+      return;
+    }
     phase = (phase + 1) % 16;
     paint();
     raf = requestAnimationFrame(tick);
@@ -88,6 +117,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     if (!ctx) return;
     const aligned = alignToPaintCanvas();
     if (!aligned) return;
+    if (!ensureScratch() || !scratch || !scratchCtx || !dimImage) return;
     const { scale } = aligned;
     const cssW = docW * scale;
     const cssH = docH * scale;
@@ -101,20 +131,13 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     canvas.style.height = `${cssH}px`;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Dim outside the selection in document space, then scale to the canvas.
-    const image = ctx.createImageData(docW, docH);
-    const data = image.data;
+    const data = dimImage.data;
+    data.fill(0);
     for (let i = 0; i < mask.length; i++) {
       if (mask[i] !== 0) continue;
-      const at = i * 4;
-      data[at + 3] = 72;
+      data[i * 4 + 3] = 72;
     }
-    const scratch = document.createElement("canvas");
-    scratch.width = docW;
-    scratch.height = docH;
-    const scratchCtx = scratch.getContext("2d");
-    if (!scratchCtx) return;
-    scratchCtx.putImageData(image, 0, 0);
+    scratchCtx.putImageData(dimImage, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(scratch, 0, 0, canvas.width, canvas.height);
 
@@ -195,6 +218,9 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     sync,
     destroy() {
       stopAnim();
+      scratch = null;
+      scratchCtx = null;
+      dimImage = null;
       root.remove();
     },
   };

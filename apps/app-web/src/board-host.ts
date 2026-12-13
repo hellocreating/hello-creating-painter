@@ -240,8 +240,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /**
    * Appends a finished stroke or layer edit, then schedules the draft.
-   * View changes have nothing to append and only refresh the draft.
-   * The undo button tooltip is updated to the step that was just recorded.
+   * History zip rewrite and selection overlay sync run on idle so pen-up
+   * does not stall the next stroke on low-end phones.
    */
   function noteEdit(): void {
     const history = engine as typeof engine & {
@@ -250,19 +250,28 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     };
     const stroke = history.takeStrokeRecord?.() ?? null;
     const layers = history.takeLayerRecords?.() ?? [];
-    void (async () => {
-      if (stroke) {
-        await library.appendHistory(documentId, "stroke", { ...stroke, presetId: activeEntryId }, true);
-      }
-      for (const record of layers) {
-        await library.appendHistory(documentId, "layer", record, true);
-      }
-    })().catch((err) => {
-      notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
-    });
+    const presetId = activeEntryId;
+    const runHistory = () => {
+      void (async () => {
+        if (stroke) {
+          await library.appendHistory(documentId, "stroke", { ...stroke, presetId }, true);
+        }
+        for (const record of layers) {
+          await library.appendHistory(documentId, "layer", record, true);
+        }
+      })().catch((err) => {
+        notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      });
+    };
+    const requestIdle = (window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    }).requestIdleCallback;
+    if (requestIdle) requestIdle(runHistory, { timeout: 1200 });
+    else window.setTimeout(runHistory, 0);
     autosave.schedule();
     syncHistoryButtons();
-    selectionOverlay?.sync();
+    // Selection ants can wait a frame; mask bytes are unchanged by a paint stroke.
+    requestAnimationFrame(() => selectionOverlay?.sync());
   }
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
@@ -338,23 +347,46 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   let lastLayersFp = "";
+  /** Structure fingerprint of the last thumbed strip push (skips repeat PNG work). */
+  let lastThumbedStructureFp = "";
+  /** Idle handle for deferred thumbnail rebuilds (0 = none). */
+  let layerThumbIdle = 0;
 
-  /** Pushes the engine's layer state onto the bridge for both Vue strips. */
-  function renderLayers(options?: { thumbs?: boolean }): void {
-    const thumbs = options?.thumbs !== false;
-    const views = layerViews(thumbs);
-    const active = engine.activeLayerId();
-    const maskEditing = isMaskEditing();
-    const caps = engine.capabilities();
-    const layerCaps = { groups: caps.groups, blend: caps.blend, masks: caps.masks };
-    const fp = layersFingerprint(views, active, maskEditing, layerCaps);
-    if (fp !== lastLayersFp) {
-      lastLayersFp = fp;
-      bridge.ui.layers = views;
-      bridge.ui.activeLayerId = active;
-      bridge.ui.maskEditing = maskEditing;
-      bridge.ui.layerCaps = layerCaps;
-    }
+  /** Cancels a pending idle/timeout thumb rebuild. */
+  function cancelLayerThumbIdle(): void {
+    if (!layerThumbIdle) return;
+    const cancelIdle = (window as Window & {
+      cancelIdleCallback?: (id: number) => void;
+    }).cancelIdleCallback;
+    if (cancelIdle) cancelIdle(layerThumbIdle);
+    else window.clearTimeout(layerThumbIdle);
+    layerThumbIdle = 0;
+  }
+
+  /**
+   * Rebuilds layer preview PNGs only when the strip is idle and not mid-stroke.
+   * Skips work when structure fingerprint already matches the last thumbed push.
+   */
+  function scheduleLayerThumbs(): void {
+    if (layerThumbIdle) return;
+    const run = () => {
+      layerThumbIdle = 0;
+      if (canvasPointer?.isDrawing() || edgeSliders?.isDragging()) {
+        scheduleLayerThumbs();
+        return;
+      }
+      renderLayers({ thumbs: true });
+    };
+    const requestIdle = (window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    }).requestIdleCallback;
+    layerThumbIdle = requestIdle
+      ? requestIdle(run, { timeout: 900 })
+      : window.setTimeout(run, 120);
+  }
+
+  /** Applies mask badge + stage flag from the current active layer view. */
+  function syncMaskChrome(views: LayerView[], active: string, maskEditing: boolean): void {
     if (maskBadge) {
       const masking =
         views.find((view) => view.id === active) ??
@@ -362,6 +394,48 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       maskBadge.hidden = !(maskEditing && masking?.maskEnabled);
     }
     stage.dataset.maskEditing = maskEditing ? "true" : "false";
+  }
+
+  /** Pushes the engine's layer state onto the bridge for both Vue strips. */
+  function renderLayers(options?: { thumbs?: boolean }): void {
+    const thumbs = options?.thumbs !== false;
+    const active = engine.activeLayerId();
+    const maskEditing = isMaskEditing();
+    const caps = engine.capabilities();
+    const layerCaps = { groups: caps.groups, blend: caps.blend, masks: caps.masks };
+    // Always build the cheap structure snapshot first so fingerprint checks do
+    // not pay for PNG encode before deciding whether thumbs are needed.
+    const structureViews = layerViews(false);
+    const structureFp = layersFingerprint(structureViews, active, maskEditing, layerCaps);
+
+    if (!thumbs) {
+      // Structure fingerprint ignores pixels; clear so idle thumbs rebuild after paint.
+      lastThumbedStructureFp = "";
+      if (structureFp !== lastLayersFp) {
+        lastLayersFp = structureFp;
+        bridge.ui.layers = structureViews;
+        bridge.ui.activeLayerId = active;
+        bridge.ui.maskEditing = maskEditing;
+        bridge.ui.layerCaps = layerCaps;
+      }
+      syncMaskChrome(structureViews, active, maskEditing);
+      scheduleLayerThumbs();
+      return;
+    }
+
+    if (structureFp === lastThumbedStructureFp) {
+      syncMaskChrome(bridge.ui.layers, active, maskEditing);
+      return;
+    }
+    const views = layerViews(true);
+    const fp = layersFingerprint(views, active, maskEditing, layerCaps);
+    lastThumbedStructureFp = structureFp;
+    lastLayersFp = fp;
+    bridge.ui.layers = views;
+    bridge.ui.activeLayerId = active;
+    bridge.ui.maskEditing = maskEditing;
+    bridge.ui.layerCaps = layerCaps;
+    syncMaskChrome(views, active, maskEditing);
   }
 
   /** Closes the floating layer menus (they outlive the strip they came from). */
@@ -670,9 +744,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
-   * Applies a rail / flyout entry: engine params, persisted selection, UI sync.
-   * `dynamics` is always written, so a plain tool never inherits a stale preset.
-   * Selecting a tool also folds the phone tool menu.
+   * Applies a rail / flyout entry: engine params + immediate chrome for the new
+   * tool. Heavy toolbar/layer sync is deferred one frame so the next pointer
+   * event can start without waiting on Vue + wasm list/thumbnail work.
    */
   function applyEntry(entryId: string): void {
     if (document.documentElement.dataset.layoutEdit === "1") return;
@@ -702,8 +776,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         engine.setMaskEditing?.(false);
       }
     }
-    syncToolbarFromEngine();
+    // Immediate: dock context + cursor/size ring so the tool feels selected now.
+    // Visibility stays with pointermove (touch keeps the ring hidden).
+    const params = engine.getParams();
+    const context = dockContext();
+    if (dockRight) dockRight.dataset.context = context;
+    mobileSizeBar?.toggleAttribute("hidden", context === "view");
+    if (filledInput && entry.tool) filledInput.checked = params.filled;
+    brushCursor.setTool(params.tool);
+    brushCursor.setSize(params.size);
     setToolMenu(false);
+    scheduleToolbarSync();
   }
 
   // Initial push: engine colours and the saved recent ring onto the bridge.
@@ -772,17 +855,34 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (statusEl) statusEl.textContent = text;
   }
 
+  /** Coalesced full toolbar sync after tool switches (colour + layers + history). */
+  let toolbarSyncRaf = 0;
+
+  /** Runs one deferred full toolbar push on the next animation frame. */
+  function scheduleToolbarSync(): void {
+    if (toolbarSyncRaf) return;
+    toolbarSyncRaf = requestAnimationFrame(() => {
+      toolbarSyncRaf = 0;
+      syncToolbarFromEngine();
+    });
+  }
+
   /**
    * Pushes current engine params into toolbar controls.
    * Does not re-measure edge-slider layout (`place`); only syncs thumb positions.
    * Full `place()` stays on resize / chrome changes — calling it after every stroke
    * reflowed the float rail and helped freeze the page after painting.
+   * Layer thumbs stay off the hot path (`thumbs: false` + idle rebuild).
    */
   function syncToolbarFromEngine(): void {
+    if (toolbarSyncRaf) {
+      cancelAnimationFrame(toolbarSyncRaf);
+      toolbarSyncRaf = 0;
+    }
     const params = engine.getParams();
     if (params.color !== colorPair.foreground) colorPair.setColor("fg", params.color);
     if (params.color2 !== colorPair.background) colorPair.setColor("bg", params.color2);
-    // Eyedropper / tool switches need the colour UI this frame, not next rAF.
+    // Eyedropper needs the colour UI this frame, not next rAF.
     if (colorUiRaf) {
       cancelAnimationFrame(colorUiRaf);
       colorUiRaf = 0;
@@ -804,7 +904,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (dockRight) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
     syncHistoryButtons();
-    renderLayers();
+    renderLayers({ thumbs: false });
     if (statusEl) {
       const caps = engine.capabilities();
       const entry = findEntry(activeEntryId);
@@ -1026,6 +1126,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     stage,
     engine,
     getSize: () => ({ width: canvas.width, height: canvas.height }),
+    isBusy: () => (canvasPointer?.isDrawing() ?? false) || (edgeSliders?.isDragging() ?? false),
     onChanged: () => {
       autosave.schedule();
       syncHistoryButtons();
@@ -1545,6 +1646,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     pendingSizeUi = null;
     if (colorUiRaf) cancelAnimationFrame(colorUiRaf);
     pendingColorSnap = null;
+    if (toolbarSyncRaf) cancelAnimationFrame(toolbarSyncRaf);
+    toolbarSyncRaf = 0;
+    cancelLayerThumbIdle();
     colorPair.persistNow();
     delete document.documentElement.dataset.layoutEdit;
     autosave.destroy();

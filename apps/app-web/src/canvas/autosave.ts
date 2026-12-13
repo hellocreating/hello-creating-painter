@@ -128,14 +128,26 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
     return running;
   }
 
-  /** Queues a write after `delayMs`, replacing any pending timer. */
+  /**
+   * Queues a write after `delayMs`, then prefers an idle slot so export work
+   * does not land on the same frame as the next stroke.
+   */
   function schedule(): void {
     dirty = true;
     failing = false;
     clearTimer();
     timer = window.setTimeout(() => {
       timer = null;
-      void flush();
+      const requestIdle = (window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }).requestIdleCallback;
+      if (requestIdle) {
+        requestIdle(() => {
+          void flush();
+        }, { timeout: 2000 });
+      } else {
+        void flush();
+      }
     }, delayMs);
   }
 

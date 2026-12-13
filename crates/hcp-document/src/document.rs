@@ -2,7 +2,9 @@
 
 use crate::blend::{blend_pixel, BlendMode};
 
-const MAX_UNDO: usize = 64;
+/// In-memory undo depth. Each pixel step keeps a full-layer RGBA buffer; 64
+/// steps blew past phone RAM on large canvases. Persist still caps at 16.
+const MAX_UNDO: usize = 24;
 
 /// Paint layer or an organisational group. Groups have no pixels of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -437,13 +439,23 @@ impl Document {
     }
 
     /// Copies the stroke's starting pixels back, leaving the stroke open for a new preview.
+    /// Uses `clone_from` so shape-drag previews reuse the layer buffer capacity
+    /// instead of allocating a fresh full-canvas `Vec` on every pointer move.
     pub fn restore_stroke_base(&mut self) {
         let Some(live) = &self.live else {
             return;
         };
         let index = live.index;
-        self.layers[index].pixels = live.pixels.clone();
-        self.layers[index].mask = live.mask.clone();
+        self.layers[index].pixels.clone_from(&live.pixels);
+        match (&mut self.layers[index].mask, &live.mask) {
+            (Some(dst), Some(src)) => dst.clone_from(src),
+            (dst, src) => *dst = src.clone(),
+        }
+    }
+
+    /// Borrow of the open stroke's undo snapshot pixels, if a stroke is open.
+    pub fn stroke_base_pixels(&self) -> Option<&[u8]> {
+        self.live.as_ref().map(|live| live.pixels.as_slice())
     }
 
     /// Commits the open stroke when pixels or the mask changed.

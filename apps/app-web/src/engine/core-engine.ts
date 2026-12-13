@@ -120,7 +120,9 @@ class CoreBrushEngine implements WebBrushEngine {
    */
   constructor(options: WebBrushEngineOptions) {
     this.canvas = options.canvas;
-    const ctx = options.canvas.getContext("2d", { willReadFrequently: true });
+    // Display canvas is putImageData-only (+ rare loupe reads). willReadFrequently
+    // forces a CPU-backed surface and costs more on mobile than it saves for pick.
+    const ctx = options.canvas.getContext("2d", { alpha: false });
     if (!ctx) throw new Error("core engine requires a 2d canvas context");
     this.ctx = ctx;
     this.width = options.width || 1920;
