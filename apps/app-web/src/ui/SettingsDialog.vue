@@ -139,7 +139,9 @@ onBeforeUnmount(() => {
             </section>
             <section v-else-if="active === 'appearance'" class="settings-section">
               <h3 class="settings-section-title">主题</h3>
-              <p class="settings-section-text">切换浅色 / 深色界面，选择会记住。</p>
+              <p class="settings-section-text">
+                选择深色、浅色或跟随系统。默认深色；选择会记住，图库与画板共用。
+              </p>
               <ThemeToggle />
               <template v-if="bridge && isDesktop">
                 <h3 class="settings-section-title">右键调色盘</h3>

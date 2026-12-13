@@ -1,35 +1,45 @@
 <script setup lang="ts">
 /**
- * Manual dark / light switch as a Vue component. Shows the theme it will
- * switch to, not the one already on screen. The choice persists via setTheme.
+ * Display-mode picker for settings: dark, light, or follow the OS.
+ * Default preference is dark; choosing system listens via platform.ts.
  */
-import { computed, ref } from "vue";
-import { setTheme } from "../platform";
+import { ref } from "vue";
+import {
+  getThemePreference,
+  setThemePreference,
+  type ThemePreference,
+} from "../platform";
 
-const theme = ref<"dark" | "light">(
-  document.documentElement.dataset.theme === "light" ? "light" : "dark",
-);
+const PREFERENCES: { value: ThemePreference; label: string }[] = [
+  { value: "dark", label: "深色" },
+  { value: "light", label: "浅色" },
+  { value: "system", label: "跟随系统" },
+];
 
-const nextLabel = computed(() => (theme.value === "dark" ? "浅色" : "深色"));
-const nextIcon = computed(() => (theme.value === "dark" ? "light_mode" : "dark_mode"));
+const preference = ref<ThemePreference>(getThemePreference());
 
-/** Flips the theme and remembers it. */
-function toggle(): void {
-  const next = theme.value === "dark" ? "light" : "dark";
-  setTheme(next);
-  theme.value = next;
+/** Persists the chosen display mode and refreshes the painted theme. */
+function onChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  const next: ThemePreference =
+    value === "light" || value === "system" || value === "dark" ? value : "dark";
+  setThemePreference(next);
+  preference.value = next;
 }
 </script>
 
 <template>
-  <button
-    type="button"
-    class="ws-btn"
-    :aria-label="`切换到${nextLabel}`"
-    :title="`切换到${nextLabel}`"
-    @click="toggle"
-  >
-    <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">{{ nextIcon }}</span>
-    <span>{{ nextLabel }}</span>
-  </button>
+  <label class="settings-field">
+    <span class="settings-field-label">显示模式</span>
+    <select
+      class="color-mode-select"
+      aria-label="显示模式"
+      :value="preference"
+      @change="onChange"
+    >
+      <option v-for="item in PREFERENCES" :key="item.value" :value="item.value">
+        {{ item.label }}
+      </option>
+    </select>
+  </label>
 </template>

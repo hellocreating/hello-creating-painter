@@ -31,6 +31,15 @@ export const HANDSET_SHORT_EDGE_PX = 600;
 
 const THEME_KEY = "hcp-theme";
 
+/** Stored display-mode choice. Default when unset is dark (not system). */
+export type ThemePreference = "dark" | "light" | "system";
+
+/** Concrete skin painted on `<html data-theme>`. */
+export type ResolvedTheme = "dark" | "light";
+
+let systemThemeMql: MediaQueryList | null = null;
+let systemThemeListener: ((event: MediaQueryListEvent) => void) | null = null;
+
 /** True when the UA looks like an iPad pretending to be a Mac. */
 function isIPadOsMasqueradingAsMac(ua: string): boolean {
   return /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
@@ -93,24 +102,68 @@ export function watchChrome(listener: (chrome: ShellChrome) => void): () => void
   return () => observer.disconnect();
 }
 
-/** Stored manual choice, or null when the user has not picked one. */
-function storedTheme(): "dark" | "light" | null {
+/** Reads the OS light/dark preference; missing matchMedia falls back to dark. */
+function systemTheme(): ResolvedTheme {
   try {
-    const value = window.localStorage.getItem(THEME_KEY);
-    return value === "dark" || value === "light" ? value : null;
+    return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   } catch {
-    return null;
+    return "dark";
   }
 }
 
 /**
- * Resolves the theme to apply.
- *
- * Default is dark. A stored `hcp-theme` wins. The OS preference is not
- * followed: the light skin is an explicit toggle, not an automatic flip.
+ * Stored display-mode preference.
+ * Missing or unknown values resolve to dark so first launch stays dark.
  */
-export function resolveTheme(): "dark" | "light" {
-  return storedTheme() ?? "dark";
+export function getThemePreference(): ThemePreference {
+  try {
+    const value = window.localStorage.getItem(THEME_KEY);
+    if (value === "dark" || value === "light" || value === "system") return value;
+  } catch {
+    // Private mode: treat as unset.
+  }
+  return "dark";
+}
+
+/**
+ * Resolves the skin to paint from a preference.
+ * `system` follows `prefers-color-scheme`; unset preference callers should pass dark.
+ */
+export function resolveTheme(preference: ThemePreference = getThemePreference()): ResolvedTheme {
+  return preference === "system" ? systemTheme() : preference;
+}
+
+/** Writes resolved theme tokens onto `<html>` without touching storage. */
+function applyResolvedTheme(theme: ResolvedTheme): void {
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  // Native widgets and scrollbars follow color-scheme, not our CSS tokens.
+  root.style.colorScheme = theme;
+  // Element Plus dark variables key off the `dark` class, not data-theme.
+  root.classList.toggle("dark", theme === "dark");
+}
+
+/** Stops listening for OS theme flips. */
+function unwatchSystemTheme(): void {
+  if (systemThemeMql && systemThemeListener) {
+    systemThemeMql.removeEventListener("change", systemThemeListener);
+  }
+  systemThemeMql = null;
+  systemThemeListener = null;
+}
+
+/** When preference is system, keep `data-theme` in sync with OS changes. */
+function watchSystemTheme(): void {
+  unwatchSystemTheme();
+  try {
+    systemThemeMql = window.matchMedia("(prefers-color-scheme: light)");
+  } catch {
+    return;
+  }
+  systemThemeListener = () => {
+    if (getThemePreference() === "system") applyResolvedTheme(systemTheme());
+  };
+  systemThemeMql.addEventListener("change", systemThemeListener);
 }
 
 /**
@@ -120,8 +173,9 @@ export function resolveTheme(): "dark" | "light" {
  */
 export function initShellPlatform(): void {
   const root = document.documentElement;
-  const theme = resolveTheme();
-  root.dataset.theme = theme;
+  const preference = getThemePreference();
+  applyResolvedTheme(resolveTheme(preference));
+  if (preference === "system") watchSystemTheme();
   root.dataset.platform = detectPlatform();
   applyChrome();
   if (isStatusDebugEnabled()) root.dataset.debug = "1";
@@ -130,21 +184,24 @@ export function initShellPlatform(): void {
   window.addEventListener("resize", applyChrome, true);
   const narrow = window.matchMedia(`(max-width: ${NARROW_CHROME_MAX_PX}px)`);
   narrow.addEventListener("change", applyChrome);
-  // Native widgets and scrollbars follow color-scheme, not our CSS tokens.
-  root.style.colorScheme = theme;
-  // Element Plus dark variables key off the `dark` class, not data-theme.
-  root.classList.toggle("dark", theme === "dark");
 }
 
-/** Persists and applies a theme choice made from the topbar toggle. */
-export function setTheme(theme: "dark" | "light"): void {
+/**
+ * Persists a display-mode preference and applies the resolved skin.
+ * Pass `system` to follow the OS; default when never set remains dark.
+ */
+export function setThemePreference(preference: ThemePreference): void {
   try {
-    window.localStorage.setItem(THEME_KEY, theme);
+    window.localStorage.setItem(THEME_KEY, preference);
   } catch {
     // Private mode: apply for this session only.
   }
-  document.documentElement.dataset.theme = theme;
-  document.documentElement.style.colorScheme = theme;
-  // Element Plus dark variables key off the `dark` class, not data-theme.
-  document.documentElement.classList.toggle("dark", theme === "dark");
+  applyResolvedTheme(resolveTheme(preference));
+  if (preference === "system") watchSystemTheme();
+  else unwatchSystemTheme();
+}
+
+/** Persists and applies an explicit dark / light skin (not system). */
+export function setTheme(theme: ResolvedTheme): void {
+  setThemePreference(theme);
 }
