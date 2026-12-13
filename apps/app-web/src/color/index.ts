@@ -6,7 +6,6 @@
  */
 
 export { ColorPairState, type ColorPairSnapshot, type ColorSlot } from "./color-pair-state";
-export { createMobilePalette, type MobilePaletteHandle } from "./mobile-palette";
 export {
   COLOR_PICKER_MODES,
   loadMode,

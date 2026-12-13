@@ -7,20 +7,17 @@ import type { GalleryLibrary } from "@hcp/gallery";
 import { abcbruBlob, createAbcbruPackage, readAbcbruFile } from "@hcp/gallery";
 import {
   ColorPairState,
-  createMobilePalette,
   RecentColors,
   saveMode,
   type ColorPairSnapshot,
   type ColorPickerMode,
   type ColorSlot,
-  type MobilePaletteHandle,
 } from "./color";
 import { createEngineById } from "./engine-registry";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import { createCanvasViewport } from "./canvas/viewport";
-import { createLayerDrawer, type LayerDrawerHandle } from "./layers/layer-drawer";
 import type { LayerAction, LayerView } from "./layers/layer-types";
 import {
   BRUSH_PRESETS,
@@ -30,8 +27,6 @@ import {
   rememberEntry,
   resolveActiveEntryId,
 } from "./tools/tool-set";
-import { toolIconHtml } from "./icons";
-import { createChromeLayout, type ChromeLayoutHandle } from "./chrome/chrome-layout";
 import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
 import type { BoardBridge } from "./board/board-ui";
 import { mountDockCollapse } from "./ui/dock-collapse";
@@ -132,7 +127,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const workspace = root.querySelector<HTMLElement>("#collabWorkspace");
   if (!workspace) throw new Error("board host markup missing collabWorkspace");
 
-  let chromeBar: ChromeLayoutHandle | null = null;
   let edgeSliders: EdgeSliderHandle | null = null;
 
   // Folding a dock changes the stage size; refreshBase keeps an absolute zoom.
@@ -257,13 +251,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
   const engineSelect = root.querySelector<HTMLSelectElement>("#engineSelect");
-  const mobileLayersDock = root.querySelector<HTMLElement>("#mobileLayers");
-  const mobileLayersBtn = root.querySelector<HTMLButtonElement>("#mobileLayersBtn");
-  const mobileLayersSheet = root.querySelector<HTMLElement>("#mobileLayersSheet");
-  // Mobile floater mirrors the dock palette so phones get a colour panel at all.
-  const mobileDock = root.querySelector<HTMLElement>("#mobilePalette");
-  const mobilePuck = root.querySelector<HTMLButtonElement>("#mobilePalettePuck");
-  const mobileSheet = root.querySelector<HTMLElement>("#mobilePaletteSheet");
   const mobileSizeInput = root.querySelector<HTMLInputElement>("#mobileBrushSize");
   const mobileSizeNumber = root.querySelector<HTMLInputElement>("#mobileBrushSizeNumber");
   const handsetSizeInput = root.querySelector<HTMLInputElement>("#handsetBrushSize");
@@ -283,8 +270,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   // Layer strips: the desktop dock pane and the mobile drawer body are two
   // Vue views of the same bridge snapshot; intents come back through
-  // `bridge.actions.layers`, assigned below.
-  let layerDrawer: LayerDrawerHandle | null = null;
+  // `bridge.actions.layers`, assigned below. The drawer itself is Vue and
+  // registers on bridge.apis.layerDrawer.
 
   /** Snapshot of engine layers (bottom → top) plus their preview images. */
   function layerViews(): LayerView[] {
@@ -382,7 +369,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       renderLayers();
       // Preview taps keep a transient mobile drawer open for the second tap
       // that reveals the layer menu; row taps close it as before.
-      if (!keepOpen) layerDrawer?.notifySelection();
+      if (!keepOpen) bridge.apis.layerDrawer?.notifySelection();
     },
     toggleVisible: (id) => {
       const layer = engine.listLayers().find((item) => item.id === id);
@@ -485,21 +472,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     applyEntry("core.brush.round");
   }
 
-  if (mobileLayersDock && mobileLayersBtn && mobileLayersSheet) {
-    layerDrawer = createLayerDrawer({
-      dock: mobileLayersDock,
-      trigger: mobileLayersBtn,
-      sheet: mobileLayersSheet,
-      // Only one floating sheet at a time: opening layers folds the palette,
-      // and a closing drawer takes its floating layer menu with it.
-      onOpenChange: (isOpen) => {
-        if (isOpen) {
-          mobilePalette?.close();
-          setToolMenu(false);
-        } else closeLayerDetails();
-      },
-    });
-  }
+  // Only one floating sheet at a time: opening the mobile layer drawer folds
+  // the palette, and a closing drawer takes its floating layer menu with it.
+  bridge.hooks.onLayerDrawerChange = (isOpen) => {
+    if (isOpen) {
+      bridge.apis.mobilePalette?.close();
+      setToolMenu(false);
+    } else closeLayerDetails();
+  };
 
   /** Stroke routing lives in the pointer session; assigned once the chrome exists. */
   let canvasPointer: CanvasPointerHandle | null = null;
@@ -518,8 +498,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       bridge.ui.recentColors = recentColors.getDisplayColors();
     },
   });
-
-  let mobilePalette: MobilePaletteHandle | null = null;
 
   // Diameter rings sit inside the size rows; `syncSizePreview` keeps them sized.
   const sizePreviews = sizePreviewStrips.map((strip) => createBrushSizePreview(strip));
@@ -544,21 +522,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setMode: (mode) => applyPickerMode(mode),
   };
 
-  if (mobileDock && mobilePuck && mobileSheet) {
-    mobilePalette = createMobilePalette({
-      dock: mobileDock,
-      puck: mobilePuck,
-      sheet: mobileSheet,
-      // Mirror of the layer drawer rule: the two floaters never stack.
-      onOpenChange: (isOpen) => {
-        if (isOpen) {
-          layerDrawer?.close();
-          closeLayerDetails();
-          setToolMenu(false);
-        }
-      },
-    });
-  }
+  // Mirror of the layer drawer rule: the two floaters never stack, and an
+  // opening palette also folds the rail flyout and the layer detail menu.
+  bridge.hooks.onMobilePaletteChange = (isOpen) => {
+    if (!isOpen) return;
+    bridge.apis.layerDrawer?.close();
+    closeLayerDetails();
+    setToolMenu(false);
+  };
 
   /**
    * Pushes fg/bg into the brush engine and onto the bridge; every Vue colour
@@ -567,7 +538,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   function applyColorPair(snap: ColorPairSnapshot): void {
     engine.setParams({ color: snap.foreground, color2: snap.background });
     bridge.ui.colorPair = snap;
-    mobilePalette?.setColors(snap.foreground, snap.background);
   }
 
   /**
@@ -634,12 +604,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   applyColorPair(colorPair.getSnapshot());
   bridge.ui.recentColors = recentColors.getDisplayColors();
 
-  const chromeMount = root.querySelector<HTMLElement>("#chromeShelfMount");
-  if (!chromeMount) throw new Error("board host markup missing chromeShelfMount");
-
   /** Opens the layer list already on screen: the phone sheet, or the right dock. */
   function openLayersSurface(): void {
-    if (document.documentElement.dataset.chrome === "float") layerDrawer?.open(true);
+    if (document.documentElement.dataset.chrome === "float") bridge.apis.layerDrawer?.open(true);
     else revealRightDock("#dockRightBottom");
   }
 
@@ -662,18 +629,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   bridge.actions.importBrushes = () => root.querySelector<HTMLButtonElement>("#brushImportBtn")?.click();
   bridge.actions.exportBrushes = (entryIds) => exportBrushPackage(entryIds);
 
-  chromeBar = createChromeLayout({
-    mount: chromeMount,
-    getActiveEntryId: () => activeEntryId,
-    onSelectTool: (entryId) => applyEntry(entryId),
-    onOpenFlyout: (groupId, anchor) => bridge.apis.rail?.open(groupId, anchor),
-    onOpenLibrary: () => bridge.apis.library?.toggle(),
-    onOpenColor: () => {
-      if (document.documentElement.dataset.handset === "1") mobilePalette?.open();
+  // Chrome shelf widgets route through the controller: the colour and layer
+  // intents pick the surface that matches the current chrome (dock vs. sheet).
+  bridge.actions.chrome = {
+    openColor: () => {
+      if (document.documentElement.dataset.handset === "1") bridge.apis.mobilePalette?.open();
       else revealRightDock("#colorPickerMount");
     },
-    onOpenLayers: () => openLayersSurface(),
-  });
+    openLayers: () => openLayersSurface(),
+  };
   root.querySelector("#cornerLayersBtn")?.addEventListener("click", () => openLayersSurface());
   edgeSliders = createEdgeSliders({
     getSize: () => engine.getParams().size,
@@ -705,15 +669,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     bridge.ui.brushSize = params.size;
     syncSizeInputs(params.size);
     syncSizePreview();
-    chromeBar?.syncActive(activeEntryId);
     edgeSliders?.place();
     const context = dockContext();
     if (dockRight) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
-    const entry = findEntry(activeEntryId);
-    if (mobileToolBtn && entry) {
-      mobileToolBtn.innerHTML = toolIconHtml(entry, "mobile-corner-icon");
-    }
     syncHistoryButtons();
     renderLayers();
     if (statusEl) {
@@ -784,8 +743,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     else shell?.removeAttribute("data-ui-hidden");
     if (hidden) {
       // Nothing may stay floating over the canvas in this mode.
-      mobilePalette?.close();
-      layerDrawer?.close();
+      bridge.apis.mobilePalette?.close();
+      bridge.apis.layerDrawer?.close();
       closeLayerDetails();
       bridge.apis.popup?.close();
       setToolMenu(false);
@@ -1006,7 +965,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     // The Vue rail and library re-derive their lists from this tick.
     bridge.ui.presetsVersion += 1;
     bridge.apis.library?.refresh();
-    chromeBar?.syncActive(activeEntryId);
     notify(`已导入 ${pkg.presets.length} 个笔刷（新增 ${added.length}）`, "success");
   }
 
@@ -1083,8 +1041,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     } else {
       delete document.documentElement.dataset.layoutEdit;
     }
-    root.querySelector<HTMLElement>("#layoutEditBar")?.toggleAttribute("hidden", !on);
-    chromeBar?.setEditing(on);
+    // The shelf rows, fold buttons, and edit bar all render from this flag.
+    bridge.ui.layoutEdit = on;
     topbarMore?.classList.remove("is-open");
     topbarMoreBtn?.setAttribute("aria-expanded", "false");
   }
@@ -1288,12 +1246,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     gestures.destroy();
     brushCursor.destroy();
     viewport.destroy();
-    chromeBar?.close();
     edgeSliders?.close();
     delete document.documentElement.dataset.layoutEdit;
     autosave.destroy();
-    mobilePalette?.destroy();
-    layerDrawer?.destroy();
     for (const preview of sizePreviews) preview.destroy();
     engine.destroy();
   };

@@ -1,0 +1,418 @@
+<!--
+  Vue port of chrome-layout.ts: the flexible chrome buttons between the tool
+  rail and the docks. Brush and eraser stay on the rail; everything else can
+  sit on the rail or inside the shelf, and that choice plus the order is
+  remembered on this browser. Layout-edit mode (bridge.ui.layoutEdit) turns
+  on drag-to-reorder and the shelve/unshelve fold buttons.
+-->
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { iconHtml, toolIconHtml } from "../icons";
+import { entryOfGroup, findGroup, resolveGroupEntryId } from "../tools/tool-set";
+import type { BoardBridge } from "../board/board-ui";
+
+const props = defineProps<{ bridge: BoardBridge }>();
+
+const STORAGE_KEY = "hcp-chrome-layout-v2";
+
+type ChromeItemId =
+  | "library"
+  | "color"
+  | "layers"
+  | "fill"
+  | "eyedropper"
+  | "line"
+  | "shape"
+  | "view";
+
+type ChromeKind = "widget" | "tool";
+
+type ChromeItem = {
+  id: ChromeItemId;
+  label: string;
+  icon: string;
+  kind: ChromeKind;
+};
+
+/** Widgets and non-basic tools, in the default rail order. */
+const ITEMS: ChromeItem[] = [
+  { id: "library", label: "笔刷库", icon: "bookmarks", kind: "widget" },
+  { id: "fill", label: "填充", icon: "format_color_fill", kind: "tool" },
+  { id: "eyedropper", label: "吸管", icon: "colorize", kind: "tool" },
+  { id: "line", label: "直线", icon: "timeline", kind: "tool" },
+  { id: "shape", label: "形状", icon: "crop_square", kind: "tool" },
+  { id: "view", label: "视图", icon: "pan_tool", kind: "tool" },
+  { id: "color", label: "调色", icon: "palette", kind: "widget" },
+  { id: "layers", label: "图层", icon: "layers", kind: "widget" },
+];
+
+const DEFAULT_ORDER: ChromeItemId[] = ITEMS.map((item) => item.id);
+const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers"];
+
+type LayoutState = {
+  order: ChromeItemId[];
+  shelved: ChromeItemId[];
+};
+
+/** True when this id is one of the flexible chrome buttons. */
+function isChromeId(value: string): value is ChromeItemId {
+  return ITEMS.some((item) => item.id === value);
+}
+
+/** Drops unknown ids and appends any item the saved layout does not mention. */
+function sanitize(raw: unknown): LayoutState {
+  const order: ChromeItemId[] = [];
+  const source = raw && typeof raw === "object" ? (raw as { order?: unknown; shelved?: unknown }) : {};
+  if (Array.isArray(source.order)) {
+    for (const id of source.order) {
+      if (typeof id === "string" && isChromeId(id) && !order.includes(id)) order.push(id);
+    }
+  }
+  for (const id of DEFAULT_ORDER) {
+    if (!order.includes(id)) order.push(id);
+  }
+  const shelved: ChromeItemId[] = [];
+  const shelvedSource = Array.isArray(source.shelved) ? source.shelved : DEFAULT_SHELVED;
+  for (const id of shelvedSource) {
+    if (typeof id === "string" && isChromeId(id) && !shelved.includes(id)) shelved.push(id);
+  }
+  return { order, shelved };
+}
+
+/** Reads the saved arrangement, or the default with color and layers shelved. */
+function loadLayout(): LayoutState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return sanitize({ order: DEFAULT_ORDER, shelved: DEFAULT_SHELVED });
+    return sanitize(JSON.parse(raw));
+  } catch {
+    return sanitize({ order: DEFAULT_ORDER, shelved: DEFAULT_SHELVED });
+  }
+}
+
+/** Persists the arrangement. Private mode keeps it for this session only. */
+function saveLayout(): void {
+  try {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ order: state.order, shelved: state.shelved }),
+    );
+  } catch {
+    // The in-memory order still applies until reload.
+  }
+}
+
+const state = reactive<LayoutState>(loadLayout());
+const shelfOpen = ref(false);
+const editing = computed(() => props.bridge.ui.layoutEdit);
+const draggingId = ref<ChromeItemId | null>(null);
+/** Row (or shelf button) currently hovered by a drag, for the is-drop style. */
+const dropTarget = ref<ChromeItemId | "shelf-btn" | null>(null);
+
+const railItems = computed(() => state.order.filter((id) => !state.shelved.includes(id)));
+const shelfItems = computed(() => state.order.filter((id) => state.shelved.includes(id)));
+/** The shelf button appears once anything is shelved, and always while editing. */
+const showShelfBtn = computed(() => state.shelved.length > 0 || editing.value);
+
+/** Item record for an id that sanitize already checked. */
+function itemOf(id: ChromeItemId): ChromeItem {
+  const item = ITEMS.find((entry) => entry.id === id);
+  if (!item) throw new Error(`unknown chrome item ${id}`);
+  return item;
+}
+
+/** The entry a tool button currently stands for (group's remembered entry). */
+function entryIdOf(item: ChromeItem): string | null {
+  // Re-derive when imported brush packs register new presets.
+  void props.bridge.ui.presetsVersion;
+  const group = findGroup(item.id);
+  if (!group) return null;
+  const remembered = props.bridge.ui.groupEntries[group.id] ?? resolveGroupEntryId(group.id);
+  return entryOfGroup(group, remembered).id;
+}
+
+/** Icon markup: tools follow their current entry, widgets use a fixed glyph. */
+function itemIcon(item: ChromeItem): string {
+  if (item.kind === "tool") {
+    const entryId = entryIdOf(item);
+    if (entryId) {
+      const group = findGroup(item.id);
+      const entry = group?.entries.find((e) => e.id === entryId);
+      if (entry) return toolIconHtml(entry, "tool-rail-icon");
+    }
+  }
+  return iconHtml(item.icon, "tool-rail-icon");
+}
+
+/** Shelved rows show the icon with a text label beside it. */
+function shelvedButtonHtml(item: ChromeItem): string {
+  return `${itemIcon(item)}<span class="chrome-label">${item.label}</span>`;
+}
+
+/** Highlights the tool button that owns the active entry. */
+function isItemActive(item: ChromeItem): boolean {
+  if (item.kind !== "tool") return false;
+  const group = findGroup(item.id);
+  return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
+}
+
+/** Moves `id` to sit just before `before`, and sets whether it is shelved. */
+function moveItem(id: ChromeItemId, before: ChromeItemId | null, shelved: boolean): void {
+  state.order = state.order.filter((item) => item !== id);
+  if (!before) state.order.push(id);
+  else {
+    const index = state.order.indexOf(before);
+    state.order.splice(index < 0 ? state.order.length : index, 0, id);
+  }
+  state.shelved = state.shelved.filter((item) => item !== id);
+  if (shelved) state.shelved.push(id);
+  saveLayout();
+}
+
+/** Puts an item into the shelf or back onto the rail without changing its order. */
+function setShelved(id: ChromeItemId, shelved: boolean): void {
+  state.shelved = state.shelved.filter((item) => item !== id);
+  if (shelved) state.shelved.push(id);
+  saveLayout();
+}
+
+/** Runs the action a button stands for. Ignored while the layout is being edited. */
+function activate(item: ChromeItem, event: MouseEvent): void {
+  if (editing.value) return;
+  const anchor = event.currentTarget as HTMLElement;
+  if (item.kind === "widget") {
+    // Activating from the shelf always folds the shelf back up.
+    shelfOpen.value = false;
+    if (item.id === "library") props.bridge.apis.library?.toggle();
+    else if (item.id === "color") props.bridge.actions.chrome?.openColor();
+    else if (item.id === "layers") props.bridge.actions.chrome?.openLayers();
+    return;
+  }
+  const group = findGroup(item.id);
+  if (!group) return;
+  const active = props.bridge.ui.activeEntryId;
+  const already = group.entries.some((entry) => entry.id === active);
+  if (already && group.entries.length > 1) {
+    props.bridge.apis.rail?.open(item.id, anchor);
+    return;
+  }
+  shelfOpen.value = false;
+  const entryId = entryIdOf(item);
+  if (entryId) props.bridge.actions.selectEntry?.(entryId);
+}
+
+// ---- Shelf popover ----
+
+const shelfBtnEl = ref<HTMLElement>();
+const popoverEl = ref<HTMLElement>();
+const popoverStyle = ref({ left: "0px", top: "0px" });
+
+/** Positions the shelf popover right of its button, clamped to the window. */
+async function placePopover(): Promise<void> {
+  await nextTick();
+  const anchor = shelfBtnEl.value;
+  const el = popoverEl.value;
+  if (!anchor || !el) return;
+  const rect = anchor.getBoundingClientRect();
+  const width = el.offsetWidth || 180;
+  let left = rect.right + 8;
+  if (left + width > window.innerWidth - 8) left = Math.max(8, rect.left - width - 8);
+  const top = Math.max(8, Math.min(rect.top, window.innerHeight - el.offsetHeight - 8));
+  popoverStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+}
+
+/** Shelf button click: plain toggle; in edit mode the shelf stays open. */
+function toggleShelf(): void {
+  if (shelfOpen.value && !editing.value) {
+    shelfOpen.value = false;
+    return;
+  }
+  shelfOpen.value = true;
+}
+
+watch(shelfOpen, (open) => {
+  if (open) void placePopover();
+});
+/** Entering edit mode opens the shelf so items can be dragged out of it. */
+watch(editing, (on) => {
+  if (on && showShelfBtn.value) shelfOpen.value = true;
+});
+/** The shelf button vanishes when nothing is shelved outside edit mode. */
+watch(showShelfBtn, (show) => {
+  if (!show) shelfOpen.value = false;
+});
+/** Content growth re-clamps the popover to the window. */
+watch([shelfItems, editing], () => {
+  if (shelfOpen.value) void placePopover();
+});
+
+/** Closes the shelf when the pointer lands outside it (not while editing). */
+const onDocPointerDown = (event: PointerEvent): void => {
+  if (editing.value || !shelfOpen.value) return;
+  const target = event.target;
+  if (!(target instanceof Node)) return;
+  if (popoverEl.value?.contains(target)) return;
+  if (target instanceof Element && target.closest("#chromeShelfMount")) return;
+  shelfOpen.value = false;
+};
+
+onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true));
+onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocPointerDown, true));
+
+// ---- Drag to reorder / shelve (edit mode only) ----
+
+function onDragStart(id: ChromeItemId, event: DragEvent): void {
+  if (!editing.value) {
+    event.preventDefault();
+    return;
+  }
+  draggingId.value = id;
+  event.dataTransfer?.setData("text/plain", id);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+}
+
+function onRowDragOver(id: ChromeItemId, event: DragEvent): void {
+  if (!editing.value || !draggingId.value) return;
+  event.preventDefault();
+  dropTarget.value = id;
+}
+
+function onRowDragLeave(id: ChromeItemId): void {
+  if (dropTarget.value === id) dropTarget.value = null;
+}
+
+/** Dropping on a row moves the dragged item right before it. */
+function onRowDrop(id: ChromeItemId, shelved: boolean, event: DragEvent): void {
+  event.preventDefault();
+  event.stopPropagation();
+  dropTarget.value = null;
+  const dragged = draggingId.value;
+  draggingId.value = null;
+  if (!dragged || dragged === id) return;
+  moveItem(dragged, id, shelved);
+}
+
+function onShelfBtnDragOver(event: DragEvent): void {
+  if (!editing.value || !draggingId.value) return;
+  event.preventDefault();
+  dropTarget.value = "shelf-btn";
+}
+
+/** Dropping on the shelf button or the shelf body shelves the dragged item. */
+function onShelfDrop(event: DragEvent): void {
+  event.preventDefault();
+  dropTarget.value = null;
+  const dragged = draggingId.value;
+  draggingId.value = null;
+  if (!dragged) return;
+  moveItem(dragged, null, true);
+}
+
+function onShelfBodyDragOver(event: DragEvent): void {
+  if (!editing.value) return;
+  event.preventDefault();
+}
+</script>
+
+<template>
+  <!-- Rail rows: the unshelved items in their saved order. -->
+  <div
+    v-for="id in railItems"
+    :key="id"
+    class="chrome-row"
+    :class="{ 'is-drop': dropTarget === id }"
+    :data-chrome-id="id"
+    :draggable="editing"
+    @dragstart="onDragStart(id, $event)"
+    @dragover="onRowDragOver(id, $event)"
+    @dragleave="onRowDragLeave(id)"
+    @drop="onRowDrop(id, false, $event)"
+  >
+    <button
+      type="button"
+      class="tool-rail-btn chrome-btn"
+      :class="{ 'is-active': isItemActive(itemOf(id)) }"
+      :data-chrome-id="id"
+      :aria-label="itemOf(id).label"
+      :data-tooltip="itemOf(id).label"
+      :aria-expanded="id === 'library' ? 'false' : undefined"
+      @click.stop="activate(itemOf(id), $event)"
+      v-html="itemIcon(itemOf(id))"
+    ></button>
+    <button
+      type="button"
+      class="chrome-fold"
+      :aria-label="`收纳${itemOf(id).label}`"
+      @click.stop.prevent="setShelved(id, true)"
+    >收纳</button>
+  </div>
+
+  <!-- Shelf button: opens the shelved items; a drop target while editing. -->
+  <button
+    v-if="showShelfBtn"
+    ref="shelfBtnEl"
+    type="button"
+    class="tool-rail-btn chrome-shelf-btn"
+    :class="{ 'is-drop': dropTarget === 'shelf-btn' }"
+    data-chrome-shelf="1"
+    aria-label="收纳"
+    data-tooltip="收纳"
+    :aria-expanded="shelfOpen"
+    aria-haspopup="menu"
+    @click.stop="toggleShelf"
+    @dragover="onShelfBtnDragOver"
+    @dragleave="dropTarget === 'shelf-btn' && (dropTarget = null)"
+    @drop="onShelfDrop"
+    v-html="iconHtml('apps', 'tool-rail-icon')"
+  ></button>
+
+  <!-- Shelf popover: shelved rows with labels, teleported beside the button. -->
+  <Teleport to="body">
+    <div
+      v-if="shelfOpen && showShelfBtn"
+      ref="popoverEl"
+      class="chrome-shelf chrome-popover"
+      role="menu"
+      aria-label="收纳的按钮"
+      :style="popoverStyle"
+      @dragover="onShelfBodyDragOver"
+      @drop="onShelfDrop"
+    >
+      <p v-if="shelfItems.length === 0" class="chrome-shelf-empty">
+        {{ editing ? "把按钮拖到这里收纳" : "没有收纳的按钮" }}
+      </p>
+      <div class="chrome-shelf-grid">
+        <div
+          v-for="id in shelfItems"
+          :key="id"
+          class="chrome-row is-shelved"
+          :class="{ 'is-drop': dropTarget === id }"
+          :data-chrome-id="id"
+          :draggable="editing"
+          @dragstart="onDragStart(id, $event)"
+          @dragover="onRowDragOver(id, $event)"
+          @dragleave="onRowDragLeave(id)"
+          @drop="onRowDrop(id, true, $event)"
+        >
+          <button
+            type="button"
+            class="tool-rail-btn chrome-btn"
+            :class="{ 'is-active': isItemActive(itemOf(id)) }"
+            :data-chrome-id="id"
+            :aria-label="itemOf(id).label"
+            :data-tooltip="itemOf(id).label"
+            :aria-expanded="id === 'library' ? 'false' : undefined"
+            @click.stop="activate(itemOf(id), $event)"
+            v-html="shelvedButtonHtml(itemOf(id))"
+          ></button>
+          <button
+            type="button"
+            class="chrome-fold"
+            :aria-label="`放出${itemOf(id).label}`"
+            @click.stop.prevent="setShelved(id, false)"
+          >放出</button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>

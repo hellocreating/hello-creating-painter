@@ -4,20 +4,25 @@
  * mobile floaters. Behaviour stays in the board controller (board-host.ts),
  * which queries the same ids this markup has always emitted.
  */
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
 import ThemeToggle from "../ui/ThemeToggle.vue";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
 import LayerStrip from "../layers/LayerStrip.vue";
+import MobileLayers from "../layers/MobileLayers.vue";
+import ChromeShelf from "../chrome/ChromeShelf.vue";
 import ColorPairSwatches from "../color/ColorPairSwatches.vue";
 import ColorPickerPanel from "../color/ColorPickerPanel.vue";
+import MobilePalette from "../color/MobilePalette.vue";
 import PopupPalette from "../color/PopupPalette.vue";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
   type ColorPickerMode,
 } from "../color/color-settings";
+import { iconHtml, toolIconHtml } from "../icons";
+import { findEntry } from "../tools/tool-set";
 import type { BoardBridge } from "./board-ui";
 
 const props = defineProps<{
@@ -48,6 +53,13 @@ function onPickRecent(hex: string): void {
   props.bridge.actions.color?.pickRecent(hex);
 }
 
+/** The phone tool button mirrors the active entry's icon. */
+const mobileToolIcon = computed(() => {
+  const entry = findEntry(props.bridge.ui.activeEntryId);
+  if (entry) return toolIconHtml(entry, "mobile-corner-icon");
+  return iconHtml("brush", "mobile-corner-icon");
+});
+
 defineExpose({ rootEl });
 </script>
 
@@ -74,7 +86,7 @@ defineExpose({ rootEl });
           </label>
         </div>
       </header>
-      <div id="layoutEditBar" class="layout-edit-bar" hidden>
+      <div id="layoutEditBar" class="layout-edit-bar" :hidden="!bridge.ui.layoutEdit">
         <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。此状态下不能绘画。</p>
         <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
       </div>
@@ -83,7 +95,7 @@ defineExpose({ rootEl });
       <div id="collabWorkspace" class="workspace drawing-board">
         <aside id="dockLeft" data-dock-slot="left">
           <ToolRail :bridge="bridge" />
-          <div id="chromeShelfMount"></div>
+          <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
           <button type="button" class="dock-collapse" data-dock-collapse="left" aria-label="收起工具轨">
             <span class="dock-collapse-icon material-symbols-outlined" aria-hidden="true">chevron_left</span>
           </button>
@@ -236,85 +248,16 @@ defineExpose({ rootEl });
           </div>
         </aside>
 
-        <div id="mobilePalette" class="mobile-palette">
-          <div id="mobilePaletteSheet" class="mobile-palette-sheet" role="dialog" aria-label="调色板" aria-hidden="true">
-            <header class="mobile-palette-head">
-              <span class="mobile-palette-title" id="mobilePaletteSlot">{{ bridge.ui.colorPair.activeSlot === "fg" ? "前景色" : "背景色" }}</span>
-              <button type="button" class="mobile-palette-close" data-mobile-palette-close aria-label="收起调色板">
-                <span class="mobile-palette-close-icon material-symbols-outlined" aria-hidden="true">arrow_downward</span>
-              </button>
-            </header>
-            <div class="color-top-row">
-              <div class="color-pair-mount"><ColorPairSwatches :bridge="bridge" /></div>
-              <label class="color-mode-field">
-                <span class="color-mode-label">模式</span>
-                <select
-                  id="mobileColorModeSelect"
-                  class="color-mode-select"
-                  aria-label="取色模式"
-                  :value="bridge.ui.pickerMode"
-                  @change="onPickerModeSelect"
-                >
-                  <option v-for="m in COLOR_PICKER_MODES" :key="m" :value="m">{{ modeLabel(m) }}</option>
-                </select>
-              </label>
-            </div>
-            <div id="mobileColorPickerMount"><ColorPickerPanel :bridge="bridge" compact /></div>
-            <div class="brush-size-block mobile-palette-size">
-              <div class="brush-size-preview" data-size-preview="mobile" aria-hidden="true"></div>
-              <label class="brush-size-row">
-                <span class="brush-size-label">粗细</span>
-                <input id="mobileBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
-                <span class="brush-size-value">
-                  <input id="mobileBrushSizeNumber" class="brush-size-number" type="number" min="1" max="128" step="0.01" value="8" inputmode="decimal" aria-label="笔刷粗细（px）" />
-                  <span class="brush-size-unit" aria-hidden="true">px</span>
-                </span>
-              </label>
-            </div>
-            <div id="mobileRecentPalette" class="palette recent-palette" aria-label="最近颜色">
-              <button
-                v-for="hex in bridge.ui.recentColors"
-                :key="hex"
-                type="button"
-                class="recent-swatch"
-                :style="{ background: hex }"
-                :title="hex"
-                :aria-label="hex"
-                @click="onPickRecent(hex)"
-              ></button>
-            </div>
-          </div>
-          <button type="button" id="mobilePalettePuck" class="mobile-palette-puck" aria-label="调色板" aria-expanded="false" aria-controls="mobilePaletteSheet">
-            <span class="mobile-palette-chip" aria-hidden="true"><span class="mobile-palette-chip-fg"></span></span>
-            <span class="mobile-palette-puck-caret material-symbols-outlined" aria-hidden="true">arrow_drop_down</span>
-          </button>
-        </div>
+        <MobilePalette :bridge="bridge" />
 
-        <aside id="mobileLayers" class="mobile-panel-rail">
-          <div id="mobileLayersSheet" class="mobile-layers-sheet" role="dialog" aria-label="图层" aria-hidden="true">
-            <header class="mobile-layers-head">
-              <span class="mobile-layers-title">图层</span>
-              <button type="button" class="mobile-layers-close" data-mobile-layers-close aria-label="收起图层">
-                <span class="mobile-layers-close-icon material-symbols-outlined" aria-hidden="true">chevron_right</span>
-              </button>
-            </header>
-            <div id="mobileLayerPanelMount" class="mobile-layers-body">
-              <LayerStrip :bridge="bridge" />
-            </div>
-          </div>
-          <button type="button" id="mobileLayersBtn" class="mobile-panel-btn" aria-label="图层" aria-expanded="false" aria-controls="mobileLayersSheet">
-            <span class="mobile-panel-icon material-symbols-outlined" aria-hidden="true">layers</span>
-            <span class="mobile-panel-lock material-symbols-outlined" aria-hidden="true">lock</span>
-          </button>
-        </aside>
+        <MobileLayers :bridge="bridge" />
 
         <div id="mobileSizeBar" class="mobile-size-bar">
           <input id="handsetBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
         </div>
 
         <div id="mobileCornerLeft" class="mobile-corner-left">
-          <button type="button" id="mobileToolBtn" class="mobile-corner-btn" aria-label="工具" aria-expanded="false" aria-controls="dockLeft">
-            <span class="mobile-corner-icon material-symbols-outlined" aria-hidden="true">brush</span>
+          <button type="button" id="mobileToolBtn" class="mobile-corner-btn" aria-label="工具" aria-expanded="false" aria-controls="dockLeft" v-html="mobileToolIcon">
           </button>
           <button type="button" id="mobileUndoBtn" class="mobile-corner-btn" aria-label="撤销" data-tooltip="撤销">
             <span class="mobile-corner-icon material-symbols-outlined" aria-hidden="true">undo</span>

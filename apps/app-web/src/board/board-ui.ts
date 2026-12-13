@@ -41,6 +41,33 @@ export type PopupApi = {
   close(): void;
 };
 
+/** Imperative surface of the mobile colour floater (puck + sheet). */
+export type MobilePaletteApi = {
+  open(): void;
+  close(): void;
+  toggle(): void;
+  isOpen(): boolean;
+};
+
+/** Imperative surface of the mobile layer drawer. */
+export type LayerDrawerApi = {
+  /** Shows the drawer; `pinned` keeps it open after a selection. */
+  open(pinned: boolean): void;
+  close(): void;
+  isOpen(): boolean;
+  isPinned(): boolean;
+  /** Called after a layer is picked; closes only when not pinned. */
+  notifySelection(): void;
+};
+
+/** Widget intents on the chrome rail that only the controller can resolve. */
+export type ChromeOps = {
+  /** Opens the colour surface for the current chrome: floater or right dock. */
+  openColor(): void;
+  /** Opens the layer surface for the current chrome: drawer or right dock. */
+  openLayers(): void;
+};
+
 /** Colour intents the controller fills once, shared by every Vue surface. */
 export type ColorOps = {
   /** Switches which fg/bg slot the pickers edit. */
@@ -89,6 +116,8 @@ export function createBoardBridge() {
     pickerMode: loadMode("hsv") as ColorPickerMode,
     /** Recent colors in display order, mirrored from the RecentColors model. */
     recentColors: [] as string[],
+    /** Layout-edit mode: chrome buttons reorder/shelve, painting stays locked. */
+    layoutEdit: false,
   });
 
   /**
@@ -104,6 +133,8 @@ export function createBoardBridge() {
     layers: undefined as LayerOps | undefined,
     /** Colour intents; assigned once by the controller, shared by all pickers. */
     color: undefined as ColorOps | undefined,
+    /** Chrome rail widget intents; assigned once by the controller. */
+    chrome: undefined as ChromeOps | undefined,
   });
 
   /** Vue surfaces register here so the controller can steer them. */
@@ -114,15 +145,22 @@ export function createBoardBridge() {
     layerStrips: [] as LayerStripApi[],
     /** Right-click radial palette; registered by PopupPalette.vue. */
     popup: undefined as PopupApi | undefined,
+    /** Mobile colour floater; registered by MobilePalette.vue. */
+    mobilePalette: undefined as MobilePaletteApi | undefined,
+    /** Mobile layer drawer; registered by MobileLayers.vue. */
+    layerDrawer: undefined as LayerDrawerApi | undefined,
   });
 
   /**
-   * Imperative predicates the controller fills and Vue surfaces read live.
-   * Plain object: callers invoke them, nothing derives from them.
+   * Imperative predicates and callbacks the controller fills and Vue surfaces
+   * read live. Plain object: callers invoke them, nothing derives from them.
    */
   const hooks = {
     /** True while a stroke is in flight or a viewport tool owns the stage. */
     isDrawing: () => false,
+    /** Floater/drawer open transitions; the controller runs mutual exclusion. */
+    onMobilePaletteChange: undefined as ((open: boolean) => void) | undefined,
+    onLayerDrawerChange: undefined as ((open: boolean) => void) | undefined,
   };
 
   return { ui, actions, apis, hooks };
