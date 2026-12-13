@@ -4,11 +4,15 @@
   state is local; the controller steers it via bridge.apis.mobilePalette and
   runs mutual exclusion (layer drawer, tool menu) through the change hook.
   Visibility itself follows `data-chrome` in styles.css, as before.
+
+  Sheet chrome follows Sketchbook (large active swatch + complement + history)
+  with Huashijie-style thin circular channel thumbs on ColorPickerSurface.
 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { watchChrome } from "../platform";
 import { iconHtml } from "../icons";
+import { complementHex } from "./color-math";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -25,6 +29,8 @@ const puckEl = ref<HTMLButtonElement>();
 const sheetEl = ref<HTMLElement>();
 
 const snap = computed(() => props.bridge.ui.colorPair);
+/** Complementary of the active slot colour (Sketchbook-style chip). */
+const complement = computed(() => complementHex(snap.value.activeColor));
 
 /** Applies a new open state, paints aria, and tells the controller. */
 function setOpen(next: boolean): void {
@@ -49,6 +55,13 @@ function onPickerModeSelect(event: Event): void {
 /** Recent-color chips apply the swatch to the active slot. */
 function onPickRecent(hex: string): void {
   props.bridge.actions.color?.pickRecent(hex);
+}
+
+/** Applies the complementary colour to the active slot. */
+function onPickComplement(): void {
+  const hex = complement.value;
+  props.bridge.actions.color?.pick(hex);
+  props.bridge.actions.color?.commit(hex);
 }
 
 /** Any tap outside the sheet and puck collapses the floater. */
@@ -105,50 +118,52 @@ onBeforeUnmount(() => {
       @click.stop
     >
       <header class="mobile-palette-head">
-        <span class="mobile-palette-title" id="mobilePaletteSlot">{{ snap.activeSlot === "fg" ? "前景色" : "背景色" }}</span>
+        <select
+          id="mobileColorModeSelect"
+          class="color-mode-select mobile-palette-mode"
+          aria-label="取色模式"
+          :value="bridge.ui.pickerMode"
+          @change="onPickerModeSelect"
+        >
+          <option v-for="m in COLOR_PICKER_MODES" :key="m" :value="m">{{ modeLabel(m) }}</option>
+        </select>
         <button type="button" class="mobile-palette-close" data-mobile-palette-close aria-label="收起调色板" @click="setOpen(false)">
           <span class="mobile-palette-close-icon" v-html="iconHtml('arrow_downward')"></span>
         </button>
       </header>
-      <div class="color-top-row">
-        <div class="color-pair-mount"><ColorPairSwatches :bridge="bridge" /></div>
-        <label class="color-mode-field">
-          <span class="color-mode-label">模式</span>
-          <select
-            id="mobileColorModeSelect"
-            class="color-mode-select"
-            aria-label="取色模式"
-            :value="bridge.ui.pickerMode"
-            @change="onPickerModeSelect"
+
+      <!-- Sketchbook-style: large pair + complement + history (no caption chrome). -->
+      <div class="mobile-palette-hero">
+        <div class="mobile-palette-hero-pair">
+          <ColorPairSwatches :bridge="bridge" />
+        </div>
+        <div class="mobile-palette-hero-side">
+          <button
+            type="button"
+            class="mobile-palette-complement"
+            :style="{ background: complement }"
+            :title="`互补色 ${complement}`"
+            :aria-label="`互补色 ${complement}`"
+            @click="onPickComplement"
           >
-            <option v-for="m in COLOR_PICKER_MODES" :key="m" :value="m">{{ modeLabel(m) }}</option>
-          </select>
-        </label>
+            <span class="mobile-palette-complement-label">互补色</span>
+          </button>
+          <div class="mobile-palette-history" aria-label="以前的颜色">
+            <button
+              v-for="hex in bridge.ui.recentColors"
+              :key="hex"
+              type="button"
+              class="mobile-palette-history-swatch"
+              :style="{ background: hex }"
+              :title="hex"
+              :aria-label="hex"
+              @click="onPickRecent(hex)"
+            ></button>
+          </div>
+        </div>
       </div>
+
       <div id="mobileColorPickerMount"><ColorPickerPanel :bridge="bridge" compact /></div>
-      <div class="brush-size-block mobile-palette-size">
-        <div class="brush-size-preview" data-size-preview="mobile" aria-hidden="true"></div>
-        <label class="brush-size-row">
-          <span class="brush-size-label">粗细</span>
-          <input id="mobileBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
-          <span class="brush-size-value">
-            <input id="mobileBrushSizeNumber" class="brush-size-number" type="number" min="1" max="128" step="0.01" value="8" inputmode="decimal" aria-label="笔刷粗细（px）" />
-            <span class="brush-size-unit" aria-hidden="true">px</span>
-          </span>
-        </label>
-      </div>
-      <div id="mobileRecentPalette" class="palette recent-palette" aria-label="最近颜色">
-        <button
-          v-for="hex in bridge.ui.recentColors"
-          :key="hex"
-          type="button"
-          class="recent-swatch"
-          :style="{ background: hex }"
-          :title="hex"
-          :aria-label="hex"
-          @click="onPickRecent(hex)"
-        ></button>
-      </div>
     </div>
     <button
       type="button"

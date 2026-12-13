@@ -310,6 +310,26 @@ const channelRamps = computed<string[]>(() => {
   ];
 });
 
+/**
+ * Thumb fill for each channel bar: the colour that channel would paint at
+ * the current value (Huashijie-style coloured circular handles).
+ */
+const channelThumbColors = computed(() => {
+  const [a, b, c] = channelVals.value;
+  if (mode.value === "rgb") {
+    const rgb = hexToRgb(color.value);
+    return [rgbToHex(a, rgb.g, rgb.b), rgbToHex(rgb.r, b, rgb.b), rgbToHex(rgb.r, rgb.g, c)];
+  }
+  if (mode.value === "hsl") {
+    return [
+      hslToRgb(a, Math.max(b, 35), 50),
+      hslToRgb(a, b, c),
+      hslToRgb(a, b, c),
+    ];
+  }
+  return [hsvToRgb(a, 100, 100), hsvToRgb(a, b, 100), hsvToRgb(a, b, c)];
+});
+
 /** Applies the three bars into the live color, per mode semantics. */
 function applyChannels(): void {
   const [a, b, c] = channelVals.value;
@@ -646,7 +666,7 @@ function revert(): void {
             step="1"
             :aria-label="ch.label"
             :value="channelVals[i]"
-            :style="{ background: channelRamps[i] }"
+            :style="{ background: channelRamps[i], '--channel-thumb': channelThumbColors[i] }"
             @input="onChannelRange(i, $event)"
             @change="noteCommit"
           />

@@ -28,6 +28,7 @@ function swap(): void {
     <button
       type="button"
       class="color-pair-slot is-bg"
+      data-slot="bg"
       :class="{ 'is-active': snap.activeSlot === 'bg' }"
       title="背景色"
       aria-label="背景色"
@@ -39,6 +40,7 @@ function swap(): void {
     <button
       type="button"
       class="color-pair-slot is-fg"
+      data-slot="fg"
       :class="{ 'is-active': snap.activeSlot === 'fg' }"
       title="前景色"
       aria-label="前景色"

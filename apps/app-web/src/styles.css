@@ -1194,17 +1194,17 @@ html[data-chrome="float"] {
 
   .mobile-palette-sheet {
     position: fixed;
-    right: calc(12px + env(safe-area-inset-right));
+    right: calc(10px + env(safe-area-inset-right));
     bottom: calc(12px + var(--float-corner-btn) + 8px + 36px + 8px + env(safe-area-inset-bottom));
     z-index: var(--ui-z-sheet);
     display: none;
     flex-direction: column;
-    width: min(300px, calc(100vw - 24px));
-    /* §9.3: floating sheets stay under 55% of the viewport height. */
-    max-height: min(55vh, 520px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
+    gap: var(--ui-space-2);
+    /* Bigger than the old 300×55vh card; must fit without sheet scrolling. */
+    width: min(340px, calc(100vw - 16px));
+    max-height: min(72vh, 640px);
+    overflow: hidden;
+    overscroll-behavior: none;
     padding: var(--ui-space-3);
     border: 1px solid var(--ui-line);
     background: var(--ui-panel-glass);
@@ -1218,23 +1218,19 @@ html[data-chrome="float"] {
   }
 
   .mobile-palette-head {
-    position: sticky;
-    top: 0;
-    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--ui-space-3);
-    margin: 0 0 var(--ui-space-2);
-    padding-bottom: var(--ui-space-1);
-    background: var(--ui-panel-glass);
+    gap: var(--ui-space-2);
+    margin: 0;
+    flex-shrink: 0;
   }
 
-  .mobile-palette-title {
+  .mobile-palette-mode {
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
     font-size: var(--ui-font-xs);
-    font-weight: 700;
-    letter-spacing: .04em;
-    color: var(--ui-muted);
   }
 
   .mobile-palette-close {
@@ -1248,6 +1244,7 @@ html[data-chrome="float"] {
     background: var(--ui-panel-2);
     color: var(--ui-muted);
     cursor: pointer;
+    flex-shrink: 0;
   }
 
   .mobile-palette-close:hover {
@@ -1258,38 +1255,169 @@ html[data-chrome="float"] {
     font-size: var(--ui-icon-sm);
   }
 
-  /* Size row keeps the dock markup; the card supplies the width. */
-  .mobile-palette-size {
-    margin: 0 0 var(--ui-space-3);
+  /* Sketchbook hero: large fg/bg pair + complement bar + history row. */
+  .mobile-palette-hero {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 8px;
+    align-items: stretch;
+    flex-shrink: 0;
   }
 
-  .mobile-palette-size .brush-size-row {
-    padding: 0 var(--ui-space-3);
+  .mobile-palette-hero-pair {
+    display: flex;
+    align-items: stretch;
   }
 
-  .mobile-palette-size input[type="range"] {
-    flex: 1;
+  .mobile-palette-hero-pair .color-pair {
+    width: 72px;
+    height: 72px;
+  }
+
+  .mobile-palette-hero-pair .color-pair-slot {
+    width: 48px;
+    height: 48px;
+  }
+
+  .mobile-palette-hero-pair .color-pair-slot[data-slot="bg"] {
+    left: 22px;
+    top: 22px;
+  }
+
+  .mobile-palette-hero-pair .color-pair-swap {
+    left: 50px;
+    width: 24px;
+    height: 24px;
+  }
+
+  .mobile-palette-hero-side {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     min-width: 0;
   }
 
-  /* Keep the SV field short so the sheet can scroll; vertical swipes on the
-   * picker also defer to sheet scroll (see ColorPickerSurface useDrag). */
+  .mobile-palette-complement {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--ui-line);
+    border-radius: 4px;
+    cursor: pointer;
+    overflow: hidden;
+  }
+
+  .mobile-palette-complement-label {
+    position: absolute;
+    left: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 0 4px;
+    border-radius: 2px;
+    background: rgba(0, 0, 0, 0.45);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+  }
+
+  .mobile-palette-history {
+    display: flex;
+    flex: 1;
+    gap: 3px;
+    min-height: 28px;
+    align-items: stretch;
+  }
+
+  .mobile-palette-history-swatch {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0;
+    border: 1px solid var(--ui-line);
+    border-radius: 2px;
+    cursor: pointer;
+  }
+
+  #mobileColorPickerMount {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Roomier SV field; sheet itself does not scroll. */
   #mobileColorPickerMount .color-sv-area {
-    max-height: 120px;
+    max-height: 168px;
   }
 
-  /* Hue / range are horizontal-only; keep vertical pans for sheet scroll. */
-  .mobile-palette-sheet .color-hue-bar {
-    touch-action: pan-y;
+  .mobile-palette-sheet .color-hue-bar,
+  .mobile-palette-sheet .color-sv-area,
+  .mobile-palette-sheet .krita-channel {
+    touch-action: none;
   }
 
-  .mobile-palette-sheet .krita-channel,
-  .mobile-palette-sheet input[type="range"] {
-    touch-action: pan-y;
+  /* History lives in the Sketchbook hero; drop the Krita side strip. */
+  .mobile-palette-sheet .krita-picker {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .mobile-palette-sheet .recent-palette {
-    margin: 0 0 2px;
+  .mobile-palette-sheet .krita-picker-history {
+    display: none;
+  }
+
+  /* Huashijie-style: thin track + circular thumb tinted to the channel value. */
+  .mobile-palette-sheet .krita-picker-channels {
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .mobile-palette-sheet .krita-channel-stack {
+    gap: 10px;
+  }
+
+  .mobile-palette-sheet .krita-channel {
+    height: 22px;
+    border-radius: 0;
+    background-size: 100% 4px;
+    background-repeat: no-repeat;
+    background-position: center left;
+  }
+
+  .mobile-palette-sheet .krita-channel::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: transparent;
+  }
+
+  .mobile-palette-sheet .krita-channel::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: var(--channel-thumb, #e4e4e4);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+    box-sizing: border-box;
+  }
+
+  .mobile-palette-sheet .krita-channel::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: transparent;
+  }
+
+  .mobile-palette-sheet .krita-channel::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: var(--channel-thumb, #e4e4e4);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+    box-sizing: border-box;
   }
 
   /* Sheet is a fixed overlay; JS anchors it under #cornerLayersBtn. */

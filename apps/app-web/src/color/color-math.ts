@@ -156,6 +156,16 @@ export function hslToRgb(h: number, s: number, l: number): string {
   return rgbToHex(hue2rgb(hn + 1 / 3) * 255, hue2rgb(hn) * 255, hue2rgb(hn - 1 / 3) * 255);
 }
 
+/**
+ * Complementary hue of a #rrggbb color (HSV hue + 180°, same S/V).
+ * Used by the mobile palette's Sketchbook-style complement chip.
+ */
+export function complementHex(hex: string): string {
+  const { r, g, b } = hexToRgb(hex);
+  const hsv = rgbToHsv(r, g, b);
+  return hsvToRgb((hsv.h + 180) % 360, hsv.s, hsv.v);
+}
+
 /** True when value is a normalized #rrggbb hex. */
 export function isHexColor(value: string): boolean {
   return /^#[0-9a-f]{6}$/.test(String(value || "").toLowerCase());
