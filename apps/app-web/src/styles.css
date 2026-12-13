@@ -2815,6 +2815,8 @@ html[data-debug="1"] .engine-switch {
   width: 32px;
   height: 32px;
   padding: 0;
+  /* .ws-btn 只给了 align-items:center，定宽正方形还要水平居中，否则图标贴左。 */
+  justify-content: center;
   border: none;
   background: transparent;
   color: var(--ui-muted);
