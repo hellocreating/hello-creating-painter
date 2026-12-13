@@ -1,40 +1,51 @@
+<script setup lang="ts">
 /**
- * Still-workspace markup: topbar, docks, and the canvas stage.
- * No behaviour lives here; the host queries the ids this string emits.
+ * Still-workspace shell as a Vue template: topbar, docks, canvas stage and the
+ * mobile floaters. Behaviour stays in the board controller (board-host.ts),
+ * which queries the same ids this markup has always emitted.
  */
-
+import { computed, ref } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
-import { iconHtml } from "../icons";
 import { layerPanelHtml } from "../layers/layer-panel";
 import { renderRailHtml } from "../tools/tool-rail";
-import { themeToggleHtml } from "../ui/theme-toggle";
-import { escapeHtml } from "../util/html";
+import ThemeToggle from "../ui/ThemeToggle.vue";
 
-/**
- * Builds the still workspace. `debugStatus` includes the floating status toast.
- */
-export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debugStatus: boolean): string {
-  const toolButtons = renderRailHtml();
+const props = defineProps<{
+  engineId: BrushEngineId;
+  docTitle: string;
+  debugStatus: boolean;
+}>();
 
-  return `
-  <div class="hcp-shell room-screen">
+const rootEl = ref<HTMLElement | null>(null);
+/** Initial value of the engine debug switch; the controller reads changes. */
+const engineChoice = ref<BrushEngineId>(props.engineId);
+/** First paint of the tool rail; the rail module re-renders it later. */
+const railHtml = computed(() => renderRailHtml());
+/** First paint of the layer panel; the panel module re-renders it later. */
+const layersHtml = computed(() => layerPanelHtml());
+
+defineExpose({ rootEl });
+</script>
+
+<template>
+  <div ref="rootEl" class="hcp-shell room-screen">
     <div class="collab-shell">
       <header class="collab-topbar">
         <div class="collab-topbar-left">
-          <h1 class="board-doc-title" data-doc-title title="点击重命名">${escapeHtml(docTitle)}</h1>
+          <h1 class="board-doc-title" data-doc-title title="点击重命名">{{ docTitle }}</h1>
           <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
         </div>
         <div class="collab-topbar-right">
           <button type="button" id="saveBtn" class="ws-btn" data-tooltip="保存" aria-label="保存">
-            ${iconHtml("save", "ws-btn-icon")}<span>保存</span>
+            <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">save</span><span>保存</span>
           </button>
           <label class="ws-btn engine-switch">
-            ${iconHtml("tune", "ws-btn-icon")}
+            <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">tune</span>
             <span>引擎</span>
-            <select id="engineSelect" class="engine-select" aria-label="笔刷引擎">
-              <option value="core" ${engineId === "core" ? "selected" : ""}>core</option>
-              <option value="ink" ${engineId === "ink" ? "selected" : ""}>ink</option>
-              <option value="stub" ${engineId === "stub" ? "selected" : ""}>stub</option>
+            <select id="engineSelect" v-model="engineChoice" class="engine-select" aria-label="笔刷引擎">
+              <option value="core">core</option>
+              <option value="ink">ink</option>
+              <option value="stub">stub</option>
             </select>
           </label>
         </div>
@@ -43,45 +54,54 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
         <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。此状态下不能绘画。</p>
         <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
       </div>
-      ${debugStatus ? '<p id="statusText" class="status-text"></p>' : ""}
+      <p v-if="debugStatus" id="statusText" class="status-text"></p>
 
       <div id="collabWorkspace" class="workspace drawing-board">
         <aside id="dockLeft" data-dock-slot="left">
-          <div id="toolRailMount">${toolButtons}</div>
+          <div id="toolRailMount" v-html="railHtml"></div>
           <div id="chromeShelfMount"></div>
           <button type="button" class="dock-collapse" data-dock-collapse="left" aria-label="收起工具轨">
-            ${iconHtml("chevron_left", "dock-collapse-icon")}
+            <span class="dock-collapse-icon material-symbols-outlined" aria-hidden="true">chevron_left</span>
           </button>
         </aside>
 
         <div id="dockCenter" data-dock-slot="center">
           <div class="studio-cluster" id="studioCluster">
             <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
-              ${iconHtml("undo")}
+              <span class="material-symbols-outlined" aria-hidden="true">undo</span>
             </button>
             <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" data-tooltip="重做" aria-label="重做">
-              ${iconHtml("redo")}
+              <span class="material-symbols-outlined" aria-hidden="true">redo</span>
             </button>
             <span class="studio-cluster-sep" aria-hidden="true"></span>
             <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层">
-              ${iconHtml("layers")}
+              <span class="material-symbols-outlined" aria-hidden="true">layers</span>
             </button>
             <div class="topbar-more">
-              <button type="button" id="topbarMoreBtn" class="ws-btn studio-cluster-btn topbar-more-btn" data-tooltip="设置" aria-label="设置" aria-haspopup="true" aria-expanded="false" aria-controls="topbarMoreMenu">
-                ${iconHtml("settings")}
+              <button
+                type="button"
+                id="topbarMoreBtn"
+                class="ws-btn studio-cluster-btn topbar-more-btn"
+                data-tooltip="设置"
+                aria-label="设置"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-controls="topbarMoreMenu"
+              >
+                <span class="material-symbols-outlined" aria-hidden="true">settings</span>
               </button>
               <div id="topbarMoreMenu" class="topbar-more-menu">
-                ${themeToggleHtml()}
+                <ThemeToggle />
                 <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
-                  ${iconHtml("fullscreen", "ws-btn-icon")}<span data-ui-toggle-label>全屏</span>
+                  <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">fullscreen</span><span data-ui-toggle-label>全屏</span>
                 </button>
                 <button type="button" id="layoutEditBtn" class="ws-btn" data-tooltip="自定义按钮收纳和顺序" aria-label="自定义布局">
-                  ${iconHtml("tune", "ws-btn-icon")}<span>自定义布局</span>
+                  <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">tune</span><span>自定义布局</span>
                 </button>
               </div>
             </div>
             <button type="button" id="backGalleryBtn" class="ws-btn studio-cluster-btn" data-tooltip="返回图库" aria-label="返回图库">
-              ${iconHtml("arrow_back")}
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
             </button>
           </div>
           <div class="canvas-column">
@@ -89,7 +109,7 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
               <div id="canvasStage" class="canvas-stage">
                 <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
                 <button type="button" class="canvas-mask-badge" data-mask-badge title="点击退出蒙版编辑" hidden>
-                  ${iconHtml("contrast", "canvas-mask-badge-icon")}<span>蒙版</span>
+                  <span class="canvas-mask-badge-icon material-symbols-outlined" aria-hidden="true">contrast</span><span>蒙版</span>
                 </button>
                 <div id="canvasStageSurface" class="canvas-stage-surface">
                   <canvas id="drawCanvas" width="1920" height="1080"></canvas>
@@ -101,7 +121,7 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
 
         <aside id="dockRight" data-dock-slot="right" data-context="brush">
           <button type="button" class="dock-collapse" data-dock-collapse="right" aria-label="收起右栏">
-            ${iconHtml("chevron_right", "dock-collapse-icon")}
+            <span class="dock-collapse-icon material-symbols-outlined" aria-hidden="true">chevron_right</span>
           </button>
           <div id="dockRightTop" data-dock-slot="rightTop">
             <div class="ws-panel-head">调色 / 工具</div>
@@ -136,10 +156,10 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
                 <summary class="brush-pack-summary">笔刷包</summary>
                 <div class="brush-pack-row">
                   <button type="button" id="brushImportBtn" class="ws-btn brush-pack-btn" data-tooltip="导入 .abcbru 笔刷包" aria-label="导入笔刷包">
-                    ${iconHtml("upload", "ws-btn-icon")}<span>导入笔刷</span>
+                    <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">upload</span><span>导入笔刷</span>
                   </button>
                   <button type="button" id="brushExportBtn" class="ws-btn brush-pack-btn" data-tooltip="导出当前笔刷为 .abcbru" aria-label="导出笔刷包">
-                    ${iconHtml("download", "ws-btn-icon")}<span>导出笔刷</span>
+                    <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">download</span><span>导出笔刷</span>
                   </button>
                   <input id="brushFileInput" type="file" accept=".abcbru,application/json" hidden />
                 </div>
@@ -151,7 +171,7 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
             <div class="dock-bottom-tabs">
               <button type="button" class="dock-bottom-tab is-active" data-bottom-tab="layers">图层</button>
             </div>
-            <div id="layerPanelPane" class="dock-bottom-pane is-active" data-bottom-pane="layers">${layerPanelHtml()}</div>
+            <div id="layerPanelPane" class="dock-bottom-pane is-active" data-bottom-pane="layers" v-html="layersHtml"></div>
           </div>
         </aside>
 
@@ -160,7 +180,7 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
             <header class="mobile-palette-head">
               <span class="mobile-palette-title" id="mobilePaletteSlot">调色</span>
               <button type="button" class="mobile-palette-close" data-mobile-palette-close aria-label="收起调色板">
-                ${iconHtml("arrow_downward", "mobile-palette-close-icon")}
+                <span class="mobile-palette-close-icon material-symbols-outlined" aria-hidden="true">arrow_downward</span>
               </button>
             </header>
             <div class="color-top-row">
@@ -195,13 +215,13 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
             <header class="mobile-layers-head">
               <span class="mobile-layers-title">图层</span>
               <button type="button" class="mobile-layers-close" data-mobile-layers-close aria-label="收起图层">
-                ${iconHtml("chevron_right", "mobile-layers-close-icon")}
+                <span class="mobile-layers-close-icon material-symbols-outlined" aria-hidden="true">chevron_right</span>
               </button>
             </header>
             <div id="mobileLayerPanelMount" class="mobile-layers-body"></div>
           </div>
           <button type="button" id="mobileLayersBtn" class="mobile-panel-btn" aria-label="图层" aria-expanded="false" aria-controls="mobileLayersSheet">
-            ${iconHtml("layers", "mobile-panel-icon")}
+            <span class="mobile-panel-icon material-symbols-outlined" aria-hidden="true">layers</span>
             <span class="mobile-panel-lock material-symbols-outlined" aria-hidden="true">lock</span>
           </button>
         </aside>
@@ -212,19 +232,19 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
 
         <div id="mobileCornerLeft" class="mobile-corner-left">
           <button type="button" id="mobileToolBtn" class="mobile-corner-btn" aria-label="工具" aria-expanded="false" aria-controls="dockLeft">
-            ${iconHtml("brush", "mobile-corner-icon")}
+            <span class="mobile-corner-icon material-symbols-outlined" aria-hidden="true">brush</span>
           </button>
           <button type="button" id="mobileUndoBtn" class="mobile-corner-btn" aria-label="撤销" data-tooltip="撤销">
-            ${iconHtml("undo", "mobile-corner-icon")}
+            <span class="mobile-corner-icon material-symbols-outlined" aria-hidden="true">undo</span>
           </button>
           <button type="button" id="mobileRedoBtn" class="mobile-corner-btn" aria-label="重做" data-tooltip="重做">
-            ${iconHtml("redo", "mobile-corner-icon")}
+            <span class="mobile-corner-icon material-symbols-outlined" aria-hidden="true">redo</span>
           </button>
         </div>
       </div>
     </div>
     <button type="button" id="uiRestoreBtn" class="ui-restore-badge" aria-label="显示界面">
-      ${iconHtml("fullscreen_exit", "ui-restore-icon")}<span>显示界面</span>
+      <span class="ui-restore-icon material-symbols-outlined" aria-hidden="true">fullscreen_exit</span><span>显示界面</span>
     </button>
-  </div>`;
-}
+  </div>
+</template>

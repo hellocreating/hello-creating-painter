@@ -19,7 +19,6 @@ import {
   type MobilePaletteHandle,
 } from "./color";
 import { createEngineById } from "./engine-registry";
-import { workspaceMarkup } from "./board/workspace-markup";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import { createTouchGestures } from "./canvas/touch-gestures";
@@ -48,7 +47,6 @@ import { createChromeLayout, type ChromeLayoutHandle } from "./chrome/chrome-lay
 import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
 import { createToolRail, type ToolRailHandle } from "./tools/tool-rail";
 import { mountDockCollapse } from "./ui/dock-collapse";
-import { bindThemeToggle } from "./ui/theme-toggle";
 import { createBrushCursor } from "./ui/brush-cursor";
 import { createBrushSizePreview } from "./ui/brush-size-preview";
 import { watchChrome } from "./platform";
@@ -97,8 +95,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let docTitle = options.title || "未命名";
 
   const statusDebug = isStatusDebugEnabled();
-  root.innerHTML = workspaceMarkup(engineId, docTitle, statusDebug);
-  bindThemeToggle(root);
 
   // Debug-only status toast; the markup is absent unless the opt-in is on.
   const statusEl = statusDebug ? root.querySelector<HTMLElement>("#statusText") : null;

@@ -1,25 +1,29 @@
 <script setup lang="ts">
 /**
  * Root shell: boots the gallery core, then switches between the Vue gallery
- * and the still board. The board keeps its canvas controller; it mounts into
- * the ref below and disposes when the user returns to the gallery.
+ * and the still board. BoardView owns the workspace markup; the board
+ * controller (board-host.ts) attaches to it once it is mounted.
  */
-import { onMounted, ref, shallowRef } from "vue";
+import { nextTick, onMounted, ref, shallowRef } from "vue";
 import { GalleryLibrary, initGalleryCore } from "@hcp/gallery";
 import GalleryView from "./gallery/GalleryView.vue";
 import type { GalleryOpenRequest } from "./gallery/open-request";
+import BoardView from "./board/BoardView.vue";
 import { mountBoardHost } from "./board-host";
 import { makeThumbBlob } from "./gallery/thumb";
 import { engineIdFromLocation } from "./engine-registry";
 import { hydrateBrushPresets } from "./tools/tool-set";
 import { notify } from "./ui/feedback";
+import { isStatusDebugEnabled } from "./util/debug";
 
 const engineId = engineIdFromLocation();
+const debugStatus = isStatusDebugEnabled();
 
 const ready = ref(false);
 const bootError = ref("");
 const mode = ref<"gallery" | "board">("gallery");
-const boardEl = ref<HTMLElement | null>(null);
+const boardTitle = ref("未命名");
+const boardView = ref<InstanceType<typeof BoardView> | null>(null);
 const library = shallowRef<GalleryLibrary | null>(null);
 
 let disposeBoard: (() => void) | null = null;
@@ -30,8 +34,6 @@ function showGallery(): void {
     disposeBoard();
     disposeBoard = null;
   }
-  // The controller leaves its markup behind; drop it so hidden DOM never lingers.
-  if (boardEl.value) boardEl.value.innerHTML = "";
   mode.value = "gallery";
 }
 
@@ -80,10 +82,11 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
     window.history.replaceState({}, "", url);
   }
 
+  boardTitle.value = title || "未命名";
   mode.value = "board";
-  // Wait one tick so the mount div is in the document.
-  await Promise.resolve();
-  const root = boardEl.value;
+  // BoardView renders the markup the controller expects; wait for the mount.
+  await nextTick();
+  const root = boardView.value?.rootEl;
   if (!root) return;
   disposeBoard = await mountBoardHost({
     root,
@@ -129,6 +132,12 @@ onMounted(() => {
   <p v-if="bootError" class="boot-error">{{ bootError }}</p>
   <template v-else-if="ready && library">
     <GalleryView v-show="mode === 'gallery'" :library="library" @open-board="openBoard" />
-    <div v-show="mode === 'board'" ref="boardEl" class="board-mount"></div>
+    <BoardView
+      v-if="mode === 'board'"
+      ref="boardView"
+      :engine-id="engineId"
+      :doc-title="boardTitle"
+      :debug-status="debugStatus"
+    />
   </template>
 </template>
