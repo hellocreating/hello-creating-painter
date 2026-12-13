@@ -1,14 +1,14 @@
 /**
- * Manual dark / light switch. The choice is stored by `setTheme`; the OS
- * preference is not followed.
+ * Legacy imperative theme flip helper. Prefer ThemeToggle.vue in settings.
+ * Explicit dark/light only; system follow lives in platform.setThemePreference.
  */
 
 import { iconHtml } from "../icons";
-import { setTheme } from "../platform";
+import { resolveTheme, setTheme } from "../platform";
 
 /** Theme currently painted on the document element. */
 function currentTheme(): "dark" | "light" {
-  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  return resolveTheme();
 }
 
 /** Topbar button. `bindThemeToggle` fills the label for the theme it will enter. */

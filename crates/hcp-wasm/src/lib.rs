@@ -60,4 +60,310 @@ mod bind {
     pub fn file_decode_abcbru(text: &str) -> String {
         hcp_file::decode_abcbru_json(text)
     }
+
+    /// Creates, appends, steps, or reads an `.hcpcan` zip.
+    #[wasm_bindgen]
+    pub fn file_hcpcan(request_json: &str) -> String {
+        hcp_file::hcpcan_json(request_json)
+    }
+
+    use hcp_brush::{Phase, Sample, Session};
+    use std::sync::Mutex;
+
+    static CORE: Mutex<Option<Session>> = Mutex::new(None);
+
+    fn phase_of(phase: u32) -> Option<Phase> {
+        match phase {
+            0 => Some(Phase::Begin),
+            1 => Some(Phase::Move),
+            2 => Some(Phase::End),
+            3 => Some(Phase::Cancel),
+            _ => None,
+        }
+    }
+
+    /// Opens the single document the page paints into.
+    #[wasm_bindgen]
+    pub fn core_open(width: u32, height: u32, red: u8, green: u8, blue: u8) -> bool {
+        match Session::open(width, height, [red, green, blue]) {
+            Ok(session) => {
+                if let Ok(mut guard) = CORE.lock() {
+                    *guard = Some(session);
+                    return true;
+                }
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Feeds one pointer sample. `phase` is 0 begin, 1 move, 2 end, 3 cancel.
+    /// `dtime` is seconds; `xtilt` / `ytilt` use libmypaint's -1..1 range.
+    #[wasm_bindgen]
+    pub fn core_stroke(
+        phase: u32,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        diameter: f32,
+        red: u8,
+        green: u8,
+        blue: u8,
+        alpha: u8,
+        erase: bool,
+        tool: u32,
+        filled: bool,
+        dtime: f64,
+        xtilt: f32,
+        ytilt: f32,
+    ) -> bool {
+        let Some(phase) = phase_of(phase) else {
+            return false;
+        };
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.stroke(Sample {
+            phase,
+            x,
+            y,
+            pressure,
+            diameter,
+            color: [red, green, blue, alpha],
+            erase,
+            tool: hcp_brush::Tool::from_code(tool, erase),
+            filled,
+            dtime,
+            xtilt,
+            ytilt,
+        })
+    }
+
+    /// Last brush dirty rectangle as `[x, y, width, height]`, or empty when none.
+    #[wasm_bindgen]
+    pub fn core_last_dirty() -> Vec<u32> {
+        let Ok(mut guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_mut() else {
+            return Vec::new();
+        };
+        match session.take_dirty_rect() {
+            Some(rect) => vec![rect.x, rect.y, rect.width, rect.height],
+            None => Vec::new(),
+        }
+    }
+
+    /// Hex color from the last eyedropper sample, or an empty string.
+    #[wasm_bindgen]
+    pub fn core_picked() -> String {
+        let Ok(guard) = CORE.lock() else {
+            return String::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return String::new();
+        };
+        match session.picked_color() {
+            Some([red, green, blue, _]) => format!("#{red:02x}{green:02x}{blue:02x}"),
+            None => String::new(),
+        }
+    }
+
+    /// Name of the edit the next undo would reverse. Empty when the stack is clear.
+    #[wasm_bindgen]
+    pub fn core_undo_label() -> String {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().and_then(|session| session.undo_label().map(str::to_string)))
+            .unwrap_or_default()
+    }
+
+    /// Undoes the last stroke or layer edit.
+    #[wasm_bindgen]
+    pub fn core_undo() -> bool {
+        CORE.lock().ok().and_then(|mut guard| guard.as_mut().map(|session| session.undo())).unwrap_or(false)
+    }
+
+    /// Redoes the last undone step.
+    #[wasm_bindgen]
+    pub fn core_redo() -> bool {
+        CORE.lock().ok().and_then(|mut guard| guard.as_mut().map(|session| session.redo())).unwrap_or(false)
+    }
+
+    /// Returns the source-over RGBA frame.
+    #[wasm_bindgen]
+    pub fn core_frame() -> Vec<u8> {
+        CORE.lock().ok().and_then(|guard| guard.as_ref().map(|session| session.frame())).unwrap_or_default()
+    }
+
+    /// Returns one source-over rectangle as straight RGBA, clipped to the document.
+    #[wasm_bindgen]
+    pub fn core_frame_rect(x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.frame_rect(x, y, width, height)))
+            .unwrap_or_default()
+    }
+
+    /// Replaces the picture with a flattened RGBA buffer of `width * height * 4` bytes.
+    #[wasm_bindgen]
+    pub fn core_load_rgba(bytes: &[u8]) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.load_rgba(bytes)
+    }
+
+    /// Copies a straight-RGBA rectangle into the open layer.
+    #[wasm_bindgen]
+    pub fn core_blit(x: u32, y: u32, width: u32, height: u32, rgba: &[u8]) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.blit_rgba(x, y, width, height, rgba)
+    }
+
+    /// Copies the open layer's straight RGBA. Empty when no stroke is open.
+    #[wasm_bindgen]
+    pub fn core_open_layer() -> Vec<u8> {
+        let Ok(mut guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_mut() else {
+            return Vec::new();
+        };
+        session.copy_open_layer().unwrap_or_default()
+    }
+
+    /// Runs one view command. Both arguments are JSON; the result is the new view.
+    #[wasm_bindgen]
+    pub fn view_command(state_json: &str, command_json: &str) -> String {
+        hcp_brush::view_command(state_json, command_json)
+    }
+
+    /// Runs one layer command and returns JSON `{ ok, active, layers }`.
+    #[wasm_bindgen]
+    pub fn core_layer(command_json: &str) -> String {
+        let Ok(mut guard) = CORE.lock() else {
+            return "{\"ok\":false,\"error\":\"bad_command\"}".to_string();
+        };
+        let Some(session) = guard.as_mut() else {
+            return "{\"ok\":false,\"error\":\"bad_command\"}".to_string();
+        };
+        session.layer(command_json)
+    }
+
+    /// Exports layers plus capped undo/redo as an `HCPD` binary blob.
+    #[wasm_bindgen]
+    pub fn core_document_export() -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        session.export_state()
+    }
+
+    /// Restores an `HCPD` blob from [`core_document_export`]. Returns false on failure.
+    #[wasm_bindgen]
+    pub fn core_document_import(bytes: &[u8]) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.import_state(bytes)
+    }
+
+    /// Straight RGBA of one paint layer. Empty when missing or a group.
+    #[wasm_bindgen]
+    pub fn core_layer_rgba(id: &str) -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        session.layer_rgba(id).unwrap_or_default()
+    }
+
+    /// Paper color as `#rrggbb`. Empty when no session is open.
+    #[wasm_bindgen]
+    pub fn core_paper_hex() -> String {
+        let Ok(guard) = CORE.lock() else {
+            return String::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return String::new();
+        };
+        let [r, g, b, _] = session.paper();
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+
+    /// JSON `{ active, x, y, width, height }` for the document selection.
+    #[wasm_bindgen]
+    pub fn core_selection_info() -> String {
+        let Ok(guard) = CORE.lock() else {
+            return "{\"active\":false}".to_string();
+        };
+        let Some(session) = guard.as_ref() else {
+            return "{\"active\":false}".to_string();
+        };
+        if !session.has_selection() {
+            return "{\"active\":false}".to_string();
+        }
+        match session.selection_bounds() {
+            Some((x, y, width, height)) => format!(
+                "{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}}}"
+            ),
+            None => "{\"active\":false}".to_string(),
+        }
+    }
+
+    /// Full A8 selection mask, or empty when none.
+    #[wasm_bindgen]
+    pub fn core_selection_mask() -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        session.selection_mask()
+    }
+
+    /// Inverts the document selection.
+    #[wasm_bindgen]
+    pub fn core_selection_invert() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.invert_selection()
+    }
+
+    /// Clears the document selection.
+    #[wasm_bindgen]
+    pub fn core_selection_clear() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.clear_selection()
+    }
 }

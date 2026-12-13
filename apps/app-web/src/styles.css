@@ -14,6 +14,64 @@ body,
   background: var(--ui-bg);
   color: var(--ui-text);
   font-family: var(--ui-font-ui);
+  /* Painting shell: no page zoom, text selection, or iOS callouts on chrome. */
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Homepage ICP strip. #app keeps the rest of the viewport. */
+body {
+  display: flex;
+  flex-direction: column;
+  /* Blocks double-tap zoom; canvas/tools set touch-action: none themselves. */
+  touch-action: manipulation;
+}
+
+input,
+textarea,
+select,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+#app {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.site-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 16px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ui-muted);
+  background: var(--ui-bg);
+}
+
+/* Board is not the filing homepage; keep ICP on gallery only. */
+html[data-app-mode="board"] .site-footer {
+  display: none;
+}
+
+.site-footer a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.site-footer a:hover {
+  color: var(--ui-text);
+  text-decoration: underline;
 }
 
 /* Homepage ICP strip. #app keeps the rest of the viewport. */
@@ -66,6 +124,17 @@ body {
   background: var(--ui-bg);
   overscroll-behavior: none;
   user-select: none;
+}
+
+/* APP 化桌面壳：dock 模式下窗口窄于设计宽度时（platform.ts 写入
+   --shell-scale < 1）整体等比缩小，不换行、不换布局。transform 使 body 成为
+   fixed 元素的包含块，全屏浮层 inset:0 自动跟随；混用 clientX/rect 与
+   CSS px 的 JS 必须经 shellScale() 换算（shell-scale.ts）。 */
+html[data-chrome="dock"] body {
+  transform: scale(var(--shell-scale, 1));
+  transform-origin: top left;
+  width: calc(100% / var(--shell-scale, 1));
+  height: calc(100% / var(--shell-scale, 1));
 }
 
 .hcp-shell input,
@@ -255,6 +324,20 @@ body {
   accent-color: var(--ui-accent);
 }
 
+/* Element Plus 版粗细行：滑块吃满剩余宽度，数字框收成一小块，颜色跟 token 走 */
+.brush-size-row .el-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.brush-size-row .el-input-number {
+  width: 64px;
+}
+
+.brush-size-row .el-input-number .el-input__inner {
+  text-align: center;
+}
+
 /* .abcbru 导入/导出：与粗细行同宽的两颗小按钮，不抢主操作的视线 */
 .brush-pack-row {
   display: flex;
@@ -417,9 +500,8 @@ body {
 }
 
 /* —— Mobile palette floater (Sketchbook-style) ——
- * The right dock is hidden under 900px, so phones get a compact colour puck
- * over the canvas that expands into a floating palette card. Desktop keeps the
- * dock and hides this block entirely. */
+ * Phones, tablets, and a computer window at or below 900px hide the right dock
+ * and use a compact colour puck. A wider computer window keeps the dock. */
 .mobile-palette {
   display: none;
 }
@@ -963,8 +1045,8 @@ body {
   outline-offset: -2px;
 }
 
-/* —— 画布优先（P1）：窄屏的左下撤销 / 重做与隐藏界面 ——
- * 移动端把「撤销 / 重做」放到拇指区；顶栏那一对在同一断点隐藏，只留一处。
+/* —— 画布优先（P1）：手机和平板的左下撤销 / 重做与隐藏界面 ——
+ * 浮窗布局把「撤销 / 重做」放到拇指区；顶栏那一对藏起来，只留一处。
  * 隐藏界面时 chrome 淡出、网格塌缩，画布拿到整宽，恢复角标是唯一出口。 */
 .mobile-corner-left {
   display: none;
@@ -1006,18 +1088,22 @@ body {
 .collab-topbar,
 #dockLeft,
 #dockRight,
+.studio-cluster,
 .mobile-palette,
 .mobile-panel-rail,
-.mobile-corner-left {
+.mobile-corner-left,
+.mobile-size-bar {
   transition: opacity var(--ui-dur) var(--ui-ease), visibility var(--ui-dur) var(--ui-ease);
 }
 
 .hcp-shell[data-ui-hidden="true"] .collab-topbar,
 .hcp-shell[data-ui-hidden="true"] #dockLeft,
 .hcp-shell[data-ui-hidden="true"] #dockRight,
+.hcp-shell[data-ui-hidden="true"] .studio-cluster,
 .hcp-shell[data-ui-hidden="true"] .mobile-palette,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
-.hcp-shell[data-ui-hidden="true"] .mobile-corner-left {
+.hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
+.hcp-shell[data-ui-hidden="true"] .mobile-size-bar {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -1036,10 +1122,13 @@ body {
   display: inline-flex;
 }
 
-@media (max-width: 900px) {
-  /* 撤销 / 重做只留在左下拇指区；顶栏那一对藏起来避免两处入口。 */
-  #undoBtn,
-  #redoBtn {
+/* 手机、平板，以及窄于 900px 的电脑窗口。横屏平板即使更宽也仍用浮窗。 */
+html[data-chrome="float"] {
+  --float-puck-w: 64px;
+  --float-corner-btn: 46px;
+  /* 撤销 / 重做改到画布右上角合集，拇指区不再放第二对。 */
+  #mobileUndoBtn,
+  #mobileRedoBtn {
     display: none;
   }
 
@@ -1144,16 +1233,17 @@ body {
 
   .mobile-palette-sheet {
     position: fixed;
-    right: calc(12px + env(safe-area-inset-right));
-    bottom: calc(68px + env(safe-area-inset-bottom));
+    right: calc(10px + env(safe-area-inset-right));
+    bottom: calc(12px + var(--float-corner-btn) + 8px + 36px + 8px + env(safe-area-inset-bottom));
     z-index: var(--ui-z-sheet);
     display: none;
     flex-direction: column;
-    width: min(300px, calc(100vw - 24px));
-    /* §9.3: floating sheets stay under 55% of the viewport height. */
-    max-height: min(55vh, 520px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    gap: var(--ui-space-2);
+    /* Bigger than the old 300×55vh card; must fit without sheet scrolling. */
+    width: min(340px, calc(100vw - 16px));
+    max-height: min(72vh, 640px);
+    overflow: hidden;
+    overscroll-behavior: none;
     padding: var(--ui-space-3);
     border: 1px solid var(--ui-line);
     background: var(--ui-panel-glass);
@@ -1170,15 +1260,16 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--ui-space-3);
-    margin: 0 0 var(--ui-space-2);
+    gap: var(--ui-space-2);
+    margin: 0;
+    flex-shrink: 0;
   }
 
-  .mobile-palette-title {
+  .mobile-palette-mode {
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
     font-size: var(--ui-font-xs);
-    font-weight: 700;
-    letter-spacing: .04em;
-    color: var(--ui-muted);
   }
 
   .mobile-palette-close {
@@ -1192,6 +1283,7 @@ body {
     background: var(--ui-panel-2);
     color: var(--ui-muted);
     cursor: pointer;
+    flex-shrink: 0;
   }
 
   .mobile-palette-close:hover {
@@ -1202,112 +1294,184 @@ body {
     font-size: var(--ui-icon-sm);
   }
 
-  /* Size row keeps the dock markup; the card supplies the width. */
-  .mobile-palette-size {
-    margin: 0 0 var(--ui-space-3);
+  /* Sketchbook hero: large fg/bg pair + complement bar + history row. */
+  .mobile-palette-hero {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 8px;
+    align-items: stretch;
+    flex-shrink: 0;
   }
 
-  .mobile-palette-size .brush-size-row {
-    padding: 0 var(--ui-space-3);
+  .mobile-palette-hero-pair {
+    display: flex;
+    align-items: stretch;
   }
 
-  .mobile-palette-size input[type="range"] {
-    flex: 1;
+  .mobile-palette-hero-pair .color-pair {
+    width: 72px;
+    height: 72px;
+  }
+
+  .mobile-palette-hero-pair .color-pair-slot {
+    width: 48px;
+    height: 48px;
+  }
+
+  .mobile-palette-hero-pair .color-pair-slot[data-slot="bg"] {
+    left: 22px;
+    top: 22px;
+  }
+
+  .mobile-palette-hero-pair .color-pair-swap {
+    left: 50px;
+    width: 24px;
+    height: 24px;
+  }
+
+  .mobile-palette-hero-side {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     min-width: 0;
   }
 
-  /* Taller-than-wide SV box keeps the touch target usable without the square
-   * 300px height that would push the recent colours off screen. */
-  #mobileColorPickerMount .color-sv-area {
-    max-height: 180px;
-  }
-
-  .mobile-palette-sheet .recent-palette {
-    margin: 0 0 2px;
-  }
-
-  /* —— Right-edge panel rail: layer drawer ——
-   * Same idea as the colour puck: the dock is hidden below 900px, so panel
-   * triggers float at the right edge and their sheet expands leftwards.
-   * The rail sits just under the top bar, keeping the thumb clear of the
-   * canvas centre and pairing with the palette puck down in the corner. */
-  .mobile-panel-rail {
-    position: fixed;
-    right: calc(8px + env(safe-area-inset-right));
-    top: calc(83px + env(safe-area-inset-top));
-    z-index: var(--ui-z-sheet);
-    display: flex;
-    flex-direction: column;
-    gap: var(--ui-space-2);
-  }
-
-  .mobile-panel-btn {
+  .mobile-palette-complement {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    /* §3.1: touch targets are 44px minimum. */
-    width: var(--ui-hit-touch);
-    height: var(--ui-hit-touch);
+    display: block;
+    width: 100%;
+    height: 28px;
     padding: 0;
     border: 1px solid var(--ui-line);
-    background: var(--ui-panel-2);
-    color: var(--ui-text);
-    box-shadow: var(--ui-shadow-1);
+    border-radius: 4px;
     cursor: pointer;
-    touch-action: manipulation;
+    overflow: hidden;
   }
 
-  .mobile-panel-btn:hover {
-    background: var(--ui-panel-3);
-  }
-
-  .mobile-panel-btn:active {
-    background: var(--ui-panel);
-  }
-
-  .mobile-panel-rail.is-open .mobile-panel-btn {
-    border-color: var(--ui-accent);
-    color: var(--ui-accent);
-  }
-
-  .mobile-panel-icon {
-    font-size: var(--ui-icon-md) !important;
-  }
-
-  /* Pin badge, shown only while the drawer is locked open. */
-  .mobile-panel-lock {
+  .mobile-palette-complement-label {
     position: absolute;
-    right: -6px;
-    bottom: -6px;
+    left: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 0 4px;
+    border-radius: 2px;
+    background: rgba(0, 0, 0, 0.45);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+  }
+
+  .mobile-palette-history {
+    display: flex;
+    flex: 1;
+    gap: 3px;
+    min-height: 28px;
+    align-items: stretch;
+  }
+
+  .mobile-palette-history-swatch {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0;
+    border: 1px solid var(--ui-line);
+    border-radius: 2px;
+    cursor: pointer;
+  }
+
+  #mobileColorPickerMount {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Roomier SV field; sheet itself does not scroll. */
+  #mobileColorPickerMount .color-sv-area {
+    max-height: 168px;
+  }
+
+  .mobile-palette-sheet .color-hue-bar,
+  .mobile-palette-sheet .color-sv-area,
+  .mobile-palette-sheet .krita-channel {
+    touch-action: none;
+  }
+
+  /* History lives in the Sketchbook hero; drop the Krita side strip. */
+  .mobile-palette-sheet .krita-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mobile-palette-sheet .krita-picker-history {
     display: none;
-    width: 18px;
-    height: 18px;
-    border: 1px solid var(--ui-bg);
-    background: var(--ui-accent);
-    color: var(--ui-on-accent);
-    font-size: var(--ui-font-sm) !important;
-    line-height: 18px !important;
-    text-align: center;
-    box-shadow: var(--ui-shadow-1);
   }
 
-  .mobile-panel-rail.is-pinned .mobile-panel-lock {
+  /* Huashijie-style: thin track + circular thumb tinted to the channel value. */
+  .mobile-palette-sheet .krita-picker-channels {
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .mobile-palette-sheet .krita-channel-stack {
+    gap: 10px;
+  }
+
+  .mobile-palette-sheet .krita-channel {
+    height: 22px;
+    border-radius: 0;
+    background-size: 100% 4px;
+    background-repeat: no-repeat;
+    background-position: center left;
+  }
+
+  .mobile-palette-sheet .krita-channel::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: transparent;
+  }
+
+  .mobile-palette-sheet .krita-channel::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: var(--channel-thumb, #e4e4e4);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+    box-sizing: border-box;
+  }
+
+  .mobile-palette-sheet .krita-channel::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: transparent;
+  }
+
+  .mobile-palette-sheet .krita-channel::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: var(--channel-thumb, #e4e4e4);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+    box-sizing: border-box;
+  }
+
+  /* Sheet is a fixed overlay; JS anchors it under #cornerLayersBtn. */
+  .mobile-panel-rail {
     display: block;
+    position: static;
+    z-index: var(--ui-z-sheet);
   }
 
-  /* Anchored to the rail so the card always opens level with its button,
-   * whatever vertical spot the rail occupies. */
   .mobile-layers-sheet {
-    position: absolute;
-    right: calc(100% + 10px);
-    top: 0;
+    position: fixed;
     z-index: var(--ui-z-sheet);
     display: none;
     flex-direction: column;
-    /* Leaves room for the trigger on the right and the tool rail on the left,
-     * so the card never sits on top of either. */
-    width: min(272px, calc(100vw - 116px));
+    width: min(272px, calc(100vw - 24px));
     /* §9.3: floating sheets stay under 55% of the viewport height. */
     max-height: min(55vh, 440px);
     padding: var(--ui-space-3);
@@ -1355,6 +1519,27 @@ body {
 
   .mobile-layers-close-icon {
     font-size: var(--ui-icon-sm);
+  }
+
+  .mobile-layers-close-icon .tool-lucide-icon svg,
+  .mobile-palette-close-icon .tool-lucide-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .mobile-palette-puck-caret .tool-lucide-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .studio-cluster-btn .tool-lucide-icon svg,
+  .dock-collapse-icon .tool-lucide-icon svg,
+  .ws-btn-icon .tool-lucide-icon svg,
+  .mobile-corner-icon .tool-lucide-icon svg,
+  .ui-restore-icon .tool-lucide-icon svg,
+  .canvas-mask-badge-icon .tool-lucide-icon svg {
+    width: 18px;
+    height: 18px;
   }
 
   /* Panel body: list scrolls, opacity row and footer stay pinned. */
@@ -1418,7 +1603,7 @@ body {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 0 0 72px;
+  padding: 0;
   background: var(--ui-bg);
   color: var(--ui-text);
 }
@@ -1446,9 +1631,11 @@ body {
 
 .gallery-topbar-right {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   justify-content: flex-end;
+  min-width: 0;
+  overflow-x: auto;
 }
 
 .gallery-recent-block {
@@ -1472,16 +1659,29 @@ body {
 .gallery-recent-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  width: 96px;
+  gap: 0;
+  /* Same footprint family as .gallery-doc-card (landscape thumb + meta). */
+  width: 160px;
   flex-shrink: 0;
   border: 1px solid var(--ui-line);
+  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
+  overflow: hidden;
   background: var(--ui-panel-2);
   color: inherit;
-  padding: 6px;
+  padding: 0;
   cursor: pointer;
   text-align: left;
   font-size: var(--ui-font-xs);
+}
+
+.gallery-recent-card > span {
+  display: block;
+  padding: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ui-font-sm);
+  font-weight: 600;
 }
 
 .gallery-recent-empty,
@@ -1572,6 +1772,8 @@ body {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--ui-line);
+  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
+  overflow: hidden;
   background: var(--ui-panel-2);
   color: inherit;
   padding: 0;
@@ -1598,22 +1800,24 @@ body {
 }
 
 .gallery-thumb {
-  aspect-ratio: 4 / 3;
+  height: 120px;
   background: var(--ui-bg);
   overflow: hidden;
   display: grid;
   place-items: center;
 }
 
+/* Recent strip shares the grid thumb ratio (fixed height landscape), not a square. */
 .gallery-thumb.is-small {
-  aspect-ratio: 1;
+  aspect-ratio: unset;
   width: 100%;
+  height: 120px;
 }
 
 .gallery-thumb-img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -1648,7 +1852,7 @@ body {
 .gallery-selection-bar {
   position: fixed;
   left: 50%;
-  bottom: 72px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   display: flex;
   align-items: center;
@@ -1675,16 +1879,37 @@ body {
   z-index: var(--ui-z-dock);
 }
 
-.gallery-fab {
+html[data-chrome="dock"] .gallery-new-primary {
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+html[data-chrome="float"] .gallery-new-primary {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: var(--ui-z-float);
   width: 52px;
   height: 52px;
-  border-radius: var(--ui-radius-pill);
+  padding: 0;
+  justify-content: center;
   border: none;
+  border-radius: var(--ui-radius-pill);
   background: var(--ui-accent);
   color: var(--ui-on-accent);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
+}
+
+html[data-chrome="float"] .gallery-new-primary > span:not(.ws-btn-icon) {
+  display: none;
+}
+
+html[data-handset="1"] .gallery-doc-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+html[data-chrome="float"] .gallery-selection-bar {
+  bottom: calc(80px + env(safe-area-inset-bottom));
 }
 
 .gallery-fab-icon {
@@ -1780,17 +2005,17 @@ body {
  * 自绘反馈层（§4.4）：替代 window.alert / window.confirm
  * ═══════════════════════════════════════════════════════════════ */
 
-/* L1/L2 状态条：底部居中，绝不遮挡画布中部。 */
+/* L1/L2 状态条：水平居中、竖直落在屏幕中线上方；同一时间只挂一条。 */
 .ui-toast-host {
   position: fixed;
   left: 50%;
-  bottom: calc(24px + env(safe-area-inset-bottom));
+  top: 38%;
+  bottom: auto;
   z-index: var(--ui-z-tooltip);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--ui-space-2);
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
 
@@ -1856,7 +2081,7 @@ body {
 }
 
 @keyframes ui-toast-in {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
@@ -1880,10 +2105,159 @@ body {
   width: min(360px, 100%);
   padding: var(--ui-space-5);
   border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-control);
+  border-radius: var(--ui-radius-card);
   background: var(--ui-panel);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-3);
+}
+
+.ui-dialog.ui-dialog-canvas-size {
+  width: min(760px, 100%);
+}
+
+.canvas-size {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: var(--ui-space-4);
+  min-height: 280px;
+  margin-bottom: var(--ui-space-5);
+}
+
+.canvas-size-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.canvas-size-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding: 8px 10px;
+  border: 0;
+  /* Gallery dialog: soft pill highlight (control token is 0 for board chrome). */
+  border-radius: var(--ui-radius-card);
+  width: 100%;
+  box-sizing: border-box;
+  background: transparent;
+  color: var(--ui-text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.canvas-size-nav-btn:hover:not(:disabled) {
+  background: var(--ui-panel-2);
+}
+
+.canvas-size-nav-btn[aria-selected="true"] {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+.canvas-size-nav-btn:disabled {
+  color: var(--ui-muted);
+  cursor: default;
+}
+
+.canvas-size-nav-btn.is-reserved-first {
+  margin-top: var(--ui-space-3);
+}
+
+.canvas-size-later {
+  font-size: var(--ui-font-xs, 11px);
+  opacity: 0.8;
+}
+
+.canvas-size-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+  align-content: start;
+}
+
+.canvas-size-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 88px;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.canvas-size-card:hover {
+  background: var(--ui-panel-3);
+}
+
+.canvas-size-card.is-selected {
+  box-shadow: inset 0 0 0 2px var(--ui-accent);
+}
+
+.canvas-size-aspect {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  color: var(--ui-muted);
+}
+
+.canvas-size-aspect i {
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: 1px;
+}
+
+.canvas-size-name {
+  font-weight: 650;
+}
+
+.canvas-size-detail {
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+}
+
+/* Narrow-window dialog layout is a float (phone/tablet) behavior only; dock
+   chrome scales the shell instead of reflowing (see the body scale rule). */
+@media (max-width: 640px) {
+  html[data-chrome="float"] .canvas-size {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+
+  html[data-chrome="float"] .canvas-size-nav {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+  }
+
+  /* Size to the label so several categories share the row. */
+  html[data-chrome="float"] .canvas-size-nav-btn {
+    flex: 0 0 auto;
+    width: auto;
+    justify-content: center;
+    padding: 6px 12px;
+  }
+
+  html[data-chrome="float"] .canvas-size-nav-btn.is-reserved-first {
+    margin-top: 0;
+    margin-left: 4px;
+  }
 }
 
 .ui-dialog-title {
@@ -1934,6 +2308,66 @@ body {
   margin: var(--ui-space-2) 0 0;
   color: var(--ui-danger);
   font-size: var(--ui-font-sm);
+}
+
+/* 延时摄影导出：格式 / 定时模式单选行与只读预览。 */
+.ui-dialog.ui-dialog-timelapse {
+  width: min(420px, calc(100vw - 32px));
+}
+
+.timelapse-radio-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}
+
+.timelapse-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: var(--ui-hit-touch);
+  color: var(--ui-text);
+  font-size: var(--ui-font-md);
+  cursor: pointer;
+}
+
+.timelapse-radio input {
+  margin: 0;
+}
+
+.timelapse-preview {
+  margin: var(--ui-space-2) 0 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+}
+
+/* 延时摄影生成中的整体进度条。 */
+.ui-dialog.ui-dialog-timelapse-progress {
+  width: min(360px, calc(100vw - 32px));
+}
+
+.timelapse-progress-track {
+  height: 10px;
+  margin: var(--ui-space-3) 0 var(--ui-space-2);
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ui-panel-2);
+  border: 1px solid var(--ui-line);
+}
+
+.timelapse-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--ui-accent);
+  transition: width 120ms linear;
+}
+
+.timelapse-progress-percent {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+  text-align: right;
 }
 
 /* 文件夹选择列表：单选行，限高滚动，触控每行 44。 */
@@ -2063,9 +2497,15 @@ body {
   gap: var(--ui-space-3);
 }
 
-.ui-dialog-btn {
+/* ── .ui-btn：壳内按钮的唯一视觉来源（design language「一套视觉语言」）──
+   变体：is-primary / is-danger / is-quiet（透明次要）/ is-icon（纯图标）；
+   尺寸：is-sm。历史类名（.ui-dialog-btn 等）只留布局差异，视觉一律走这里。 */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-2);
   min-height: var(--ui-hit-touch);
-  min-width: 84px;
   padding: 0 var(--ui-space-4);
   border: 1px solid var(--ui-line-strong);
   border-radius: var(--ui-radius-control);
@@ -2077,34 +2517,78 @@ body {
   cursor: pointer;
 }
 
-.ui-dialog-btn:hover {
+.ui-btn:hover {
   background: var(--ui-panel-3);
 }
 
-.ui-dialog-btn:active {
+.ui-btn:active {
   box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 
-.ui-dialog-btn.is-primary {
+.ui-btn.is-primary {
   border-color: var(--ui-accent);
   background: var(--ui-accent);
   color: var(--ui-on-accent);
 }
 
-.ui-dialog-btn.is-primary:hover {
+.ui-btn.is-primary:hover {
   background: var(--ui-accent-strong);
   border-color: var(--ui-accent-strong);
 }
 
-.ui-dialog-btn.is-danger {
+.ui-btn.is-danger {
   border-color: var(--ui-danger-strong);
   background: var(--ui-danger-strong);
   color: var(--ui-on-accent);
 }
 
-.ui-dialog-btn.is-danger:hover {
+.ui-btn.is-danger:hover {
   background: var(--ui-danger);
   border-color: var(--ui-danger);
+}
+
+/* 次要文字按钮（重置/清空）：透明底，hover 才亮 accent 描边。 */
+.ui-btn.is-quiet {
+  border-color: var(--ui-line);
+  background: transparent;
+  font-weight: 400;
+}
+
+.ui-btn.is-quiet:hover {
+  background: transparent;
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+/* 纯图标按钮（对话框 ×）：无边框，hover 出底。 */
+.ui-btn.is-icon {
+  min-width: 0;
+  min-height: 0;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  font-weight: 400;
+}
+
+.ui-btn.is-icon:hover {
+  background: var(--ui-line);
+}
+
+.ui-btn.is-icon:active {
+  box-shadow: none;
+}
+
+/* 小号尺寸（面板内嵌动作）。 */
+.ui-btn.is-sm {
+  min-height: 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* 对话框动作按钮：视觉走 .ui-btn，这里只留动作行尺寸。 */
+.ui-dialog-btn {
+  min-width: 84px;
 }
 
 /* 打开模态时锁掉底层滚动，但不改变布局宽度。 */
@@ -2215,21 +2699,18 @@ body {
   height: 100%;
 }
 
-@media (max-width: 900px) {
-  /* 特异性要盖过上面的三列规则，否则隐藏的右栏仍占 280px。 */
+html[data-chrome="float"] {
+  /* 浮窗左轨叠在画布上，折叠也不能再留 28px/52px 空列。 */
   #collabWorkspace[data-dock-left="collapsed"]:not(.is-sides-swapped),
   #collabWorkspace.is-sides-swapped[data-dock-left="collapsed"],
   #collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"],
-  #collabWorkspace.is-sides-swapped[data-dock-left="collapsed"][data-dock-right="collapsed"] {
-    grid-template-columns: 28px 1fr;
-  }
-
+  #collabWorkspace.is-sides-swapped[data-dock-left="collapsed"][data-dock-right="collapsed"],
   #collabWorkspace[data-dock-right="collapsed"]:not(.is-sides-swapped):not([data-dock-left="collapsed"]),
   #collabWorkspace.is-sides-swapped[data-dock-right="collapsed"]:not([data-dock-left="collapsed"]) {
-    grid-template-columns: var(--ws-left-w) 1fr;
+    grid-template-columns: 1fr;
   }
 
-  /* 窄屏右栏本来就隐藏，折叠态不能把它再撑出来。 */
+  /* 浮窗布局的右栏本来就隐藏，折叠态不能把它再撑出来。 */
   #collabWorkspace[data-dock-right="collapsed"] #dockRight,
   #collabWorkspace[data-dock-left="collapsed"] #dockRight {
     display: none;
@@ -2245,6 +2726,145 @@ body {
   z-index: var(--ui-z-float);
 }
 
+/* Long-press eyedropper loupe: ring (new/old) + magnified pixels + crosshair. */
+.pick-loupe {
+  position: fixed;
+  z-index: var(--ui-z-float);
+  box-sizing: border-box;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  --pick-loupe-ring: 16px;
+}
+
+.pick-loupe.is-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.pick-loupe-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 1.5px #141414,
+    0 0 0 2.5px #f5f5f5,
+    0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.pick-loupe-ring-new,
+.pick-loupe-ring-old {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+}
+
+.pick-loupe-ring-new {
+  top: 0;
+  background: #fff;
+}
+
+.pick-loupe-ring-old {
+  bottom: 0;
+  background: #000;
+}
+
+.pick-loupe-mag {
+  position: absolute;
+  inset: var(--pick-loupe-ring);
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--ui-panel);
+  box-shadow: inset 0 0 0 1.5px #141414;
+}
+
+.pick-loupe-mag-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.pick-loupe-cross {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pick-loupe-cross span {
+  position: absolute;
+  background: #141414;
+  box-shadow: 0 0 0 1px #f5f5f5;
+}
+
+.pick-loupe-cross span:first-child {
+  left: 50%;
+  top: 28%;
+  bottom: 28%;
+  width: 2px;
+  margin-left: -1px;
+}
+
+.pick-loupe-cross span:last-child {
+  top: 50%;
+  left: 28%;
+  right: 28%;
+  height: 2px;
+  margin-top: -1px;
+}
+
+.selection-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.selection-overlay-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.selection-actions-bar {
+  position: absolute;
+  display: flex;
+  gap: 2px;
+  transform: translateX(-50%);
+  padding: 2px;
+  border-radius: 4px;
+  background: #3d3d3d;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+  z-index: 5;
+}
+
+.selection-actions-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #f3f3f3;
+  cursor: pointer;
+}
+
+.selection-actions-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.selection-actions-btn .material-symbols-outlined {
+  font-size: 18px;
+}
+
 .canvas-stage.is-zoom-marquee,
 .canvas-stage.is-zoom-marquee * {
   cursor: crosshair !important;
@@ -2252,4 +2872,1106 @@ body {
 
 [data-theme="light"] .canvas-stage-surface {
   box-shadow: 0 0 0 1px var(--ui-line-strong);
+}
+
+/* 浮窗底边：粗细条在按钮上方，避免和左右两簇抢同一行。 */
+.mobile-size-bar {
+  display: none;
+}
+
+#mobileToolBtn {
+  display: none;
+}
+
+.engine-switch {
+  display: none;
+  gap: 6px;
+  cursor: pointer;
+}
+
+html[data-debug="1"] .engine-switch {
+  display: inline-flex;
+}
+
+.topbar-more {
+  position: relative;
+  display: inline-flex;
+}
+
+.topbar-more-btn {
+  display: inline-flex;
+}
+
+.topbar-more-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--ui-z-float);
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+  padding: 8px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-line);
+  box-shadow: var(--ui-shadow-2);
+}
+
+.topbar-more.is-open .topbar-more-menu {
+  display: flex;
+}
+
+/* 设置浮窗：左侧分类 + 右侧内容。 */
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ui-scrim);
+}
+
+.settings-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 720px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 64px);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line-strong);
+  /* 浮层卡片用 card 圆角（同收纳弹层），不用画布控件的直角。 */
+  border-radius: var(--ui-radius-card);
+  box-shadow: var(--ui-shadow-3);
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.settings-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-main {
+  display: flex;
+  min-height: 320px;
+  overflow: hidden;
+}
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 128px;
+  padding: 10px 8px;
+  border-right: 1px solid var(--ui-line);
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background: var(--ui-bg);
+}
+
+.settings-nav-item.is-active {
+  background: var(--ui-accent);
+  color: #fff;
+}
+
+.settings-body {
+  flex: 1;
+  padding: 14px 16px;
+  overflow: auto;
+}
+
+.settings-section-title {
+  margin: 0 0 8px;
+  font-size: var(--ui-font-md);
+  font-weight: 600;
+}
+
+.settings-section-text {
+  margin: 0 0 14px;
+  max-width: 46ch;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+  line-height: 1.6;
+}
+
+.settings-section-title + .settings-section-text + .settings-section-title {
+  margin-top: 22px;
+}
+
+.settings-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  font-size: var(--ui-font-sm);
+}
+
+.settings-field-label {
+  flex-shrink: 0;
+  color: var(--ui-muted);
+}
+
+.settings-field .color-mode-select {
+  min-width: 8em;
+}
+
+/* 压感开关、灵敏度、曲线、实时读数与试笔区。 */
+.pressure-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pressure-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.pressure-row .pressure-label {
+  flex: 1;
+}
+
+.pressure-gain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pressure-gain.is-disabled,
+.pressure-work.is-disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.pressure-gain-label {
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
+.pressure-gain-range {
+  width: 100%;
+  accent-color: var(--ui-accent);
+}
+
+.pressure-gain-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+
+.pressure-work {
+  display: grid;
+  grid-template-columns: 148px minmax(120px, 1fr) 180px;
+  gap: 12px;
+  align-items: start;
+}
+
+.pressure-curve {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.pressure-curve-svg {
+  width: 148px;
+  height: 148px;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-line);
+  border-radius: 6px;
+  touch-action: none;
+}
+
+.pressure-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--ui-muted);
+}
+
+.pc-grid {
+  stroke: var(--ui-line);
+  stroke-width: 0.5;
+}
+
+.pc-identity {
+  stroke: var(--ui-line);
+  stroke-width: 0.5;
+  stroke-dasharray: 2 2;
+}
+
+.pc-arm {
+  stroke: var(--ui-text);
+  stroke-width: 0.75;
+  opacity: 0.35;
+}
+
+.pc-path {
+  stroke: var(--ui-accent);
+  stroke-width: 1.6;
+}
+
+.pc-live {
+  fill: var(--ui-accent);
+  stroke: var(--ui-panel);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.pc-handle {
+  fill: var(--ui-panel);
+  stroke: var(--ui-accent);
+  stroke-width: 1.5;
+  cursor: grab;
+}
+
+.pc-handle:active {
+  cursor: grabbing;
+}
+
+.pressure-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+  min-width: 0;
+}
+
+.pressure-meter-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.pressure-meter-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-accent);
+}
+
+.pressure-meter-track {
+  height: 8px;
+  overflow: hidden;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-line);
+  border-radius: 999px;
+}
+
+.pressure-meter-fill {
+  height: 100%;
+  width: 0;
+  background: var(--ui-accent);
+  border-radius: inherit;
+  transition: width 40ms linear;
+}
+
+.pressure-meter-fill.is-raw {
+  opacity: 0.55;
+}
+
+.pressure-meter-hint {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--ui-muted);
+  line-height: 1.3;
+}
+
+.pressure-pad-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pressure-pad {
+  width: 180px;
+  height: 148px;
+  background: var(--ui-bg);
+  border: 1px dashed var(--ui-line);
+  border-radius: 6px;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.pressure-pad-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pressure-pad-hint {
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+
+.pressure-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Float-only narrow layout; dock chrome scales instead of stacking. */
+@media (max-width: 640px) {
+  html[data-chrome="float"] .pressure-work {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  html[data-chrome="float"] .pressure-meters {
+    width: 100%;
+  }
+}
+
+/* 画布右上角合集：撤销、重做、图层、设置、返回图库。 */
+#dockCenter {
+  position: relative;
+}
+
+.studio-cluster {
+  position: absolute;
+  /* Flush with #dockCenter / canvas top-right; right edge is square against the frame. */
+  top: 0;
+  right: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 2px;
+  overflow: hidden;
+  background: var(--ui-panel);
+  /* Seat into the top-right frame: no top/right border (avoids a 1px seam gap). */
+  border: 1px solid var(--ui-line);
+  border-top: none;
+  border-right: none;
+  /* Left side rounded; both right corners square so the bar seats into the frame. */
+  border-radius: 8px 0 0 8px;
+  box-shadow: var(--ui-shadow-2);
+}
+
+/* Beat coarse-pointer `.ws-btn { min-height: 44px }` so open/hover chrome stays inside the 36px bar. */
+.ws-btn.studio-cluster-btn {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  /* .ws-btn 只给了 align-items:center，定宽正方形还要水平居中，否则图标贴左。 */
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-muted);
+  box-shadow: none;
+}
+
+.ws-btn.studio-cluster-btn:hover,
+.ws-btn.studio-cluster-btn.is-layers-open {
+  color: var(--ui-text);
+  background: var(--ui-panel-3);
+  box-shadow: none;
+}
+
+.ws-btn.studio-cluster-btn.is-layers-open {
+  color: var(--ui-accent);
+}
+
+.ws-btn.studio-cluster-btn:active {
+  box-shadow: none;
+}
+
+.studio-cluster-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--ui-line-strong);
+}
+
+html[data-chrome="float"] .topbar-more-menu {
+  top: calc(100% + 6px);
+}
+
+/* Icon-only #backGalleryBtn must keep its glyph; only hide text labels. */
+html[data-chrome="float"] #saveBtn > span:not(.ws-btn-icon) {
+  display: none;
+}
+
+/* 窄屏 float 顶栏按钮只留图标（tooltip/aria-label 仍在），避免文字挤换行。 */
+html[data-chrome="float"] .gallery-topbar-right .ws-btn > span:not(.ws-btn-icon) {
+  display: none;
+}
+
+/* Icon-only gallery chrome: square hit target, Lucide centred (Material used
+ * vertical-align:-3px which looked crooked once the label was hidden). */
+html[data-chrome="float"] .gallery-topbar-right .ws-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+}
+
+html[data-chrome="float"] .gallery-topbar-right .ws-btn .ws-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 0;
+  vertical-align: middle;
+  line-height: 0;
+  font-size: 0;
+}
+
+html[data-chrome="float"] .gallery-topbar-right .ws-btn .ws-btn-icon .tool-lucide-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+html[data-chrome="float"] .mobile-size-bar {
+  display: none;
+}
+
+html[data-chrome="float"] .mobile-size-bar[hidden] {
+  display: none;
+}
+
+html[data-chrome="float"] .mobile-size-bar input[type="range"] {
+  width: 100%;
+  margin: 0;
+}
+
+/* 手机窄屏也常显左侧工具轨，不再 display:none 后只剩边缘滑条。
+   工具入口不再依赖左下角 #mobileToolBtn 浮层。 */
+html[data-handset="1"] #mobileToolBtn {
+  display: none;
+}
+
+html[data-chrome="float"] #collabWorkspace,
+html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"],
+html[data-chrome="float"] #collabWorkspace[data-dock-right="collapsed"],
+html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"],
+html[data-handset="1"] #collabWorkspace,
+html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"],
+html[data-handset="1"] #collabWorkspace[data-dock-right="collapsed"],
+html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"] {
+  grid-template-columns: 1fr;
+}
+
+/* 浮窗左轨：左缘贴紧屏幕左边（响应式也不留缝），高度跟工具走，避免整列空壳。
+   Pro 滑块开启时拉满到下边，把剩余高度交给 S/O 胶囊。 */
+html[data-chrome="float"] #dockLeft,
+html[data-handset="1"] #dockLeft {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: auto;
+  width: var(--ui-rail-w);
+  height: max-content;
+  max-height: calc(100% - 16px);
+  z-index: var(--ui-z-dock);
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--ui-line);
+  border-left: none;
+  border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
+  background: color-mix(in srgb, var(--ui-panel) 94%, transparent);
+  box-shadow: var(--ui-shadow-2);
+}
+
+html[data-chrome="float"] #dockLeft.is-pro-sliders,
+html[data-handset="1"] #dockLeft.is-pro-sliders {
+  bottom: 8px;
+  height: auto;
+  max-height: none;
+  overflow: hidden;
+}
+
+html[data-chrome="float"] #dockLeft.is-pro-sliders #toolRailMount,
+html[data-chrome="float"] #dockLeft.is-pro-sliders #chromeShelfMount,
+html[data-handset="1"] #dockLeft.is-pro-sliders #toolRailMount,
+html[data-handset="1"] #dockLeft.is-pro-sliders #chromeShelfMount {
+  flex: 0 0 auto;
+}
+
+html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
+html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #chromeShelfMount,
+html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
+html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"] #chromeShelfMount {
+  display: flex;
+}
+
+html[data-chrome="float"] .dock-collapse[data-dock-collapse="left"],
+html[data-handset="1"] .dock-collapse[data-dock-collapse="left"] {
+  display: none;
+}
+
+html[data-chrome="float"] #dockCenter,
+html[data-handset="1"] #dockCenter {
+  grid-column: 1;
+}
+
+.brush-pack {
+  margin-top: 8px;
+}
+
+.brush-pack-summary {
+  cursor: pointer;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  font-weight: 700;
+}
+
+#dockRight[data-context="view"] .color-mode-field,
+#dockRight[data-context="view"] #colorPickerMount,
+#dockRight[data-context="view"] .tool-opts,
+#dockRight[data-context="view"] .brush-pack,
+#dockRight[data-context="shape"] .brush-pack,
+#dockRight[data-context="brush"] .filled-row {
+  display: none;
+}
+
+/* 笔刷和橡皮留在工具轨里滚动；可收纳的按钮跟在下面，整栏一起滚。 */
+#toolRailMount {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+#chromeShelfMount {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--ui-line);
+}
+
+#collabWorkspace[data-dock-left="collapsed"] #chromeShelfMount {
+  display: none;
+}
+
+.chrome-row {
+  position: relative;
+  display: flex;
+}
+
+.chrome-row .chrome-btn {
+  flex: 1 1 auto;
+}
+
+.chrome-fold {
+  display: none;
+}
+
+html[data-layout-edit="1"] .chrome-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 1;
+  height: 16px;
+  padding: 0 3px;
+  border: none;
+  border-radius: 2px;
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+html[data-layout-edit="1"] .chrome-row {
+  cursor: grab;
+  /* Keep the finger on the row; page scroll would cancel the reorder gesture. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html[data-layout-edit="1"] .chrome-row.is-dragging {
+  opacity: 0.35;
+}
+
+/* Floating clone under the finger while touch-reordering chrome buttons. */
+.chrome-drag-ghost {
+  position: fixed;
+  z-index: 10000;
+  margin: 0;
+  pointer-events: none;
+  opacity: 0.92;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+}
+
+html[data-layout-edit="1"] .chrome-shelf-btn.is-drop {
+  box-shadow: inset 0 0 0 2px var(--ui-accent);
+}
+
+/* 拖放插入位置指示线：轨道竖排用横线（行上/下缘），收纳网格横排用竖线（行左/右缘）。 */
+html[data-layout-edit="1"] .chrome-row.is-drop-before::before,
+html[data-layout-edit="1"] .chrome-row.is-drop-after::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  left: 2px;
+  right: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ui-accent);
+  pointer-events: none;
+}
+
+html[data-layout-edit="1"] .chrome-row.is-drop-before::before {
+  top: -2px;
+}
+
+html[data-layout-edit="1"] .chrome-row.is-drop-after::after {
+  bottom: -2px;
+}
+
+html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-before::before,
+html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
+  left: auto;
+  right: auto;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  height: auto;
+}
+
+html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-before::before {
+  left: -3px;
+}
+
+html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
+  right: -3px;
+}
+
+.chrome-shelf,
+.brush-preview-card,
+.brush-library {
+  position: fixed;
+  z-index: 2100;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line);
+  box-shadow: var(--ui-shadow-2);
+}
+
+.chrome-shelf {
+  /* Above float dock / edge nubs so the menu is tappable on a 402px phone. */
+  z-index: var(--ui-z-sheet-float);
+  width: min(196px, calc(100vw - 16px));
+  padding: 8px;
+}
+
+/* Pro S/O capsules replace Sketchbook edge tabs (desktop dock + roomy float). */
+html[data-slider-skin="pro"] .edge-sliders {
+  display: none;
+}
+
+/* Desktop dock chrome: give leftover column height to the S/O tracks. */
+html[data-chrome="dock"] #dockLeft.is-pro-sliders {
+  overflow: hidden;
+}
+
+html[data-chrome="dock"] #dockLeft.is-pro-sliders #toolRailMount,
+html[data-chrome="dock"] #dockLeft.is-pro-sliders #chromeShelfMount {
+  flex: 0 0 auto;
+}
+
+.chrome-shelf-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.chrome-shelf .chrome-btn {
+  min-height: 56px;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--ui-line);
+  border-radius: 4px;
+}
+
+.chrome-label {
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.chrome-shelf-empty {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+}
+
+/* Two half-height tracks on the rail edge; only the tabs catch the pointer. */
+.edge-sliders {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: 28px;
+  pointer-events: none;
+}
+
+.edge-track {
+  position: relative;
+  flex: 1 1 50%;
+  min-height: 0;
+}
+
+/* Faint guide line so each track reads as a slider lane. */
+.edge-track::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--ui-text);
+  opacity: 0.16;
+}
+
+.edge-nub {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  width: 28px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.edge-nub.is-active {
+  cursor: grabbing;
+}
+
+.edge-nub-tab {
+  width: 12px;
+  height: 22px;
+  border-radius: 0 5px 5px 0;
+  background: var(--ui-accent);
+  pointer-events: none;
+}
+
+.edge-nub[data-edge="opacity"] .edge-nub-tab {
+  background: var(--ui-text);
+  opacity: 0.55;
+}
+
+.edge-nub.is-active .edge-nub-tab {
+  width: 14px;
+  background: var(--ui-accent);
+  opacity: 1;
+}
+
+/* 画世界 Pro：浮窗轨下方 S / O 胶囊竖滑条（空间够才显示）。 */
+.pro-rail-sliders {
+  display: none;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin-top: 4px;
+  padding: 6px 7px 10px;
+  border-top: 1px solid var(--ui-line);
+}
+
+#dockLeft.is-pro-sliders .pro-rail-sliders {
+  display: flex;
+}
+
+.pro-rail-track {
+  position: relative;
+  flex: 1 1 50%;
+  min-height: 48px;
+  border-radius: var(--ui-radius-pill);
+  background: color-mix(in srgb, var(--ui-panel-3) 88%, var(--ui-ink));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-line) 70%, transparent);
+}
+
+.pro-rail-thumb {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid color-mix(in srgb, var(--ui-text) 75%, transparent);
+  /* Default mid-track; JS morphs top/bottom radii to nest into the pill caps. */
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ui-panel) 92%, transparent);
+  color: var(--ui-text);
+  transform: translateX(-50%);
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.pro-rail-thumb.is-active {
+  cursor: grabbing;
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+.pro-rail-glyph {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Square readout: value in the corner, a circle for the current size or opacity. */
+.brush-preview-card {
+  width: 120px;
+  height: 120px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.brush-preview-label {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.brush-preview-dot {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  border-radius: 50%;
+  background: var(--ui-text);
+  transform: translate(-50%, -50%);
+}
+
+html[data-layout-edit="1"] .edge-sliders {
+  pointer-events: none;
+}
+
+.brush-library {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 64px);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border-color: var(--ui-line);
+}
+
+.brush-library-head,
+.brush-library-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  flex: none;
+}
+
+.brush-library-head strong {
+  font-size: 13px;
+}
+
+.brush-library-close,
+.brush-library-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.brush-library-search {
+  margin: 0 10px 8px;
+  height: 28px;
+  border: 1px solid var(--ui-line);
+  border-radius: 4px;
+  background: var(--ui-panel-2);
+  color: inherit;
+  padding: 0 8px;
+}
+
+.brush-library-body {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  border-top: 1px solid var(--ui-line);
+}
+
+.brush-library-nav {
+  width: 72px;
+  flex: none;
+  overflow: auto;
+  border-right: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+}
+
+.brush-library-cat {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 6px;
+  border: none;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--ui-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.brush-library-cat.is-active {
+  color: var(--ui-text);
+  border-left-color: var(--ui-accent);
+  background: var(--ui-panel-3);
+}
+
+.brush-library-list {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.brush-library-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--ui-panel-3);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.brush-library-card.is-active,
+.brush-library-card.is-picked {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+.brush-library-check {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  color: var(--ui-muted);
+}
+
+.brush-library-card.is-picked .brush-library-check {
+  color: var(--ui-accent);
+}
+
+.brush-library-import:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.brush-library-stroke {
+  width: 100%;
+  height: 56px;
+  display: block;
+  background: var(--ui-panel-2);
+  border-radius: 2px;
+}
+
+.brush-library-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.brush-library-size {
+  color: var(--ui-muted);
+}
+
+.brush-library-empty {
+  margin: 12px 4px;
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+
+.layout-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--ui-panel-2);
+  border-bottom: 1px solid var(--ui-accent);
+  color: var(--ui-text);
+}
+
+.layout-edit-bar[hidden] {
+  display: none;
+}
+
+.layout-edit-bar p {
+  margin: 0;
+  font-size: var(--ui-font-xs);
+}
+
+html[data-layout-edit="1"] #canvasStage,
+html[data-layout-edit="1"] #dockRight,
+html[data-layout-edit="1"] .studio-cluster,
+html[data-layout-edit="1"] .collab-topbar,
+html[data-layout-edit="1"] .mobile-corner,
+html[data-layout-edit="1"] .mobile-size-bar,
+html[data-layout-edit="1"] .canvas-zoom-badge,
+html[data-layout-edit="1"] .dock-collapse {
+  pointer-events: none;
+}
+
+html[data-layout-edit="1"] #layoutEditBar,
+html[data-layout-edit="1"] #dockLeft {
+  pointer-events: auto;
 }

@@ -1,0 +1,12 @@
+[package]
+name = "hcp-brush"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Brush session that stamps hokusai .myb dabs into an hcp-document layer"
+
+[dependencies]
+hcp-document = { path = "../hcp-document" }
+serde_json = "1"
+hokusai = { path = "../../third_party/hokusai", default-features = false, features = ["myb-json", "tile-mem"] }

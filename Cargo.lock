@@ -46,6 +46,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hcp-brush"
+version = "0.1.0"
+dependencies = [
+ "hcp-document",
+ "hokusai",
+ "serde_json",
+]
+
+[[package]]
 name = "hcp-brush-api"
 version = "0.1.0"
 dependencies = [
@@ -64,6 +73,8 @@ version = "0.1.0"
 name = "hcp-ffi"
 version = "0.1.0"
 dependencies = [
+ "hcp-brush",
+ "hcp-document",
  "hcp-file",
  "hcp-gallery",
  "serde_json",
@@ -91,9 +102,44 @@ dependencies = [
 name = "hcp-wasm"
 version = "0.1.0"
 dependencies = [
+ "hcp-brush",
+ "hcp-document",
  "hcp-file",
  "hcp-gallery",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "hokusai"
+version = "0.3.0"
+dependencies = [
+ "hokusai-brush",
+ "hokusai-core",
+ "hokusai-tile-mem",
+]
+
+[[package]]
+name = "hokusai-brush"
+version = "0.3.0"
+dependencies = [
+ "hokusai-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "hokusai-core"
+version = "0.3.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "hokusai-tile-mem"
+version = "0.3.0"
+dependencies = [
+ "hokusai-core",
 ]
 
 [[package]]
@@ -200,6 +246,26 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "thiserror"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+dependencies = [
+ "thiserror-impl",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]

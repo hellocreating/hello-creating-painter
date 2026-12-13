@@ -81,8 +81,10 @@
   z-index: 40;
   min-height: 40px; padding: 0 8px; background: var(--ws-panel); border-bottom: 1px solid var(--ws-line);
 }
-.collab-topbar-left, .collab-topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.collab-topbar h1 { margin: 0; font-size: var(--ui-font-md); font-weight: 600; }
+/* App chrome: toolbars never wrap onto a second row; the title absorbs the
+   shrink with an ellipsis instead of pushing buttons around. */
+.collab-topbar-left, .collab-topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.collab-topbar h1 { margin: 0; font-size: var(--ui-font-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .room-badge-private {
   opacity: 0.85;
 }
@@ -350,6 +352,20 @@ body.is-dock-split-dragging * {
 .tool-rail-group-main {
   flex: 1; min-height: var(--ui-hit-pointer); border-bottom: none !important;
   flex-direction: row; padding-top: 0; padding-bottom: 0;
+  position: relative;
+}
+/* 4px corner mark: the whole button is the hit target. */
+.tool-rail-group-main::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 0 4px 4px;
+  border-color: transparent transparent currentColor transparent;
+  pointer-events: none;
 }
 .tool-rail-flyout-toggle {
   width: 100%; height: 13px; flex-shrink: 0;
@@ -728,6 +744,12 @@ body.is-dock-split-dragging * {
 }
 .canvas-brush-cursor.is-visible { opacity: 1; }
 .canvas-brush-cursor.is-eraser { border-style: dashed; outline-style: dashed; }
+/* Small on-screen diameters: dashed strokes break into arcs — keep a solid circle. */
+.canvas-brush-cursor.is-solid-small,
+.canvas-brush-cursor.is-eraser.is-solid-small {
+  border-style: solid;
+  outline-style: solid;
+}
 .canvas-stage.has-brush-cursor #drawCanvas { cursor: none; }
 
 /* Space held: the stage advertises grab before the drag starts. */
@@ -895,6 +917,141 @@ body.is-dock-split-dragging * {
   box-shadow: var(--ui-shadow-1);
   transform: translate(-50%, -50%);
 }
+
+/* Square shade field: hue on top, history column, thin H/S/V bars. */
+.color-picker-root.is-artistic .color-swatch-box { display: none; }
+.color-picker-root.is-artistic .color-swatch-preview { order: 2; }
+.color-picker-root.is-artistic .color-hex-input { height: 22px; font-size: var(--ui-font-xs); }
+.color-picker-root.is-artistic [data-mode-body] { order: 1; }
+
+.krita-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22px;
+  /* Tight like Krita: history column hugs the SV field. */
+  column-gap: 2px;
+  row-gap: 6px;
+}
+.krita-picker-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.krita-picker .color-hue-bar { height: 12px; margin-top: 0; }
+.krita-picker .color-sv-area { max-height: none; }
+.krita-picker .color-hue-cursor {
+  width: 10px;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 2px 0 0 #141414, inset -2px 0 0 #141414;
+}
+.krita-picker .color-sv-cursor {
+  width: 14px;
+  height: 14px;
+  background: transparent;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #141414;
+}
+.krita-picker-history {
+  /* Krita-style: clear + dense flush strip, no spare gap beside the SV square. */
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  height: 100%;
+  align-self: stretch;
+  width: 22px;
+}
+.krita-history-clear,
+.krita-revert {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.krita-history-clear .material-symbols-outlined,
+.krita-revert .material-symbols-outlined { font-size: 14px; }
+.krita-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  /* One outer frame; cells abut with no gap (Krita history column). */
+  border: 1px solid var(--ui-line);
+}
+.krita-history-swatch {
+  width: 100%;
+  height: 12px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+.krita-history-swatch:hover {
+  outline: 1px solid var(--ui-accent);
+  outline-offset: -1px;
+  z-index: 1;
+}
+.krita-picker-channels { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.krita-channel-stack { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.krita-channel {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 14px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #333;
+  cursor: pointer;
+}
+/* Track and thumb share the same height so the handle fills the bar. */
+.krita-channel::-webkit-slider-runnable-track {
+  height: 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.krita-channel::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px;
+  height: 14px;
+  margin: 0;
+  background: #e4e4e4;
+  border: 1px solid #141414;
+  border-radius: 1px;
+  box-sizing: border-box;
+}
+.krita-channel::-moz-range-track {
+  height: 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.krita-channel::-moz-range-thumb {
+  width: 8px;
+  height: 14px;
+  background: #e4e4e4;
+  border: 1px solid #141414;
+  border-radius: 1px;
+  box-sizing: border-box;
+}
+.is-compact .krita-picker .color-sv-area { max-height: 200px; }
+
+#dockRight:not([data-context="view"]) #colorPickerMount[data-picker-layout="artistic"] + #recentPalette,
+#mobilePaletteSheet:has(#mobileColorPickerMount[data-picker-layout="artistic"]) #mobileRecentPalette {
+  display: none;
+}
 .color-wheel-wrap { display: flex; justify-content: center; padding: 4px 0; }
 .color-wheel-stage { position: relative; display: inline-block; line-height: 0; }
 .color-wheel-canvas { border: 1px solid var(--ws-line); touch-action: none; cursor: crosshair; display: block; }
@@ -935,6 +1092,10 @@ body.is-dock-split-dragging * {
 .brush-size-preview-ring.is-eraser {
   border-style: dashed;
   border-color: var(--ui-danger-strong);
+}
+.brush-size-preview-ring.is-solid-small,
+.brush-size-preview-ring.is-eraser.is-solid-small {
+  border-style: solid;
 }
 .brush-size-row {
   flex: 1; min-width: 0; margin: 0; padding: 0 8px 0 6px;
@@ -1546,6 +1707,16 @@ body.is-dock-split-dragging * {
   width: 120px; height: 120px; border-radius: var(--ui-radius-pill);
   box-shadow: 0 0 0 2px var(--ui-scrim);
 }
+.color-triangle-wrap { display: flex; justify-content: center; padding: 0; }
+.color-triangle-stage { position: relative; display: inline-block; line-height: 0; }
+.color-triangle-canvas {
+  border: none; touch-action: none; cursor: crosshair; display: block;
+  border-radius: var(--ui-radius-pill);
+}
+.popup-palette-picker.is-picker-round .color-triangle-canvas {
+  width: 120px; height: 120px;
+  box-shadow: 0 0 0 2px var(--ui-scrim);
+}
 .popup-palette-picker.is-compact .color-sliders { gap: 3px; }
 .popup-palette-picker.is-compact .color-slider-row { font-size: var(--ui-font-xs); gap: 4px; }
 .popup-palette-picker.is-compact .color-slider-row input[type=number] { width: 36px; font-size: var(--ui-font-xs); }
@@ -1568,19 +1739,37 @@ body.is-dock-split-dragging * {
 .popup-palette-recent-seg:hover {
   filter: brightness(1.12);
 }
-.popup-palette-tool-btn {
-  position: absolute; pointer-events: auto; padding: 0;
-  border: 1px solid var(--ui-line-control);
-  background: var(--ui-panel-2); color: var(--ws-text); cursor: pointer;
-  box-shadow: var(--ui-shadow-1);
+.popup-palette-tool-ring {
+  display: block;
+  pointer-events: auto;
 }
-.popup-palette-tool-btn {
-  width: 40px; height: 40px; border-radius: var(--ui-radius-pill);
-  display: inline-flex; align-items: center; justify-content: center;
+.popup-palette-tool-seg {
+  fill: transparent;
+  cursor: pointer;
 }
-.popup-palette-tool-btn.is-active {
-  background: var(--ws-accent); border-color: var(--ws-accent); color: var(--ui-on-accent);
+.popup-palette-tool-seg:hover {
+  fill: var(--ui-panel-3);
 }
+.popup-palette-tool-seg.is-active,
+.popup-palette-tool-seg.is-active:hover {
+  fill: var(--ui-accent);
+}
+.popup-palette-tool-cut {
+  stroke: var(--ui-line-strong);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+.popup-palette-tool-glyph {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-text);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.popup-palette-tool-glyph.is-active { color: var(--ui-on-accent); }
 .popup-palette-tool-icon { font-size: var(--ui-icon-lg); }
 /* 主/背景色：轮盘外独立层（不受 overflow 裁切），叠在轮盘左上 */
 .popup-palette-fg-bg {
@@ -1749,11 +1938,13 @@ body.is-dock-split-dragging * {
 .room-perm-badge.is-on { border-color: var(--ui-ok); color: var(--ui-ok); }
 .room-perm-badge.is-off { border-color: var(--ui-danger); color: var(--ui-danger); }
 
-@media (max-width: 900px) {
-  #collabWorkspace { grid-template-columns: var(--ws-left-w) 1fr; }
-  #dockGutterLeft, #dockGutterRight, #dockRight { display: none; }
-  #dockCenter { grid-column: 2; }
-}
+/* Phones and tablets drop the right dock. The left rail overlays the canvas
+ * instead of reserving a grid column (that column was a tall empty strip). */
+html[data-chrome="float"] #collabWorkspace { grid-template-columns: 1fr; }
+html[data-chrome="float"] #dockGutterLeft,
+html[data-chrome="float"] #dockGutterRight,
+html[data-chrome="float"] #dockRight { display: none; }
+html[data-chrome="float"] #dockCenter { grid-column: 1; }
 
 /* ── 触控命中区（§3.1 / §2.8）──
  * 只放大几何，不改配色与排布，保证两种输入模式仍是同一个产品。 */

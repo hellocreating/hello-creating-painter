@@ -1,0 +1,174 @@
+<script setup lang="ts">
+/**
+ * Root shell: boots the gallery core, then switches between the Vue gallery
+ * and the still board. BoardView owns the workspace markup; the board
+ * controller (board-host.ts) attaches to it once it is mounted.
+ */
+import { nextTick, onMounted, ref, shallowRef, watch } from "vue";
+import { GalleryLibrary, initGalleryCore } from "@hcp/gallery";
+import GalleryView from "./gallery/GalleryView.vue";
+import type { GalleryOpenRequest } from "./gallery/open-request";
+import BoardView from "./board/BoardView.vue";
+import { createBoardBridge, type BoardBridge } from "./board/board-ui";
+import { mountBoardHost } from "./board-host";
+import { makeThumbBlob } from "./gallery/thumb";
+import { engineIdFromLocation } from "./engine-registry";
+import { hydrateBrushPresets } from "./tools/tool-set";
+import { notify } from "./ui/feedback";
+import { isStatusDebugEnabled } from "./util/debug";
+
+const engineId = engineIdFromLocation();
+const debugStatus = isStatusDebugEnabled();
+
+const ready = ref(false);
+const bootError = ref("");
+const mode = ref<"gallery" | "board">("gallery");
+const boardTitle = ref("未命名");
+const boardView = ref<InstanceType<typeof BoardView> | null>(null);
+const bridge = shallowRef<BoardBridge | null>(null);
+const library = shallowRef<GalleryLibrary | null>(null);
+
+let disposeBoard: (() => void) | null = null;
+/** Bumped on every open; a stale async open disposes itself instead of leaking. */
+let openSeq = 0;
+
+/** Tears down the board and shows the gallery. */
+function showGallery(): void {
+  // Invalidate any in-flight open so it cannot mount onto a hidden board.
+  openSeq++;
+  if (disposeBoard) {
+    disposeBoard();
+    disposeBoard = null;
+  }
+  mode.value = "gallery";
+}
+
+/** Opens the still board for a new or existing gallery document. */
+async function openBoard(req: GalleryOpenRequest): Promise<void> {
+  const lib = library.value;
+  if (!lib) return;
+  const seq = ++openSeq;
+  if (disposeBoard) {
+    disposeBoard();
+    disposeBoard = null;
+  }
+
+  let documentId: string;
+  let folderId: string;
+  let title: string | undefined;
+  let openExisting = false;
+  let width = 1920;
+  let height = 1080;
+
+  if (req.kind === "new") {
+    width = req.width;
+    height = req.height;
+    const doc = await lib.createDocument({
+      folderId: req.folderId,
+      title: req.title,
+      width,
+      height,
+    });
+    documentId = doc.id;
+    folderId = doc.folderId;
+    title = doc.title;
+  } else {
+    const doc = lib.getDocument(req.docId);
+    if (!doc) {
+      notify("找不到该作品，已返回图库", "warn");
+      return;
+    }
+    documentId = doc.id;
+    folderId = doc.folderId;
+    title = doc.title;
+    width = doc.width || width;
+    height = doc.height || height;
+    openExisting = true;
+    const url = new URL(window.location.href);
+    url.searchParams.set("doc", documentId);
+    window.history.replaceState({}, "", url);
+  }
+
+  boardTitle.value = title || "未命名";
+  // A fresh bridge per session: selection memory and size start from storage.
+  bridge.value = createBoardBridge();
+  mode.value = "board";
+  // BoardView renders the markup the controller expects; wait for the mount.
+  await nextTick();
+  const root = boardView.value?.rootEl;
+  if (!root || !bridge.value) return;
+  const dispose = await mountBoardHost({
+    root,
+    bridge: bridge.value,
+    engineId,
+    library: lib,
+    documentId,
+    folderId,
+    title,
+    width,
+    height,
+    openExisting,
+    onCloseToGallery: () => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("doc");
+      window.history.replaceState({}, "", url);
+      showGallery();
+    },
+  });
+  // A newer open started while this one was mounting: tear down immediately
+  // instead of overwriting disposeBoard and leaking this session's widgets.
+  if (seq !== openSeq) {
+    dispose();
+    return;
+  }
+  disposeBoard = dispose;
+}
+
+/** Boots gallery, or deep-links ?doc= into the board. */
+async function boot(): Promise<void> {
+  await initGalleryCore();
+  hydrateBrushPresets();
+  const lib = await GalleryLibrary.open({ makeThumb: makeThumbBlob });
+  library.value = lib;
+  ready.value = true;
+  const docId = new URLSearchParams(window.location.search).get("doc");
+  if (docId && lib.getDocument(docId)) {
+    await openBoard({ kind: "open", docId });
+  }
+}
+
+/**
+ * ICP footer stays on the gallery (homepage). The board is an in-app
+ * workspace — hiding the strip there frees canvas height without dropping
+ * the 主页备案号 required by the filing rules.
+ */
+watch(
+  mode,
+  (next) => {
+    document.documentElement.dataset.appMode = next;
+  },
+  { immediate: true },
+);
+
+onMounted(() => {
+  boot().catch((error) => {
+    bootError.value = `启动失败：${error instanceof Error ? error.message : String(error)}`;
+    console.error(error);
+  });
+});
+</script>
+
+<template>
+  <p v-if="bootError" class="boot-error">{{ bootError }}</p>
+  <template v-else-if="ready && library">
+    <GalleryView v-show="mode === 'gallery'" :library="library" @open-board="openBoard" />
+    <BoardView
+      v-if="mode === 'board' && bridge"
+      ref="boardView"
+      :engine-id="engineId"
+      :doc-title="boardTitle"
+      :debug-status="debugStatus"
+      :bridge="bridge"
+    />
+  </template>
+</template>

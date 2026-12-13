@@ -35,7 +35,7 @@ pub struct GalleryFolder {
     pub cover_doc_id: Option<String>,
 }
 
-/// One document row. Package bytes live at `abccan_path`; this struct does not hold them.
+/// One document row. Bytes live under `doc/{id}/…` in the shell, not in this struct.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GalleryDocument {
@@ -45,8 +45,6 @@ pub struct GalleryDocument {
     pub updated_at: String,
     pub width: u32,
     pub height: u32,
-    /// Relative path of the `.abccan` package directory.
-    pub abccan_path: String,
 }
 
 /// Whole library index. Trash is a separate list, not a folder row.
@@ -63,14 +61,16 @@ pub struct LibraryIndex {
     pub recent: Vec<String>,
 }
 
-/// What the shell must do to package directories after a successful command.
+/// What the shell must do to stored bytes after a successful command.
+/// Moving between folders and the trash does not move bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum PathEffect {
-    /// Copy the package directory, then delete the source.
-    MovePackage { from: String, to: String },
-    /// Delete the package directory.
-    DeletePackage { path: String },
+    /// Delete `doc/{id}/psd`, `hcpcan`, `thumb`, and `draft/{id}`.
+    DeleteBytes {
+        #[serde(rename = "documentId")]
+        document_id: String,
+    },
 }
 
 /// Result of one index command. `error` is set when the index was left unchanged.

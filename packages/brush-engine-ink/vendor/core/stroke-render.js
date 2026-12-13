@@ -72,6 +72,43 @@
       };
 
       /**
+       * Soft eraser mask: a fully opaque core and a fade out to the rim.
+       * destination-out later uses this alpha as how much to clear.
+       */
+      proto._stampSoftEraser = function(buf, pxPoints, sizePx, hardness) {
+        const radius = Math.max(0.5, sizePx / 2);
+        const core = Math.max(0, Math.min(1, hardness)) * radius;
+        const step = Math.max(1, radius * 0.35);
+        buf.save();
+        buf.globalCompositeOperation = 'source-over';
+        const stamp = (x, y) => {
+          const fade = buf.createRadialGradient(x, y, core, x, y, radius);
+          fade.addColorStop(0, 'rgba(0,0,0,1)');
+          fade.addColorStop(1, 'rgba(0,0,0,0)');
+          buf.fillStyle = fade;
+          buf.beginPath();
+          buf.arc(x, y, radius, 0, Math.PI * 2);
+          buf.fill();
+        };
+        if (!pxPoints.length) {
+          buf.restore();
+          return;
+        }
+        stamp(pxPoints[0].x, pxPoints[0].y);
+        for (let i = 1; i < pxPoints.length; i += 1) {
+          const prev = pxPoints[i - 1];
+          const next = pxPoints[i];
+          const travel = Math.hypot(next.x - prev.x, next.y - prev.y);
+          const steps = Math.max(1, Math.ceil(travel / step));
+          for (let s = 1; s <= steps; s += 1) {
+            const t = s / steps;
+            stamp(prev.x + (next.x - prev.x) * t, prev.y + (next.y - prev.y) * t);
+          }
+        }
+        buf.restore();
+      };
+
+      /**
        * 蒙版通道贴笔：暗色/橡皮隐藏（destination-out），亮色显现（白 source-over）。
        */
       proto._blitMaskStrokeBuffer = function(targetCtx, opacity, eraser, options) {
@@ -155,11 +192,12 @@
       /**
        * 解析 perfect-freehand 选项（整笔或单段）。
        * 几何 taper 读 segment / 预设，缺省 false；strokePart 只控制圆帽。
+       * 缺省不根据速度模拟压感。要速度影响笔画，写在笔刷设置里。
        */
       proto._freehandOptionsFor = function(segment, sizePx, strokePart) {
         const part = strokePart || segment.strokePart || 'mid';
         const simulatePressure = segment.simulatePressure == null
-          ? true
+          ? false
           : Boolean(segment.simulatePressure);
         const freehandOpts = { simulatePressure };
         if (segment.streamline != null) freehandOpts.streamline = Number(segment.streamline);
@@ -431,6 +469,13 @@
         const opacity = style.opacity != null ? clamp(Number(style.opacity), 0, 1) : 1;
         const flow = style.flow != null ? clamp(Number(style.flow), 0, 1) : 1;
         const strokeId = stroke.stroke_id || '';
+
+        if (tool === 'eraser' && style.hardness != null && Number(style.hardness) < 0.999) {
+          const buf = this._clearStrokeBuffer();
+          this._stampSoftEraser(buf, pxPoints, this._strokeSizePx(style), Number(style.hardness));
+          this._blitStrokeBuffer(dest, opacity, true, blitOpts);
+          return true;
+        }
 
         if (this.pixelMode) {
           this.stampPixelStrokePath(

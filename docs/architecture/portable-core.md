@@ -54,7 +54,7 @@
   hcp-gallery    库索引
   hcp-file       .abccan / .abcbru
   hcp-document   图层树、RGBA 缓冲、撤销
-  hcp-brush      纯 Rust 笔刷（圆头、橡皮，其后补工具）
+  hcp-brush      纯 Rust 笔刷（hokusai + `.myb` dab → 图层 RGBA；形状/填充仍在本 crate）
   hcp-brush-api  笔刷契约
   hcp-input      指针与视图数学
 ```
@@ -72,7 +72,7 @@
 | `library.ts` 的夹、回收站、最近、封面是否失效 | `hcp-gallery` | 按相对路径读写字节 |
 | `abccan-*.ts` / `abcbru.ts` 的目录布局、gzip、字段 | `hcp-file` | 把编好的字节写入存储；PNG 预览由壳画好再交进去 |
 | 图层树、蒙版、混合、撤销、笔画记录 | `hcp-document` | 无 |
-| dab、橡皮、填充、形状、吸管、合成 | `hcp-brush`（纯 Rust，输出 RGBA） | 把核心返回的缓冲贴到窗口 |
+| dab、橡皮、填充、形状、吸管、合成 | `hcp-brush`（hokusai + `.myb`，输出图层 RGBA） | 把核心返回的缓冲贴到窗口；Web 不再走 Emscripten libmypaint |
 | `apps/app-web` 的面板、对话框、手势、主题 | 不进核心 | 各端自己的界面 |
 | `brush-engine-ink` 与 vendor | **退出权威**。切片 4 从默认引擎移除 | 不留第二套图层或像素规则 |
 
@@ -132,7 +132,7 @@
 | **1（已完成）** | 图库状态机；`.abccan` / `.abcbru` 内存编解码；`hcp-ffi` 与 `hcp-wasm` | 笔刷、七个壳 | §7 |
 | **2（下一刀）** | `hcp-document` 的图层 RGBA、撤销；`hcp-brush` 的圆头笔与橡皮；视图数学。网页默认改画核心帧缓冲 | 填充、形状、组、蒙版、删 ink 包、新壳 | §8 |
 | **3** | 填充、渐变、直线、矩形、椭圆、吸管、组、蒙版、混合模式。仍是同一份 CPU 合成 | 新壳 | 这些工具的结果测试不依赖 Canvas；七个 target 仍 check 通过 |
-| **4** | `.abccan` 存核心笔画。默认引擎不再加载 ink。`brush-engine-ink` 退出产品路径 | 翻译 vendor | 网页上画一笔不再执行 `vendor/` |
+| **4** | 不再写 `.abccan`。笔画进 `.hcpcan`，保存的工程是 `.psd`。见文档仓 `docs/formats/psd-hcpcan-abcbru.md` | 在该规范确认前写编码器 | 规范确认后再实现 |
 | **5** | 六个原生壳只贴 RGBA、送指针、链接 `hcp-ffi` | 重写笔刷 | 同一夹具在七端的图层与像素一致 |
 | **P5** | Pyawa 宿主 | — | 宿主在领域层，七个 target 都能 check |
 

@@ -1,0 +1,14 @@
+[package]
+name = "hokusai-brush"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+description = "libmypaint .myb JSON read/write for hokusai"
+repository = "https://github.com/reearth/hokusai"
+
+[dependencies]
+hokusai-core = { path = "../hokusai-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

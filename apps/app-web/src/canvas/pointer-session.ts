@@ -6,6 +6,9 @@
  */
 
 import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
+import { mapPressure } from "./pressure-settings";
+import { shellScale } from "../shell-scale";
+import { createPickLoupe } from "./pick-loupe";
 import type { CanvasViewportHandle } from "./viewport";
 
 /** Paint tools that yield to a still long-press and sample a colour instead. */
@@ -85,6 +88,23 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   /** Zoom-tool drag. A short press still steps zoom; a real rectangle fits. */
   let zoomDrag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
   let zoomMarquee: HTMLElement | null = null;
+  const loupe = createPickLoupe();
+
+  /**
+   * Samples the canvas under the pointer with the eyedropper and refreshes
+   * the loupe ring / magnifier. Used on hold-start and while dragging.
+   */
+  function sampleWithLoupe(clientX: number, clientY: number, sample: PointerSample): void {
+    engine.beginStroke(sample);
+    loupe.update({
+      clientX,
+      clientY,
+      newColor: engine.getParams().color,
+      canvas,
+      canvasX01: sample.x,
+      canvasY01: sample.y,
+    });
+  }
 
   /** Converts a pointer event into a normalized sample for the engine. */
   function sampleFromEvent(event: PointerEvent): PointerSample {
@@ -96,10 +116,30 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       buttons: event.buttons,
       pointerId: event.pointerId,
     };
-    if (event.pressure > 0) sample.pressure = event.pressure;
+    // Device pressure runs through the user's curve (or a full press when off).
+    if (event.pressure > 0) sample.pressure = mapPressure(event.pressure);
     if ("tiltX" in event) sample.tiltX = event.tiltX;
     if ("tiltY" in event) sample.tiltY = event.tiltY;
+    if (Number.isFinite(event.timeStamp)) sample.time = event.timeStamp;
     return sample;
+  }
+
+  /**
+   * Expands one pointer event into every sample the browser coalesced.
+   * `pointermove` alone is about one point per frame; the rest of a fast
+   * curve is in this list. Without it, libmypaint draws straight chords.
+   */
+  function samplesFromEvent(event: PointerEvent): PointerSample[] {
+    const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
+    const events = coalesced.length > 0 ? coalesced : [event];
+    return events.map((item) => sampleFromEvent(item));
+  }
+
+  /** Feeds every coalesced sample into the open stroke, in order. */
+  function drawSamples(samples: PointerSample[]): void {
+    if (samples.length === 0) return;
+    engine.beginStroke(samples[0]);
+    for (let i = 1; i < samples.length; i += 1) engine.addSample(samples[i]);
   }
 
   /**
@@ -130,10 +170,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       document.body.appendChild(zoomMarquee);
       stage.classList.add("is-zoom-marquee");
     }
-    zoomMarquee.style.left = `${Math.min(x0, x1)}px`;
-    zoomMarquee.style.top = `${Math.min(y0, y1)}px`;
-    zoomMarquee.style.width = `${Math.abs(x1 - x0)}px`;
-    zoomMarquee.style.height = `${Math.abs(y1 - y0)}px`;
+    // The marquee is fixed on <body> (pre-scale CSS px); client coords are visual.
+    const inv = 1 / shellScale();
+    zoomMarquee.style.left = `${Math.min(x0, x1) * inv}px`;
+    zoomMarquee.style.top = `${Math.min(y0, y1) * inv}px`;
+    zoomMarquee.style.width = `${Math.abs(x1 - x0) * inv}px`;
+    zoomMarquee.style.height = `${Math.abs(y1 - y0) * inv}px`;
   }
 
   /**
@@ -164,7 +206,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function clearArmed(): void {
     if (!armed) return;
     window.clearTimeout(armed.timer);
-    if (armed.picking) engine.setParams({ tool: armed.tool });
+    if (armed.picking) {
+      loupe.hide();
+      engine.setParams({ tool: armed.tool });
+    }
     armed = null;
   }
 
@@ -174,6 +219,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    */
   function onPointerDown(event: PointerEvent): void {
     if (deps.isPinching()) return;
+    seenSamples.clear();
     deps.dismissTransientUi();
 
     // Zoom tool never paints. Alt-click and right-click step out immediately.
@@ -221,8 +267,25 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
           if (!armed || armed.pointerId !== pointerId || armed.picking) return;
           armed.picking = true;
           const latest = armed.samples[armed.samples.length - 1] || sample;
+          const oldColor = engine.getParams().color;
           engine.setParams({ tool: "eyedropper" });
           engine.beginStroke(latest);
+          loupe.show({
+            clientX: armed.x,
+            clientY: armed.y,
+            oldColor,
+            canvas,
+            canvasX01: latest.x,
+            canvasY01: latest.y,
+          });
+          loupe.update({
+            clientX: armed.x,
+            clientY: armed.y,
+            newColor: engine.getParams().color,
+            canvas,
+            canvasX01: latest.x,
+            canvasY01: latest.y,
+          });
           deps.syncToolbar();
         }, HOLD_PICK_MS),
       };
@@ -234,41 +297,88 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (tool === "eyedropper") deps.syncToolbar();
   }
 
-  /** Continues the active stroke, pans the view, or grows the zoom rectangle. */
-  function onPointerMove(event: PointerEvent): void {
+  /** Pans the view or grows the zoom rectangle. Returns true when the event was used. */
+  function onViewDrag(event: PointerEvent): boolean {
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
       const width = Math.abs(event.clientX - zoomDrag.x);
       const height = Math.abs(event.clientY - zoomDrag.y);
       if (width >= 4 || height >= 4) zoomDrag.moved = true;
       if (zoomDrag.moved) paintZoomMarquee(zoomDrag.x, zoomDrag.y, event.clientX, event.clientY);
-      return;
+      return true;
     }
     if (panPointerId === event.pointerId) {
-      viewport.panBy(event.clientX - lastPanX, event.clientY - lastPanY);
+      // Client deltas are visual px; panBy wants pre-scale stage px.
+      const inv = 1 / shellScale();
+      viewport.panBy((event.clientX - lastPanX) * inv, (event.clientY - lastPanY) * inv);
       lastPanX = event.clientX;
       lastPanY = event.clientY;
-      return;
+      return true;
     }
+    return false;
+  }
+
+  /**
+   * Continues a stroke from every coalesced sample in this event.
+   * View drags are ignored so a pan does not also paint.
+   */
+  function onDrawMove(event: PointerEvent): void {
+    if (zoomDrag && zoomDrag.pointerId === event.pointerId) return;
+    if (panPointerId === event.pointerId) return;
     if (armed && armed.pointerId === event.pointerId) {
-      if (armed.picking) return;
-      const sample = sampleFromEvent(event);
+      if (armed.picking) {
+        // Drag while picking: keep sampling under the finger and move the loupe.
+        // Defer chrome sync to pointer-up so float UI does not thrash every move.
+        const latest = sampleFromEvent(event);
+        armed.samples.push(latest);
+        sampleWithLoupe(event.clientX, event.clientY, latest);
+        return;
+      }
+      const incoming = freshSamples(samplesFromEvent(event));
       const moved = Math.hypot(event.clientX - armed.x, event.clientY - armed.y);
       if (moved < HOLD_PICK_SLOP) {
-        // Keep the sample that a later hold or a short tap should use.
-        armed.samples.push(sample);
+        // Keep the samples that a later hold or a short tap should use.
+        armed.samples.push(...incoming);
         return;
       }
       window.clearTimeout(armed.timer);
-      const samples = armed.samples.concat(sample);
+      const samples = armed.samples.concat(incoming);
       armed = null;
       activePointerId = event.pointerId;
       drawing = true;
-      engine.beginStroke(samples[0]);
-      for (let i = 1; i < samples.length; i += 1) engine.addSample(samples[i]);
+      drawSamples(samples);
       return;
     }
     if (activePointerId !== event.pointerId) return;
-    engine.addSample(sampleFromEvent(event));
+    for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
+  }
+
+  /** Samples already queued this stroke, so raw and move events are not drawn twice. */
+  const seenSamples = new Set<string>();
+
+  /**
+   * Drops samples already queued. `pointerrawupdate` and the later `pointermove`
+   * can both carry the same coalesced points, including ones that are not the latest.
+   */
+  function freshSamples(samples: PointerSample[]): PointerSample[] {
+    const fresh: PointerSample[] = [];
+    for (const sample of samples) {
+      const id = `${sample.time ?? "x"}|${sample.x.toFixed(5)}|${sample.y.toFixed(5)}|${sample.pressure ?? ""}`;
+      if (seenSamples.has(id)) continue;
+      seenSamples.add(id);
+      fresh.push(sample);
+    }
+    return fresh;
+  }
+
+  /** Frame-rate move for view drags. Strokes also arrive here when raw events are absent. */
+  function onPointerMove(event: PointerEvent): void {
+    if (onViewDrag(event)) return;
+    onDrawMove(event);
+  }
+
+  /** High-rate pen samples. The matching pointermove point is ignored by `freshSamples`. */
+  function onPointerRaw(event: Event): void {
+    onDrawMove(event as PointerEvent);
   }
 
   /** Ends the active stroke, pan, or zoom-tool drag. */
@@ -288,12 +398,17 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       window.clearTimeout(press.timer);
       armed = null;
       if (event.type === "pointercancel") {
-        if (press.picking) engine.setParams({ tool: press.tool });
+        if (press.picking) {
+          loupe.hide();
+          engine.setParams({ tool: press.tool });
+        }
         return;
       }
       if (press.picking) {
         // Colour stays; the tool the user was holding comes back.
+        loupe.hide();
         engine.setParams({ tool: press.tool });
+        // Eyedropper changed chrome colours — full toolbar sync is warranted.
         deps.syncToolbar();
         deps.commitEdit();
         return;
@@ -305,19 +420,23 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       engine.endStroke(dot);
       drawing = false;
       deps.commitEdit();
-      deps.syncToolbar();
+      // Paint strokes already refresh undo via commitEdit; skip full syncToolbar
+      // (Vue colour + layers + edge place) which froze float/mobile chrome.
       return;
     }
     if (activePointerId !== event.pointerId) return;
+    const endedTool = engine.getParams().tool;
     engine.endStroke(sampleFromEvent(event));
+    seenSamples.clear();
     activePointerId = null;
     drawing = false;
     deps.commitEdit();
-    deps.syncToolbar();
+    if (endedTool === "eyedropper") deps.syncToolbar();
   }
 
   canvas.addEventListener("pointerdown", onPointerDown);
   canvas.addEventListener("pointermove", onPointerMove);
+  canvas.addEventListener("pointerrawupdate", onPointerRaw);
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("pointercancel", onPointerUp);
   // Capture can fail (the pointer already ended). Without this, a long-press
@@ -337,16 +456,19 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         clearZoomMarquee();
       }
       if (activePointerId != null) engine.cancelStroke();
+      seenSamples.clear();
       activePointerId = null;
       drawing = false;
     },
-    /** Removes listeners and any zoom overlay. */
+    /** Removes listeners and any zoom / loupe overlay. */
     destroy(): void {
       clearArmed();
+      loupe.hide();
       zoomDrag = null;
       clearZoomMarquee();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
+      canvas.removeEventListener("pointerrawupdate", onPointerRaw);
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);
       window.removeEventListener("pointerup", onPointerUp);

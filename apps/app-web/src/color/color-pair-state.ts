@@ -27,6 +27,8 @@ export class ColorPairState {
   background: string;
   activeSlot: ColorSlot;
   private onChange: (snap: ColorPairSnapshot) => void;
+  /** Coalesces localStorage writes; live picker drags must not hit disk every move. */
+  private saveTimer = 0;
 
   constructor(options: ColorPairOptions = {}) {
     this.onChange = options.onChange || (() => {});
@@ -47,13 +49,22 @@ export class ColorPairState {
     this.onChange(this.getSnapshot());
   }
 
-  /** Writes a color into fg or bg and persists. */
+  /**
+   * Writes a color into fg or bg.
+   * Persistence is debounced so SV/hue drags on mobile do not sync-write
+   * localStorage on every pointermove (that froze the page).
+   */
   setColor(slot: ColorSlot, hex: string): void {
     const next = String(hex || "").toLowerCase();
     if (!isHexColor(next)) return;
-    if (slot === "bg") this.background = next;
-    else this.foreground = next;
-    this._save();
+    if (slot === "bg") {
+      if (this.background === next) return;
+      this.background = next;
+    } else {
+      if (this.foreground === next) return;
+      this.foreground = next;
+    }
+    this.scheduleSave();
     this.onChange(this.getSnapshot());
   }
 
@@ -67,8 +78,17 @@ export class ColorPairState {
     const tmp = this.foreground;
     this.foreground = this.background;
     this.background = tmp;
-    this._save();
+    this.persistNow();
     this.onChange(this.getSnapshot());
+  }
+
+  /** Flushes any pending localStorage write immediately (call on commit / unload). */
+  persistNow(): void {
+    if (this.saveTimer) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = 0;
+    }
+    this._save();
   }
 
   /** Snapshot used by dock / popup UI. */
@@ -93,6 +113,15 @@ export class ColorPairState {
     } catch {
       /* ignore */
     }
+  }
+
+  /** Debounces disk writes so continuous picker input stays on the main thread. */
+  private scheduleSave(): void {
+    if (this.saveTimer) return;
+    this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = 0;
+      this._save();
+    }, 250);
   }
 
   private _save(): void {

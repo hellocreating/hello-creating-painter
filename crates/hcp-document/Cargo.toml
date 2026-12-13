@@ -3,6 +3,6 @@ name = "hcp-document"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Hello Creating! Painter document model (layers, strokes, .abccan-facing types)"
+description = "Still-image layers, RGBA8 pixels, and undo"
 
 [dependencies]

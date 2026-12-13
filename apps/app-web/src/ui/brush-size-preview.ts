@@ -23,6 +23,8 @@ const SIZED_TOOLS: ReadonlySet<BrushTool> = new Set<BrushTool>([
 const MIN_DIAMETER = 4;
 const MAX_DIAMETER = 32;
 const MAX_SIZE = 128;
+/** Matches canvas cursor: dashed rings below this look like four arcs. */
+const SOLID_BELOW_PX = 18;
 
 export type BrushSizePreviewHandle = {
   /** Resizes the ring for `size` and switches to the eraser outline when needed. */
@@ -58,6 +60,7 @@ export function createBrushSizePreview(strip: HTMLElement): BrushSizePreviewHand
       ring.style.width = `${diameter}px`;
       ring.style.height = `${diameter}px`;
       ring.classList.toggle("is-eraser", tool === "eraser");
+      ring.classList.toggle("is-solid-small", diameter < SOLID_BELOW_PX);
     },
     destroy(): void {
       ring.remove();

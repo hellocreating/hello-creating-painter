@@ -12,13 +12,20 @@ import {
 } from "@hcp/gallery";
 import {
   SVG_ERASER,
+  SVG_ERASER_SOFT,
+  SVG_HAND,
   SVG_HIGHLIGHTER,
+  SVG_LASSO,
   SVG_LINE,
   SVG_PAINT_BUCKET,
   SVG_PAINTBRUSH,
+  SVG_PEN,
   SVG_PENCIL,
   SVG_PIPETTE,
+  SVG_SELECT_RECT,
   SVG_SPRAY_CAN,
+  SVG_WAND,
+  SVG_ZOOM,
   type ToolIconMeta,
 } from "../icons";
 import { getActiveEntryId, getGroupEntryId, setActiveEntryId, setGroupEntryId } from "./tool-store";
@@ -46,11 +53,16 @@ export type ToolGroup = {
   label: string;
   defaultEntryId: string;
   entries: ToolEntry[];
+  /**
+   * When set, the group's main rail button always shows this entry's glyph
+   * (flyout items keep their own icons). Use when variants share one chrome look.
+   */
+  railIconEntryId?: string;
 };
 
 /** Extra glyphs for presets whose Material ligature alone reads poorly. */
 const PRESET_ICONS: Record<string, ToolIconMeta> = {
-  "core.brush.round": { icon: "brush" },
+  "core.brush.round": { icon: "edit", svgHtml: SVG_PEN },
   "core.brush.pencil": { icon: "edit", svgHtml: SVG_PENCIL },
   "core.brush.marker": { icon: "border_color", svgHtml: SVG_HIGHLIGHTER },
   "core.brush.calligraphy": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
@@ -65,7 +77,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     id: "core.brush.round",
     label: "圆头笔",
     tool: "brush",
-    icon: "brush",
+    icon: "edit",
     dynamics: {
       thinning: 0.5,
       smoothing: 0.5,
@@ -156,8 +168,28 @@ const groups: ToolGroup[] = [
   {
     id: "eraser",
     label: "橡皮",
-    defaultEntryId: "core.eraser",
-    entries: [{ id: "core.eraser", label: "橡皮", tool: "eraser", icon: "ink_eraser", svgHtml: SVG_ERASER }],
+    defaultEntryId: "core.eraser.hard",
+    // Soft/hard share one rail glyph; soft keeps its flyout circle.
+    railIconEntryId: "core.eraser.hard",
+    entries: [
+      {
+        id: "core.eraser.hard",
+        label: "硬橡皮",
+        tool: "eraser",
+        icon: "ink_eraser",
+        svgHtml: SVG_ERASER,
+        dynamics: { hardness: 1, opacity: 1 },
+      },
+      {
+        id: "core.eraser.soft",
+        label: "软橡皮",
+        tool: "eraser",
+        icon: "ink_eraser",
+        svgHtml: SVG_ERASER_SOFT,
+        // Inner third is fully cleared; the rest fades out to the rim.
+        dynamics: { hardness: 0.3, opacity: 1 },
+      },
+    ],
   },
   {
     id: "fill",
@@ -196,12 +228,22 @@ const groups: ToolGroup[] = [
     ],
   },
   {
+    id: "selection",
+    label: "选区",
+    defaultEntryId: "core.select.rect",
+    entries: [
+      { id: "core.select.rect", label: "框选", tool: "selectRect", icon: "crop_free", svgHtml: SVG_SELECT_RECT },
+      { id: "core.select.lasso", label: "套索", tool: "selectLasso", icon: "gesture", svgHtml: SVG_LASSO },
+      { id: "core.select.wand", label: "魔棒", tool: "selectWand", icon: "wand_stars", svgHtml: SVG_WAND },
+    ],
+  },
+  {
     id: "view",
     label: "视图",
     defaultEntryId: "core.view.hand",
     entries: [
-      { id: "core.view.hand", label: "抓手", viewportTool: "hand", icon: "pan_tool" },
-      { id: "core.view.zoom", label: "缩放", viewportTool: "zoom", icon: "zoom_in" },
+      { id: "core.view.hand", label: "抓手", viewportTool: "hand", icon: "pan_tool", svgHtml: SVG_HAND },
+      { id: "core.view.zoom", label: "缩放", viewportTool: "zoom", icon: "zoom_in", svgHtml: SVG_ZOOM },
     ],
   },
 ];
@@ -237,6 +279,12 @@ export function findEntry(entryId: string): ToolEntry | undefined {
 export function entryOfGroup(group: ToolGroup, entryId?: string): ToolEntry {
   const wanted = entryId || group.defaultEntryId;
   return group.entries.find((entry) => entry.id === wanted) || group.entries[0];
+}
+
+/** Glyph entry for a group's main rail button (honors `railIconEntryId`). */
+export function railIconEntryOfGroup(group: ToolGroup, activeEntryId?: string): ToolEntry {
+  if (group.railIconEntryId) return entryOfGroup(group, group.railIconEntryId);
+  return entryOfGroup(group, activeEntryId);
 }
 
 /** Remembered entry for a group's main button, validated against the registry. */

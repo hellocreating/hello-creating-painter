@@ -1,6 +1,69 @@
 /**
  * Small OPFS helpers for reading/writing files and directories under the library root.
+ * A SecurityError from the page thread is retried in a worker: that is the error
+ * Chrome and Safari raise when the page itself may not call `getFileHandle`.
  */
+
+type WorkerResponse = {
+  id: number;
+  ok: boolean;
+  missing?: boolean;
+  data?: ArrayBuffer;
+  message?: string;
+};
+
+let worker: Worker | null = null;
+let requestId = 0;
+const pending = new Map<number, (response: WorkerResponse) => void>();
+
+/**
+ * True when the browser blocked an OPFS call.
+ * Huawei WebView 132 and some engines throw DOMException that is not
+ * `instanceof Error`, so name/message are read without that check.
+ */
+export function isPolicyError(error: unknown): boolean {
+  if (error == null || typeof error !== "object") return false;
+  const name = "name" in error ? String((error as { name?: unknown }).name) : "";
+  if (name === "SecurityError" || name === "NotAllowedError") return true;
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message).toLowerCase() : "";
+  return message.includes("security policy") || message.includes("getfilehandle");
+}
+
+/** One path segment that `getFileHandle` will accept. */
+function assertSegment(part: string): void {
+  if (part === "." || part === ".." || part.includes("\\") || part.includes("\0") || part.includes("/")) {
+    throw new Error(`非法文件名：${part}`);
+  }
+}
+
+/** Worker that repeats an OPFS read or write after the page thread is refused. */
+function opfsWorker(): Worker {
+  if (worker) return worker;
+  worker = new Worker(new URL("./opfs-worker.ts", import.meta.url), { type: "module" });
+  worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+    const resolve = pending.get(event.data.id);
+    if (!resolve) return;
+    pending.delete(event.data.id);
+    resolve(event.data);
+  };
+  return worker;
+}
+
+/** Sends one read or write to the OPFS worker and waits for its reply. */
+function callWorker(
+  dir: FileSystemDirectoryHandle,
+  op: "read" | "write",
+  path: string,
+  data?: ArrayBuffer,
+): Promise<WorkerResponse> {
+  const id = ++requestId;
+  const reply = new Promise<WorkerResponse>((resolve) => {
+    pending.set(id, resolve);
+  });
+  opfsWorker().postMessage({ id, op, dir, path, data }, data ? [data] : []);
+  return reply;
+}
 
 /** Returns the browser origin-private file system root. */
 export async function getOpfsRoot(): Promise<FileSystemDirectoryHandle> {
@@ -18,6 +81,7 @@ export async function ensureDir(
   const parts = path.split("/").filter(Boolean);
   let dir = root;
   for (const part of parts) {
+    assertSegment(part);
     dir = await dir.getDirectoryHandle(part, { create: true });
   }
   return dir;
@@ -31,6 +95,7 @@ export async function getDir(
   const parts = path.split("/").filter(Boolean);
   let dir = root;
   for (const part of parts) {
+    assertSegment(part);
     dir = await dir.getDirectoryHandle(part, { create: false });
   }
   return dir;
@@ -42,11 +107,19 @@ export async function writeTextFile(
   path: string,
   text: string,
 ): Promise<void> {
-  const { dir, name } = await splitParent(root, path, true);
-  const handle = await dir.getFileHandle(name, { create: true });
-  const writable = await handle.createWritable();
-  await writable.write(text);
-  await writable.close();
+  try {
+    const { dir, name } = await splitParent(root, path, true);
+    const handle = await dir.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(text);
+    await writable.close();
+  } catch (error) {
+    if (!isPolicyError(error)) throw error;
+    const encoded = new TextEncoder().encode(text);
+    const copy = encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength);
+    const response = await callWorker(root, "write", path, copy);
+    if (!response.ok) throw new Error(response.message || "无法写入图库文件");
+  }
 }
 
 /** Reads a UTF-8 text file; returns null if missing. */
@@ -59,8 +132,17 @@ export async function readTextFile(
     const handle = await dir.getFileHandle(name, { create: false });
     const file = await handle.getFile();
     return file.text();
-  } catch {
-    return null;
+  } catch (error) {
+    if (!isPolicyError(error)) return null;
+    // Worker may work on Chrome when the page is refused. On Huawei both fail;
+    // any worker failure is treated as missing so boot never dies on OPFS.
+    try {
+      const response = await callWorker(root, "read", path);
+      if (!response.ok || response.missing || !response.data) return null;
+      return new TextDecoder().decode(response.data);
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -70,11 +152,19 @@ export async function writeBlobFile(
   path: string,
   blob: Blob,
 ): Promise<void> {
-  const { dir, name } = await splitParent(root, path, true);
-  const handle = await dir.getFileHandle(name, { create: true });
-  const writable = await handle.createWritable();
-  await writable.write(blob);
-  await writable.close();
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  try {
+    const { dir, name } = await splitParent(root, path, true);
+    const handle = await dir.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(bytes);
+    await writable.close();
+  } catch (error) {
+    if (!isPolicyError(error)) throw error;
+    const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const response = await callWorker(root, "write", path, copy);
+    if (!response.ok) throw new Error(response.message || "无法写入图库文件");
+  }
 }
 
 /** Reads a file as Blob; returns null if missing. */
@@ -86,8 +176,15 @@ export async function readBlobFile(
     const { dir, name } = await splitParent(root, path, false);
     const handle = await dir.getFileHandle(name, { create: false });
     return handle.getFile();
-  } catch {
-    return null;
+  } catch (error) {
+    if (!isPolicyError(error)) return null;
+    try {
+      const response = await callWorker(root, "read", path);
+      if (!response.ok || response.missing || !response.data) return null;
+      return new Blob([response.data]);
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -139,6 +236,7 @@ async function splitParent(
 ): Promise<{ dir: FileSystemDirectoryHandle; name: string }> {
   const parts = path.split("/").filter(Boolean);
   if (parts.length === 0) throw new Error("empty path");
+  for (const part of parts) assertSegment(part);
   const name = parts[parts.length - 1];
   const parentParts = parts.slice(0, -1);
   let dir = root;

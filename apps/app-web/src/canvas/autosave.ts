@@ -1,10 +1,9 @@
 /**
- * Debounced autosave into `drafts/{docId}/`.
+ * Debounced autosave into `draft/{docId}`.
  *
- * Drafts sit beside the document packages, never inside them: a quota error or
- * a half-written draft must not be able to damage a file the user saved on
- * purpose. The board decides at open time whether a draft is newer than the
- * package and offers recovery.
+ * The project bytes are not rewritten here. A quota error on the draft must
+ * not replace a save the user asked for. The board decides at open time
+ * whether a draft is newer than the package and offers recovery.
  */
 
 import type { BrushEngine, DocumentView } from "@hcp/brush-api";
@@ -21,7 +20,7 @@ export type AutosaveOptions = {
   getTitle: () => string;
   /** Viewport at write time, stored on the draft next to the engine snapshot. */
   getView?: () => DocumentView;
-  /** True while a stroke or gesture is live; writes are deferred until it ends. */
+  /** True while a stroke or S/O drag is live; writes are deferred until it ends. */
   isDrawing: () => boolean;
   /** Called on every write attempt; errors are throttled to one per episode. */
   onState?: (state: AutosaveState, detail?: string) => void;
@@ -129,14 +128,26 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
     return running;
   }
 
-  /** Queues a write after `delayMs`, replacing any pending timer. */
+  /**
+   * Queues a write after `delayMs`, then prefers an idle slot so export work
+   * does not land on the same frame as the next stroke.
+   */
   function schedule(): void {
     dirty = true;
     failing = false;
     clearTimer();
     timer = window.setTimeout(() => {
       timer = null;
-      void flush();
+      const requestIdle = (window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }).requestIdleCallback;
+      if (requestIdle) {
+        requestIdle(() => {
+          void flush();
+        }, { timeout: 2000 });
+      } else {
+        void flush();
+      }
     }, delayMs);
   }
 

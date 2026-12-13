@@ -1,0 +1,172 @@
+<script setup lang="ts">
+/**
+ * The 设置 entry in the topbar menu plus the floating settings window it
+ * opens. Categories sit in a left nav and each renders its panel on the
+ * right; the window teleports to body and closes on Escape, the backdrop,
+ * or the × button. Escape/focus-trap/scroll-lock come from the shared
+ * `dialog-shell` (same as `ui/dialog.ts`).
+ */
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import PressureSettings from "../canvas/PressureSettings.vue";
+import { iconHtml } from "../icons";
+import ThemeToggle from "./ThemeToggle.vue";
+import { attachDialogShell, type DialogShell } from "./dialog-shell";
+import type { BoardBridge } from "../board/board-ui";
+import {
+  POPUP_PICKER_SHAPES,
+  popupShapeLabel,
+  type PopupPickerShape,
+} from "../color/color-settings";
+
+type SettingsCategory = { id: string; label: string; icon: string };
+
+/** Board-only entries need the bridge; the gallery gets app-wide settings only. */
+const props = defineProps<{ bridge?: BoardBridge }>();
+
+/** Registered categories; new settings areas append here. */
+const CATEGORIES = computed<SettingsCategory[]>(() => {
+  const list: SettingsCategory[] = [];
+  if (props.bridge) {
+    list.push({ id: "brush", label: "画笔", icon: "brush" });
+    list.push({ id: "layout", label: "布局", icon: "tune" });
+  }
+  list.push({ id: "appearance", label: "外观", icon: "contrast" });
+  return list;
+});
+
+const open = ref(false);
+const active = ref("");
+const dialogEl = ref<HTMLElement | null>(null);
+let shell: DialogShell | null = null;
+
+/** Keeps the active tab valid for the current surface (board vs gallery). */
+watch(
+  CATEGORIES,
+  (list) => {
+    if (!list.some((cat) => cat.id === active.value)) active.value = list[0]?.id ?? "";
+  },
+  { immediate: true },
+);
+
+/** Opens the settings window. The host folds the topbar menu on the same click. */
+function show(): void {
+  open.value = true;
+}
+
+/** Closes the settings window. */
+function hide(): void {
+  open.value = false;
+}
+
+/**
+ * Enters layout-edit mode from the 布局 page. The board takes over with its
+ * own banner and 完成 button, so the settings window closes first.
+ */
+function startLayoutEdit(): void {
+  hide();
+  props.bridge?.actions.chrome?.setLayoutEdit(true);
+}
+
+/** Desktop setting: which widget sits in the right-click radial palette center. */
+function onPopupShapeChange(event: Event): void {
+  const shape = (event.target as HTMLSelectElement).value as PopupPickerShape;
+  props.bridge?.actions.color?.setPopupShape(shape);
+}
+
+/** True on desktop UA so phone/tablet settings stay shorter. */
+const isDesktop = computed(
+  () => typeof document !== "undefined" && document.documentElement.dataset.platform === "desktop",
+);
+
+watch(open, async (isOpen) => {
+  if (isOpen) {
+    await nextTick();
+    if (open.value && dialogEl.value) {
+      shell = attachDialogShell({ dialog: dialogEl.value, onDismiss: hide });
+    }
+    return;
+  }
+  shell?.release();
+  shell = null;
+});
+
+onBeforeUnmount(() => {
+  shell?.release();
+  shell = null;
+});
+</script>
+
+<template>
+  <button
+    type="button"
+    id="settingsBtn"
+    class="ws-btn"
+    data-tooltip="压感等应用设置"
+    aria-label="设置"
+    @click="show"
+  >
+    <span class="ws-btn-icon" v-html="iconHtml('settings_applications')"></span><span>设置</span>
+  </button>
+  <Teleport to="body">
+    <div v-if="open" class="settings-backdrop" @click="hide">
+      <div ref="dialogEl" class="settings-dialog" role="dialog" aria-modal="true" aria-label="设置" @click.stop>
+        <header class="settings-head">
+          <span class="settings-title">设置</span>
+          <button type="button" class="ui-btn is-icon" aria-label="关闭设置" @click="hide">
+            <span v-html="iconHtml('close')"></span>
+          </button>
+        </header>
+        <div class="settings-main">
+          <nav class="settings-nav" aria-label="设置分类">
+            <button
+              v-for="cat in CATEGORIES"
+              :key="cat.id"
+              type="button"
+              class="settings-nav-item"
+              :class="{ 'is-active': active === cat.id }"
+              @click="active = cat.id"
+            >
+              <span v-html="iconHtml(cat.icon)"></span><span>{{ cat.label }}</span>
+            </button>
+          </nav>
+          <div class="settings-body">
+            <PressureSettings v-if="active === 'brush'" />
+            <section v-else-if="active === 'layout'" class="settings-section">
+              <h3 class="settings-section-title">自定义布局</h3>
+              <p class="settings-section-text">
+                调整左侧边栏按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持在原位。
+              </p>
+              <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
+            </section>
+            <section v-else-if="active === 'appearance'" class="settings-section">
+              <h3 class="settings-section-title">主题</h3>
+              <p class="settings-section-text">
+                选择深色、浅色或跟随系统。默认深色；选择会记住，图库与画板共用。
+              </p>
+              <ThemeToggle />
+              <template v-if="bridge && isDesktop">
+                <h3 class="settings-section-title">右键调色盘</h3>
+                <p class="settings-section-text">
+                  中央取色面形状（方形 / 圆形 / 三角形），与右侧栏取色模式分开保存。
+                </p>
+                <label class="settings-field">
+                  <span class="settings-field-label">中央样式</span>
+                  <select
+                    class="color-mode-select"
+                    aria-label="右键调色盘中央样式"
+                    :value="bridge.ui.popupPickerShape"
+                    @change="onPopupShapeChange"
+                  >
+                    <option v-for="shape in POPUP_PICKER_SHAPES" :key="shape" :value="shape">
+                      {{ popupShapeLabel(shape) }}
+                    </option>
+                  </select>
+                </label>
+              </template>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>

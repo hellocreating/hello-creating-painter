@@ -1,4 +1,5 @@
-//! Index transitions. Each command takes a caller-supplied timestamp and returns path effects.
+//! Index transitions. Each command takes a caller-supplied timestamp.
+//! Permanent delete is the only command that asks the shell to drop bytes.
 
 use serde_json::Value;
 
@@ -139,7 +140,6 @@ fn create_document(index: &LibraryIndex, command: &Value) -> Transition {
     let width = command.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
     let height = command.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
     let doc = GalleryDocument {
-        abccan_path: format!("folders/{folder_id}/{id}.abccan"),
         id,
         folder_id,
         title: title.to_string(),
@@ -182,7 +182,7 @@ fn update_document(index: &LibraryIndex, command: &Value) -> Transition {
     ok(next, Vec::new(), None, Some(snapshot))
 }
 
-/// Moves live documents into the trash, drops their covers, and asks the shell to move bytes.
+/// Moves live documents into the trash and drops their covers. Bytes stay put.
 fn move_to_trash(index: &LibraryIndex, command: &Value) -> Transition {
     let Some(now) = text(command, "now") else {
         return reject(index, "bad_command");
@@ -191,30 +191,21 @@ fn move_to_trash(index: &LibraryIndex, command: &Value) -> Transition {
         return reject(index, "bad_command");
     };
     let mut next = index.clone();
-    let mut effects = Vec::new();
     for id in ids {
         let Some(pos) = next.documents.iter().position(|doc| doc.id == id) else {
             continue;
         };
         let mut doc = next.documents.remove(pos);
-        let trash_path = format!("trash/{}.abccan", doc.id);
-        if doc.abccan_path != trash_path {
-            effects.push(PathEffect::MovePackage {
-                from: doc.abccan_path.clone(),
-                to: trash_path.clone(),
-            });
-        }
-        doc.abccan_path = trash_path;
         doc.folder_id = TRASH_FOLDER_ID.to_string();
         doc.updated_at = now.clone();
         next.trash.push(doc);
         next.recent.retain(|recent_id| recent_id != &id);
         forget_cover(&mut next, &id);
     }
-    ok(next, effects, None, None)
+    ok(next, Vec::new(), None, None)
 }
 
-/// Restores trash rows into a real folder and asks the shell to move the packages back.
+/// Restores trash rows into a real folder. Bytes stay under the same document id.
 fn restore(index: &LibraryIndex, command: &Value) -> Transition {
     let Some(now) = text(command, "now") else {
         return reject(index, "bad_command");
@@ -229,28 +220,19 @@ fn restore(index: &LibraryIndex, command: &Value) -> Transition {
         DEFAULT_FOLDER_ID.to_string()
     };
     let mut next = index.clone();
-    let mut effects = Vec::new();
     for id in ids {
         let Some(pos) = next.trash.iter().position(|doc| doc.id == id) else {
             continue;
         };
         let mut doc = next.trash.remove(pos);
-        let live_path = format!("folders/{folder_id}/{}.abccan", doc.id);
-        if doc.abccan_path != live_path {
-            effects.push(PathEffect::MovePackage {
-                from: doc.abccan_path.clone(),
-                to: live_path.clone(),
-            });
-        }
-        doc.abccan_path = live_path;
         doc.folder_id = folder_id.clone();
         doc.updated_at = now.clone();
         next.documents.push(doc);
     }
-    ok(next, effects, None, None)
+    ok(next, Vec::new(), None, None)
 }
 
-/// Permanently removes trash rows and asks the shell to delete their directories.
+/// Permanently removes trash rows and asks the shell to delete their bytes.
 fn delete_forever(index: &LibraryIndex, command: &Value) -> Transition {
     let Some(ids) = string_list(command, "docIds") else {
         return reject(index, "bad_command");
@@ -267,7 +249,7 @@ fn delete_ids(index: &LibraryIndex, ids: &[String]) -> Transition {
             continue;
         };
         let doc = next.trash.remove(pos);
-        effects.push(PathEffect::DeletePackage { path: doc.abccan_path });
+        effects.push(PathEffect::DeleteBytes { document_id: doc.id });
         forget_cover(&mut next, id);
     }
     ok(next, effects, None, None)
@@ -294,7 +276,6 @@ fn move_documents(index: &LibraryIndex, command: &Value, allow_cross: bool) -> T
         return ok(index.clone(), Vec::new(), None, None);
     }
     let mut next = index.clone();
-    let mut effects = Vec::new();
     for id in ids {
         let Some(current) = next.documents.iter().find(|doc| doc.id == id) else {
             continue;
@@ -302,15 +283,7 @@ fn move_documents(index: &LibraryIndex, command: &Value, allow_cross: bool) -> T
         if current.folder_id == target {
             continue;
         }
-        let next_path = format!("folders/{target}/{}.abccan", current.id);
-        if current.abccan_path != next_path {
-            effects.push(PathEffect::MovePackage {
-                from: current.abccan_path.clone(),
-                to: next_path.clone(),
-            });
-        }
         if let Some(doc) = next.documents.iter_mut().find(|doc| doc.id == id) {
-            doc.abccan_path = next_path;
             doc.folder_id = target.clone();
             doc.updated_at = now.clone();
         }
@@ -319,7 +292,7 @@ fn move_documents(index: &LibraryIndex, command: &Value, allow_cross: bool) -> T
             forget_cover(&mut next, &id);
         }
     }
-    ok(next, effects, None, None)
+    ok(next, Vec::new(), None, None)
 }
 
 /// Puts a live document at the front of the recent list. Missing and trash ids do nothing.

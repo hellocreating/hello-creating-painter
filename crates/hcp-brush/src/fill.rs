@@ -1,0 +1,58 @@
+//! Flood fill against the composited frame. The new color is written into the active layer.
+
+use hcp_document::Document;
+
+/// Fills the connected region whose composited color matches the pixel under the pointer.
+pub fn flood_fill(document: &mut Document, x: f32, y: f32, color: [u8; 4]) -> bool {
+    let frame = document.composite();
+    let width = frame.width;
+    let height = frame.height;
+    let px = pixel_index(x, width);
+    let py = pixel_index(y, height);
+    let start = pixel_of(&frame.bytes, width, px, py);
+    if start == color {
+        return document.paint(|_, _, _| {});
+    }
+    let mut pending = vec![(px, py)];
+    let mut seen = vec![false; (width * height) as usize];
+    let mut paint_at = Vec::new();
+    while let Some((cx, cy)) = pending.pop() {
+        let key = (cy * width + cx) as usize;
+        if seen[key] {
+            continue;
+        }
+        seen[key] = true;
+        if pixel_of(&frame.bytes, width, cx, cy) != start {
+            continue;
+        }
+        paint_at.push(key);
+        if cx > 0 {
+            pending.push((cx - 1, cy));
+        }
+        if cx + 1 < width {
+            pending.push((cx + 1, cy));
+        }
+        if cy > 0 {
+            pending.push((cx, cy - 1));
+        }
+        if cy + 1 < height {
+            pending.push((cx, cy + 1));
+        }
+    }
+    document.paint(move |pixels, _, _| {
+        for key in paint_at {
+            let at = key * 4;
+            pixels[at..at + 4].copy_from_slice(&color);
+        }
+    })
+}
+
+fn pixel_index(norm: f32, limit: u32) -> u32 {
+    let raw = (norm.clamp(0.0, 1.0) * limit as f32).floor() as i32;
+    raw.clamp(0, limit as i32 - 1) as u32
+}
+
+fn pixel_of(bytes: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+    let at = ((y * width + x) * 4) as usize;
+    [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+}

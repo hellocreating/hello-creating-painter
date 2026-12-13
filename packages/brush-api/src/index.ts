@@ -13,6 +13,8 @@ export interface PointerSample {
   pointerType?: string;
   buttons?: number;
   pointerId?: number;
+  /** `PointerEvent.timeStamp`, milliseconds. Engines use it as the dab interval. */
+  time?: number;
 }
 
 /**
@@ -92,7 +94,10 @@ export type BrushTool =
   | "line"
   | "rect"
   | "ellipse"
-  | "eyedropper";
+  | "eyedropper"
+  | "selectRect"
+  | "selectLasso"
+  | "selectWand";
 
 /**
  * Per-stroke shaping parameters handed to the engine's stroke renderer.
@@ -107,6 +112,11 @@ export interface BrushDynamics {
   streamline?: number;
   /** Stroke alpha for the baked segment (0..1). */
   opacity?: number;
+  /**
+   * Solid core of a dab, as a fraction of the radius (0..1).
+   * 1 clears the whole disk. Lower values fade from a full erase out to the rim.
+   */
+  hardness?: number;
   /** Per-dab paint amount (0..1); <1 lets overlapping dabs build up. */
   flow?: number;
   /** Dab spacing as a multiple of stroke radius. */
@@ -314,6 +324,18 @@ export interface BrushEngine {
 
   undo(): boolean;
   redo(): boolean;
+  /** Name of the edit the next undo would reverse, or null when the stack is empty. */
+  peekUndoLabel?(): string | null;
+  /** Optional: whether a document selection mask is active. */
+  hasSelection?(): boolean;
+  /** Optional: axis-aligned selection bounds in document pixels. */
+  selectionBounds?(): { x: number; y: number; width: number; height: number } | null;
+  /** Optional: A8 selection mask copy, or null when none. */
+  selectionMask?(): Uint8Array | null;
+  /** Optional: invert the document selection. */
+  invertSelection?(): boolean;
+  /** Optional: clear the document selection. */
+  clearSelection?(): boolean;
   /**
    * Optional: full document state for `.abccan` v1. Engines that only own a
    * bitmap leave this undefined and the host saves the composite instead.
@@ -343,8 +365,8 @@ export type CreateBrushEngine = (
   options: WebBrushEngineOptions,
 ) => WebBrushEngine | Promise<WebBrushEngine>;
 
-/** Known engine ids for the MVP switcher. */
-export type BrushEngineId = "ink" | "stub";
+/** Known engine ids. `core` is the Rust document and is the default. */
+export type BrushEngineId = "core" | "ink" | "stub";
 
 /** Default brush params for new engines / hosts. */
 export const DEFAULT_BRUSH_PARAMS: BrushParams = {

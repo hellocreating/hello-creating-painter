@@ -1,0 +1,129 @@
+//! Build document selection masks from rect, lasso, and magic-wand gestures.
+
+use hcp_document::Document;
+
+/// Tolerance for magic-wand flood fill against the composite (0..=255 per channel).
+pub const WAND_TOLERANCE: u8 = 32;
+
+/// Fills an axis-aligned rectangle into a new A8 selection mask (255 = selected).
+pub fn mask_from_rect(width: u32, height: u32, x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<u8> {
+    let mut mask = vec![0u8; (width * height) as usize];
+    let left = x0.min(x1).floor().max(0.0) as u32;
+    let right = x0.max(x1).ceil().min(width as f32) as u32;
+    let top = y0.min(y1).floor().max(0.0) as u32;
+    let bottom = y0.max(y1).ceil().min(height as f32) as u32;
+    if left >= right || top >= bottom {
+        return mask;
+    }
+    for y in top..bottom.min(height) {
+        for x in left..right.min(width) {
+            mask[(y * width + x) as usize] = 255;
+        }
+    }
+    mask
+}
+
+/// Fills a closed polygon (even-odd) into a new A8 selection mask.
+pub fn mask_from_lasso(width: u32, height: u32, points: &[(f32, f32)]) -> Vec<u8> {
+    let mut mask = vec![0u8; (width * height) as usize];
+    if points.len() < 3 {
+        return mask;
+    }
+    let mut min_x = width as f32;
+    let mut min_y = height as f32;
+    let mut max_x = 0.0f32;
+    let mut max_y = 0.0f32;
+    for &(x, y) in points {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let left = min_x.floor().max(0.0) as u32;
+    let right = (max_x.ceil() as u32).min(width);
+    let top = min_y.floor().max(0.0) as u32;
+    let bottom = (max_y.ceil() as u32).min(height);
+    for y in top..bottom {
+        for x in left..right {
+            if point_in_polygon(x as f32 + 0.5, y as f32 + 0.5, points) {
+                mask[(y * width + x) as usize] = 255;
+            }
+        }
+    }
+    mask
+}
+
+/// Magic-wand: flood-fills the composite under `(x, y)` into a selection mask.
+pub fn mask_from_wand(document: &Document, x: f32, y: f32) -> Vec<u8> {
+    let frame = document.composite();
+    let width = frame.width;
+    let height = frame.height;
+    let mut mask = vec![0u8; (width * height) as usize];
+    let px = pixel_index(x, width);
+    let py = pixel_index(y, height);
+    let start = pixel_of(&frame.bytes, width, px, py);
+    let mut pending = vec![(px, py)];
+    let mut seen = vec![false; (width * height) as usize];
+    while let Some((cx, cy)) = pending.pop() {
+        let key = (cy * width + cx) as usize;
+        if seen[key] {
+            continue;
+        }
+        seen[key] = true;
+        let color = pixel_of(&frame.bytes, width, cx, cy);
+        if !colors_near(start, color, WAND_TOLERANCE) {
+            continue;
+        }
+        mask[key] = 255;
+        if cx > 0 {
+            pending.push((cx - 1, cy));
+        }
+        if cx + 1 < width {
+            pending.push((cx + 1, cy));
+        }
+        if cy > 0 {
+            pending.push((cx, cy - 1));
+        }
+        if cy + 1 < height {
+            pending.push((cx, cy + 1));
+        }
+    }
+    mask
+}
+
+/// Even-odd point-in-polygon test.
+fn point_in_polygon(x: f32, y: f32, points: &[(f32, f32)]) -> bool {
+    let mut inside = false;
+    let mut j = points.len() - 1;
+    for i in 0..points.len() {
+        let (xi, yi) = points[i];
+        let (xj, yj) = points[j];
+        let intersect = ((yi > y) != (yj > y))
+            && (x < (xj - xi) * (y - yi) / (yj - yi + f32::EPSILON) + xi);
+        if intersect {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn pixel_index(norm: f32, limit: u32) -> u32 {
+    let raw = (norm.clamp(0.0, 1.0) * limit as f32).floor() as i32;
+    raw.clamp(0, limit as i32 - 1) as u32
+}
+
+fn pixel_of(bytes: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+    let at = ((y * width + x) * 4) as usize;
+    [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+}
+
+fn colors_near(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
+    for i in 0..4 {
+        let diff = (a[i] as i16 - b[i] as i16).unsigned_abs() as u8;
+        if diff > tolerance {
+            return false;
+        }
+    }
+    true
+}

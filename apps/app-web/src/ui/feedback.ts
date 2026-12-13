@@ -5,6 +5,8 @@
  * pauses drawing. This module is the single non-blocking channel for "something
  * happened" or "this action can't run, here is why".
  *
+ * Only the latest toast is shown (no stack). It sits above the screen midline.
+ *
  * Levels:
  *  - `info` / `success` → L1, auto-dismiss after 2s.
  *  - `warn` / `error`   → L2, includes the reason and stays until dismissed.
@@ -23,8 +25,10 @@ const ICON_BY_LEVEL: Record<NotifyLevel, string> = {
 const AUTO_DISMISS_MS = 2000;
 
 let host: HTMLElement | null = null;
+/** Clears the previous toast's timer when a newer one replaces it. */
+let activeDismiss: (() => void) | null = null;
 
-/** Lazily creates the fixed toast stack; kept out of index.html so it costs nothing until used. */
+/** Lazily creates the fixed toast host; kept out of index.html so it costs nothing until used. */
 function ensureHost(): HTMLElement {
   if (host?.isConnected) return host;
   const element = document.createElement("div");
@@ -36,12 +40,23 @@ function ensureHost(): HTMLElement {
   return element;
 }
 
+/** Removes every toast currently in the host (instant, no leave animation). */
+function clearToasts(): void {
+  activeDismiss?.();
+  activeDismiss = null;
+  const parent = host;
+  if (!parent) return;
+  parent.replaceChildren();
+}
+
 /**
- * Shows a short message. L1 levels self-dismiss; L2 levels stay until the user
- * clicks the close button (or presses Escape) so a reason can actually be read.
+ * Shows a short message. Replaces any visible toast so only one tip is on screen.
+ * L1 levels self-dismiss; L2 levels stay until the user clicks close.
  */
 export function notify(message: string, level: NotifyLevel = "info"): void {
   const parent = ensureHost();
+  clearToasts();
+
   const toast = document.createElement("div");
   toast.className = `ui-toast is-${level}`;
 
@@ -57,6 +72,18 @@ export function notify(message: string, level: NotifyLevel = "info"): void {
 
   const sticky = level === "warn" || level === "error";
   let timer = 0;
+
+  /** Removes the toast and clears any pending auto-dismiss timer. */
+  function dismiss(): void {
+    window.clearTimeout(timer);
+    if (activeDismiss === dismiss) activeDismiss = null;
+    if (!toast.isConnected) return;
+    toast.classList.add("is-leaving");
+    window.setTimeout(() => toast.remove(), 120);
+  }
+
+  activeDismiss = dismiss;
+
   if (sticky) {
     const close = document.createElement("button");
     close.type = "button";
@@ -65,14 +92,6 @@ export function notify(message: string, level: NotifyLevel = "info"): void {
     close.textContent = "close";
     close.addEventListener("click", () => dismiss());
     toast.append(close);
-  }
-
-  /** Removes the toast and clears any pending auto-dismiss timer. */
-  function dismiss(): void {
-    window.clearTimeout(timer);
-    if (!toast.isConnected) return;
-    toast.classList.add("is-leaving");
-    window.setTimeout(() => toast.remove(), 120);
   }
 
   parent.append(toast);

@@ -9,6 +9,7 @@ or store any deploy secret.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -21,9 +22,16 @@ from pathlib import Path
 REPO = os.environ.get("HCP_REPO", "hellocreating/hello-creating-painter")
 TAG = os.environ.get("HCP_TAG", "hcp")
 ASSET = os.environ.get("HCP_ASSET", "site.tar.gz")
-SITE_ROOT = Path(os.environ.get("HCP_SITE_ROOT", "/opt/1panel/www/sites/hcp/index"))
+SITE_ROOT = Path(
+    os.environ.get(
+        "HCP_SITE_ROOT",
+        "/opt/1panel/www/sites/HelloCreating_Painter_staticWebPage/index",
+    )
+)
 STATE_DIR = Path(os.environ.get("HCP_STATE_DIR", "/var/lib/hcp"))
 USER_AGENT = "hcp-pull"
+# Kept when the new bundle does not include them. 404.html is the 1Panel page.
+PRESERVE_NAMES = (".well-known", "404.html")
 
 
 def fetch_asset() -> dict | None:
@@ -131,16 +139,44 @@ def extract_archive(archive: Path, staging: Path) -> None:
         tar.extractall(staging, filter="data")
 
 
+def stash_preserved(root: Path) -> Path | None:
+    """Copy site files the bundle must not delete, such as the 1Panel 404 page."""
+    present = [name for name in PRESERVE_NAMES if (root / name).exists()]
+    if not present:
+        return None
+    kept = Path(tempfile.mkdtemp(prefix="hcp-preserve-"))
+    for name in present:
+        src = root / name
+        dest = kept / name
+        if src.is_dir():
+            shutil.copytree(src, dest)
+        else:
+            shutil.copy2(src, dest)
+    return kept
+
+
+def restore_preserved(kept: Path | None, staging: Path, root: Path) -> None:
+    """Put preserved files back when the new bundle did not ship its own copy."""
+    if kept is None:
+        return
+    for name in PRESERVE_NAMES:
+        src = kept / name
+        if not src.exists() or (staging / name).exists():
+            continue
+        dest = root / name
+        if src.is_dir():
+            shutil.copytree(src, dest, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dest)
+    shutil.rmtree(kept)
+
+
 def publish_tree(staging: Path, root: Path) -> None:
-    """Replace published files and keep an in-progress ACME challenge directory."""
+    """Replace published files and keep the 1Panel 404 page and ACME directory."""
     root.mkdir(parents=True, exist_ok=True)
-    preserved = None
-    well_known = root / ".well-known"
-    if well_known.exists():
-        preserved = Path(tempfile.mkdtemp(prefix="hcp-well-known-"))
-        shutil.copytree(well_known, preserved / ".well-known")
+    kept = stash_preserved(root)
     for child in list(root.iterdir()):
-        if child.name == ".well-known":
+        if child.name in PRESERVE_NAMES:
             continue
         if child.is_dir() and not child.is_symlink():
             shutil.rmtree(child)
@@ -152,21 +188,66 @@ def publish_tree(staging: Path, root: Path) -> None:
             shutil.copytree(item, dest)
         else:
             shutil.copy2(item, dest)
-    if preserved is not None:
-        shutil.copytree(preserved / ".well-known", root / ".well-known", dirs_exist_ok=True)
-        shutil.rmtree(preserved)
+    restore_preserved(kept, staging, root)
     for dirpath, _dirnames, filenames in os.walk(root):
         os.chmod(dirpath, 0o755)
         for filename in filenames:
             os.chmod(os.path.join(dirpath, filename), 0o644)
 
 
-def read_state(path: Path) -> str:
-    """Return the last published asset identity, or an empty string."""
+def index_script_src(index_html: Path) -> str:
+    """Return the first module script src from index.html, or empty."""
     try:
-        return path.read_text().strip()
-    except FileNotFoundError:
+        text = index_html.read_text(encoding="utf-8")
+    except OSError:
         return ""
+    marker = 'src="'
+    start = text.find(marker)
+    while start != -1:
+        start += len(marker)
+        end = text.find('"', start)
+        if end == -1:
+            return ""
+        src = text[start:end]
+        if "/assets/" in src or src.startswith("assets/"):
+            return src
+        start = text.find(marker, end)
+    return ""
+
+
+def read_publish_state(path: Path) -> tuple[str, str]:
+    """Return (asset identity, last published script src)."""
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return "", ""
+    identity = lines[0].strip() if lines else ""
+    script_src = lines[1].strip() if len(lines) > 1 else ""
+    return identity, script_src
+
+
+def live_matches_publish(root: Path, script_src: str) -> bool:
+    """True when the live index still points at the script from the last publish."""
+    if not script_src:
+        return False
+    live_src = index_script_src(root / "index.html")
+    if live_src != script_src:
+        return False
+    asset_name = Path(script_src.split("?")[0]).name
+    return (root / "assets" / asset_name).is_file()
+
+
+def assert_download_digest(archive: Path, asset: dict) -> None:
+    """Reject mirrored bytes that do not match the GitHub release digest."""
+    digest = str(asset.get("digest") or "")
+    if not digest.startswith("sha256:"):
+        return
+    expected = digest.removeprefix("sha256:")
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if actual != expected:
+        raise RuntimeError(
+            f"downloaded asset digest mismatch: expected {expected}, got {actual}"
+        )
 
 
 def main() -> int:
@@ -178,9 +259,12 @@ def main() -> int:
         print("release not published yet")
         return 0
     identity = asset_identity(asset)
-    if identity == read_state(state_path):
+    previous_identity, previous_src = read_publish_state(state_path)
+    if identity == previous_identity and live_matches_publish(SITE_ROOT, previous_src):
         print("unchanged")
         return 0
+    if identity == previous_identity:
+        print("identity matched but live index drifted; republishing")
     download_url = asset.get("browser_download_url")
     if not download_url:
         raise RuntimeError("release asset has no download url")
@@ -190,12 +274,14 @@ def main() -> int:
         staging = tmp_path / "site"
         staging.mkdir()
         download_asset(str(download_url), archive)
+        assert_download_digest(archive, asset)
         assert_safe_archive(archive)
         extract_archive(archive, staging)
         if not (staging / "index.html").is_file():
             raise RuntimeError("extracted site has no index.html")
+        script_src = index_script_src(staging / "index.html")
         publish_tree(staging, SITE_ROOT)
-    state_path.write_text(identity + "\n")
+    state_path.write_text(identity + "\n" + script_src + "\n")
     print(f"published {identity}")
     return 0
 

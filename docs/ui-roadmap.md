@@ -30,7 +30,7 @@ UI 是否真的变好，只看四条，不看「像不像某某软件」：
 | 阴影策略 | 混用：`0 4px 12px / .35`、`0 3px 10px / .45`、`0 1px 4px / .55`、`inset 1px 1px 0 rgb(255 255 255 / .1)` | 两处 CSS 各写一套 |
 | 图标 | Material Symbols Outlined，字体按 `icon_names` 子集加载 | `apps/app-web/index.html`、`src/icons.ts` |
 | 桌面布局 | 左工具轨 + 中画布 + 右 dock（调色 / 粗细 / 图层） | `board-host.ts` |
-| 移动布局 | `@media (max-width:900px)`：右栏隐藏，右下调色 puck + 图层抽屉 | `styles.css:600`、`layers/layer-drawer.ts` |
+| 移动布局 | 手机、平板及触屏无 hover 设备（`data-chrome="float"`）：右栏隐藏，右下调色 puck + 图层抽屉；桌面 UA 无论窗口多窄都保持侧边栏 dock（见下「APP 化桌面壳」） | `platform.ts`、`styles.css`、`layers/layer-drawer.ts` |
 | 移动浮窗 | 调色 sheet + 图层抽屉，`onOpenChange` 互斥 | `color/mobile-palette.ts`、`layers/layer-drawer.ts` |
 | 调色面板 | 叠放前景/背景色块（切角）+ 模式下拉同排 + 取色面 + 最近色条；粗细行左侧有直径预览环 | `color/color-pair-control.ts`、`ui/brush-size-preview.ts`、`board-host.ts` |
 | 手势 | `canvas/touch-gestures.ts`（2026-12-09）：两指捏合 / 拖动 / 扭转 + 2/3/4 指点按，捕获相先于笔刷 | `apps/app-web/src/canvas/touch-gestures.ts` |
@@ -57,6 +57,7 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 ## 3. P0 — 一致性收敛 ✅（2026-12-08 完成）
 
 > 已落地：`apps/app-web/src/vendor/ink-ui/ui-tokens.css`（暗色全量 + 浅色结构 + `--ws-*` 别名 + z/字号/图标档）、`src/platform.ts`（`data-theme`/`data-platform`/`color-scheme`）、`src/ui/{feedback,confirm,inline-edit}.ts`（替代 alert/confirm/prompt）。自检：全仓 CSS 除 token 文件外无 hex/rgb 字面量，无 9/10px 字号，无 `inset 1px 1px 0`。遗留：图库两处 `window.prompt`（P1 债务）已于 2026-12-10 清偿：`ui/dialog.ts` 统一模态壳，`ui/text-dialog.ts`（新建文件夹）与 `ui/folder-dialog.ts`（移动到…）取代原生对话框。同日补图库文件夹封面（`ui/cover-dialog.ts`，长按/右键胶囊 → 选本夹作品），封面用文档缩略图而非色块（§6.4）。
+> 续（2026-12-13，UI 可复用性首批）：`.ui-btn` 统一按钮体系落地，`.ui-dialog-btn` 降为布局别名，`.settings-close` / `.pressure-curve-reset` 删除并改用 `is-icon` / `is-sm is-quiet`；`ui/dialog-shell.ts` 抽出共享模态行为，`SettingsDialog.vue` 与 `ui/dialog.ts` 的 Escape / 焦点陷阱 / 滚动锁 / 焦点恢复同源，`.settings-backdrop` 对齐 `--ui-scrim` / `--ui-z-modal` token。滑块本轮**不**统一 5 种实现：粗细 / 不透明度的 canonical 值仍走 `board-ui.ts` bridge → engine，UI 层只是不同皮肤（dock 数字滑块、edge-sliders、移动 sheet、设置内滑块、径向盘），去留下一轮随 Element Plus（全壳仅用 3 组件）一起定。外复用候选（不抽包，仅标记）：`color/*` 与 `BrushStrokePreview.vue` 解耦较好。
 
 ### P0-1 建立 token 表 ✅
 
@@ -280,7 +281,8 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 依据 Resolve（固定槽位干净、教程可复现）与 Affinity（工作区可定制但别失控）：
 
 - 固定三槽：左工具轨 / 中画布 / 右 dock。
-- 每个槽位可折叠（不是自由拖拽）。静图左右栏已可收起，记在 `hcp-studio-still`；窄屏右栏仍按原来的媒体查询隐藏。动图工作室预设未做。
+- **APP 化桌面壳（✅ 2026-12-13）**：桌面 UA 窗口变窄不再 dock→float 跳变，也不再触发宽度媒体重排；低于设计基准宽 900px 时整个壳按 `--shell-scale` 等比缩小（`shell-scale.ts`），顶栏禁止换行。规范见 `web-ui-design-language.md` §0.5。
+- 每个槽位可折叠（不是自由拖拽）。静图左右栏已可收起，记在 `hcp-studio-still`。动图工作室预设未做。
 - 「工作室（studio）」预设：静图 / 动图 / 图库，各自记住折叠状态。图库与动图预设未做。
 
 **验收**：一键在静图 / 动图布局间切换，布局稳定不重叠。
