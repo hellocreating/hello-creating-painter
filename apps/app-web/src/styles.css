@@ -2505,7 +2505,8 @@ html[data-debug="1"] .engine-switch {
   background: var(--ui-panel);
   color: var(--ui-text);
   border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-control);
+  /* 浮层卡片用 card 圆角（同收纳弹层），不用画布控件的直角。 */
+  border-radius: var(--ui-radius-card);
   box-shadow: var(--ui-shadow-3);
 }
 
