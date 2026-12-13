@@ -107,8 +107,15 @@ const state = reactive<LayoutState>(loadLayout());
 const shelfOpen = ref(false);
 const editing = computed(() => props.bridge.ui.layoutEdit);
 const draggingId = ref<ChromeItemId | null>(null);
-/** Row (or shelf button) currently hovered by a drag, for the is-drop style. */
-const dropTarget = ref<ChromeItemId | "shelf-btn" | null>(null);
+/** Insertion point hovered by a drag: before/after a row, or onto the shelf. */
+const dropTarget = ref<{ id: ChromeItemId; after: boolean } | "shelf-btn" | null>(null);
+
+/** Drop position for a row id, driving the insertion-line indicator. */
+function dropPos(id: ChromeItemId): "before" | "after" | null {
+  const target = dropTarget.value;
+  if (!target || target === "shelf-btn" || target.id !== id) return null;
+  return target.after ? "after" : "before";
+}
 
 const railItems = computed(() => state.order.filter((id) => !state.shelved.includes(id)));
 const shelfItems = computed(() => state.order.filter((id) => state.shelved.includes(id)));
@@ -155,6 +162,16 @@ function isItemActive(item: ChromeItem): boolean {
   if (item.kind !== "tool") return false;
   const group = findGroup(item.id);
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
+}
+
+/**
+ * Resolves the order-array anchor for dropping before/after a row: "after"
+ * maps to the next visible row in the same list, or null to append at end.
+ */
+function insertAnchor(id: ChromeItemId, after: boolean, shelved: boolean): ChromeItemId | null {
+  if (!after) return id;
+  const list = shelved ? shelfItems.value : railItems.value;
+  return list[list.indexOf(id) + 1] ?? null;
 }
 
 /** Moves `id` to sit just before `before`, and sets whether it is shelved. */
@@ -275,25 +292,37 @@ function onDragStart(id: ChromeItemId, event: DragEvent): void {
   if (event.currentTarget instanceof HTMLElement) setScaledDragImage(event, event.currentTarget);
 }
 
-function onRowDragOver(id: ChromeItemId, event: DragEvent): void {
+/**
+ * Tracks the hovered row half as the insertion point. Rail rows stack
+ * vertically, the shelf grid flows horizontally; rects and client coords
+ * are both visual px, so the ratio ignores the shell scale.
+ */
+function onRowDragOver(id: ChromeItemId, shelved: boolean, event: DragEvent): void {
   if (!editing.value || !draggingId.value) return;
   event.preventDefault();
-  dropTarget.value = id;
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const after = shelved
+    ? event.clientX > rect.left + rect.width / 2
+    : event.clientY > rect.top + rect.height / 2;
+  dropTarget.value = { id, after };
 }
 
 function onRowDragLeave(id: ChromeItemId): void {
-  if (dropTarget.value === id) dropTarget.value = null;
+  const target = dropTarget.value;
+  if (target && target !== "shelf-btn" && target.id === id) dropTarget.value = null;
 }
 
-/** Dropping on a row moves the dragged item right before it. */
+/** Dropping on a row half inserts the dragged item before or after it. */
 function onRowDrop(id: ChromeItemId, shelved: boolean, event: DragEvent): void {
   event.preventDefault();
   event.stopPropagation();
+  const target = dropTarget.value;
   dropTarget.value = null;
   const dragged = draggingId.value;
   draggingId.value = null;
   if (!dragged || dragged === id) return;
-  moveItem(dragged, id, shelved);
+  const after = target && target !== "shelf-btn" && target.id === id ? target.after : false;
+  moveItem(dragged, insertAnchor(id, after, shelved), shelved);
 }
 
 function onShelfBtnDragOver(event: DragEvent): void {
@@ -324,11 +353,11 @@ function onShelfBodyDragOver(event: DragEvent): void {
     v-for="id in railItems"
     :key="id"
     class="chrome-row"
-    :class="{ 'is-drop': dropTarget === id }"
+    :class="{ 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }"
     :data-chrome-id="id"
     :draggable="editing"
     @dragstart="onDragStart(id, $event)"
-    @dragover="onRowDragOver(id, $event)"
+    @dragover="onRowDragOver(id, false, $event)"
     @dragleave="onRowDragLeave(id)"
     @drop="onRowDrop(id, false, $event)"
   >
@@ -390,11 +419,11 @@ function onShelfBodyDragOver(event: DragEvent): void {
           v-for="id in shelfItems"
           :key="id"
           class="chrome-row is-shelved"
-          :class="{ 'is-drop': dropTarget === id }"
+          :class="{ 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }"
           :data-chrome-id="id"
           :draggable="editing"
           @dragstart="onDragStart(id, $event)"
-          @dragover="onRowDragOver(id, $event)"
+          @dragover="onRowDragOver(id, true, $event)"
           @dragleave="onRowDragLeave(id)"
           @drop="onRowDrop(id, true, $event)"
         >

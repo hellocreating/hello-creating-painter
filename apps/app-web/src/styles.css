@@ -2967,9 +2967,48 @@ html[data-layout-edit="1"] .chrome-row {
   cursor: grab;
 }
 
-html[data-layout-edit="1"] .chrome-row.is-drop,
 html[data-layout-edit="1"] .chrome-shelf-btn.is-drop {
   box-shadow: inset 0 0 0 2px var(--ui-accent);
+}
+
+/* 拖放插入位置指示线：轨道竖排用横线（行上/下缘），收纳网格横排用竖线（行左/右缘）。 */
+html[data-layout-edit="1"] .chrome-row.is-drop-before::before,
+html[data-layout-edit="1"] .chrome-row.is-drop-after::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  left: 2px;
+  right: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ui-accent);
+  pointer-events: none;
+}
+
+html[data-layout-edit="1"] .chrome-row.is-drop-before::before {
+  top: -2px;
+}
+
+html[data-layout-edit="1"] .chrome-row.is-drop-after::after {
+  bottom: -2px;
+}
+
+html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-before::before,
+html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
+  left: auto;
+  right: auto;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  height: auto;
+}
+
+html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-before::before {
+  left: -3px;
+}
+
+html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
+  right: -3px;
 }
 
 .chrome-shelf,
