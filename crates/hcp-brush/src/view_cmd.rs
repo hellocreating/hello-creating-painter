@@ -30,6 +30,19 @@ pub fn view_command(state_json: &str, command_json: &str) -> String {
         "setScale" => view = view.set_scale(metrics, num(&command, "scale"), (num(&command, "anchorX"), num(&command, "anchorY"))),
         "zoomBy" => view = view.zoom_by(metrics, num(&command, "factor"), (num(&command, "anchorX"), num(&command, "anchorY"))),
         "panBy" => view = view.pan_by(metrics, num(&command, "dx"), num(&command, "dy")),
+        // One gesture step: pan + zoom + twist without three JSON/wasm round-trips.
+        "pinch" => {
+            view = view.pan_by(metrics, num(&command, "dx"), num(&command, "dy"));
+            view = view.zoom_by(
+                metrics,
+                num(&command, "factor"),
+                (num(&command, "anchorX"), num(&command, "anchorY")),
+            );
+            let delta = num(&command, "rotation");
+            if delta != 0.0 {
+                view = view.set_rotation(view.rotation + delta);
+            }
+        }
         "rotate" => view = view.set_rotation(num(&command, "radians")),
         "restore" => {
             view = view.restore(

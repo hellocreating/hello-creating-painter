@@ -674,10 +674,12 @@ class CoreBrushEngine implements WebBrushEngine {
     const from = this.brushFrom;
     const travel = from ? Math.hypot(x - from.x, y - from.y) : 0;
     const size = this.params.size;
-    const step = Math.max(1.5, size * 0.25);
+    // Thick brushes: larger spacing + lower split cap — each dab is already expensive
+    // (and often follows an S-drag that left the main thread warm).
+    const step = Math.max(2, size * (size >= 40 ? 0.45 : size >= 16 ? 0.32 : 0.25));
     const rawSplits = !from || phase === 0 ? 1 : Math.max(1, Math.ceil(travel / step));
     // Hard cap: each split is a full hokusai stroke_to + tile flush.
-    const maxSplits = size >= 64 ? 16 : size >= 24 ? 24 : 32;
+    const maxSplits = size >= 64 ? 8 : size >= 32 ? 12 : size >= 16 ? 20 : 28;
     const splits = Math.min(maxSplits, rawSplits);
     const totalDt = phase === 0 ? 5.001 : Math.max(0, (now - (from?.time ?? this.lastMs)) / 1000);
     for (let index = 1; index <= splits; index++) {

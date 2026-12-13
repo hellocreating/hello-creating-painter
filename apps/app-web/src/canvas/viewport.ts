@@ -7,6 +7,9 @@
  *
  * Scale convention: `scale` is absolute, in screen pixels per document pixel.
  * 100% zoom therefore means `scale === 1`, independent of the window size.
+ *
+ * Hot paths (pointer samples, pinch) avoid per-event wasm/JSON where the math
+ * is already mirrored locally or batched into one command.
  */
 
 import { view_command } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
@@ -61,6 +64,17 @@ export type CanvasViewportHandle = {
   /** Sets the rotation in radians (clamped to a full turn). */
   setRotation(radians: number): void;
   /**
+   * One pinch/pan/twist step as a single wasm command (avoids 3× round-trips).
+   */
+  pinchBy(change: {
+    dx: number;
+    dy: number;
+    scale: number;
+    rotation: number;
+    clientX: number;
+    clientY: number;
+  }): void;
+  /**
    * Replaces pan, zoom and rotation together (used when reopening a document).
    * Values are clamped the same way interactive changes are.
    */
@@ -101,6 +115,21 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
   const view: CanvasViewState = { scale: 1, panX: 0, panY: 0, rotation: 0 };
   /** Fit scale at the last apply, so resizes can tell "fit" from "zoomed". */
   let lastFitScale = 0;
+  /** Cached stage box; pan/zoom of the surface does not move the stage. */
+  let stageBox: DOMRect | null = null;
+  let pendingNotify: CanvasViewState | null = null;
+  let notifyRaf = 0;
+
+  /** Drops the cached stage rect (resize / chrome layout). */
+  function invalidateStageBox(): void {
+    stageBox = null;
+  }
+
+  /** Stage client rect; reused across pointer samples until layout changes. */
+  function readStageBox(): DOMRect {
+    if (!stageBox) stageBox = stage.getBoundingClientRect();
+    return stageBox;
+  }
 
   /** Window sizes the Rust view needs. The shell owns these measurements. */
   function metrics(): Record<string, number> {
@@ -134,12 +163,21 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     surface.style.transform =
       `translate3d(${view.panX}px, ${view.panY}px, 0) ` +
       `rotate(${view.rotation}rad) scale(${next.ratio})`;
-    options.onChange?.({ ...view });
+    // Coalesce chrome updates (zoom badge / brush ring) to one frame.
+    pendingNotify = { ...view };
+    if (!notifyRaf) {
+      notifyRaf = requestAnimationFrame(() => {
+        notifyRaf = 0;
+        const snap = pendingNotify;
+        pendingNotify = null;
+        if (snap) options.onChange?.(snap);
+      });
+    }
   }
 
   /** Offset of a client point from the stage centre, in stage (layout) pixels. */
   function fromCenter(clientX: number, clientY: number): { x: number; y: number } {
-    const rect = stage.getBoundingClientRect();
+    const rect = readStageBox();
     // Client coordinates and rects are post-shell-scale (visual); the view
     // math works in pre-scale stage pixels, so convert at the boundary.
     const inv = 1 / shellScale();
@@ -151,9 +189,11 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
 
   /** Centre of the stage in client coordinates. */
   function stageCenter(): { clientX: number; clientY: number } {
-    const rect = stage.getBoundingClientRect();
+    const rect = readStageBox();
     return { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
   }
+
+  window.addEventListener("resize", invalidateStageBox);
 
   return {
     state(): CanvasViewState {
@@ -161,15 +201,18 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     },
 
     fit(): void {
+      invalidateStageBox();
       adopt(ask({ op: "fit" }));
     },
 
     /** Zooms so the given document rectangle fills the stage, then centres it. */
     fitRect(a: { x: number; y: number }, b: { x: number; y: number }): void {
+      invalidateStageBox();
       adopt(ask({ op: "fitRect", ax: a.x, ay: a.y, bx: b.x, by: b.y }));
     },
 
     refreshBase(): void {
+      invalidateStageBox();
       adopt(ask({ op: "refresh", lastFit: lastFitScale }));
     },
 
@@ -193,8 +236,24 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
       adopt(ask({ op: "rotate", radians }));
     },
 
+    pinchBy(change): void {
+      const from = fromCenter(change.clientX, change.clientY);
+      adopt(
+        ask({
+          op: "pinch",
+          dx: change.dx,
+          dy: change.dy,
+          factor: change.scale,
+          rotation: change.rotation,
+          anchorX: from.x,
+          anchorY: from.y,
+        }),
+      );
+    },
+
     /** Applies a saved view after the surface has a real fit size. */
     restore(state: CanvasViewState): void {
+      invalidateStageBox();
       adopt(ask({
         op: "restore",
         scale: state.scale,
@@ -204,17 +263,31 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
       }));
     },
 
+    /**
+     * Local screen→document map (same math as Rust `screen_to_document`).
+     * Pointer samples call this many times per frame; wasm JSON would dominate.
+     */
     screenToCanvas(clientX: number, clientY: number): { x: number; y: number } {
       const from = fromCenter(clientX, clientY);
-      const next = ask({ op: "screen", dx: from.x, dy: from.y });
-      return { x: next.x ?? 0.5, y: next.y ?? 0.5 };
+      const dx = from.x - view.panX;
+      const dy = from.y - view.panY;
+      const cos = Math.cos(-view.rotation);
+      const sin = Math.sin(-view.rotation);
+      const localX = dx * cos - dy * sin;
+      const localY = dx * sin + dy * cos;
+      const docW = Math.max(1, canvas.width) * view.scale;
+      const docH = Math.max(1, canvas.height) * view.scale;
+      return { x: 0.5 + localX / docW, y: 0.5 + localY / docH };
     },
 
     apply(): void {
+      invalidateStageBox();
       adopt(ask({ op: "ratio" }));
     },
 
     destroy(): void {
+      window.removeEventListener("resize", invalidateStageBox);
+      if (notifyRaf) cancelAnimationFrame(notifyRaf);
       surface.style.transform = "";
     },
   };

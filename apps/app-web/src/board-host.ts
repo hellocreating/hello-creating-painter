@@ -978,13 +978,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
     /** One pinch step: drag by the midpoint, zoom and rotate around it. */
     onPinch(change): void {
-      // Gesture deltas arrive in client (visual) px; panBy wants stage px.
+      // Gesture deltas arrive in client (visual) px; pinchBy wants stage px.
       const inv = 1 / shellScale();
-      viewport.panBy(change.dx * inv, change.dy * inv);
-      viewport.zoomBy(change.scale, { clientX: change.clientX, clientY: change.clientY });
-      if (change.rotation !== 0) {
-        viewport.setRotation(viewport.state().rotation + change.rotation);
-      }
+      viewport.pinchBy({
+        dx: change.dx * inv,
+        dy: change.dy * inv,
+        scale: change.scale,
+        rotation: change.rotation,
+        clientX: change.clientX,
+        clientY: change.clientY,
+      });
     },
     /** Two-finger tap undoes, three redoes, four hides or restores the chrome. */
     onTap(fingers): void {
