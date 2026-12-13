@@ -3063,8 +3063,16 @@ html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
 }
 
 .chrome-shelf {
-  width: 196px;
+  /* Above float dock / edge nubs so the menu is tappable on a 402px phone. */
+  z-index: var(--ui-z-sheet-float);
+  width: min(196px, calc(100vw - 16px));
   padding: 8px;
+}
+
+/* Handset keeps the left rail open; edge size/opacity nubs only fight the
+   shelf button and are redundant with the palette size row. */
+html[data-handset="1"] .edge-sliders {
+  display: none;
 }
 
 .chrome-shelf-grid {

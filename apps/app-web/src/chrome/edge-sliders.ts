@@ -95,7 +95,9 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     // positions divide by the shell scale while pixel offsets stay local.
     const inv = 1 / shellScale();
     if (dockOpen && rect) {
-      root.style.left = `${Math.round(rect.right * inv - 2)}px`;
+      // Sit just outside the dock — overlapping by 2px stole taps from the
+      // shelf / tool buttons on the rail's right edge (narrow float chrome).
+      root.style.left = `${Math.round(rect.right * inv + 2)}px`;
       root.style.top = `${Math.round(rect.top * inv)}px`;
       root.style.height = `${Math.round(rect.height * inv)}px`;
     } else {

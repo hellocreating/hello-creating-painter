@@ -224,28 +224,74 @@ function activate(item: ChromeItem, event: MouseEvent): void {
 const shelfBtnEl = ref<HTMLElement>();
 const popoverEl = ref<HTMLElement>();
 const popoverStyle = ref({ left: "0px", top: "0px" });
+/** Ignores outside-close for one gesture after opening (ghost pointerdown / double-fire). */
+let ignoreCloseUntil = 0;
 
 /** Positions the shelf popover right of its button, clamped to the window. */
 async function placePopover(): Promise<void> {
-  await nextTick();
-  const anchor = shelfBtnEl.value;
-  const el = popoverEl.value;
-  if (!anchor || !el) return;
-  const rect = anchor.getBoundingClientRect();
-  const width = el.offsetWidth || 180;
-  let left = rect.right + 8;
-  if (left + width > window.innerWidth - 8) left = Math.max(8, rect.left - width - 8);
-  const top = Math.max(8, Math.min(rect.top, window.innerHeight - el.offsetHeight - 8));
-  popoverStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+  // Teleport to <body> can lag one frame behind v-if; retry so we never leave
+  // the menu stuck at the default (0,0) corner on a narrow phone viewport.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await nextTick();
+    const anchor = shelfBtnEl.value;
+    const el = popoverEl.value;
+    if (!anchor || !el) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      continue;
+    }
+    const rect = anchor.getBoundingClientRect();
+    const width = el.offsetWidth || 196;
+    const height = el.offsetHeight || 120;
+    let left = rect.right + 8;
+    if (left + width > window.innerWidth - 8) {
+      left = Math.max(8, Math.min(rect.left - width - 8, window.innerWidth - width - 8));
+    }
+    const top = Math.max(8, Math.min(rect.top, window.innerHeight - height - 8));
+    popoverStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+    return;
+  }
 }
 
-/** Shelf button click: plain toggle; in edit mode the shelf stays open. */
-function toggleShelf(): void {
+/** Opens the shelf and arms the outside-close grace period. */
+function openShelf(): void {
+  shelfOpen.value = true;
+  ignoreCloseUntil = performance.now() + 400;
+  void placePopover();
+}
+
+/**
+ * Shelf button: toggle. Opening uses a short grace so a trailing pointerdown
+ * from the same tap cannot close the menu before it paints.
+ */
+function toggleShelf(event?: Event): void {
+  event?.stopPropagation();
   if (shelfOpen.value && !editing.value) {
     shelfOpen.value = false;
     return;
   }
-  shelfOpen.value = true;
+  openShelf();
+}
+
+/**
+ * Pointer opens/closes immediately (before click). Marks the target so the
+ * following synthetic click does not toggle a second time.
+ */
+function onShelfPointerDown(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  const el = event.currentTarget as HTMLElement;
+  el.dataset.shelfPointer = "1";
+  toggleShelf(event);
+}
+
+/** Keyboard activation (no preceding pointer) still toggles via click. */
+function onShelfClick(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement;
+  if (el.dataset.shelfPointer === "1") {
+    delete el.dataset.shelfPointer;
+    event.preventDefault();
+    return;
+  }
+  toggleShelf(event);
 }
 
 watch(shelfOpen, (open) => {
@@ -253,7 +299,7 @@ watch(shelfOpen, (open) => {
 });
 /** Entering edit mode opens the shelf so items can be dragged out of it. */
 watch(editing, (on) => {
-  if (on && showShelfBtn.value) shelfOpen.value = true;
+  if (on && showShelfBtn.value) openShelf();
 });
 /** The shelf button vanishes when nothing is shelved outside edit mode. */
 watch(showShelfBtn, (show) => {
@@ -267,9 +313,11 @@ watch([shelfItems, editing], () => {
 /** Closes the shelf when the pointer lands outside it (not while editing). */
 const onDocPointerDown = (event: PointerEvent): void => {
   if (editing.value || !shelfOpen.value) return;
+  if (performance.now() < ignoreCloseUntil) return;
   const target = event.target;
   if (!(target instanceof Node)) return;
   if (popoverEl.value?.contains(target)) return;
+  if (shelfBtnEl.value?.contains(target)) return;
   if (target instanceof Element && target.closest("#chromeShelfMount")) return;
   shelfOpen.value = false;
 };
@@ -392,7 +440,8 @@ function onShelfBodyDragOver(event: DragEvent): void {
     data-tooltip="收纳"
     :aria-expanded="shelfOpen"
     aria-haspopup="menu"
-    @click.stop="toggleShelf"
+    @pointerdown.stop="onShelfPointerDown"
+    @click.stop="onShelfClick"
     @dragover="onShelfBtnDragOver"
     @dragleave="dropTarget === 'shelf-btn' && (dropTarget = null)"
     @drop="onShelfDrop"
