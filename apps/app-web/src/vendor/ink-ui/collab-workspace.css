@@ -744,6 +744,12 @@ body.is-dock-split-dragging * {
 }
 .canvas-brush-cursor.is-visible { opacity: 1; }
 .canvas-brush-cursor.is-eraser { border-style: dashed; outline-style: dashed; }
+/* Small on-screen diameters: dashed strokes break into arcs — keep a solid circle. */
+.canvas-brush-cursor.is-solid-small,
+.canvas-brush-cursor.is-eraser.is-solid-small {
+  border-style: solid;
+  outline-style: solid;
+}
 .canvas-stage.has-brush-cursor #drawCanvas { cursor: none; }
 
 /* Space held: the stage advertises grab before the drag starts. */
@@ -1053,6 +1059,10 @@ body.is-dock-split-dragging * {
 .brush-size-preview-ring.is-eraser {
   border-style: dashed;
   border-color: var(--ui-danger-strong);
+}
+.brush-size-preview-ring.is-solid-small,
+.brush-size-preview-ring.is-eraser.is-solid-small {
+  border-style: solid;
 }
 .brush-size-row {
   flex: 1; min-width: 0; margin: 0; padding: 0 8px 0 6px;

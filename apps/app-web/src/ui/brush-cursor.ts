@@ -21,6 +21,8 @@ const SIZED_TOOLS: ReadonlySet<BrushTool> = new Set<BrushTool>([
 
 const MIN_DIAMETER = 4;
 const MAX_DIAMETER = 640;
+/** Below this on-screen diameter, dashed eraser rings look like four arcs. */
+const SOLID_BELOW_PX = 18;
 
 export type BrushCursorHandle = {
   /** Switches glyph style and hides the ring for non-diameter tools. */
@@ -63,6 +65,8 @@ export function createBrushCursor(stage: HTMLElement): BrushCursorHandle {
     ring.style.width = `${diameter}px`;
     ring.style.height = `${diameter}px`;
     ring.classList.toggle("is-eraser", tool === "eraser");
+    // Tiny dashed rings lose circularity; force a solid stroke so the tip stays round.
+    ring.classList.toggle("is-solid-small", diameter < SOLID_BELOW_PX);
   }
 
   /** Applies visibility plus the canvas cursor suppression class. */
