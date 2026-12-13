@@ -121,12 +121,26 @@ function strokeTo(x: number, y: number, mapped: number): void {
   lastY = y;
 }
 
+/** Wipes the pad ink without touching the live meters. */
+function clearPadInk(): void {
+  const canvas = padCanvas.value;
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
 /** Starts a temporary stroke on the scratch pad. */
 function onPadDown(event: PointerEvent): void {
   const canvas = padCanvas.value;
   if (!canvas) return;
   event.preventDefault();
-  canvas.setPointerCapture(event.pointerId);
+  clearPadInk();
+  try {
+    canvas.setPointerCapture(event.pointerId);
+  } catch {
+    // Synthetic or already-released pointers cannot be captured.
+  }
   const rect = canvas.getBoundingClientRect();
   lastX = event.clientX - rect.left;
   lastY = event.clientY - rect.top;
@@ -155,7 +169,7 @@ function onPadMove(event: PointerEvent): void {
   strokeTo(x, y, mapPressure(raw || 0.5));
 }
 
-/** Ends the scratch stroke; meters keep the last reading. */
+/** Ends the scratch stroke; meters keep the last reading and ink stays until cleared. */
 function onPadUp(event: PointerEvent): void {
   if (!drawing) return;
   drawing = false;
@@ -166,13 +180,9 @@ function onPadUp(event: PointerEvent): void {
   }
 }
 
-/** Clears the scratch pad ink. */
+/** Clears the scratch pad ink and resets the meters. */
 function clearPad(): void {
-  const canvas = padCanvas.value;
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  clearPadInk();
   live.active = false;
   live.raw = 0;
   live.mapped = 0;
@@ -180,6 +190,7 @@ function clearPad(): void {
 
 onBeforeUnmount(() => {
   drawing = false;
+  cancelFade();
 });
 </script>
 
