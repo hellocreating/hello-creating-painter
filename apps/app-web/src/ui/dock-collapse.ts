@@ -65,14 +65,23 @@ function syncButton(
   }
 }
 
+/**
+ * True on phone float chrome: the left rail must stay open so a narrow
+ * viewport never collapses it to the 28px strip (or hides it entirely).
+ */
+function handsetKeepsLeftRail(): boolean {
+  return document.documentElement.dataset.handset === "1";
+}
+
 /** Writes the attributes the workspace grid reads, and refreshes both buttons. */
 function applyStudio(workspace: HTMLElement, state: StillStudio): void {
-  workspace.dataset.dockLeft = state.leftCollapsed ? "collapsed" : "open";
+  const leftCollapsed = handsetKeepsLeftRail() ? false : state.leftCollapsed;
+  workspace.dataset.dockLeft = leftCollapsed ? "collapsed" : "open";
   workspace.dataset.dockRight = state.rightCollapsed ? "collapsed" : "open";
   syncButton(
     workspace.querySelector<HTMLButtonElement>('[data-dock-collapse="left"]'),
     "left",
-    state.leftCollapsed,
+    leftCollapsed,
   );
   syncButton(
     workspace.querySelector<HTMLButtonElement>('[data-dock-collapse="right"]'),
@@ -96,14 +105,27 @@ export function mountDockCollapse(workspace: HTMLElement, onToggle: () => void):
     );
     if (!button || !workspace.contains(button)) return;
     const side = button.dataset.dockCollapse;
-    if (side === "left") state = { ...state, leftCollapsed: !state.leftCollapsed };
-    else if (side === "right") state = { ...state, rightCollapsed: !state.rightCollapsed };
+    // Phone chrome always keeps the tool rail; ignore left fold clicks.
+    if (side === "left") {
+      if (handsetKeepsLeftRail()) return;
+      state = { ...state, leftCollapsed: !state.leftCollapsed };
+    } else if (side === "right") state = { ...state, rightCollapsed: !state.rightCollapsed };
     else return;
     writeStudio(state);
     applyStudio(workspace, state);
     onToggle();
   };
 
+  /** Re-applies fold when chrome switches into or out of handset mode. */
+  const onChrome = (): void => {
+    applyStudio(workspace, state);
+    onToggle();
+  };
+  window.addEventListener("resize", onChrome, true);
+
   workspace.addEventListener("click", onClick);
-  return () => workspace.removeEventListener("click", onClick);
+  return () => {
+    workspace.removeEventListener("click", onClick);
+    window.removeEventListener("resize", onChrome, true);
+  };
 }

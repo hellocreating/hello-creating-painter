@@ -2821,34 +2821,39 @@ html[data-chrome="float"] .mobile-size-bar input[type="range"] {
   margin: 0;
 }
 
+/* 手机窄屏也常显左侧工具轨，不再 display:none 后只剩边缘滑条。
+   工具入口不再依赖左下角 #mobileToolBtn 浮层。 */
 html[data-handset="1"] #mobileToolBtn {
-  display: inline-flex;
+  display: none;
 }
 
-/* 手机收起左轨，画布拿到整宽。工具轨改成左下角浮层。 */
 html[data-handset="1"] #collabWorkspace,
 html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"],
 html[data-handset="1"] #collabWorkspace[data-dock-right="collapsed"],
 html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"][data-dock-right="collapsed"] {
-  grid-template-columns: 1fr;
+  grid-template-columns: var(--ws-left-w) 1fr;
 }
 
 html[data-handset="1"] #dockLeft {
+  display: flex;
+  position: relative;
+  left: auto;
+  bottom: auto;
+  width: auto;
+  max-height: none;
+  z-index: auto;
+}
+
+html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount {
+  display: flex;
+}
+
+html[data-handset="1"] .dock-collapse[data-dock-collapse="left"] {
   display: none;
 }
 
-html[data-handset="1"][data-tool-menu="open"] #dockLeft {
-  display: flex;
-  position: fixed;
-  left: calc(12px + env(safe-area-inset-left));
-  bottom: calc(12px + var(--float-corner-btn) + 8px + env(safe-area-inset-bottom));
-  width: var(--ui-rail-w);
-  max-height: min(55vh, 440px);
-  z-index: var(--ui-z-float);
-}
-
 html[data-handset="1"] #dockCenter {
-  grid-column: 1;
+  grid-column: 2;
 }
 
 .brush-pack {

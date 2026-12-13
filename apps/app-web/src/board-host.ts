@@ -542,10 +542,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
-   * Shows or hides the phone tool menu. The rail stays in the DOM and only
-   * becomes a fixed layer while `data-tool-menu` is open.
+   * Shows or hides the phone tool menu overlay.
+   * Handset chrome now keeps the left rail visible, so this is only a no-op
+   * cleanup path for older callers that still toggle `data-tool-menu`.
    */
   function setToolMenu(open: boolean): void {
+    if (document.documentElement.dataset.handset === "1") {
+      delete document.documentElement.dataset.toolMenu;
+      mobileToolBtn?.setAttribute("aria-expanded", "false");
+      if (!open) bridge.apis.rail?.close();
+      requestAnimationFrame(() => edgeSliders?.place());
+      return;
+    }
     if (open) document.documentElement.dataset.toolMenu = "open";
     else delete document.documentElement.dataset.toolMenu;
     mobileToolBtn?.setAttribute("aria-expanded", open ? "true" : "false");
