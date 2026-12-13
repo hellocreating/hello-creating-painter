@@ -51,6 +51,8 @@ export async function runTimelapseExport(
   options: RunTimelapseExportOptions,
 ): Promise<RunTimelapseExportResult> {
   const { lines, width, height, background, format, onProgress } = options;
+  // Overall progress: replay 0–50%, record 50–85% (webm to 100%), convert 85–100%.
+  const needsConvert = format !== "webm";
   onProgress?.("回放笔画…", 0);
   const built = await buildTimelapseFrames({
     width,
@@ -58,7 +60,8 @@ export async function runTimelapseExport(
     background,
     lines,
     onProgress: (done, total) => {
-      onProgress?.(`回放笔画 ${done}/${total}`, total ? done / total : 1);
+      const local = total ? done / total : 1;
+      onProgress?.(`回放笔画 ${done}/${total}`, local * 0.5);
     },
   });
   if (!built.frames.length) {
@@ -76,14 +79,18 @@ export async function runTimelapseExport(
   const indexes = sampleFrameIndexes(sourceCount, frameCount);
   const sampled = indexes.map((index) => built.frames[index]!);
 
-  onProgress?.("编码视频…", 0);
+  onProgress?.("录制视频…", 0.5);
   const blob = await encodeTimelapseVideo({
     frames: sampled,
     rate: timing.rate,
     format,
     onProgress: (phase, ratio) => {
-      const label = phase === "record" ? "录制 WebM…" : "转码…";
-      onProgress?.(label, ratio);
+      if (phase === "record") {
+        const end = needsConvert ? 0.85 : 1;
+        onProgress?.("录制 WebM…", 0.5 + ratio * (end - 0.5));
+        return;
+      }
+      onProgress?.("转码…", 0.85 + ratio * 0.15);
     },
   });
 

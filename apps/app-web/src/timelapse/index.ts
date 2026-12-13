@@ -5,6 +5,7 @@
 export { buildTimelapseFrames, type TimelapseFrameBuildResult } from "./build-frames";
 export { encodeTimelapseVideo } from "./encode-video";
 export { openTimelapseExportDialog, type TimelapseExportSettings } from "./export-dialog";
+export { openTimelapseProgressDialog, type TimelapseProgressHandle } from "./progress-dialog";
 export {
   countReplayableStrokes,
   runTimelapseExport,

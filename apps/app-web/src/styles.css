@@ -2122,6 +2122,35 @@ html[data-chrome="float"] .gallery-selection-bar {
   font-size: var(--ui-font-sm);
 }
 
+/* 延时摄影生成中的整体进度条。 */
+.ui-dialog.ui-dialog-timelapse-progress {
+  width: min(360px, calc(100vw - 32px));
+}
+
+.timelapse-progress-track {
+  height: 10px;
+  margin: var(--ui-space-3) 0 var(--ui-space-2);
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ui-panel-2);
+  border: 1px solid var(--ui-line);
+}
+
+.timelapse-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--ui-accent);
+  transition: width 120ms linear;
+}
+
+.timelapse-progress-percent {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+  text-align: right;
+}
+
 /* 文件夹选择列表：单选行，限高滚动，触控每行 44。 */
 .ui-folder-list {
   display: flex;

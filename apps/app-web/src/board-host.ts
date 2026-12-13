@@ -43,6 +43,7 @@ import { startInlineEdit } from "./ui/inline-edit";
 import {
   countReplayableStrokes,
   openTimelapseExportDialog,
+  openTimelapseProgressDialog,
   runTimelapseExport,
 } from "./timelapse";
 import { isStatusDebugEnabled } from "./util/debug";
@@ -1053,24 +1054,30 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     const settings = await openTimelapseExportDialog({ strokeCount });
     if (!settings) return;
-    notify("正在生成延时摄影…", "info");
-    const result = await runTimelapseExport({
-      lines,
-      width,
-      height,
-      background: "#ffffff",
-      frameCount: settings.frameCount,
-      mode: settings.mode,
-      rate: settings.rate,
-      duration: settings.duration,
-      format: settings.format,
-      onProgress: (message, ratio) => {
-        if (statusEl) setStatus(`${message} ${Math.round(ratio * 100)}%`);
-      },
-    });
-    const saved = await saveBlobAs(result.blob, result.fileName);
-    if (saved) {
-      notify(`已导出 ${result.fileName}`, "success");
+    const progress = openTimelapseProgressDialog();
+    try {
+      const result = await runTimelapseExport({
+        lines,
+        width,
+        height,
+        background: "#ffffff",
+        frameCount: settings.frameCount,
+        mode: settings.mode,
+        rate: settings.rate,
+        duration: settings.duration,
+        format: settings.format,
+        onProgress: (message, ratio) => {
+          progress.setProgress(message, ratio);
+          if (statusEl) setStatus(`${message} ${Math.round(ratio * 100)}%`);
+        },
+      });
+      progress.setProgress("保存文件…", 1);
+      const saved = await saveBlobAs(result.blob, result.fileName);
+      if (saved) {
+        notify(`已导出 ${result.fileName}`, "success");
+      }
+    } finally {
+      progress.close();
     }
   }
 
