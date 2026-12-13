@@ -90,6 +90,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private strokeBase: Uint8Array | null = null;
   /** Previous eraser sample, so a fast stroke stays a continuous trail. */
   private eraserFrom: { x: number; y: number } | null = null;
+  /** Previous paint sample in document pixels, for gap fill on sparse devices. */
+  private brushFrom: { x: number; y: number; pressure: number; tiltX: number; tiltY: number } | null = null;
   private lastMs = 0;
   private usingBrush = false;
   private openSamples: RecordedSample[] | null = null;
@@ -218,6 +220,7 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Drops the open stroke without an undo step or a history line. */
   cancelStroke(): void {
     this.eraserFrom = null;
+    this.brushFrom = null;
     this.strokeBase = null;
     this.openSamples = null;
     this.strokeDirty = null;
@@ -450,6 +453,8 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Drops a queued frame upload. The next open replaces the wasm document. */
   destroy(): void {
     this.painting = false;
+    this.brushFrom = null;
+    this.eraserFrom = null;
     this.strokeDirty = null;
     this.needsFullPresent = false;
     this.cancelPresent();
@@ -503,9 +508,10 @@ class CoreBrushEngine implements WebBrushEngine {
    * Paints one sample into the libmypaint layer and remembers its dirty rectangle.
    * The first sample uses a gap above libmypaint's 5s stroke break so the pen
    * teleports instead of drawing from the previous point. Later samples use the
-   * pointer timestamp, not the time this function runs. Missing pressure is 0.5.
-   * The picker color is the brush HSV for this sample. The canvas upload waits
-   * until `flushPresent`.
+   * pointer timestamp, not the time this function runs. A long jump between
+   * samples is split so dab spacing stays even when the browser drops points.
+   * Missing pressure is 0.5. The picker color is the brush HSV for this sample.
+   * The canvas upload waits until `flushPresent`.
    */
   private paintBrush(phase: number, sample: PointerSample): void {
     if (this.params.tool === "eraser") {
@@ -520,30 +526,52 @@ class CoreBrushEngine implements WebBrushEngine {
       // pixels that were already on the layer, without compounding each frame.
       this.strokeBase = opened.slice();
       this.mypaint.module.HEAPU8.set(opened, this.layerPtr);
+      this.brushFrom = null;
     }
     const now = sample.time ?? performance.now();
     // libmypaint (mypaint-brush.c) treats dtime > 5 as a new stroke and does not
     // draw the segment into this sample. Later samples keep the real gap.
     const dtime = phase === 0 ? 5.001 : Math.max(0, (now - this.lastMs) / 1000);
     this.lastMs = now;
+    const x = sample.x * this.width;
+    const y = sample.y * this.height;
+    const pressure = brushPressure(sample);
+    const tiltX = tiltUnit(sample.tiltX);
+    const tiltY = tiltUnit(sample.tiltY);
     const [red, green, blue] = this.rgba();
-    const dirty = this.mypaint.stroke(
-      this.layerPtr,
-      this.width,
-      this.height,
-      phase,
-      sample.x * this.width,
-      sample.y * this.height,
-      brushPressure(sample),
-      tiltUnit(sample.tiltX),
-      tiltUnit(sample.tiltY),
-      red / 255,
-      green / 255,
-      blue / 255,
-      dtime,
-    );
-    const clamped = clampDirty(dirty, this.width, this.height);
-    if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
+    const from = this.brushFrom;
+    const travel = from ? Math.hypot(x - from.x, y - from.y) : 0;
+    // About half a brush radius keeps dabs dense when a device skips samples.
+    const step = Math.max(1.5, this.params.size * 0.25);
+    const splits = phase === 0 || !from ? 1 : Math.max(1, Math.ceil(travel / step));
+    for (let index = 1; index <= splits; index++) {
+      const t = index / splits;
+      const px = from ? from.x + (x - from.x) * t : x;
+      const py = from ? from.y + (y - from.y) * t : y;
+      const pp = from ? from.pressure + (pressure - from.pressure) * t : pressure;
+      const ptx = from ? from.tiltX + (tiltX - from.tiltX) * t : tiltX;
+      const pty = from ? from.tiltY + (tiltY - from.tiltY) * t : tiltY;
+      const slicePhase = phase === 0 ? 0 : phase === 2 && index === splits ? 2 : 1;
+      const sliceTime = splits === 1 ? dtime : dtime / splits;
+      const dirty = this.mypaint.stroke(
+        this.layerPtr,
+        this.width,
+        this.height,
+        slicePhase,
+        px,
+        py,
+        pp,
+        ptx,
+        pty,
+        red / 255,
+        green / 255,
+        blue / 255,
+        sliceTime,
+      );
+      const clamped = clampDirty(dirty, this.width, this.height);
+      if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
+    }
+    this.brushFrom = phase === 2 ? null : { x, y, pressure, tiltX, tiltY };
   }
 
   /**

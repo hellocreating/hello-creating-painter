@@ -208,6 +208,18 @@ MyPaintSurface *hcp_mp_surface(uint8_t *pixels, int width, int height) {
     return &g_surface->base;
 }
 
+/**
+ * Web and tablet streams send many samples per frame. MyPaint's slow_tracking
+ * uses fac = 1 - exp(-100 * dtime / T), so a 1 ms gap with T = 0.65 only moves
+ * about 14% toward the pointer. The tip drifts through a fast turn, then snaps
+ * into a sharp corner when dtime grows again. Dense input already damps jitter,
+ * so tracking stays off.
+ */
+static void tune_brush_for_dense_input(MyPaintBrush *pen) {
+    mypaint_brush_set_base_value(pen, MYPAINT_BRUSH_SETTING_SLOW_TRACKING, 0.0);
+    mypaint_brush_set_base_value(pen, MYPAINT_BRUSH_SETTING_SLOW_TRACKING_PER_DAB, 0.0);
+}
+
 /** Brush loaded from classic/pen.myb. Direct callers use this with stroke_to. */
 MyPaintBrush *hcp_mp_brush(void) { return brush(); }
 
@@ -216,6 +228,7 @@ MyPaintBrush *hcp_mp_brush_new(void) {
     MyPaintBrush *pen = mypaint_brush_new();
     if (pen == NULL) return NULL;
     if (!mypaint_brush_from_string(pen, HCP_CLASSIC_PEN_MYB)) return NULL;
+    tune_brush_for_dense_input(pen);
     return pen;
 }
 
@@ -226,6 +239,7 @@ static MyPaintBrush *brush(void) {
     if (!mypaint_brush_from_string(g_brush, HCP_CLASSIC_PEN_MYB)) {
         return NULL;
     }
+    tune_brush_for_dense_input(g_brush);
     return g_brush;
 }
 
