@@ -20,3 +20,7 @@ npm run dev
 ```
 
 浏览器打开终端提示的本地地址。默认引擎是 `core`。`/?engine=ink` 或 `/?engine=stub` 可切换。
+
+## 网站发布
+
+推送到 `main` 或 `spike` 会跑 [Deploy hcp](.github/workflows/deploy.yml)：编出静态站，挂到名为 `hcp` 的滚动 Release 上。服务器上的定时任务拉取这个包，更新 https://hcp.potatoblock.top 。工作流里不放服务器密钥。只改文档不会触发发布。
