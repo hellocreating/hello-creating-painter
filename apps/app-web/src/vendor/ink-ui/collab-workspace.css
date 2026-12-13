@@ -1692,6 +1692,16 @@ body.is-dock-split-dragging * {
   width: 120px; height: 120px; border-radius: var(--ui-radius-pill);
   box-shadow: 0 0 0 2px var(--ui-scrim);
 }
+.color-triangle-wrap { display: flex; justify-content: center; padding: 0; }
+.color-triangle-stage { position: relative; display: inline-block; line-height: 0; }
+.color-triangle-canvas {
+  border: none; touch-action: none; cursor: crosshair; display: block;
+  border-radius: var(--ui-radius-pill);
+}
+.popup-palette-picker.is-picker-round .color-triangle-canvas {
+  width: 120px; height: 120px;
+  box-shadow: 0 0 0 2px var(--ui-scrim);
+}
 .popup-palette-picker.is-compact .color-sliders { gap: 3px; }
 .popup-palette-picker.is-compact .color-slider-row { font-size: var(--ui-font-xs); gap: 4px; }
 .popup-palette-picker.is-compact .color-slider-row input[type=number] { width: 36px; font-size: var(--ui-font-xs); }

@@ -28,7 +28,8 @@ const open = ref(false);
 const pos = ref({ left: 0, top: 0 });
 
 const snap = computed(() => props.bridge.ui.colorPair);
-const mode = computed(() => props.bridge.ui.pickerMode);
+/** Central shape is independent of the dock picker mode (no RGB sliders here). */
+const popupShape = computed(() => props.bridge.ui.popupPickerShape);
 
 /** Ring entries: the remembered selection of every non-view rail group. */
 const entries = computed<ToolEntry[]>(() => {
@@ -264,9 +265,12 @@ onBeforeUnmount(() => {
           </div>
           <div
             class="popup-palette-picker is-compact"
-            :class="mode === 'wheel' ? 'is-picker-round' : 'is-picker-square'"
+            :class="{
+              'is-picker-square': popupShape === 'square',
+              'is-picker-round': popupShape === 'circle' || popupShape === 'triangle',
+            }"
           >
-            <ColorPickerSurface :bridge="bridge" compact layout="plain" />
+            <ColorPickerSurface :bridge="bridge" compact layout="plain" :popup-shape="popupShape" />
           </div>
         </div>
         <div class="popup-palette-fg-bg">

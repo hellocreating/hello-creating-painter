@@ -11,6 +11,11 @@ import PressureSettings from "../canvas/PressureSettings.vue";
 import ThemeToggle from "./ThemeToggle.vue";
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
 import type { BoardBridge } from "../board/board-ui";
+import {
+  POPUP_PICKER_SHAPES,
+  popupShapeLabel,
+  type PopupPickerShape,
+} from "../color/color-settings";
 
 type SettingsCategory = { id: string; label: string; icon: string };
 
@@ -60,6 +65,17 @@ function startLayoutEdit(): void {
   hide();
   props.bridge?.actions.chrome?.setLayoutEdit(true);
 }
+
+/** Desktop setting: which widget sits in the right-click radial palette center. */
+function onPopupShapeChange(event: Event): void {
+  const shape = (event.target as HTMLSelectElement).value as PopupPickerShape;
+  props.bridge?.actions.color?.setPopupShape(shape);
+}
+
+/** True on desktop UA so phone/tablet settings stay shorter. */
+const isDesktop = computed(
+  () => typeof document !== "undefined" && document.documentElement.dataset.platform === "desktop",
+);
 
 watch(open, async (isOpen) => {
   if (isOpen) {
@@ -125,6 +141,25 @@ onBeforeUnmount(() => {
               <h3 class="settings-section-title">主题</h3>
               <p class="settings-section-text">切换浅色 / 深色界面，选择会记住。</p>
               <ThemeToggle />
+              <template v-if="bridge && isDesktop">
+                <h3 class="settings-section-title">右键调色盘</h3>
+                <p class="settings-section-text">
+                  中央取色面形状（方形 / 圆形 / 三角形），与右侧栏取色模式分开保存。
+                </p>
+                <label class="settings-field">
+                  <span class="settings-field-label">中央样式</span>
+                  <select
+                    class="color-mode-select"
+                    aria-label="右键调色盘中央样式"
+                    :value="bridge.ui.popupPickerShape"
+                    @change="onPopupShapeChange"
+                  >
+                    <option v-for="shape in POPUP_PICKER_SHAPES" :key="shape" :value="shape">
+                      {{ popupShapeLabel(shape) }}
+                    </option>
+                  </select>
+                </label>
+              </template>
             </section>
           </div>
         </div>

@@ -8,9 +8,14 @@
 export { ColorPairState, type ColorPairSnapshot, type ColorSlot } from "./color-pair-state";
 export {
   COLOR_PICKER_MODES,
+  POPUP_PICKER_SHAPES,
   loadMode,
+  loadPopupShape,
   modeLabel,
+  popupShapeLabel,
   saveMode,
+  savePopupShape,
   type ColorPickerMode,
+  type PopupPickerShape,
 } from "./color-settings";
 export { RecentColors } from "./recent-colors";

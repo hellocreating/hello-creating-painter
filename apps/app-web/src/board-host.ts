@@ -9,6 +9,8 @@ import {
   ColorPairState,
   RecentColors,
   saveMode,
+  savePopupShape,
+  type PopupPickerShape,
   type ColorPairSnapshot,
   type ColorPickerMode,
   type ColorSlot,
@@ -511,6 +513,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     bridge.ui.pickerMode = mode;
   }
 
+  /** Applies the radial-popup center shape and remembers it on this browser. */
+  function applyPopupShape(shape: PopupPickerShape): void {
+    savePopupShape(shape);
+    bridge.ui.popupPickerShape = shape;
+  }
+
   // Colour intents shared by the dock picker, the mobile sheet, the popup
   // palette, the fg/bg swatches, and every recent-color strip.
   bridge.actions.color = {
@@ -521,6 +529,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     pickRecent: (hex) => pickRecent(hex),
     clearRecent: () => recentColors.clear(),
     setMode: (mode) => applyPickerMode(mode),
+    setPopupShape: (shape) => applyPopupShape(shape),
   };
 
   // Mirror of the layer drawer rule: the two floaters never stack, and an

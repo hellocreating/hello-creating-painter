@@ -8,7 +8,12 @@
 import { reactive } from "vue";
 import { getToolGroups, resolveActiveEntryId, resolveGroupEntryId } from "../tools/tool-set";
 import type { LayerOps, LayerPanelCapabilities, LayerView } from "../layers/layer-types";
-import { loadMode, type ColorPickerMode } from "../color/color-settings";
+import {
+  loadMode,
+  loadPopupShape,
+  type ColorPickerMode,
+  type PopupPickerShape,
+} from "../color/color-settings";
 import type { ColorPairSnapshot, ColorSlot } from "../color/color-pair-state";
 
 /** Imperative surface of the Vue tool rail, used by the chrome shelf. */
@@ -85,6 +90,8 @@ export type ColorOps = {
   clearRecent(): void;
   /** Applies a picker mode to every surface and persists the preference. */
   setMode(mode: ColorPickerMode): void;
+  /** Applies the radial-popup center shape and persists the preference. */
+  setPopupShape(shape: PopupPickerShape): void;
 };
 
 /** Builds a fresh bridge; called every time a board session opens. */
@@ -114,8 +121,10 @@ export function createBoardBridge() {
       activeSlot: "fg",
       activeColor: "#111827",
     } as ColorPairSnapshot,
-    /** Picker mode shared by dock picker, mobile sheet, and popup palette. */
+    /** Picker mode shared by dock picker and mobile sheet (not the popup center). */
     pickerMode: loadMode("hsv") as ColorPickerMode,
+    /** Central widget in the right-click radial palette: square / circle / triangle. */
+    popupPickerShape: loadPopupShape("square") as PopupPickerShape,
     /** Recent colors in display order, mirrored from the RecentColors model. */
     recentColors: [] as string[],
     /** Layout-edit mode: chrome buttons reorder/shelve, painting stays locked. */

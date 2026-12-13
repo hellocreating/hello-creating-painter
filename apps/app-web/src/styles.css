@@ -2599,6 +2599,27 @@ html[data-debug="1"] .engine-switch {
   line-height: 1.6;
 }
 
+.settings-section-title + .settings-section-text + .settings-section-title {
+  margin-top: 22px;
+}
+
+.settings-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  font-size: var(--ui-font-sm);
+}
+
+.settings-field-label {
+  flex-shrink: 0;
+  color: var(--ui-muted);
+}
+
+.settings-field .color-mode-select {
+  min-width: 8em;
+}
+
 /* 压感开关、灵敏度、曲线、实时读数与试笔区。 */
 .pressure-settings {
   display: flex;
