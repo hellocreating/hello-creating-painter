@@ -1885,7 +1885,7 @@ html[data-chrome="float"] .gallery-selection-bar {
   width: min(360px, 100%);
   padding: var(--ui-space-5);
   border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-control);
+  border-radius: var(--ui-radius-card);
   background: var(--ui-panel);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-3);
