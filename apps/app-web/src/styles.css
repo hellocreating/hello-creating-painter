@@ -2036,11 +2036,22 @@ html[data-chrome="float"] .gallery-selection-bar {
 
   .canvas-size-nav {
     flex-direction: row;
+    align-items: center;
+    gap: 6px;
     overflow-x: auto;
   }
 
+  /* Size to the label so several categories share the row. */
   .canvas-size-nav-btn {
     flex: 0 0 auto;
+    width: auto;
+    justify-content: center;
+    padding: 6px 12px;
+  }
+
+  .canvas-size-nav-btn.is-reserved-first {
+    margin-top: 0;
+    margin-left: 4px;
   }
 }
 
