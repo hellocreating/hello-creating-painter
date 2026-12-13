@@ -2907,13 +2907,15 @@ html[data-debug="1"] .engine-switch {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: var(--ui-z-float);
+  /* Above canvas chrome inside #dockCenter (studio-cluster is only z-index 6). */
+  z-index: var(--ui-z-float, 40);
   flex-direction: column;
   gap: 4px;
   min-width: 140px;
   padding: 8px;
   background: var(--ui-panel);
   border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control, 8px);
   box-shadow: var(--ui-shadow-2);
 }
 
@@ -3273,6 +3275,11 @@ html[data-debug="1"] .engine-switch {
   /* Left side rounded; both right corners square so the bar seats into the frame. */
   border-radius: 8px 0 0 8px;
   box-shadow: var(--ui-shadow-2);
+}
+
+/* Dropdown hangs below the 36px bar; reveal it without permanently unclipping hover chrome. */
+.studio-cluster:has(.topbar-more.is-open) {
+  overflow: visible;
 }
 
 /* Beat coarse-pointer `.ws-btn { min-height: 44px }` so open/hover chrome stays inside the 36px bar. */
