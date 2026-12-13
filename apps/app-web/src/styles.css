@@ -255,6 +255,20 @@ body {
   accent-color: var(--ui-accent);
 }
 
+/* Element Plus 版粗细行：滑块吃满剩余宽度，数字框收成一小块，颜色跟 token 走 */
+.brush-size-row .el-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.brush-size-row .el-input-number {
+  width: 64px;
+}
+
+.brush-size-row .el-input-number .el-input__inner {
+  text-align: center;
+}
+
 /* .abcbru 导入/导出：与粗细行同宽的两颗小按钮，不抢主操作的视线 */
 .brush-pack-row {
   display: flex;

@@ -7,22 +7,29 @@
 import { computed, ref } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
 import { layerPanelHtml } from "../layers/layer-panel";
-import { renderRailHtml } from "../tools/tool-rail";
 import ThemeToggle from "../ui/ThemeToggle.vue";
+import ToolRail from "./ToolRail.vue";
+import BrushLibrary from "../tools/BrushLibrary.vue";
+import type { BoardBridge } from "./board-ui";
 
 const props = defineProps<{
   engineId: BrushEngineId;
   docTitle: string;
   debugStatus: boolean;
+  bridge: BoardBridge;
 }>();
 
 const rootEl = ref<HTMLElement | null>(null);
 /** Initial value of the engine debug switch; the controller reads changes. */
 const engineChoice = ref<BrushEngineId>(props.engineId);
-/** First paint of the tool rail; the rail module re-renders it later. */
-const railHtml = computed(() => renderRailHtml());
 /** First paint of the layer panel; the panel module re-renders it later. */
 const layersHtml = computed(() => layerPanelHtml());
+
+/** Applies a dock slider / number-field value through the controller. */
+function onSizeInput(value: number | undefined): void {
+  if (typeof value !== "number" || !Number.isFinite(value)) return;
+  props.bridge.actions.applySize?.(value);
+}
 
 defineExpose({ rootEl });
 </script>
@@ -58,7 +65,7 @@ defineExpose({ rootEl });
 
       <div id="collabWorkspace" class="workspace drawing-board">
         <aside id="dockLeft" data-dock-slot="left">
-          <div id="toolRailMount" v-html="railHtml"></div>
+          <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"></div>
           <button type="button" class="dock-collapse" data-dock-collapse="left" aria-label="收起工具轨">
             <span class="dock-collapse-icon material-symbols-outlined" aria-hidden="true">chevron_left</span>
@@ -140,9 +147,25 @@ defineExpose({ rootEl });
                   <div class="brush-size-preview" data-size-preview="dock" aria-hidden="true"></div>
                   <label class="brush-size-row">
                     <span class="brush-size-label">粗细</span>
-                    <input id="brushSize" type="range" min="1" max="128" step="0.01" value="8" />
+                    <el-slider
+                      :model-value="bridge.ui.brushSize"
+                      :min="1"
+                      :max="128"
+                      :step="0.01"
+                      :show-tooltip="false"
+                      aria-label="笔刷粗细"
+                      @update:model-value="onSizeInput"
+                    />
                     <span class="brush-size-value">
-                      <input id="brushSizeNumber" class="brush-size-number" type="number" min="1" max="128" step="0.01" value="8" inputmode="decimal" aria-label="笔刷粗细（px）" />
+                      <el-input-number
+                        :model-value="bridge.ui.brushSize"
+                        :min="1"
+                        :max="128"
+                        :step="1"
+                        :controls="false"
+                        aria-label="笔刷粗细（px）"
+                        @change="onSizeInput"
+                      />
                       <span class="brush-size-unit" aria-hidden="true">px</span>
                     </span>
                   </label>
@@ -246,5 +269,6 @@ defineExpose({ rootEl });
     <button type="button" id="uiRestoreBtn" class="ui-restore-badge" aria-label="显示界面">
       <span class="ui-restore-icon material-symbols-outlined" aria-hidden="true">fullscreen_exit</span><span>显示界面</span>
     </button>
+    <BrushLibrary :bridge="bridge" />
   </div>
 </template>

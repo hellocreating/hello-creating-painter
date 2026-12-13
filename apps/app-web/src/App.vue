@@ -9,6 +9,7 @@ import { GalleryLibrary, initGalleryCore } from "@hcp/gallery";
 import GalleryView from "./gallery/GalleryView.vue";
 import type { GalleryOpenRequest } from "./gallery/open-request";
 import BoardView from "./board/BoardView.vue";
+import { createBoardBridge, type BoardBridge } from "./board/board-ui";
 import { mountBoardHost } from "./board-host";
 import { makeThumbBlob } from "./gallery/thumb";
 import { engineIdFromLocation } from "./engine-registry";
@@ -24,6 +25,7 @@ const bootError = ref("");
 const mode = ref<"gallery" | "board">("gallery");
 const boardTitle = ref("未命名");
 const boardView = ref<InstanceType<typeof BoardView> | null>(null);
+const bridge = shallowRef<BoardBridge | null>(null);
 const library = shallowRef<GalleryLibrary | null>(null);
 
 let disposeBoard: (() => void) | null = null;
@@ -83,13 +85,16 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
   }
 
   boardTitle.value = title || "未命名";
+  // A fresh bridge per session: selection memory and size start from storage.
+  bridge.value = createBoardBridge();
   mode.value = "board";
   // BoardView renders the markup the controller expects; wait for the mount.
   await nextTick();
   const root = boardView.value?.rootEl;
-  if (!root) return;
+  if (!root || !bridge.value) return;
   disposeBoard = await mountBoardHost({
     root,
+    bridge: bridge.value,
     engineId,
     library: lib,
     documentId,
@@ -133,11 +138,12 @@ onMounted(() => {
   <template v-else-if="ready && library">
     <GalleryView v-show="mode === 'gallery'" :library="library" @open-board="openBoard" />
     <BoardView
-      v-if="mode === 'board'"
+      v-if="mode === 'board' && bridge"
       ref="boardView"
       :engine-id="engineId"
       :doc-title="boardTitle"
       :debug-status="debugStatus"
+      :bridge="bridge"
     />
   </template>
 </template>

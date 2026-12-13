@@ -42,10 +42,9 @@ import {
   resolveGroupEntryId,
 } from "./tools/tool-set";
 import { toolIconHtml } from "./icons";
-import { createBrushLibrary, type BrushLibraryHandle } from "./tools/brush-library";
 import { createChromeLayout, type ChromeLayoutHandle } from "./chrome/chrome-layout";
 import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
-import { createToolRail, type ToolRailHandle } from "./tools/tool-rail";
+import type { BoardBridge } from "./board/board-ui";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { createBrushCursor } from "./ui/brush-cursor";
 import { createBrushSizePreview } from "./ui/brush-size-preview";
@@ -74,6 +73,8 @@ const TOOL_KEYS: Record<string, string> = {
 
 export type BoardHostOptions = {
   root: HTMLElement;
+  /** Reactive bridge shared with the Vue workspace components. */
+  bridge: BoardBridge;
   engineId: BrushEngineId;
   library: GalleryLibrary;
   documentId: string;
@@ -89,7 +90,7 @@ export type BoardHostOptions = {
  * Mounts the still UI into root and returns a dispose function.
  */
 export async function mountBoardHost(options: BoardHostOptions): Promise<() => void> {
-  const { root, engineId, library, documentId, onCloseToGallery } = options;
+  const { root, bridge, engineId, library, documentId, onCloseToGallery } = options;
   const width = options.width || 1920;
   const height = options.height || 1080;
   let docTitle = options.title || "未命名";
@@ -139,23 +140,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Entry currently driving the engine; rail and popup read this. */
   let activeEntryId = resolveActiveEntryId();
 
-  const toolRailMount = root.querySelector<HTMLElement>("#toolRailMount");
-  if (!toolRailMount) throw new Error("board host markup missing toolRailMount");
   const workspace = root.querySelector<HTMLElement>("#collabWorkspace");
   if (!workspace) throw new Error("board host markup missing collabWorkspace");
 
-  let brushLibrary: BrushLibraryHandle | null = null;
   let chromeBar: ChromeLayoutHandle | null = null;
   let edgeSliders: EdgeSliderHandle | null = null;
-  const toolRail: ToolRailHandle = createToolRail({
-    mount: toolRailMount,
-    onSelect: (entryId) => applyEntry(entryId),
-    onOpenLibrary: () => brushLibrary?.toggle(),
-  });
 
   // Folding a dock changes the stage size; refreshBase keeps an absolute zoom.
   const unmountDocks = mountDockCollapse(workspace, () => {
-    toolRail.close();
+    bridge.apis.rail?.close();
     requestAnimationFrame(() => {
       engine.resizeToStage(stage);
       viewport.refreshBase();
@@ -274,8 +267,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
-  const sizeInput = root.querySelector<HTMLInputElement>("#brushSize");
-  const sizeNumber = root.querySelector<HTMLInputElement>("#brushSizeNumber");
   const engineSelect = root.querySelector<HTMLSelectElement>("#engineSelect");
   const dockLayerMount = root.querySelector<HTMLElement>("#layerPanelPane");
   const mobileLayerMount = root.querySelector<HTMLElement>("#mobileLayerPanelMount");
@@ -306,11 +297,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const topbarMoreBtn = root.querySelector<HTMLButtonElement>("#topbarMoreBtn");
   const sizePreviewStrips = Array.from(root.querySelectorAll<HTMLElement>("[data-size-preview]"));
 
-  // Dock and mobile sheet each own a copy of the size controls; keep them equal.
-  const sizeSliders = [sizeInput, mobileSizeInput, handsetSizeInput].filter(
+  // The dock size controls are Vue (bridge.ui.brushSize); the mobile sheet and
+  // handset bar still own plain inputs that stay mirrored here.
+  const sizeSliders = [mobileSizeInput, handsetSizeInput].filter(
     (el): el is HTMLInputElement => Boolean(el),
   );
-  const sizeNumbers = [sizeNumber, mobileSizeNumber].filter((el): el is HTMLInputElement => Boolean(el));
+  const sizeNumbers = [mobileSizeNumber].filter((el): el is HTMLInputElement => Boolean(el));
 
   // Layer panels: the desktop dock pane and the mobile drawer body are two
   // views of the same engine state, so both are mounted from one snapshot.
@@ -703,7 +695,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (open) document.documentElement.dataset.toolMenu = "open";
     else delete document.documentElement.dataset.toolMenu;
     mobileToolBtn?.setAttribute("aria-expanded", open ? "true" : "false");
-    if (!open) toolRail.close();
+    if (!open) bridge.apis.rail?.close();
     requestAnimationFrame(() => edgeSliders?.place());
   }
 
@@ -729,6 +721,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (!entry) return;
     activeEntryId = entry.id;
     rememberEntry(entry.id);
+    // The Vue rail and brush library highlight off the bridge.
+    bridge.ui.activeEntryId = entry.id;
+    const group = findGroupByEntry(entry.id);
+    if (group) bridge.ui.groupEntries[group.id] = entry.id;
     if (entry.viewportTool) {
       // Viewport entries steer the stage, not the brush engine; the painting
       // tool stays whatever it was so switching back needs no re-selection.
@@ -793,19 +789,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   }
 
-  brushLibrary = createBrushLibrary({
-    onSelect: (entryId) => applyEntry(entryId),
-    getSize: () => engine.getParams().size,
-    getActiveEntryId: () => activeEntryId,
-    onImport: () => root.querySelector<HTMLButtonElement>("#brushImportBtn")?.click(),
-    onExport: (entryIds) => exportBrushPackage(entryIds),
-  });
+  // Vue surfaces call these; the bridge keeps the controller decoupled from
+  // the components that were mounted before it.
+  bridge.actions.selectEntry = (entryId) => applyEntry(entryId);
+  bridge.actions.applySize = (size) => applySize(String(size));
+  bridge.actions.importBrushes = () => root.querySelector<HTMLButtonElement>("#brushImportBtn")?.click();
+  bridge.actions.exportBrushes = (entryIds) => exportBrushPackage(entryIds);
+
   chromeBar = createChromeLayout({
     mount: chromeMount,
     getActiveEntryId: () => activeEntryId,
     onSelectTool: (entryId) => applyEntry(entryId),
-    onOpenFlyout: (groupId, anchor) => toolRail.open(groupId, anchor),
-    onOpenLibrary: () => brushLibrary?.toggle(),
+    onOpenFlyout: (groupId, anchor) => bridge.apis.rail?.open(groupId, anchor),
+    onOpenLibrary: () => bridge.apis.library?.toggle(),
     onOpenColor: () => {
       if (document.documentElement.dataset.handset === "1") mobilePalette?.open();
       else revealRightDock("#colorPickerMount");
@@ -841,9 +837,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     pickers.forEach((picker) => picker.setColor(colorPair.getActiveColor()));
     applyColorPair(colorPair.getSnapshot(), false);
     if (filledInput) filledInput.checked = params.filled;
+    bridge.ui.brushSize = params.size;
     syncSizeInputs(params.size);
     syncSizePreview();
-    toolRail.syncActive(activeEntryId);
     chromeBar?.syncActive(activeEntryId);
     edgeSliders?.place();
     const context = dockContext();
@@ -1102,11 +1098,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     brushCursor.setSize(params.size);
   }
 
-  /** Applies brush size from either range or number field. */
+  /** Applies brush size from any size control (dock Vue field, mobile, keys). */
   function applySize(raw: string): void {
     const size = Number(raw);
     if (!Number.isFinite(size)) return;
     engine.setParams({ size });
+    bridge.ui.brushSize = size;
     syncSizeInputs(size);
     syncSizePreview();
   }
@@ -1157,14 +1154,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   async function importBrushFile(file: File): Promise<void> {
     const pkg = await readAbcbruFile(file);
     const added = importBrushPresets(pkg.presets);
-    toolRail.refresh();
-    toolRail.syncActive(activeEntryId);
-    brushLibrary?.refresh();
+    // The Vue rail and library re-derive their lists from this tick.
+    bridge.ui.presetsVersion += 1;
+    bridge.apis.library?.refresh();
     chromeBar?.syncActive(activeEntryId);
     notify(`已导入 ${pkg.presets.length} 个笔刷（新增 ${added.length}）`, "success");
   }
 
-  root.querySelector("#brushExportBtn")?.addEventListener("click", () => brushLibrary?.startExport());
+  root.querySelector("#brushExportBtn")?.addEventListener("click", () => bridge.apis.library?.startExport());
   root.querySelector("#brushImportBtn")?.addEventListener("click", () => brushFileInput?.click());
   brushFileInput?.addEventListener("change", () => {
     const file = brushFileInput.files?.[0];
@@ -1231,8 +1228,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   function setLayoutEdit(on: boolean): void {
     if (on) {
       document.documentElement.dataset.layoutEdit = "1";
-      brushLibrary?.close();
-      toolRail.close();
+      bridge.apis.library?.close();
+      bridge.apis.rail?.close();
       if (document.documentElement.dataset.handset === "1") setToolMenu(true);
     } else {
       delete document.documentElement.dataset.layoutEdit;
@@ -1442,8 +1439,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     gestures.destroy();
     brushCursor.destroy();
     viewport.destroy();
-    toolRail.destroy();
-    brushLibrary?.close();
     chromeBar?.close();
     edgeSliders?.close();
     delete document.documentElement.dataset.layoutEdit;

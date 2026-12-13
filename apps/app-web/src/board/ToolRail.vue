@@ -1,0 +1,233 @@
+<script setup lang="ts">
+/**
+ * Left tool rail as a Vue component. The first click on a group applies its
+ * remembered entry; a second click on the group that is already current opens
+ * the entry flyout (or the brush library for the brush group). The flyout is
+ * teleported to <body> and fixed-positioned so docks never clip it.
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { toolIconHtml } from "../icons";
+import {
+  entryOfGroup,
+  findGroup,
+  getToolGroups,
+  type ToolEntry,
+  type ToolGroup,
+} from "../tools/tool-set";
+import type { BoardBridge } from "./board-ui";
+
+const props = defineProps<{ bridge: BoardBridge }>();
+
+/** Groups that stay on the rail; everything else is placed by the chrome shelf. */
+const FIXED_RAIL_GROUPS = new Set(["brush", "eraser"]);
+
+/** Rail groups in display order; re-derives when presets are imported. */
+const groups = computed(() => {
+  void props.bridge.ui.presetsVersion;
+  return getToolGroups().filter((group) => FIXED_RAIL_GROUPS.has(group.id));
+});
+
+/** Entry a group's main button currently stands for. */
+function groupEntry(group: ToolGroup): ToolEntry {
+  return entryOfGroup(group, props.bridge.ui.groupEntries[group.id]);
+}
+
+/** Whether any entry of the group is the one driving the engine. */
+function isGroupActive(group: ToolGroup): boolean {
+  return group.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId);
+}
+
+// —— flyout ————————————————————————————————————————————————
+const openGroupId = ref<string | null>(null);
+const flyoutEl = ref<HTMLElement | null>(null);
+const flyoutStyle = ref<{ left: string; top: string }>({ left: "0px", top: "0px" });
+/** Element the flyout sits beside (rail cell or a chrome shelf anchor). */
+let flyoutWrap: HTMLElement | null = null;
+
+/** Group whose entries the open flyout lists. */
+const flyoutGroup = computed(() => {
+  void props.bridge.ui.presetsVersion;
+  return openGroupId.value ? findGroup(openGroupId.value) : undefined;
+});
+
+/** Clamps a fixed-position offset into the viewport with an 8px gutter. */
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+/** Places the flyout beside its wrap, top-aligned, inside the viewport. */
+function positionFlyout(): void {
+  const el = flyoutEl.value;
+  const wrap = flyoutWrap;
+  if (!el || !wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  const swapped = document
+    .getElementById("collabWorkspace")
+    ?.classList.contains("is-sides-swapped");
+  const preferredLeft = swapped ? rect.left - el.offsetWidth - 2 : rect.right + 2;
+  flyoutStyle.value = {
+    left: `${Math.round(clamp(preferredLeft, 8, window.innerWidth - el.offsetWidth - 8))}px`,
+    top: `${Math.round(clamp(rect.top, 8, window.innerHeight - el.offsetHeight - 8))}px`,
+  };
+}
+
+/** Opens the flyout of a group beside `anchor` (defaults to the rail cell). */
+function open(groupId: string, anchor?: HTMLElement): void {
+  const group = findGroup(groupId);
+  if (!group || group.entries.length <= 1) return;
+  const wrap =
+    anchor ??
+    document.querySelector<HTMLElement>(`#toolRailMount .tool-rail-group[data-group="${groupId}"]`);
+  if (!wrap) return;
+  if (openGroupId.value === groupId && flyoutWrap === wrap) {
+    close();
+    return;
+  }
+  flyoutWrap = wrap;
+  openGroupId.value = groupId;
+  wrap.classList.add("is-flyout-open");
+  wrap.querySelector(".tool-rail-group-main")?.setAttribute("aria-expanded", "true");
+  void nextTick(() => {
+    positionFlyout();
+    const focusTarget =
+      flyoutEl.value?.querySelector<HTMLElement>(".tool-rail-flyout-item.is-active") ||
+      flyoutEl.value?.querySelector<HTMLElement>(".tool-rail-flyout-item");
+    focusTarget?.focus();
+  });
+}
+
+/** Closes the flyout and clears the open marker on its wrap. */
+function close(): void {
+  if (!openGroupId.value) return;
+  flyoutWrap?.classList.remove("is-flyout-open");
+  flyoutWrap?.querySelector(".tool-rail-group-main")?.setAttribute("aria-expanded", "false");
+  flyoutWrap = null;
+  openGroupId.value = null;
+}
+
+/**
+ * First click selects the group's remembered entry. A click on the group that
+ * is already current toggles its flyout; the brush group opens the library.
+ */
+function onGroupClick(group: ToolGroup): void {
+  if (document.documentElement.dataset.layoutEdit === "1") return;
+  const entry = groupEntry(group);
+  if (group.entries.length <= 1) {
+    close();
+    props.bridge.actions.selectEntry?.(entry.id);
+    return;
+  }
+  if (isGroupActive(group)) {
+    if (group.id === "brush") {
+      close();
+      props.bridge.apis.library?.toggle();
+      return;
+    }
+    if (openGroupId.value === group.id) close();
+    else open(group.id);
+    return;
+  }
+  close();
+  props.bridge.actions.selectEntry?.(entry.id);
+}
+
+/** Picks an entry from the flyout and closes it. */
+function onPick(entry: ToolEntry): void {
+  props.bridge.actions.selectEntry?.(entry.id);
+  close();
+}
+
+/** Closes the flyout when the pointer lands outside it and its wrap. */
+function onDocPointer(event: PointerEvent): void {
+  if (!openGroupId.value) return;
+  const target = event.target;
+  if (!(target instanceof Node)) return;
+  if (flyoutEl.value?.contains(target) || flyoutWrap?.contains(target)) return;
+  close();
+}
+
+/** Escape closes the flyout before any wider handler sees the key. */
+function onDocKey(event: KeyboardEvent): void {
+  if (event.key !== "Escape" || !openGroupId.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  close();
+}
+
+onMounted(() => {
+  document.addEventListener("pointerdown", onDocPointer, true);
+  document.addEventListener("keydown", onDocKey, true);
+  window.addEventListener("resize", positionFlyout);
+  window.addEventListener("scroll", positionFlyout, true);
+  props.bridge.apis.rail = { open, close };
+});
+
+onBeforeUnmount(() => {
+  close();
+  document.removeEventListener("pointerdown", onDocPointer, true);
+  document.removeEventListener("keydown", onDocKey, true);
+  window.removeEventListener("resize", positionFlyout);
+  window.removeEventListener("scroll", positionFlyout, true);
+  if (props.bridge.apis.rail) props.bridge.apis.rail = undefined;
+});
+</script>
+
+<template>
+  <div id="toolRailMount">
+    <template v-for="group in groups" :key="group.id">
+      <button
+        v-if="group.entries.length <= 1"
+        type="button"
+        class="tool-rail-btn"
+        :class="{ 'is-active': isGroupActive(group) }"
+        :data-entry="groupEntry(group).id"
+        :data-tooltip="groupEntry(group).label"
+        :aria-label="groupEntry(group).label"
+        @click="onGroupClick(group)"
+        v-html="toolIconHtml(groupEntry(group))"
+      ></button>
+      <div v-else class="tool-rail-group" :data-group="group.id">
+        <button
+          type="button"
+          class="tool-rail-btn tool-rail-group-main"
+          :class="{ 'is-active': isGroupActive(group) }"
+          :data-entry="groupEntry(group).id"
+          :data-group="group.id"
+          :data-tooltip="groupEntry(group).label"
+          :aria-label="groupEntry(group).label"
+          aria-haspopup="menu"
+          :aria-expanded="openGroupId === group.id ? 'true' : 'false'"
+          @click="onGroupClick(group)"
+          v-html="toolIconHtml(groupEntry(group))"
+        ></button>
+      </div>
+    </template>
+
+    <Teleport to="body">
+      <div
+        v-if="flyoutGroup"
+        ref="flyoutEl"
+        class="tool-rail-flyout is-column"
+        role="menu"
+        :aria-label="flyoutGroup.label"
+        :style="{ ...flyoutStyle, position: 'fixed', zIndex: 2000 }"
+      >
+        <button
+          v-for="entry in flyoutGroup.entries"
+          :key="entry.id"
+          type="button"
+          class="tool-rail-flyout-item has-label"
+          :class="{ 'is-active': entry.id === bridge.ui.groupEntries[flyoutGroup.id] }"
+          :data-entry="entry.id"
+          role="menuitem"
+          :aria-label="entry.label"
+          :data-tooltip="entry.label"
+          @click.stop="onPick(entry)"
+        >
+          <span class="tool-rail-flyout-icon-wrap" v-html="toolIconHtml(entry, 'tool-rail-flyout-icon')"></span>
+          <span class="tool-rail-flyout-label">{{ entry.label }}</span>
+        </button>
+      </div>
+    </Teleport>
+  </div>
+</template>
