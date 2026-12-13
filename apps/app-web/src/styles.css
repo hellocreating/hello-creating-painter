@@ -3384,7 +3384,8 @@ html[data-chrome="dock"] #dockLeft.is-pro-sliders #chromeShelfMount {
   margin: 0;
   padding: 0;
   border: 1.5px solid color-mix(in srgb, var(--ui-text) 75%, transparent);
-  border-radius: 50%;
+  /* Default mid-track; JS morphs top/bottom radii to nest into the pill caps. */
+  border-radius: 2px;
   background: color-mix(in srgb, var(--ui-panel) 92%, transparent);
   color: var(--ui-text);
   transform: translateX(-50%);

@@ -41,6 +41,12 @@ const MAX_SIZE = 128;
 const EDGE_THUMB_H = 26;
 /** Pro capsule thumb diameter; kept in sync with .pro-rail-thumb. */
 const PRO_THUMB_H = 28;
+/** Mid-track corner radius (almost square). */
+const PRO_THUMB_MID_R = 2;
+/** End radius when flush with the pill track (half the thumb). */
+const PRO_THUMB_END_R = PRO_THUMB_H / 2;
+/** Fraction of travel used to morph into the pill caps. */
+const PRO_THUMB_MORPH = 0.18;
 /** Preview dot grows linearly up to this diameter, then log-compressed. */
 const PREVIEW_LINEAR_PX = 72;
 /**
@@ -106,13 +112,35 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     else options.setOpacity(clamp(t, 0, 1));
   }
 
+  /**
+   * Border-radius for a Pro thumb at travel `t` (0 = bottom, 1 = top).
+   * Mid-track stays nearly square; near either end the facing corners open to
+   * the pill cap so the thumb nests into the track.
+   */
+  function proThumbRadius(t: number): string {
+    const topBlend = clamp((t - (1 - PRO_THUMB_MORPH)) / PRO_THUMB_MORPH, 0, 1);
+    const botBlend = clamp((PRO_THUMB_MORPH - t) / PRO_THUMB_MORPH, 0, 1);
+    const rTop = PRO_THUMB_MID_R + (PRO_THUMB_END_R - PRO_THUMB_MID_R) * topBlend;
+    const rBot = PRO_THUMB_MID_R + (PRO_THUMB_END_R - PRO_THUMB_MID_R) * botBlend;
+    return `${rTop}px ${rTop}px ${rBot}px ${rBot}px`;
+  }
+
+  /** Positions a Pro thumb and morphs its corners for the current travel. */
+  function paintProThumb(nub: HTMLElement, t: number): void {
+    const travel = clamp(t, 0, 1);
+    nub.style.bottom = `calc((100% - ${PRO_THUMB_H}px) * ${travel})`;
+    nub.style.borderRadius = proThumbRadius(travel);
+  }
+
   /** Moves Sketchbook nubs and Pro thumbs to the height each value maps to. */
   function syncThumbs(): void {
     const thumbH = skin === "pro" ? PRO_THUMB_H : EDGE_THUMB_H;
     const root = skin === "pro" ? proRoot : edgeRoot;
     root?.querySelectorAll<HTMLElement>(skin === "pro" ? ".pro-rail-thumb" : ".edge-nub").forEach((nub) => {
       const kind = nub.dataset.edge === "opacity" ? "opacity" : "size";
-      nub.style.bottom = `calc((100% - ${thumbH}px) * ${valueT(kind)})`;
+      const t = valueT(kind);
+      if (skin === "pro") paintProThumb(nub, t);
+      else nub.style.bottom = `calc((100% - ${thumbH}px) * ${t})`;
     });
   }
 
@@ -267,12 +295,14 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       const prev = valueT(kind);
       if (kind === "size" && tToSize(nextT) === tToSize(prev)) {
         // Same size: keep the thumb under the finger without re-entering the engine.
-        nub.style.bottom = `calc((100% - ${skin === "pro" ? PRO_THUMB_H : EDGE_THUMB_H}px) * ${nextT})`;
+        if (skin === "pro") paintProThumb(nub, nextT);
+        else nub.style.bottom = `calc((100% - ${EDGE_THUMB_H}px) * ${nextT})`;
         paintCard(kind);
         return;
       }
       if (kind === "opacity" && Math.round(nextT * 100) === Math.round(prev * 100)) {
-        nub.style.bottom = `calc((100% - ${skin === "pro" ? PRO_THUMB_H : EDGE_THUMB_H}px) * ${nextT})`;
+        if (skin === "pro") paintProThumb(nub, nextT);
+        else nub.style.bottom = `calc((100% - ${EDGE_THUMB_H}px) * ${nextT})`;
         paintCard(kind);
         return;
       }
