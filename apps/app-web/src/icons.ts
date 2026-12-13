@@ -39,6 +39,11 @@ export const SVG_ERASER_SOFT = lucideSvgHtml(
 /** Diagonal stroke for the straight-line tool (Material timeline is a chart). */
 export const SVG_LINE = lucideSvgHtml(`<path d="M5 19 19 5"/>`);
 
+/** Lucide pen — pointed nib, for the default round brush (圆头笔). */
+export const SVG_PEN = lucideSvgHtml(
+  `<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>`,
+);
+
 /** Lucide pencil — graphite tip, for the hard pencil preset. */
 export const SVG_PENCIL = lucideSvgHtml(
   `<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>`,

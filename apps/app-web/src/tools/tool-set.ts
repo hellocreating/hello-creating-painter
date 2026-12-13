@@ -19,6 +19,7 @@ import {
   SVG_LINE,
   SVG_PAINT_BUCKET,
   SVG_PAINTBRUSH,
+  SVG_PEN,
   SVG_PENCIL,
   SVG_PIPETTE,
   SVG_SELECT_RECT,
@@ -56,7 +57,7 @@ export type ToolGroup = {
 
 /** Extra glyphs for presets whose Material ligature alone reads poorly. */
 const PRESET_ICONS: Record<string, ToolIconMeta> = {
-  "core.brush.round": { icon: "brush" },
+  "core.brush.round": { icon: "edit", svgHtml: SVG_PEN },
   "core.brush.pencil": { icon: "edit", svgHtml: SVG_PENCIL },
   "core.brush.marker": { icon: "border_color", svgHtml: SVG_HIGHLIGHTER },
   "core.brush.calligraphy": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
@@ -71,7 +72,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     id: "core.brush.round",
     label: "圆头笔",
     tool: "brush",
-    icon: "brush",
+    icon: "edit",
     dynamics: {
       thinning: 0.5,
       smoothing: 0.5,
