@@ -29,9 +29,13 @@ const bridge = shallowRef<BoardBridge | null>(null);
 const library = shallowRef<GalleryLibrary | null>(null);
 
 let disposeBoard: (() => void) | null = null;
+/** Bumped on every open; a stale async open disposes itself instead of leaking. */
+let openSeq = 0;
 
 /** Tears down the board and shows the gallery. */
 function showGallery(): void {
+  // Invalidate any in-flight open so it cannot mount onto a hidden board.
+  openSeq++;
   if (disposeBoard) {
     disposeBoard();
     disposeBoard = null;
@@ -43,6 +47,7 @@ function showGallery(): void {
 async function openBoard(req: GalleryOpenRequest): Promise<void> {
   const lib = library.value;
   if (!lib) return;
+  const seq = ++openSeq;
   if (disposeBoard) {
     disposeBoard();
     disposeBoard = null;
@@ -92,7 +97,7 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
   await nextTick();
   const root = boardView.value?.rootEl;
   if (!root || !bridge.value) return;
-  disposeBoard = await mountBoardHost({
+  const dispose = await mountBoardHost({
     root,
     bridge: bridge.value,
     engineId,
@@ -110,6 +115,13 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
       showGallery();
     },
   });
+  // A newer open started while this one was mounting: tear down immediately
+  // instead of overwriting disposeBoard and leaking this session's widgets.
+  if (seq !== openSeq) {
+    dispose();
+    return;
+  }
+  disposeBoard = dispose;
 }
 
 /** Boots gallery, or deep-links ?doc= into the board. */

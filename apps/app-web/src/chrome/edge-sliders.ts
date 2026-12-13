@@ -48,6 +48,10 @@ function tToSize(t: number): number {
 
 /** Builds the two half-height tracks, their thumbs, and the shared preview card. */
 export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle {
+  // Singleton UI pinned to the viewport: a leaked earlier instance (e.g. a
+  // board session whose dispose was lost in a re-open race) would overlap the
+  // new tracks and show stale thumbs that never move. Drop orphans first.
+  document.querySelectorAll(".edge-sliders").forEach((node) => node.remove());
   const root = document.createElement("div");
   root.className = "edge-sliders";
   root.innerHTML = `
