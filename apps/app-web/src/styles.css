@@ -2486,14 +2486,106 @@ html[data-debug="1"] .engine-switch {
   display: flex;
 }
 
-/* 压感开关与曲线编辑器，在设置菜单底部。 */
+/* 设置浮窗：左侧分类 + 右侧内容。 */
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.settings-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 720px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 64px);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  box-shadow: var(--ui-shadow-2);
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.settings-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-close {
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-text);
+  cursor: pointer;
+}
+
+.settings-close:hover {
+  background: var(--ui-line);
+}
+
+.settings-main {
+  display: flex;
+  min-height: 320px;
+  overflow: hidden;
+}
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 128px;
+  padding: 10px 8px;
+  border-right: 1px solid var(--ui-line);
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background: var(--ui-bg);
+}
+
+.settings-nav-item.is-active {
+  background: var(--ui-accent);
+  color: #fff;
+}
+
+.settings-body {
+  flex: 1;
+  padding: 14px 16px;
+  overflow: auto;
+}
+
+/* 压感开关、灵敏度、曲线、实时读数与试笔区。 */
 .pressure-settings {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 2px;
-  padding-top: 6px;
-  border-top: 1px solid var(--ui-line);
+  gap: 12px;
 }
 
 .pressure-row {
@@ -2507,26 +2599,63 @@ html[data-debug="1"] .engine-switch {
   flex: 1;
 }
 
+.pressure-gain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pressure-gain.is-disabled,
+.pressure-work.is-disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.pressure-gain-label {
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
+.pressure-gain-range {
+  width: 100%;
+  accent-color: var(--ui-accent);
+}
+
+.pressure-gain-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+
+.pressure-work {
+  display: grid;
+  grid-template-columns: 148px minmax(120px, 1fr) 180px;
+  gap: 12px;
+  align-items: start;
+}
+
 .pressure-curve {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
-}
-
-.pressure-curve.is-disabled {
-  opacity: 0.4;
-  pointer-events: none;
+  gap: 4px;
 }
 
 .pressure-curve-svg {
   width: 148px;
   height: 148px;
-  align-self: center;
   background: var(--ui-bg);
   border: 1px solid var(--ui-line);
   border-radius: 6px;
   touch-action: none;
+}
+
+.pressure-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--ui-muted);
 }
 
 .pc-grid {
@@ -2551,6 +2680,13 @@ html[data-debug="1"] .engine-switch {
   stroke-width: 1.6;
 }
 
+.pc-live {
+  fill: var(--ui-accent);
+  stroke: var(--ui-panel);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
 .pc-handle {
   fill: var(--ui-panel);
   stroke: var(--ui-accent);
@@ -2562,8 +2698,88 @@ html[data-debug="1"] .engine-switch {
   cursor: grabbing;
 }
 
+.pressure-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+  min-width: 0;
+}
+
+.pressure-meter-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.pressure-meter-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-accent);
+}
+
+.pressure-meter-track {
+  height: 8px;
+  overflow: hidden;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-line);
+  border-radius: 999px;
+}
+
+.pressure-meter-fill {
+  height: 100%;
+  width: 0;
+  background: var(--ui-accent);
+  border-radius: inherit;
+  transition: width 40ms linear;
+}
+
+.pressure-meter-fill.is-raw {
+  opacity: 0.55;
+}
+
+.pressure-meter-hint {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--ui-muted);
+  line-height: 1.3;
+}
+
+.pressure-pad-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pressure-pad {
+  width: 180px;
+  height: 148px;
+  background: var(--ui-bg);
+  border: 1px dashed var(--ui-line);
+  border-radius: 6px;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.pressure-pad-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pressure-pad-hint {
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+
+.pressure-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .pressure-curve-reset {
-  align-self: flex-end;
   padding: 2px 8px;
   border: 1px solid var(--ui-line);
   border-radius: 4px;
@@ -2576,6 +2792,17 @@ html[data-debug="1"] .engine-switch {
 .pressure-curve-reset:hover {
   border-color: var(--ui-accent);
   color: var(--ui-accent);
+}
+
+@media (max-width: 640px) {
+  .pressure-work {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .pressure-meters {
+    width: 100%;
+  }
 }
 
 /* 画布右上角合集：撤销、重做、图层、设置、返回图库。 */

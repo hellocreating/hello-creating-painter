@@ -232,7 +232,8 @@ static MyPaintBrush *brush(void) {
 /** Missing or non-positive pressure is a constant 0.5. Speed is not written into it. */
 static float pressure_or_half(float pressure) {
     if (!isfinite(pressure) || pressure <= 0.0f) return 0.5f;
-    if (pressure > 1.0f) return 1.0f;
+    /* Settings gain may amplify past 1; match PRESSURE_GAIN_MAX in the web app. */
+    if (pressure > 3.0f) return 3.0f;
     return pressure;
 }
 

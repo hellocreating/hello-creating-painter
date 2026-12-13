@@ -16,7 +16,7 @@ import ColorPairSwatches from "../color/ColorPairSwatches.vue";
 import ColorPickerPanel from "../color/ColorPickerPanel.vue";
 import MobilePalette from "../color/MobilePalette.vue";
 import PopupPalette from "../color/PopupPalette.vue";
-import PressureSettings from "../canvas/PressureSettings.vue";
+import SettingsDialog from "../ui/SettingsDialog.vue";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -135,7 +135,7 @@ defineExpose({ rootEl });
                 <button type="button" id="layoutEditBtn" class="ws-btn" data-tooltip="自定义按钮收纳和顺序" aria-label="自定义布局">
                   <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">tune</span><span>自定义布局</span>
                 </button>
-                <PressureSettings />
+                <SettingsDialog />
               </div>
             </div>
             <button type="button" id="backGalleryBtn" class="ws-btn studio-cluster-btn" data-tooltip="返回图库" aria-label="返回图库">

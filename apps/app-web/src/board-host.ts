@@ -1048,6 +1048,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   root.querySelector("#layoutEditBtn")?.addEventListener("click", () => setLayoutEdit(true));
+  // Opening the settings window folds the topbar menu on the same click.
+  root.querySelector("#settingsBtn")?.addEventListener("click", () => {
+    topbarMore?.classList.remove("is-open");
+    topbarMoreBtn?.setAttribute("aria-expanded", "false");
+  });
   root.querySelector("#layoutEditDone")?.addEventListener("click", () => setLayoutEdit(false));
 
   /** Opens the float topbar menu that holds theme, fullscreen, and layout edit. */

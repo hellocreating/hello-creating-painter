@@ -16,6 +16,7 @@ import type {
 } from "@hcp/brush-api";
 import { DEFAULT_BRUSH_PARAMS, isLayerBlendMode } from "@hcp/brush-api";
 import { initGalleryCore } from "@hcp/gallery";
+import { clampMappedPressure } from "../canvas/pressure-settings";
 import {
   core_blit,
   core_frame,
@@ -803,9 +804,7 @@ function clampUnit(value: number): number {
 
 /** Missing pressure is a constant half press. Speed is not turned into pressure. */
 function brushPressure(sample: PointerSample): number {
-  const pressure = sample.pressure;
-  if (pressure == null || !Number.isFinite(pressure) || pressure <= 0) return 0.5;
-  return Math.min(1, pressure);
+  return clampMappedPressure(sample.pressure ?? 0, 0.5);
 }
 
 /** Pointer Events tilt is degrees. libmypaint wants -1..1. */
