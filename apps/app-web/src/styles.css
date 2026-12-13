@@ -1297,21 +1297,22 @@ html[data-chrome="float"] {
     display: block;
   }
 
-  /* Anchored to the rail so the card always opens level with its button,
-   * whatever vertical spot the rail occupies. */
+  /* Sits above the size bar beside the layer button, so the slider does not
+   * cover the new-layer row. The offset matches that bar: button, gap, bar, gap. */
   .mobile-layers-sheet {
     position: absolute;
     right: calc(100% + 10px);
     top: auto;
-    bottom: 0;
+    bottom: calc(var(--float-corner-btn) + 8px + 36px + 8px);
     z-index: var(--ui-z-sheet);
     display: none;
     flex-direction: column;
     /* Leaves room for the trigger on the right and the tool rail on the left,
      * so the card never sits on top of either. */
     width: min(272px, calc(100vw - 116px));
-    /* §9.3: floating sheets stay under 55% of the viewport height. */
-    max-height: min(55vh, 440px);
+    /* §9.3: floating sheets stay under 55% of the viewport height, and also
+     * inside the space left above the size bar. */
+    max-height: min(55vh, 440px, calc(100vh - 12px - var(--float-corner-btn) - 8px - 36px - 8px - 12px));
     padding: var(--ui-space-3);
     border: 1px solid var(--ui-line);
     background: var(--ui-panel-glass);
