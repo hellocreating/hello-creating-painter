@@ -17,9 +17,9 @@ import { confirmAction } from "../ui/confirm";
 import { pickCover, type CoverItem } from "../ui/cover-dialog";
 import { notify } from "../ui/feedback";
 import { pickFolder } from "../ui/folder-dialog";
-import { pickCanvasSize } from "../ui/canvas-size-dialog";
+import { CANVAS_CHOICE_OPEN_IMAGE, pickCanvasSize } from "../ui/canvas-size-dialog";
 import { askText } from "../ui/text-dialog";
-import ThemeToggle from "../ui/ThemeToggle.vue";
+import SettingsDialog from "../ui/SettingsDialog.vue";
 import type { GalleryOpenRequest } from "./open-request";
 
 const props = defineProps<{ library: GalleryLibrary }>();
@@ -152,6 +152,11 @@ async function newDocumentFlow(): Promise<void> {
   const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
   const size = await pickCanvasSize();
   if (!size) return;
+  // 打开图片：走同一个文件选择器，导入结果成为新文档。
+  if (size.presetId === CANVAS_CHOICE_OPEN_IMAGE) {
+    importInput.value?.click();
+    return;
+  }
   emit("open-board", { kind: "new", folderId, width: size.width, height: size.height });
 }
 
@@ -364,23 +369,17 @@ defineExpose({ refresh });
         <p class="gallery-subtitle">图库</p>
       </div>
       <div class="gallery-topbar-right">
-        <ThemeToggle />
-        <button type="button" class="ws-btn" @click="library.clearRecent().then(refresh)">
+        <SettingsDialog />
+        <button type="button" class="ws-btn" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
           <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">history</span><span>清除最近</span>
         </button>
-        <button type="button" class="ws-btn" @click="createFolderFlow">
-          <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">create_new_folder</span><span>新建文件夹</span>
-        </button>
-        <button type="button" class="ws-btn" @click="importInput?.click()">
-          <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">upload</span><span>导入图片</span>
-        </button>
-        <button v-show="inTrash" type="button" class="ws-btn" @click="emptyTrashFlow">
+        <button v-show="inTrash" type="button" class="ws-btn" data-tooltip="清空回收站" aria-label="清空回收站" @click="emptyTrashFlow">
           <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">delete_forever</span><span>清空回收站</span>
         </button>
-        <button type="button" class="ws-btn" :class="{ 'is-active': selectMode }" @click="toggleSelectMode">
+        <button type="button" class="ws-btn" :class="{ 'is-active': selectMode }" data-tooltip="选择" aria-label="选择" @click="toggleSelectMode">
           <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">checklist</span><span>{{ selectMode ? "取消选择" : "选择" }}</span>
         </button>
-        <button type="button" class="ws-btn gallery-new-primary" @click="newDocumentFlow">
+        <button type="button" class="ws-btn gallery-new-primary" data-tooltip="新建画布" aria-label="新建画布" @click="newDocumentFlow">
           <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">add</span><span>新建画布</span>
         </button>
         <input

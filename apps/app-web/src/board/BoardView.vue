@@ -6,7 +6,6 @@
  */
 import { computed, ref } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
-import ThemeToggle from "../ui/ThemeToggle.vue";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
 import LayerStrip from "../layers/LayerStrip.vue";
@@ -128,7 +127,6 @@ defineExpose({ rootEl });
                 <span class="material-symbols-outlined" aria-hidden="true">settings</span>
               </button>
               <div id="topbarMoreMenu" class="topbar-more-menu">
-                <ThemeToggle />
                 <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
                   <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">fullscreen</span><span data-ui-toggle-label>全屏</span>
                 </button>

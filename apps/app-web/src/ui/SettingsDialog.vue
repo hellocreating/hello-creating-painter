@@ -6,25 +6,41 @@
  * or the × button. Escape/focus-trap/scroll-lock come from the shared
  * `dialog-shell` (same as `ui/dialog.ts`).
  */
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import PressureSettings from "../canvas/PressureSettings.vue";
+import ThemeToggle from "./ThemeToggle.vue";
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
 import type { BoardBridge } from "../board/board-ui";
 
 type SettingsCategory = { id: string; label: string; icon: string };
 
-const props = defineProps<{ bridge: BoardBridge }>();
+/** Board-only entries need the bridge; the gallery gets app-wide settings only. */
+const props = defineProps<{ bridge?: BoardBridge }>();
 
 /** Registered categories; new settings areas append here. */
-const CATEGORIES: SettingsCategory[] = [
-  { id: "brush", label: "画笔", icon: "brush" },
-  { id: "layout", label: "布局", icon: "tune" },
-];
+const CATEGORIES = computed<SettingsCategory[]>(() => {
+  const list: SettingsCategory[] = [];
+  if (props.bridge) {
+    list.push({ id: "brush", label: "画笔", icon: "brush" });
+    list.push({ id: "layout", label: "布局", icon: "tune" });
+  }
+  list.push({ id: "appearance", label: "外观", icon: "contrast" });
+  return list;
+});
 
 const open = ref(false);
-const active = ref(CATEGORIES[0].id);
+const active = ref("");
 const dialogEl = ref<HTMLElement | null>(null);
 let shell: DialogShell | null = null;
+
+/** Keeps the active tab valid for the current surface (board vs gallery). */
+watch(
+  CATEGORIES,
+  (list) => {
+    if (!list.some((cat) => cat.id === active.value)) active.value = list[0]?.id ?? "";
+  },
+  { immediate: true },
+);
 
 /** Opens the settings window. The host folds the topbar menu on the same click. */
 function show(): void {
@@ -42,7 +58,7 @@ function hide(): void {
  */
 function startLayoutEdit(): void {
   hide();
-  props.bridge.actions.chrome?.setLayoutEdit(true);
+  props.bridge?.actions.chrome?.setLayoutEdit(true);
 }
 
 watch(open, async (isOpen) => {
@@ -104,6 +120,11 @@ onBeforeUnmount(() => {
                 调整左侧边栏按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持在原位。
               </p>
               <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
+            </section>
+            <section v-else-if="active === 'appearance'" class="settings-section">
+              <h3 class="settings-section-title">主题</h3>
+              <p class="settings-section-text">切换浅色 / 深色界面，选择会记住。</p>
+              <ThemeToggle />
             </section>
           </div>
         </div>

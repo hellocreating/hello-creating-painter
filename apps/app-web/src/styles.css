@@ -1185,6 +1185,7 @@ html[data-chrome="float"] {
     max-height: min(55vh, 520px);
     overflow-y: auto;
     overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     padding: var(--ui-space-3);
     border: 1px solid var(--ui-line);
     background: var(--ui-panel-glass);
@@ -1247,10 +1248,20 @@ html[data-chrome="float"] {
     min-width: 0;
   }
 
-  /* Taller-than-wide SV box keeps the touch target usable without the square
-   * 300px height that would push the recent colours off screen. */
+  /* Keep the SV field short so the sheet can scroll; vertical swipes on the
+   * picker also defer to sheet scroll (see ColorPickerSurface useDrag). */
   #mobileColorPickerMount .color-sv-area {
-    max-height: 180px;
+    max-height: 120px;
+  }
+
+  /* Hue / range are horizontal-only; keep vertical pans for sheet scroll. */
+  .mobile-palette-sheet .color-hue-bar {
+    touch-action: pan-y;
+  }
+
+  .mobile-palette-sheet .krita-channel,
+  .mobile-palette-sheet input[type="range"] {
+    touch-action: pan-y;
   }
 
   .mobile-palette-sheet .recent-palette {
@@ -2838,8 +2849,13 @@ html[data-chrome="float"] .topbar-more-menu {
   top: calc(100% + 6px);
 }
 
-html[data-chrome="float"] #backGalleryBtn > span,
-html[data-chrome="float"] #saveBtn > span {
+/* Icon-only #backGalleryBtn must keep its glyph; only hide text labels. */
+html[data-chrome="float"] #saveBtn > span:not(.ws-btn-icon) {
+  display: none;
+}
+
+/* 窄屏 float 顶栏按钮只留图标（tooltip/aria-label 仍在），避免文字挤换行。 */
+html[data-chrome="float"] .gallery-topbar-right .ws-btn > span:not(.ws-btn-icon) {
   display: none;
 }
 
