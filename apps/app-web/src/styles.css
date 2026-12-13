@@ -2566,6 +2566,20 @@ html[data-debug="1"] .engine-switch {
   overflow: auto;
 }
 
+.settings-section-title {
+  margin: 0 0 8px;
+  font-size: var(--ui-font-md);
+  font-weight: 600;
+}
+
+.settings-section-text {
+  margin: 0 0 14px;
+  max-width: 46ch;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+  line-height: 1.6;
+}
+
 /* 压感开关、灵敏度、曲线、实时读数与试笔区。 */
 .pressure-settings {
   display: flex;

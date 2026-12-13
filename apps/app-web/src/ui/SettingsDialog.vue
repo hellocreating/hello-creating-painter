@@ -9,11 +9,17 @@
 import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import PressureSettings from "../canvas/PressureSettings.vue";
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
+import type { BoardBridge } from "../board/board-ui";
 
 type SettingsCategory = { id: string; label: string; icon: string };
 
+const props = defineProps<{ bridge: BoardBridge }>();
+
 /** Registered categories; new settings areas append here. */
-const CATEGORIES: SettingsCategory[] = [{ id: "brush", label: "画笔", icon: "brush" }];
+const CATEGORIES: SettingsCategory[] = [
+  { id: "brush", label: "画笔", icon: "brush" },
+  { id: "layout", label: "布局", icon: "tune" },
+];
 
 const open = ref(false);
 const active = ref(CATEGORIES[0].id);
@@ -28,6 +34,15 @@ function show(): void {
 /** Closes the settings window. */
 function hide(): void {
   open.value = false;
+}
+
+/**
+ * Enters layout-edit mode from the 布局 page. The board takes over with its
+ * own banner and 完成 button, so the settings window closes first.
+ */
+function startLayoutEdit(): void {
+  hide();
+  props.bridge.actions.chrome?.setLayoutEdit(true);
 }
 
 watch(open, async (isOpen) => {
@@ -83,6 +98,13 @@ onBeforeUnmount(() => {
           </nav>
           <div class="settings-body">
             <PressureSettings v-if="active === 'brush'" />
+            <section v-else-if="active === 'layout'" class="settings-section">
+              <h3 class="settings-section-title">自定义布局</h3>
+              <p class="settings-section-text">
+                调整左侧边栏按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持在原位。
+              </p>
+              <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
+            </section>
           </div>
         </div>
       </div>

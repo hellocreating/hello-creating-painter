@@ -66,6 +66,8 @@ export type ChromeOps = {
   openColor(): void;
   /** Opens the layer surface for the current chrome: drawer or right dock. */
   openLayers(): void;
+  /** Enters or leaves layout-edit mode (reorder/shelve chrome buttons). */
+  setLayoutEdit(on: boolean): void;
 };
 
 /** Colour intents the controller fills once, shared by every Vue surface. */

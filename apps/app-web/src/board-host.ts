@@ -646,6 +646,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       else revealRightDock("#colorPickerMount");
     },
     openLayers: () => openLayersSurface(),
+    // Function declaration below; hoisting keeps this reference valid.
+    setLayoutEdit: (on) => setLayoutEdit(on),
   };
   // Float chrome: MobileLayers.vue owns this click so the sheet can toggle
   // and pin under the button. Dock chrome still scrolls the right pane in.
@@ -1064,7 +1066,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     topbarMoreBtn?.setAttribute("aria-expanded", "false");
   }
 
-  root.querySelector("#layoutEditBtn")?.addEventListener("click", () => setLayoutEdit(true));
+  // 自定义布局的入口在设置窗口「布局」页（bridge.actions.chrome.setLayoutEdit）。
   // Opening the settings window folds the topbar menu on the same click.
   root.querySelector("#settingsBtn")?.addEventListener("click", () => {
     topbarMore?.classList.remove("is-open");
