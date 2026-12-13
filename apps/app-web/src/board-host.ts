@@ -779,6 +779,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const chromeMount = root.querySelector<HTMLElement>("#chromeShelfMount");
   if (!chromeMount) throw new Error("board host markup missing chromeShelfMount");
 
+  /** Opens the layer list already on screen: the phone sheet, or the right dock. */
+  function openLayersSurface(): void {
+    if (document.documentElement.dataset.chrome === "float") layerDrawer?.open(true);
+    else revealRightDock("#dockRightBottom");
+  }
+
   /** Scrolls a right-dock section into view, opening the dock when it is folded. */
   function revealRightDock(selector: string): void {
     const dock = root.querySelector<HTMLElement>("#collabWorkspace");
@@ -807,11 +813,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       if (document.documentElement.dataset.handset === "1") mobilePalette?.open();
       else revealRightDock("#colorPickerMount");
     },
-    onOpenLayers: () => {
-      if (document.documentElement.dataset.handset === "1") layerDrawer?.open(true);
-      else revealRightDock("#dockRightBottom");
-    },
+    onOpenLayers: () => openLayersSurface(),
   });
+  root.querySelector("#cornerLayersBtn")?.addEventListener("click", () => openLayersSurface());
   edgeSliders = createEdgeSliders({
     getSize: () => engine.getParams().size,
     setSize: (size) => applySize(String(size)),

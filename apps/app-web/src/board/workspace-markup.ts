@@ -21,35 +21,12 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
     <div class="collab-shell">
       <header class="collab-topbar">
         <div class="collab-topbar-left">
-          <button type="button" id="backGalleryBtn" class="ws-btn" data-tooltip="返回图库" aria-label="返回图库">
-            ${iconHtml("arrow_back", "ws-btn-icon")}<span>图库</span>
-          </button>
           <h1 class="board-doc-title" data-doc-title title="点击重命名">${escapeHtml(docTitle)}</h1>
           <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
         </div>
         <div class="collab-topbar-right">
-          <div class="topbar-more">
-            <button type="button" id="topbarMoreBtn" class="ws-btn topbar-more-btn" data-tooltip="更多" aria-label="更多" aria-haspopup="true" aria-expanded="false" aria-controls="topbarMoreMenu">
-              ${iconHtml("more_horiz", "ws-btn-icon")}
-            </button>
-            <div id="topbarMoreMenu" class="topbar-more-menu">
-              ${themeToggleHtml()}
-              <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
-                ${iconHtml("fullscreen", "ws-btn-icon")}<span data-ui-toggle-label>全屏</span>
-              </button>
-              <button type="button" id="layoutEditBtn" class="ws-btn" data-tooltip="自定义按钮收纳和顺序" aria-label="自定义布局">
-                ${iconHtml("tune", "ws-btn-icon")}<span>自定义布局</span>
-              </button>
-            </div>
-          </div>
           <button type="button" id="saveBtn" class="ws-btn" data-tooltip="保存" aria-label="保存">
             ${iconHtml("save", "ws-btn-icon")}<span>保存</span>
-          </button>
-          <button type="button" id="undoBtn" class="ws-btn" data-tooltip="撤销" aria-label="撤销">
-            ${iconHtml("undo", "ws-btn-icon")}<span>撤销</span>
-          </button>
-          <button type="button" id="redoBtn" class="ws-btn" data-tooltip="重做" aria-label="重做">
-            ${iconHtml("redo", "ws-btn-icon")}<span>重做</span>
           </button>
           <label class="ws-btn engine-switch">
             ${iconHtml("tune", "ws-btn-icon")}
@@ -78,6 +55,35 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
         </aside>
 
         <div id="dockCenter" data-dock-slot="center">
+          <div class="studio-cluster" id="studioCluster">
+            <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
+              ${iconHtml("undo")}
+            </button>
+            <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" data-tooltip="重做" aria-label="重做">
+              ${iconHtml("redo")}
+            </button>
+            <span class="studio-cluster-sep" aria-hidden="true"></span>
+            <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层">
+              ${iconHtml("layers")}
+            </button>
+            <div class="topbar-more">
+              <button type="button" id="topbarMoreBtn" class="ws-btn studio-cluster-btn topbar-more-btn" data-tooltip="设置" aria-label="设置" aria-haspopup="true" aria-expanded="false" aria-controls="topbarMoreMenu">
+                ${iconHtml("settings")}
+              </button>
+              <div id="topbarMoreMenu" class="topbar-more-menu">
+                ${themeToggleHtml()}
+                <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
+                  ${iconHtml("fullscreen", "ws-btn-icon")}<span data-ui-toggle-label>全屏</span>
+                </button>
+                <button type="button" id="layoutEditBtn" class="ws-btn" data-tooltip="自定义按钮收纳和顺序" aria-label="自定义布局">
+                  ${iconHtml("tune", "ws-btn-icon")}<span>自定义布局</span>
+                </button>
+              </div>
+            </div>
+            <button type="button" id="backGalleryBtn" class="ws-btn studio-cluster-btn" data-tooltip="返回图库" aria-label="返回图库">
+              ${iconHtml("arrow_back")}
+            </button>
+          </div>
           <div class="canvas-column">
             <div class="canvas-stage-wrap">
               <div id="canvasStage" class="canvas-stage">

@@ -1005,6 +1005,7 @@ body {
 .collab-topbar,
 #dockLeft,
 #dockRight,
+.studio-cluster,
 .mobile-palette,
 .mobile-panel-rail,
 .mobile-corner-left,
@@ -1015,6 +1016,7 @@ body {
 .hcp-shell[data-ui-hidden="true"] .collab-topbar,
 .hcp-shell[data-ui-hidden="true"] #dockLeft,
 .hcp-shell[data-ui-hidden="true"] #dockRight,
+.hcp-shell[data-ui-hidden="true"] .studio-cluster,
 .hcp-shell[data-ui-hidden="true"] .mobile-palette,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
 .hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
@@ -1041,9 +1043,9 @@ body {
 html[data-chrome="float"] {
   --float-puck-w: 64px;
   --float-corner-btn: 46px;
-  /* 撤销 / 重做只留在左下拇指区；顶栏那一对藏起来避免两处入口。 */
-  #undoBtn,
-  #redoBtn {
+  /* 撤销 / 重做改到画布右上角合集，拇指区不再放第二对。 */
+  #mobileUndoBtn,
+  #mobileRedoBtn {
     display: none;
   }
 
@@ -2443,30 +2445,18 @@ html[data-debug="1"] .engine-switch {
 }
 
 .topbar-more {
-  display: contents;
-}
-
-.topbar-more-btn {
-  display: none;
-}
-
-.topbar-more-menu {
-  display: contents;
-}
-
-html[data-chrome="float"] .topbar-more {
   position: relative;
   display: inline-flex;
 }
 
-html[data-chrome="float"] .topbar-more-btn {
+.topbar-more-btn {
   display: inline-flex;
 }
 
-html[data-chrome="float"] .topbar-more-menu {
+.topbar-more-menu {
   display: none;
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 6px);
   right: 0;
   z-index: var(--ui-z-float);
   flex-direction: column;
@@ -2478,8 +2468,53 @@ html[data-chrome="float"] .topbar-more-menu {
   box-shadow: var(--ui-shadow-2);
 }
 
-html[data-chrome="float"] .topbar-more.is-open .topbar-more-menu {
+.topbar-more.is-open .topbar-more-menu {
   display: flex;
+}
+
+/* 画布右上角合集：撤销、重做、图层、设置、返回图库。 */
+#dockCenter {
+  position: relative;
+}
+
+.studio-cluster {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 2px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  box-shadow: var(--ui-shadow-2);
+}
+
+.studio-cluster-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ui-muted);
+}
+
+.studio-cluster-btn:hover {
+  color: var(--ui-text);
+  background: var(--ui-panel-3);
+}
+
+.studio-cluster-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--ui-line-strong);
+}
+
+html[data-chrome="float"] .topbar-more-menu {
+  top: calc(100% + 6px);
 }
 
 html[data-chrome="float"] #backGalleryBtn > span,
@@ -2874,6 +2909,7 @@ html[data-layout-edit="1"] .edge-sliders {
 
 html[data-layout-edit="1"] #canvasStage,
 html[data-layout-edit="1"] #dockRight,
+html[data-layout-edit="1"] .studio-cluster,
 html[data-layout-edit="1"] .collab-topbar,
 html[data-layout-edit="1"] .mobile-corner,
 html[data-layout-edit="1"] .mobile-size-bar,
