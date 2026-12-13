@@ -1620,16 +1620,29 @@ html[data-chrome="float"] {
 .gallery-recent-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  width: 96px;
+  gap: 0;
+  /* Same footprint family as .gallery-doc-card (landscape thumb + meta). */
+  width: 160px;
   flex-shrink: 0;
   border: 1px solid var(--ui-line);
+  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
+  overflow: hidden;
   background: var(--ui-panel-2);
   color: inherit;
-  padding: 6px;
+  padding: 0;
   cursor: pointer;
   text-align: left;
   font-size: var(--ui-font-xs);
+}
+
+.gallery-recent-card > span {
+  display: block;
+  padding: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ui-font-sm);
+  font-weight: 600;
 }
 
 .gallery-recent-empty,
@@ -1755,9 +1768,11 @@ html[data-chrome="float"] {
   place-items: center;
 }
 
+/* Recent strip shares the grid thumb ratio (fixed height landscape), not a square. */
 .gallery-thumb.is-small {
-  aspect-ratio: 1;
+  aspect-ratio: unset;
   width: 100%;
+  height: 120px;
 }
 
 .gallery-thumb-img {
