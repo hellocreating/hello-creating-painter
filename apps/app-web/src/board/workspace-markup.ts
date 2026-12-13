@@ -37,6 +37,9 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
               <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
                 ${iconHtml("fullscreen", "ws-btn-icon")}<span data-ui-toggle-label>全屏</span>
               </button>
+              <button type="button" id="layoutEditBtn" class="ws-btn" data-tooltip="自定义按钮收纳和顺序" aria-label="自定义布局">
+                ${iconHtml("tune", "ws-btn-icon")}<span>自定义布局</span>
+              </button>
             </div>
           </div>
           <button type="button" id="saveBtn" class="ws-btn" data-tooltip="保存" aria-label="保存">
@@ -59,11 +62,16 @@ export function workspaceMarkup(engineId: BrushEngineId, docTitle: string, debug
           </label>
         </div>
       </header>
+      <div id="layoutEditBar" class="layout-edit-bar" hidden>
+        <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。此状态下不能绘画。</p>
+        <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
+      </div>
       ${debugStatus ? '<p id="statusText" class="status-text"></p>' : ""}
 
       <div id="collabWorkspace" class="workspace drawing-board">
         <aside id="dockLeft" data-dock-slot="left">
           <div id="toolRailMount">${toolButtons}</div>
+          <div id="chromeShelfMount"></div>
           <button type="button" class="dock-collapse" data-dock-collapse="left" aria-label="收起工具轨">
             ${iconHtml("chevron_left", "dock-collapse-icon")}
           </button>

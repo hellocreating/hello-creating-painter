@@ -43,6 +43,8 @@ import {
   resolveGroupEntryId,
 } from "./tools/tool-set";
 import { toolIconHtml } from "./icons";
+import { createBrushLibrary, type BrushLibraryHandle } from "./tools/brush-library";
+import { createChromeLayout, type ChromeLayoutHandle } from "./chrome/chrome-layout";
 import { createToolRail, type ToolRailHandle } from "./tools/tool-rail";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { bindThemeToggle } from "./ui/theme-toggle";
@@ -145,9 +147,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const workspace = root.querySelector<HTMLElement>("#collabWorkspace");
   if (!workspace) throw new Error("board host markup missing collabWorkspace");
 
+  let brushLibrary: BrushLibraryHandle | null = null;
+  let chromeBar: ChromeLayoutHandle | null = null;
   const toolRail: ToolRailHandle = createToolRail({
     mount: toolRailMount,
     onSelect: (entryId) => applyEntry(entryId),
+    onOpenLibrary: () => brushLibrary?.toggle(),
   });
 
   // Folding a dock changes the stage size; refreshBase keeps an absolute zoom.
@@ -720,6 +725,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Selecting a tool also folds the phone tool menu.
    */
   function applyEntry(entryId: string): void {
+    if (document.documentElement.dataset.layoutEdit === "1") return;
     const entry = findEntry(entryId);
     if (!entry) return;
     activeEntryId = entry.id;
@@ -766,6 +772,46 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   applyColorPair(colorPair.getSnapshot(), true);
   renderRecentPalette();
+
+  const chromeMount = root.querySelector<HTMLElement>("#chromeShelfMount");
+  if (!chromeMount) throw new Error("board host markup missing chromeShelfMount");
+
+  /** Scrolls a right-dock section into view, opening the dock when it is folded. */
+  function revealRightDock(selector: string): void {
+    const dock = root.querySelector<HTMLElement>("#collabWorkspace");
+    if (!dock) return;
+    if (dock.dataset.dockRight === "collapsed") {
+      dock.querySelector<HTMLButtonElement>('[data-dock-collapse="right"]')?.click();
+    }
+    window.requestAnimationFrame(() => {
+      root.querySelector(selector)?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  brushLibrary = createBrushLibrary({
+    onSelect: (entryId) => applyEntry(entryId),
+    getSize: () => engine.getParams().size,
+    getActiveEntryId: () => activeEntryId,
+    onImport: () => root.querySelector<HTMLButtonElement>("#brushImportBtn")?.click(),
+  });
+  chromeBar = createChromeLayout({
+    mount: chromeMount,
+    getActiveEntryId: () => activeEntryId,
+    onSelectTool: (entryId) => applyEntry(entryId),
+    onOpenFlyout: (groupId, anchor) => toolRail.open(groupId, anchor),
+    onOpenLibrary: () => brushLibrary?.toggle(),
+    onOpenColor: () => {
+      if (document.documentElement.dataset.handset === "1") mobilePalette?.open();
+      else revealRightDock("#colorPickerMount");
+    },
+    onOpenLayers: () => {
+      if (document.documentElement.dataset.handset === "1") layerDrawer?.open(true);
+      else revealRightDock("#dockRightBottom");
+    },
+    getSize: () => engine.getParams().size,
+    onSetSize: (size) => applySize(String(size)),
+  });
+
   // Restore the remembered brush preset so the rail icon matches the engine.
   applyEntry(activeEntryId);
 
@@ -787,6 +833,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     syncSizeInputs(params.size);
     syncSizePreview();
     toolRail.syncActive(activeEntryId);
+    chromeBar?.syncActive(activeEntryId);
+    chromeBar?.syncSize();
     const context = dockContext();
     if (dockRight) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
@@ -1075,6 +1123,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const added = importBrushPresets(pkg.presets);
     toolRail.refresh();
     toolRail.syncActive(activeEntryId);
+    brushLibrary?.refresh();
+    chromeBar?.syncActive(activeEntryId);
     notify(`已导入 ${pkg.presets.length} 个笔刷（新增 ${added.length}）`, "success");
   }
 
@@ -1138,7 +1188,29 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setToolMenu(document.documentElement.dataset.toolMenu !== "open");
   });
 
-  /** Opens the float topbar menu that holds theme and fullscreen. */
+  /**
+   * Layout edit locks painting and tool changes. The left dock stays interactive
+   * so buttons can be reordered or moved into the shelf.
+   */
+  function setLayoutEdit(on: boolean): void {
+    if (on) {
+      document.documentElement.dataset.layoutEdit = "1";
+      brushLibrary?.close();
+      toolRail.close();
+      if (document.documentElement.dataset.handset === "1") setToolMenu(true);
+    } else {
+      delete document.documentElement.dataset.layoutEdit;
+    }
+    root.querySelector<HTMLElement>("#layoutEditBar")?.toggleAttribute("hidden", !on);
+    chromeBar?.setEditing(on);
+    topbarMore?.classList.remove("is-open");
+    topbarMoreBtn?.setAttribute("aria-expanded", "false");
+  }
+
+  root.querySelector("#layoutEditBtn")?.addEventListener("click", () => setLayoutEdit(true));
+  root.querySelector("#layoutEditDone")?.addEventListener("click", () => setLayoutEdit(false));
+
+  /** Opens the float topbar menu that holds theme, fullscreen, and layout edit. */
   topbarMoreBtn?.addEventListener("click", (event) => {
     event.stopPropagation();
     const open = topbarMore?.classList.toggle("is-open") ?? false;
@@ -1157,7 +1229,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       topbarMoreBtn?.setAttribute("aria-expanded", "false");
     }
     if (document.documentElement.dataset.toolMenu !== "open") return;
-    if (target instanceof Element && target.closest(".tool-rail-flyout")) return;
+    if (document.documentElement.dataset.layoutEdit === "1") return;
+    if (target instanceof Element && target.closest(".tool-rail-flyout, .brush-library, .chrome-popover")) return;
     const dockLeft = document.getElementById("dockLeft");
     if (dockLeft?.contains(target) || mobileToolBtn?.contains(target)) return;
     setToolMenu(false);
@@ -1199,6 +1272,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** View shortcuts and space-to-pan; ignored while typing in a field. */
   const onKey = (event: KeyboardEvent) => {
+    if (document.documentElement.dataset.layoutEdit === "1") {
+      if (event.key === "Escape") setLayoutEdit(false);
+      event.preventDefault();
+      return;
+    }
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === "z" && !event.shiftKey) {
       event.preventDefault();
@@ -1328,6 +1406,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     brushCursor.destroy();
     viewport.destroy();
     toolRail.destroy();
+    brushLibrary?.close();
+    chromeBar?.close();
+    delete document.documentElement.dataset.layoutEdit;
     autosave.destroy();
     mobilePalette?.destroy();
     layerDrawer?.destroy();

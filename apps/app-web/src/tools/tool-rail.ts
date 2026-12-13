@@ -51,10 +51,14 @@ function groupHtml(group: ToolGroup, activeEntryId: string): string {
     </div>`;
 }
 
+/** Groups that stay on the rail. Everything else is placed by the chrome shelf. */
+const FIXED_RAIL_GROUPS = new Set(["brush", "eraser"]);
+
 /** Rail markup for the left dock; initial state comes from the stored selection. */
 export function renderRailHtml(): string {
   const activeEntryId = resolveActiveEntryId();
   return getToolGroups()
+    .filter((group) => FIXED_RAIL_GROUPS.has(group.id))
     .map((group) => groupHtml(group, activeEntryId))
     .join("");
 }
@@ -63,6 +67,8 @@ export type ToolRailOptions = {
   mount: HTMLElement;
   /** Called for both main-button clicks and flyout picks. */
   onSelect: (entryId: string) => void;
+  /** Second click on the brush group opens the brush library instead of a flyout. */
+  onOpenLibrary?: () => void;
 };
 
 export type ToolRailHandle = {
@@ -70,8 +76,8 @@ export type ToolRailHandle = {
   syncActive(activeEntryId: string): void;
   /** Rebuilds the rail after presets are registered at runtime. */
   refresh(): void;
-  /** Opens the flyout of a group (no-op for single-tool groups). */
-  open(groupId: string): void;
+  /** Opens the flyout of a group. `anchor` is the button the menu should sit beside. */
+  open(groupId: string, anchor?: HTMLElement): void;
   close(): void;
   destroy(): void;
 };
@@ -112,9 +118,10 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
     const wrap = openWrap;
     const groupId = openGroupId;
     wrap?.classList.remove("is-flyout-open");
-    const toggle = groupId
-      ? mount.querySelector<HTMLElement>(`.tool-rail-group-main[data-group="${groupId}"]`)
-      : null;
+    const toggle =
+      (groupId
+        ? mount.querySelector<HTMLElement>(`.tool-rail-group-main[data-group="${groupId}"]`)
+        : null) ?? (wrap?.hasAttribute("aria-expanded") ? wrap : null);
     toggle?.setAttribute("aria-expanded", "false");
     flyout?.remove();
     flyout = null;
@@ -123,12 +130,12 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
     if (restoreFocus) toggle?.focus();
   }
 
-  /** Builds and shows the entry grid for one group. */
-  function openFlyout(groupId: string): void {
+  /** Builds and shows the entry grid for one group, beside `anchor` when given. */
+  function openFlyout(groupId: string, anchor?: HTMLElement): void {
     closeFlyout();
     const group = findGroup(groupId);
     if (!group || group.entries.length <= 1) return;
-    const wrap = mount.querySelector<HTMLElement>(`.tool-rail-group[data-group="${groupId}"]`);
+    const wrap = anchor ?? mount.querySelector<HTMLElement>(`.tool-rail-group[data-group="${groupId}"]`);
     if (!wrap) return;
 
     const activeId = resolveGroupEntryId(groupId);
@@ -144,7 +151,8 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
     document.body.appendChild(el);
     positionFlyout(el, wrap);
     wrap.classList.add("is-flyout-open");
-    wrap.querySelector<HTMLElement>(".tool-rail-group-main")?.setAttribute("aria-expanded", "true");
+    const toggle = wrap.querySelector<HTMLElement>(".tool-rail-group-main") ?? wrap;
+    toggle.setAttribute("aria-expanded", "true");
 
     flyout = el;
     openWrap = wrap;
@@ -185,6 +193,10 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
    * that is already current opens or closes its flyout instead.
    */
   const onMountClick = (event: MouseEvent): void => {
+    if (document.documentElement.dataset.layoutEdit === "1") {
+      event.preventDefault();
+      return;
+    }
     const target = event.target as HTMLElement | null;
     if (!target) return;
     const btn = target.closest<HTMLButtonElement>(".tool-rail-btn[data-entry]");
@@ -196,6 +208,11 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
       const already = Boolean(group?.entries.some((item) => item.id === activeId));
       if (already && (group?.entries.length ?? 0) > 1) {
         event.preventDefault();
+        if (groupId === "brush" && options.onOpenLibrary) {
+          closeFlyout();
+          options.onOpenLibrary();
+          return;
+        }
         if (openGroupId === groupId) closeFlyout(true);
         else openFlyout(groupId);
         return;
@@ -253,8 +270,8 @@ export function createToolRail(options: ToolRailOptions): ToolRailHandle {
           btn.classList.toggle("is-active", btn.dataset.entry === activeEntryId);
         });
     },
-    open(groupId: string): void {
-      openFlyout(groupId);
+    open(groupId: string, anchor?: HTMLElement): void {
+      openFlyout(groupId, anchor);
     },
     /** Rebuilds every cell; custom presets only appear after this. */
     refresh(): void {

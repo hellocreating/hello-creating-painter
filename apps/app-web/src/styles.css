@@ -2560,3 +2560,302 @@ html[data-handset="1"] #dockCenter {
 #dockRight[data-context="brush"] .filled-row {
   display: none;
 }
+
+/* 笔刷和橡皮留在工具轨里滚动；可收纳的按钮跟在下面，整栏一起滚。 */
+#toolRailMount {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+#chromeShelfMount {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--ui-line);
+}
+
+#collabWorkspace[data-dock-left="collapsed"] #chromeShelfMount {
+  display: none;
+}
+
+.chrome-row {
+  position: relative;
+  display: flex;
+}
+
+.chrome-row .chrome-btn {
+  flex: 1 1 auto;
+}
+
+.chrome-fold {
+  display: none;
+}
+
+html[data-layout-edit="1"] .chrome-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 1;
+  height: 16px;
+  padding: 0 3px;
+  border: none;
+  border-radius: 2px;
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+html[data-layout-edit="1"] .chrome-row {
+  cursor: grab;
+}
+
+html[data-layout-edit="1"] .chrome-row.is-drop,
+html[data-layout-edit="1"] .chrome-shelf-btn.is-drop {
+  box-shadow: inset 0 0 0 2px var(--ui-accent);
+}
+
+.chrome-shelf,
+.size-card,
+.brush-library {
+  position: fixed;
+  z-index: 2100;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line);
+  box-shadow: var(--ui-shadow-2);
+}
+
+.chrome-shelf {
+  width: 196px;
+  padding: 8px;
+}
+
+.chrome-shelf-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.chrome-shelf .chrome-btn {
+  min-height: 56px;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--ui-line);
+  border-radius: 4px;
+}
+
+.chrome-label {
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.chrome-shelf-empty {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+}
+
+.size-card {
+  width: 148px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.size-card-readout {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.size-card-preview {
+  width: 88px;
+  height: 88px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ui-panel-2);
+}
+
+.size-card-dot {
+  display: block;
+  border-radius: 50%;
+  background: var(--ui-text);
+}
+
+.size-card input[type="range"] {
+  width: 100%;
+  margin: 0;
+}
+
+.brush-library {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 64px);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border-color: var(--ui-line);
+}
+
+.brush-library-head,
+.brush-library-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  flex: none;
+}
+
+.brush-library-head strong {
+  font-size: 13px;
+}
+
+.brush-library-close,
+.brush-library-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.brush-library-search {
+  margin: 0 10px 8px;
+  height: 28px;
+  border: 1px solid var(--ui-line);
+  border-radius: 4px;
+  background: var(--ui-panel-2);
+  color: inherit;
+  padding: 0 8px;
+}
+
+.brush-library-body {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  border-top: 1px solid var(--ui-line);
+}
+
+.brush-library-nav {
+  width: 72px;
+  flex: none;
+  overflow: auto;
+  border-right: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+}
+
+.brush-library-cat {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 6px;
+  border: none;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--ui-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.brush-library-cat.is-active {
+  color: var(--ui-text);
+  border-left-color: var(--ui-accent);
+  background: var(--ui-panel-3);
+}
+
+.brush-library-list {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.brush-library-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--ui-panel-3);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.brush-library-card.is-active {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+.brush-library-stroke {
+  width: 100%;
+  height: 56px;
+  display: block;
+  background: var(--ui-panel-2);
+  border-radius: 2px;
+}
+
+.brush-library-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.brush-library-size {
+  color: var(--ui-muted);
+}
+
+.brush-library-empty {
+  margin: 12px 4px;
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+
+.layout-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--ui-panel-2);
+  border-bottom: 1px solid var(--ui-accent);
+  color: var(--ui-text);
+}
+
+.layout-edit-bar[hidden] {
+  display: none;
+}
+
+.layout-edit-bar p {
+  margin: 0;
+  font-size: var(--ui-font-xs);
+}
+
+html[data-layout-edit="1"] #canvasStage,
+html[data-layout-edit="1"] #dockRight,
+html[data-layout-edit="1"] .collab-topbar,
+html[data-layout-edit="1"] .mobile-corner,
+html[data-layout-edit="1"] .mobile-size-bar,
+html[data-layout-edit="1"] .canvas-zoom-badge,
+html[data-layout-edit="1"] .dock-collapse {
+  pointer-events: none;
+}
+
+html[data-layout-edit="1"] #layoutEditBar,
+html[data-layout-edit="1"] #dockLeft {
+  pointer-events: auto;
+}
