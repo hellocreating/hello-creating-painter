@@ -94,6 +94,8 @@ function loadLayout(): LayoutState {
   }
 }
 
+const state = reactive<LayoutState>(loadLayout());
+
 /** Persists the arrangement. Private mode keeps it for this session only. */
 function saveLayout(): void {
   try {
@@ -105,8 +107,6 @@ function saveLayout(): void {
     // The in-memory order still applies until reload.
   }
 }
-
-const state = reactive<LayoutState>(loadLayout());
 const shelfOpen = ref(false);
 const editing = computed(() => props.bridge.ui.layoutEdit);
 const draggingId = ref<ChromeItemId | null>(null);

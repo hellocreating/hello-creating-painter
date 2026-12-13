@@ -89,6 +89,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let zoomDrag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
   let zoomMarquee: HTMLElement | null = null;
   const loupe = createPickLoupe();
+  /** Dedupes coalesced pointer events per frame on sparse devices. */
+  const seenSamples = new Set<string>();
 
   /**
    * Samples the canvas under the pointer with the eyedropper and refreshes
@@ -355,9 +357,6 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (activePointerId !== event.pointerId) return;
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
   }
-
-  /** Samples already queued this stroke, so raw and move events are not drawn twice. */
-  const seenSamples = new Set<string>();
 
   /**
    * Drops samples already queued. `pointerrawupdate` and the later `pointermove`

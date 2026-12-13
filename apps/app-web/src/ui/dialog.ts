@@ -108,6 +108,7 @@ export function openDialog(options: DialogOptions): DialogHandle {
     settle = resolve;
   });
   let settled = false;
+  let shell: ReturnType<typeof attachDialogShell>;
 
   /** Fires a button by value, honouring `onAction`'s veto. */
   function trigger(value: string): void {
@@ -130,7 +131,7 @@ export function openDialog(options: DialogOptions): DialogHandle {
   });
 
   document.body.append(backdrop);
-  const shell = attachDialogShell({
+  shell = attachDialogShell({
     dialog,
     onDismiss: () => finish(null),
     onKeyDown: options.onKeyDown,

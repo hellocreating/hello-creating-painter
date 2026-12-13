@@ -26,3 +26,13 @@ npm run dev
 合并进 `main`（经 PR）会跑 [Deploy hcp](.github/workflows/deploy.yml)：编出静态站，挂到名为 `hcp` 的滚动 Release 上。服务器上的定时任务拉取这个包，更新 https://hcp.potatoblock.top 。工作流里不放服务器密钥。只改文档不会触发发布。
 
 日常开发用 `feature/<主题>` 开 PR 进 `main`。短命 `spike/<主题>` 只做可丢弃的探索，不把长命 `spike` 当集成主干（见 `.cursor/rules/main-via-pr.mdc`）。
+
+## Web 质量检查
+
+```bash
+npm run lint:web       # TDZ：声明前使用 let/const
+npm run check:cycles   # app-web 循环依赖
+npm run build && npm run smoke:boot   # 生产包启动冒烟（无「启动失败」）
+```
+
+PR / `main` 上会跑 [Quality](.github/workflows/quality.yml)。在 `mount*` 等长生命周期初始化里，把会被早路径用到的 `let`/`const` 写在函数体靠前位置，避免真机上的 TDZ。Agent 约定见 `.cursor/rules/hcp-web-quality.mdc`。

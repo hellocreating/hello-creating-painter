@@ -37,6 +37,8 @@ const thumbs = ref<Record<string, string>>({});
 /** Folder cover object URLs by folder id. */
 const covers = ref<Record<string, string>>({});
 const importInput = ref<HTMLInputElement | null>(null);
+/** Blocks the click that ends a long-press from also opening the folder. */
+let suppressFolderClick = false;
 
 const inTrash = computed(() => currentFolderId.value === TRASH_FOLDER_ID);
 const selectionVisible = computed(() => selectMode.value && selectedIds.value.length > 0);
@@ -298,8 +300,6 @@ const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
 let pressTimer = 0;
 let pressOrigin: { x: number; y: number } | null = null;
-/** Set once a long press fires, so the release click doesn't switch folders. */
-let suppressFolderClick = false;
 
 /** Cancels a pending long press (pointer up, leave, or movement). */
 function cancelFolderPress(): void {
