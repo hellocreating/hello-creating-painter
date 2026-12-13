@@ -32,6 +32,8 @@ const MIN_SIZE = 1;
 const MAX_SIZE = 128;
 /** Thumb height in px; kept in sync with .edge-nub in styles.css. */
 const THUMB_H = 26;
+/** Preview dot grows linearly up to this diameter, then log-compressed. */
+const PREVIEW_LINEAR_PX = 72;
 
 /** Clamps a finite number into an inclusive range. */
 function clamp(value: number, min: number, max: number): number {
@@ -129,7 +131,12 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     if (kind === "size") {
       const px = Math.max(1, Math.round(options.getSize()));
       label.textContent = `${px}px`;
-      const diameter = clamp(px, 4, 72);
+      // Linear up to the card size, then log compression: past 72px the dot
+      // used to clamp and stop moving, so big brushes had no visual feedback.
+      // Monotonic growth keeps "bigger looks bigger"; the label stays exact.
+      const diameter = px <= PREVIEW_LINEAR_PX
+        ? clamp(px, 4, PREVIEW_LINEAR_PX)
+        : PREVIEW_LINEAR_PX + 24 * Math.log2(px / PREVIEW_LINEAR_PX);
       dot.style.width = `${diameter}px`;
       dot.style.height = `${diameter}px`;
       dot.style.opacity = "1";
