@@ -744,6 +744,22 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
+   * Coalesced full toolbar sync after tool switches. Declared before
+   * `applyEntry` — that path runs during mount and must not hit the TDZ of a
+   * later `let` (minified as "Cannot access 'et' before initialization").
+   */
+  let toolbarSyncRaf = 0;
+
+  /** Runs one deferred full toolbar push on the next animation frame. */
+  function scheduleToolbarSync(): void {
+    if (toolbarSyncRaf) return;
+    toolbarSyncRaf = requestAnimationFrame(() => {
+      toolbarSyncRaf = 0;
+      syncToolbarFromEngine();
+    });
+  }
+
+  /**
    * Applies a rail / flyout entry: engine params + immediate chrome for the new
    * tool. Heavy toolbar/layer sync is deferred one frame so the next pointer
    * event can start without waiting on Vue + wasm list/thumbnail work.
@@ -853,18 +869,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Writes the debug status toast; a no-op outside debug builds. */
   function setStatus(text: string): void {
     if (statusEl) statusEl.textContent = text;
-  }
-
-  /** Coalesced full toolbar sync after tool switches (colour + layers + history). */
-  let toolbarSyncRaf = 0;
-
-  /** Runs one deferred full toolbar push on the next animation frame. */
-  function scheduleToolbarSync(): void {
-    if (toolbarSyncRaf) return;
-    toolbarSyncRaf = requestAnimationFrame(() => {
-      toolbarSyncRaf = 0;
-      syncToolbarFromEngine();
-    });
   }
 
   /**
