@@ -36,21 +36,10 @@ const rootEl = ref<HTMLElement | null>(null);
 /** Initial value of the engine debug switch; the controller reads changes. */
 const engineChoice = ref<BrushEngineId>(props.engineId);
 
-/** Applies a dock slider / number-field value through the controller. */
-function onSizeInput(value: number | undefined): void {
-  if (typeof value !== "number" || !Number.isFinite(value)) return;
-  props.bridge.actions.applySize?.(value);
-}
-
 /** Mode selects mirror bridge.ui.pickerMode; changes go through the action. */
 function onPickerModeSelect(event: Event): void {
   const mode = (event.target as HTMLSelectElement).value as ColorPickerMode;
   props.bridge.actions.color?.setMode(mode);
-}
-
-/** Recent-color chips apply the swatch to the active slot. */
-function onPickRecent(hex: string): void {
-  props.bridge.actions.color?.pickRecent(hex);
 }
 
 /** The phone tool button mirrors the active entry's icon. */
@@ -187,46 +176,8 @@ defineExpose({ rootEl });
                 </label>
               </div>
               <div id="colorPickerMount"><ColorPickerPanel :bridge="bridge" /></div>
-              <div id="recentPalette" class="palette recent-palette" aria-label="最近颜色">
-                <button
-                  v-for="hex in bridge.ui.recentColors"
-                  :key="hex"
-                  type="button"
-                  class="recent-swatch"
-                  :style="{ background: hex }"
-                  :title="hex"
-                  :aria-label="hex"
-                  @click="onPickRecent(hex)"
-                ></button>
-              </div>
+              <!-- Recent colors live in the artistic picker history strip; size is the S edge slider. -->
               <div class="tool-opts">
-                <div class="brush-size-block">
-                  <div class="brush-size-preview" data-size-preview="dock" aria-hidden="true"></div>
-                  <label class="brush-size-row">
-                    <span class="brush-size-label">粗细</span>
-                    <el-slider
-                      :model-value="bridge.ui.brushSize"
-                      :min="1"
-                      :max="128"
-                      :step="0.01"
-                      :show-tooltip="false"
-                      aria-label="笔刷粗细"
-                      @update:model-value="onSizeInput"
-                    />
-                    <span class="brush-size-value">
-                      <el-input-number
-                        :model-value="bridge.ui.brushSize"
-                        :min="1"
-                        :max="128"
-                        :step="1"
-                        :controls="false"
-                        aria-label="笔刷粗细（px）"
-                        @change="onSizeInput"
-                      />
-                      <span class="brush-size-unit" aria-hidden="true">px</span>
-                    </span>
-                  </label>
-                </div>
                 <label class="brush-size-row filled-row">
                   <input id="filledInput" type="checkbox" checked />
                   <span>矩形 / 圆形填充</span>
