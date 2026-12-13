@@ -3173,6 +3173,24 @@ html[data-layout-edit="1"] .chrome-fold {
 
 html[data-layout-edit="1"] .chrome-row {
   cursor: grab;
+  /* Keep the finger on the row; page scroll would cancel the reorder gesture. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html[data-layout-edit="1"] .chrome-row.is-dragging {
+  opacity: 0.35;
+}
+
+/* Floating clone under the finger while touch-reordering chrome buttons. */
+.chrome-drag-ghost {
+  position: fixed;
+  z-index: 10000;
+  margin: 0;
+  pointer-events: none;
+  opacity: 0.92;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
 }
 
 html[data-layout-edit="1"] .chrome-shelf-btn.is-drop {

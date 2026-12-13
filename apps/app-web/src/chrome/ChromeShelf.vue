@@ -3,7 +3,8 @@
   rail and the docks. Brush and eraser stay on the rail; everything else can
   sit on the rail or inside the shelf, and that choice plus the order is
   remembered on this browser. Layout-edit mode (bridge.ui.layoutEdit) turns
-  on drag-to-reorder and the shelve/unshelve fold buttons.
+  on drag-to-reorder (HTML5 for mouse, pointer drag for touch) and the
+  shelve/unshelve fold buttons.
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
@@ -325,12 +326,34 @@ const onDocPointerDown = (event: PointerEvent): void => {
 };
 
 onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true));
-onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocPointerDown, true));
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onDocPointerDown, true);
+  cleanupTouchDrag();
+});
 
 // ---- Drag to reorder / shelve (edit mode only) ----
 
+/** Coarse pointers (phones/tablets) skip HTML5 DnD; touch uses pointer drag. */
+const preferTouchReorder = ref(
+  typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches,
+);
+
+const TOUCH_DRAG_SLOP_PX = 10;
+
+type TouchDragSession = {
+  id: ChromeItemId;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  active: boolean;
+  sourceEl: HTMLElement;
+  ghost: HTMLElement | null;
+};
+
+let touchDrag: TouchDragSession | null = null;
+
 function onDragStart(id: ChromeItemId, event: DragEvent): void {
-  if (!editing.value) {
+  if (!editing.value || preferTouchReorder.value) {
     event.preventDefault();
     return;
   }
@@ -395,6 +418,147 @@ function onShelfBodyDragOver(event: DragEvent): void {
   if (!editing.value) return;
   event.preventDefault();
 }
+
+/**
+ * Arms a touch reorder gesture. Mouse keeps HTML5 DnD; fold buttons are
+ * excluded so a tap still shelves/unshelves.
+ */
+function onRowPointerDown(id: ChromeItemId, event: PointerEvent): void {
+  if (!editing.value) return;
+  if (event.pointerType !== "touch") return;
+  if (event.button !== 0) return;
+  const target = event.target;
+  if (target instanceof Element && target.closest(".chrome-fold")) return;
+  if (!(event.currentTarget instanceof HTMLElement)) return;
+  cleanupTouchDrag();
+  touchDrag = {
+    id,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    active: false,
+    sourceEl: event.currentTarget,
+    ghost: null,
+  };
+  window.addEventListener("pointermove", onTouchDragMove, { passive: false });
+  window.addEventListener("pointerup", onTouchDragEnd);
+  window.addEventListener("pointercancel", onTouchDragEnd);
+}
+
+/** Starts the ghost once the finger moves past the slop threshold. */
+function beginTouchDrag(event: PointerEvent): void {
+  if (!touchDrag) return;
+  touchDrag.active = true;
+  draggingId.value = touchDrag.id;
+  touchDrag.sourceEl.classList.add("is-dragging");
+  const rect = touchDrag.sourceEl.getBoundingClientRect();
+  const ghost = touchDrag.sourceEl.cloneNode(true) as HTMLElement;
+  ghost.classList.add("chrome-drag-ghost");
+  ghost.classList.remove("is-dragging");
+  ghost.removeAttribute("draggable");
+  ghost.style.width = `${Math.round(rect.width)}px`;
+  ghost.style.height = `${Math.round(rect.height)}px`;
+  ghost.style.left = `${Math.round(rect.left)}px`;
+  ghost.style.top = `${Math.round(rect.top)}px`;
+  document.body.appendChild(ghost);
+  touchDrag.ghost = ghost;
+  try {
+    touchDrag.sourceEl.setPointerCapture(event.pointerId);
+  } catch {
+    // Window listeners still drive the gesture without capture.
+  }
+}
+
+/**
+ * Resolves the drop indicator under the finger. Hides the ghost briefly so
+ * elementFromPoint hits the real chrome rows underneath.
+ */
+function updateTouchDropTarget(x: number, y: number): void {
+  const ghost = touchDrag?.ghost ?? null;
+  if (ghost) ghost.style.visibility = "hidden";
+  const el = document.elementFromPoint(x, y);
+  if (ghost) ghost.style.visibility = "";
+  if (!(el instanceof Element)) {
+    dropTarget.value = null;
+    return;
+  }
+  const row = el.closest(".chrome-row[data-chrome-id]");
+  if (row instanceof HTMLElement) {
+    const id = row.dataset.chromeId;
+    if (id && isChromeId(id) && id !== touchDrag?.id) {
+      const shelved = row.classList.contains("is-shelved");
+      const rect = row.getBoundingClientRect();
+      const after = shelved
+        ? x > rect.left + rect.width / 2
+        : y > rect.top + rect.height / 2;
+      dropTarget.value = { id, after };
+      return;
+    }
+  }
+  if (el.closest("[data-chrome-shelf='1']") || el.closest(".chrome-shelf")) {
+    dropTarget.value = "shelf-btn";
+    return;
+  }
+  dropTarget.value = null;
+}
+
+function onTouchDragMove(event: PointerEvent): void {
+  if (!touchDrag || event.pointerId !== touchDrag.pointerId) return;
+  const dx = event.clientX - touchDrag.startX;
+  const dy = event.clientY - touchDrag.startY;
+  if (!touchDrag.active) {
+    if (Math.hypot(dx, dy) < TOUCH_DRAG_SLOP_PX) return;
+    beginTouchDrag(event);
+  }
+  event.preventDefault();
+  const ghost = touchDrag.ghost;
+  if (ghost) {
+    const w = ghost.offsetWidth;
+    const h = ghost.offsetHeight;
+    ghost.style.left = `${Math.round(event.clientX - w / 2)}px`;
+    ghost.style.top = `${Math.round(event.clientY - h / 2)}px`;
+  }
+  updateTouchDropTarget(event.clientX, event.clientY);
+}
+
+/** Applies the pending drop (or cancels) and tears down listeners/ghost. */
+function onTouchDragEnd(event: PointerEvent): void {
+  if (!touchDrag || event.pointerId !== touchDrag.pointerId) return;
+  const session = touchDrag;
+  const wasActive = session.active;
+  const target = dropTarget.value;
+  const dragged = session.id;
+  cleanupTouchDrag();
+  if (!wasActive || !target) return;
+  if (target === "shelf-btn") {
+    moveItem(dragged, null, true);
+    return;
+  }
+  if (target.id === dragged) return;
+  const shelved = state.shelved.includes(target.id);
+  moveItem(dragged, insertAnchor(target.id, target.after, shelved), shelved);
+}
+
+/** Clears an in-progress touch drag without committing a move. */
+function cleanupTouchDrag(): void {
+  window.removeEventListener("pointermove", onTouchDragMove);
+  window.removeEventListener("pointerup", onTouchDragEnd);
+  window.removeEventListener("pointercancel", onTouchDragEnd);
+  if (touchDrag) {
+    touchDrag.sourceEl.classList.remove("is-dragging");
+    try {
+      if (touchDrag.sourceEl.hasPointerCapture(touchDrag.pointerId)) {
+        touchDrag.sourceEl.releasePointerCapture(touchDrag.pointerId);
+      }
+    } catch {
+      // Capture may already be gone after pointercancel.
+    }
+    touchDrag.ghost?.remove();
+  }
+  touchDrag = null;
+  draggingId.value = null;
+  dropTarget.value = null;
+}
 </script>
 
 <template>
@@ -405,7 +569,8 @@ function onShelfBodyDragOver(event: DragEvent): void {
     class="chrome-row"
     :class="{ 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }"
     :data-chrome-id="id"
-    :draggable="editing"
+    :draggable="editing && !preferTouchReorder"
+    @pointerdown="onRowPointerDown(id, $event)"
     @dragstart="onDragStart(id, $event)"
     @dragover="onRowDragOver(id, false, $event)"
     @dragleave="onRowDragLeave(id)"
@@ -472,7 +637,8 @@ function onShelfBodyDragOver(event: DragEvent): void {
           class="chrome-row is-shelved"
           :class="{ 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }"
           :data-chrome-id="id"
-          :draggable="editing"
+          :draggable="editing && !preferTouchReorder"
+          @pointerdown="onRowPointerDown(id, $event)"
           @dragstart="onDragStart(id, $event)"
           @dragover="onRowDragOver(id, true, $event)"
           @dragleave="onRowDragLeave(id)"
