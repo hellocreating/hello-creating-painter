@@ -625,6 +625,8 @@ class CoreBrushEngine implements WebBrushEngine {
   /**
    * Feeds brush/eraser samples into the Rust core, splitting long jumps so dab
    * spacing stays even when the browser drops points. Dirty rects come from core.
+   * Splits are capped: a tiny brush + long jump otherwise floods wasm and freezes
+   * the page (often right after the user dragged S down then painted a fast stroke).
    */
   private feedBrush(phase: number, sample: PointerSample): void {
     const now = sample.time ?? performance.now();
@@ -636,7 +638,9 @@ class CoreBrushEngine implements WebBrushEngine {
     const from = this.brushFrom;
     const travel = from ? Math.hypot(x - from.x, y - from.y) : 0;
     const step = Math.max(1.5, this.params.size * 0.25);
-    const splits = !from || phase === 0 ? 1 : Math.max(1, Math.ceil(travel / step));
+    const rawSplits = !from || phase === 0 ? 1 : Math.max(1, Math.ceil(travel / step));
+    // Hard cap: each split is a full hokusai stroke_to + tile flush.
+    const splits = Math.min(48, rawSplits);
     const totalDt = phase === 0 ? 5.001 : Math.max(0, (now - (from?.time ?? this.lastMs)) / 1000);
     for (let index = 1; index <= splits; index++) {
       const t = index / splits;

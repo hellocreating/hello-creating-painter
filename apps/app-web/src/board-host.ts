@@ -704,6 +704,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /**
    * Pushes current engine params into toolbar controls.
+   * Does not re-measure edge-slider layout (`place`); only syncs thumb positions.
+   * Full `place()` stays on resize / chrome changes — calling it after every stroke
+   * reflowed the float rail and helped freeze the page after painting.
    */
   function syncToolbarFromEngine(): void {
     const params = engine.getParams();
@@ -712,9 +715,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     applyColorPair(colorPair.getSnapshot());
     if (filledInput) filledInput.checked = params.filled;
     bridge.ui.brushSize = params.size;
+    pendingSizeUi = null;
+    if (sizeUiRaf) {
+      cancelAnimationFrame(sizeUiRaf);
+      sizeUiRaf = 0;
+    }
     syncSizeInputs(params.size);
     syncSizePreview();
-    edgeSliders?.place();
+    edgeSliders?.sync();
     const context = dockContext();
     if (dockRight) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
@@ -967,14 +975,36 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     brushCursor.setSize(params.size);
   }
 
-  /** Applies brush size from any size control (dock Vue field, mobile, keys). */
-  function applySize(raw: string): void {
-    const size = Number(raw);
-    if (!Number.isFinite(size)) return;
-    engine.setParams({ size });
-    bridge.ui.brushSize = size;
+  /**
+   * Vue / native size widgets are coalesced to one update per frame.
+   * Dragging the S capsule used to assign `bridge.ui.brushSize` on every
+   * pointermove, which re-rendered `el-slider` + `el-input-number` and could
+   * lock the main thread; the engine and local rings still update immediately.
+   */
+  let pendingSizeUi: number | null = null;
+  let sizeUiRaf = 0;
+
+  /** Flushes the coalesced size into Vue bindings and mirrored inputs. */
+  function flushSizeUi(): void {
+    sizeUiRaf = 0;
+    if (pendingSizeUi == null) return;
+    const size = pendingSizeUi;
+    pendingSizeUi = null;
+    if (bridge.ui.brushSize !== size) bridge.ui.brushSize = size;
     syncSizeInputs(size);
+    edgeSliders?.sync();
+  }
+
+  /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */
+  function applySize(raw: string): void {
+    const size = Math.min(128, Math.max(1, Number(raw)));
+    if (!Number.isFinite(size)) return;
+    const current = engine.getParams().size;
+    if (current === size && bridge.ui.brushSize === size && pendingSizeUi == null) return;
+    engine.setParams({ size });
     syncSizePreview();
+    pendingSizeUi = size;
+    if (!sizeUiRaf) sizeUiRaf = requestAnimationFrame(flushSizeUi);
   }
 
   for (const el of sizeSliders) {
@@ -1371,6 +1401,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     brushCursor.destroy();
     viewport.destroy();
     edgeSliders?.close();
+    if (sizeUiRaf) cancelAnimationFrame(sizeUiRaf);
+    pendingSizeUi = null;
     delete document.documentElement.dataset.layoutEdit;
     autosave.destroy();
     for (const preview of sizePreviews) preview.destroy();

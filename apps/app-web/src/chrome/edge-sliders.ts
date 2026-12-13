@@ -23,6 +23,8 @@ export type EdgeSliderOptions = {
 export type EdgeSliderHandle = {
   /** Re-anchors the tracks and picks Sketchbook vs Pro from available space. */
   place(): void;
+  /** Moves thumbs to the current size/opacity without re-measuring the dock. */
+  sync(): void;
   /** Drops the preview and the listeners when the board host is torn down. */
   close(): void;
 };
@@ -245,18 +247,37 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     applyT(kind, tFromPointer(track, event.clientY));
     syncThumbs();
     showCard(kind, nub);
+    let lastClientY = event.clientY;
 
     /** Applies the pointer height to the value the thumb owns. */
     const onMove = (move: PointerEvent): void => {
-      applyT(kind, tFromPointer(track, move.clientY));
+      lastClientY = move.clientY;
+      // Skip redundant engine writes when the thumb is still in the same discrete
+      // slot (size is integer; opacity is compared at percent resolution).
+      const nextT = tFromPointer(track, move.clientY);
+      const prev = valueT(kind);
+      if (kind === "size" && tToSize(nextT) === tToSize(prev)) {
+        syncThumbs();
+        paintCard(kind);
+        return;
+      }
+      if (kind === "opacity" && Math.round(nextT * 100) === Math.round(prev * 100)) {
+        syncThumbs();
+        paintCard(kind);
+        return;
+      }
+      applyT(kind, nextT);
       syncThumbs();
       paintCard(kind);
     };
     /** Ends the drag and hides the preview. */
-    const onUp = (): void => {
+    const onUp = (up: PointerEvent): void => {
       nub.removeEventListener("pointermove", onMove);
       nub.removeEventListener("pointerup", onUp);
       nub.removeEventListener("pointercancel", onUp);
+      lastClientY = up.clientY || lastClientY;
+      // Final write so coalesced size UI flushes even if the last move was a no-op.
+      applyT(kind, tFromPointer(track, lastClientY));
       hideCard();
     };
     nub.addEventListener("pointermove", onMove);
@@ -271,6 +292,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
 
   return {
     place,
+    sync: syncThumbs,
     /** Removes the tracks, the preview, and the resize listener. */
     close(): void {
       hideCard();
