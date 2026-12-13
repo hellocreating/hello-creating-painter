@@ -67,11 +67,31 @@ pub fn dab(document: &mut Document, x: f32, y: f32, pressure: f32, diameter: f32
     let radius = radius_px(diameter, pressure);
     let cx = x.clamp(0.0, 1.0) * document.width() as f32;
     let cy = y.clamp(0.0, 1.0) * document.height() as f32;
+    let bounds = disk_bounds(cx, cy, radius, document.width(), document.height());
     if document.writes_mask() {
         let coverage = if erase { 255 } else { color[0].max(color[1]).max(color[2]) };
-        return document.paint_mask(|mask, width, height| stamp_mask(mask, width, height, cx, cy, radius, coverage));
+        return document.paint_mask_bounded(bounds, |mask, width, height| {
+            stamp_mask(mask, width, height, cx, cy, radius, coverage)
+        });
     }
-    document.paint(|pixels, width, height| stamp_disk(pixels, width, height, cx, cy, radius, color, erase))
+    document.paint_bounded(bounds, |pixels, width, height| {
+        stamp_disk(pixels, width, height, cx, cy, radius, color, erase)
+    })
+}
+
+/// Pixel rectangle covering a disk, or `None` when the disk misses the document.
+fn disk_bounds(cx: f32, cy: f32, radius: f32, width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
+    if width == 0 || height == 0 || radius <= 0.0 {
+        return None;
+    }
+    let min_x = (cx - radius).floor().max(0.0) as u32;
+    let min_y = (cy - radius).floor().max(0.0) as u32;
+    let max_x = ((cx + radius).ceil() as u32).saturating_add(1).min(width);
+    let max_y = ((cy + radius).ceil() as u32).saturating_add(1).min(height);
+    if min_x >= max_x || min_y >= max_y {
+        return None;
+    }
+    Some((min_x, min_y, max_x - min_x, max_y - min_y))
 }
 
 /// Writes one coverage value into a mask disk.
