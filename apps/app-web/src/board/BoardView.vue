@@ -62,10 +62,10 @@ defineExpose({ rootEl });
         </div>
         <div class="collab-topbar-right">
           <button type="button" id="saveBtn" class="ws-btn" data-tooltip="保存" aria-label="保存">
-            <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">save</span><span>保存</span>
+            <span class="ws-btn-icon" v-html="iconHtml('save')"></span><span>保存</span>
           </button>
           <label class="ws-btn engine-switch">
-            <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">tune</span>
+            <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>
             <span>引擎</span>
             <select id="engineSelect" v-model="engineChoice" class="engine-select" aria-label="笔刷引擎">
               <option value="core">core</option>
@@ -95,21 +95,21 @@ defineExpose({ rootEl });
             </div>
           </div>
           <button type="button" class="dock-collapse" data-dock-collapse="left" aria-label="收起工具轨">
-            <span class="dock-collapse-icon material-symbols-outlined" aria-hidden="true">chevron_left</span>
+            <span class="dock-collapse-icon" v-html="iconHtml('chevron_left')"></span>
           </button>
         </aside>
 
         <div id="dockCenter" data-dock-slot="center">
           <div class="studio-cluster" id="studioCluster">
             <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
-              <span class="material-symbols-outlined" aria-hidden="true">undo</span>
+              <span v-html="iconHtml('undo')"></span>
             </button>
             <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" data-tooltip="重做" aria-label="重做">
-              <span class="material-symbols-outlined" aria-hidden="true">redo</span>
+              <span v-html="iconHtml('redo')"></span>
             </button>
             <span class="studio-cluster-sep" aria-hidden="true"></span>
             <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
-              <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+              <span v-html="iconHtml('layers')"></span>
             </button>
             <div class="topbar-more">
               <button
@@ -122,20 +122,20 @@ defineExpose({ rootEl });
                 aria-expanded="false"
                 aria-controls="topbarMoreMenu"
               >
-                <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+                <span v-html="iconHtml('settings')"></span>
               </button>
               <div id="topbarMoreMenu" class="topbar-more-menu">
                 <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
-                  <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">fullscreen</span><span data-ui-toggle-label>全屏</span>
+                  <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
                 <button type="button" id="timelapseExportBtn" class="ws-btn" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
-                  <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">movie</span><span>延时摄影</span>
+                  <span class="ws-btn-icon" v-html="iconHtml('movie')"></span><span>延时摄影</span>
                 </button>
                 <SettingsDialog :bridge="bridge" />
               </div>
             </div>
             <button type="button" id="backGalleryBtn" class="ws-btn studio-cluster-btn" data-tooltip="返回图库" aria-label="返回图库">
-              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+              <span v-html="iconHtml('arrow_back')"></span>
             </button>
           </div>
           <div class="canvas-column">
@@ -143,7 +143,7 @@ defineExpose({ rootEl });
               <div id="canvasStage" class="canvas-stage">
                 <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
                 <button type="button" class="canvas-mask-badge" data-mask-badge title="点击退出蒙版编辑" hidden>
-                  <span class="canvas-mask-badge-icon material-symbols-outlined" aria-hidden="true">contrast</span><span>蒙版</span>
+                  <span class="canvas-mask-badge-icon" v-html="iconHtml('contrast')"></span><span>蒙版</span>
                 </button>
                 <div id="canvasStageSurface" class="canvas-stage-surface">
                   <canvas id="drawCanvas" width="1920" height="1080"></canvas>
@@ -155,7 +155,7 @@ defineExpose({ rootEl });
 
         <aside id="dockRight" data-dock-slot="right" data-context="brush">
           <button type="button" class="dock-collapse" data-dock-collapse="right" aria-label="收起右栏">
-            <span class="dock-collapse-icon material-symbols-outlined" aria-hidden="true">chevron_right</span>
+            <span class="dock-collapse-icon" v-html="iconHtml('chevron_right')"></span>
           </button>
           <div id="dockRightTop" data-dock-slot="rightTop">
             <div class="ws-panel-head">调色 / 工具</div>
@@ -187,10 +187,10 @@ defineExpose({ rootEl });
                 <summary class="brush-pack-summary">笔刷包</summary>
                 <div class="brush-pack-row">
                   <button type="button" id="brushImportBtn" class="ws-btn brush-pack-btn" data-tooltip="导入 .abcbru 笔刷包" aria-label="导入笔刷包">
-                    <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">upload</span><span>导入笔刷</span>
+                    <span class="ws-btn-icon" v-html="iconHtml('upload')"></span><span>导入笔刷</span>
                   </button>
                   <button type="button" id="brushExportBtn" class="ws-btn brush-pack-btn" data-tooltip="导出当前笔刷为 .abcbru" aria-label="导出笔刷包">
-                    <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">download</span><span>导出笔刷</span>
+                    <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出笔刷</span>
                   </button>
                   <input id="brushFileInput" type="file" accept=".abcbru,application/json" hidden />
                 </div>
@@ -220,16 +220,16 @@ defineExpose({ rootEl });
           <button type="button" id="mobileToolBtn" class="mobile-corner-btn" aria-label="工具" aria-expanded="false" aria-controls="dockLeft" v-html="mobileToolIcon">
           </button>
           <button type="button" id="mobileUndoBtn" class="mobile-corner-btn" aria-label="撤销" data-tooltip="撤销">
-            <span class="mobile-corner-icon material-symbols-outlined" aria-hidden="true">undo</span>
+            <span class="mobile-corner-icon" v-html="iconHtml('undo')"></span>
           </button>
           <button type="button" id="mobileRedoBtn" class="mobile-corner-btn" aria-label="重做" data-tooltip="重做">
-            <span class="mobile-corner-icon material-symbols-outlined" aria-hidden="true">redo</span>
+            <span class="mobile-corner-icon" v-html="iconHtml('redo')"></span>
           </button>
         </div>
       </div>
     </div>
     <button type="button" id="uiRestoreBtn" class="ui-restore-badge" aria-label="显示界面">
-      <span class="ui-restore-icon material-symbols-outlined" aria-hidden="true">fullscreen_exit</span><span>显示界面</span>
+      <span class="ui-restore-icon" v-html="iconHtml('fullscreen_exit')"></span><span>显示界面</span>
     </button>
     <BrushLibrary :bridge="bridge" />
     <PopupPalette :bridge="bridge" />

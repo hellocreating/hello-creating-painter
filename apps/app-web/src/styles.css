@@ -1358,6 +1358,27 @@ html[data-chrome="float"] {
     font-size: var(--ui-icon-sm);
   }
 
+  .mobile-layers-close-icon .tool-lucide-icon svg,
+  .mobile-palette-close-icon .tool-lucide-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .mobile-palette-puck-caret .tool-lucide-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .studio-cluster-btn .tool-lucide-icon svg,
+  .dock-collapse-icon .tool-lucide-icon svg,
+  .ws-btn-icon .tool-lucide-icon svg,
+  .mobile-corner-icon .tool-lucide-icon svg,
+  .ui-restore-icon .tool-lucide-icon svg,
+  .canvas-mask-badge-icon .tool-lucide-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
   /* Panel body: list scrolls, opacity row and footer stay pinned. */
   .mobile-layers-body {
     display: flex;

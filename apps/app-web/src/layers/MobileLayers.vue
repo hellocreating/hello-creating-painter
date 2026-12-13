@@ -7,6 +7,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { watchChrome } from "../platform";
+import { iconHtml } from "../icons";
 import type { BoardBridge } from "../board/board-ui";
 import LayerStrip from "./LayerStrip.vue";
 
@@ -189,7 +190,7 @@ onBeforeUnmount(() => {
       <header class="mobile-layers-head">
         <span class="mobile-layers-title">图层</span>
         <button type="button" class="mobile-layers-close" data-mobile-layers-close aria-label="收起图层" @click="closeDrawer">
-          <span class="mobile-layers-close-icon material-symbols-outlined" aria-hidden="true">expand_less</span>
+          <span class="mobile-layers-close-icon" v-html="iconHtml('expand_less')"></span>
         </button>
       </header>
       <div id="mobileLayerPanelMount" class="mobile-layers-body">

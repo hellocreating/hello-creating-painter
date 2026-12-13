@@ -8,6 +8,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { watchChrome } from "../platform";
+import { iconHtml } from "../icons";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -106,7 +107,7 @@ onBeforeUnmount(() => {
       <header class="mobile-palette-head">
         <span class="mobile-palette-title" id="mobilePaletteSlot">{{ snap.activeSlot === "fg" ? "前景色" : "背景色" }}</span>
         <button type="button" class="mobile-palette-close" data-mobile-palette-close aria-label="收起调色板" @click="setOpen(false)">
-          <span class="mobile-palette-close-icon material-symbols-outlined" aria-hidden="true">arrow_downward</span>
+          <span class="mobile-palette-close-icon" v-html="iconHtml('arrow_downward')"></span>
         </button>
       </header>
       <div class="color-top-row">
@@ -161,7 +162,7 @@ onBeforeUnmount(() => {
       @click="onPuckClick"
     >
       <span class="mobile-palette-chip" aria-hidden="true"><span class="mobile-palette-chip-fg"></span></span>
-      <span class="mobile-palette-puck-caret material-symbols-outlined" aria-hidden="true">arrow_drop_down</span>
+      <span class="mobile-palette-puck-caret" v-html="iconHtml('arrow_drop_down')"></span>
     </button>
   </div>
 </template>
