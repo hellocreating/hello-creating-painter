@@ -3282,6 +3282,11 @@ html[data-debug="1"] .engine-switch {
   overflow: visible;
 }
 
+/* Dock chrome already lists layers in the right pane; the corner button is the float-sheet trigger. */
+html[data-chrome="dock"] #cornerLayersBtn {
+  display: none;
+}
+
 /* Beat coarse-pointer `.ws-btn { min-height: 44px }` so open/hover chrome stays inside the 36px bar. */
 .ws-btn.studio-cluster-btn {
   box-sizing: border-box;
