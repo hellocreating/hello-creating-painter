@@ -13,13 +13,18 @@ import {
 import {
   SVG_ERASER,
   SVG_ERASER_SOFT,
+  SVG_HAND,
   SVG_HIGHLIGHTER,
+  SVG_LASSO,
   SVG_LINE,
   SVG_PAINT_BUCKET,
   SVG_PAINTBRUSH,
   SVG_PENCIL,
   SVG_PIPETTE,
+  SVG_SELECT_RECT,
   SVG_SPRAY_CAN,
+  SVG_WAND,
+  SVG_ZOOM,
   type ToolIconMeta,
 } from "../icons";
 import { getActiveEntryId, getGroupEntryId, setActiveEntryId, setGroupEntryId } from "./tool-store";
@@ -219,9 +224,9 @@ const groups: ToolGroup[] = [
     label: "选区",
     defaultEntryId: "core.select.rect",
     entries: [
-      { id: "core.select.rect", label: "框选", tool: "selectRect", icon: "crop_free" },
-      { id: "core.select.lasso", label: "套索", tool: "selectLasso", icon: "gesture" },
-      { id: "core.select.wand", label: "魔棒", tool: "selectWand", icon: "wand_stars" },
+      { id: "core.select.rect", label: "框选", tool: "selectRect", icon: "crop_free", svgHtml: SVG_SELECT_RECT },
+      { id: "core.select.lasso", label: "套索", tool: "selectLasso", icon: "gesture", svgHtml: SVG_LASSO },
+      { id: "core.select.wand", label: "魔棒", tool: "selectWand", icon: "wand_stars", svgHtml: SVG_WAND },
     ],
   },
   {
@@ -229,8 +234,8 @@ const groups: ToolGroup[] = [
     label: "视图",
     defaultEntryId: "core.view.hand",
     entries: [
-      { id: "core.view.hand", label: "抓手", viewportTool: "hand", icon: "pan_tool" },
-      { id: "core.view.zoom", label: "缩放", viewportTool: "zoom", icon: "zoom_in" },
+      { id: "core.view.hand", label: "抓手", viewportTool: "hand", icon: "pan_tool", svgHtml: SVG_HAND },
+      { id: "core.view.zoom", label: "缩放", viewportTool: "zoom", icon: "zoom_in", svgHtml: SVG_ZOOM },
     ],
   },
 ];
