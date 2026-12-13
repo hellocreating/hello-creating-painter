@@ -1,15 +1,15 @@
 name: Deploy hcp
 
 # Build the static site and publish it as the rolling "hcp" release.
-# The server timer pulls that asset onto hcp.potatoblock.top.
-# This workflow stores no server credentials.
+# The server timer pulls that asset. This workflow stores no server credentials.
+# Site updates: PR → main only. Do not treat a long-lived spike branch as the deploy trunk
+# (see .cursor/rules/main-via-pr.mdc).
 on:
   push:
-    branches: [main, spike]
+    branches: [main]
     paths-ignore:
       - "**.md"
       - "docs/**"
-      - "deploy/**"
   workflow_dispatch:
 
 permissions:
@@ -17,12 +17,12 @@ permissions:
 
 concurrency:
   group: deploy-hcp
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -42,22 +42,10 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: |
-          npm ci
-          # npm ci on Linux drops Rollup's optional native package (npm/cli#4828).
-          npm install --no-save --no-package-lock @rollup/rollup-linux-x64-gnu@4.70.0
-
-      - name: Install Emscripten
-        run: |
-          git clone --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/emsdk
-          /tmp/emsdk/emsdk install 3.1.74
-          /tmp/emsdk/emsdk activate 3.1.74
+        run: npm ci
 
       - name: Build the static site
-        run: |
-          # shellcheck disable=SC1091
-          source /tmp/emsdk/emsdk_env.sh
-          npm run build
+        run: npm run build
 
       - name: Pack the site bundle
         run: |

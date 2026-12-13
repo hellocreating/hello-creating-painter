@@ -23,4 +23,6 @@ npm run dev
 
 ## 网站发布
 
-推送到 `main` 或 `spike` 会跑 [Deploy hcp](.github/workflows/deploy.yml)：编出静态站，挂到名为 `hcp` 的滚动 Release 上。服务器上的定时任务拉取这个包，更新 https://hcp.potatoblock.top 。工作流里不放服务器密钥。只改文档不会触发发布。
+合并进 `main`（经 PR）会跑 [Deploy hcp](.github/workflows/deploy.yml)：编出静态站，挂到名为 `hcp` 的滚动 Release 上。服务器上的定时任务拉取这个包，更新 https://hcp.potatoblock.top 。工作流里不放服务器密钥。只改文档不会触发发布。
+
+日常开发用 `feature/<主题>` 开 PR 进 `main`。短命 `spike/<主题>` 只做可丢弃的探索，不把长命 `spike` 当集成主干（见 `.cursor/rules/main-via-pr.mdc`）。
