@@ -88,7 +88,8 @@ export class GalleryLibrary {
     const now = new Date().toISOString();
     let saved = await store.readIndex();
     if (!saved) {
-      const migrated = await migrateOpfsOnce(store);
+      // Old OPFS libraries are optional. A browser that blocks OPFS still boots.
+      const migrated = await migrateOpfsOnce(store).catch(() => null);
       if (migrated) {
         const json = loadGallery(migrated, now);
         const rev = await store.writeIndex(json, 0);

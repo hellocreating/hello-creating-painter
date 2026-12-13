@@ -16,10 +16,17 @@ let worker: Worker | null = null;
 let requestId = 0;
 const pending = new Map<number, (response: WorkerResponse) => void>();
 
-/** True when the browser blocked the page thread from touching OPFS. */
+/**
+ * True when the browser blocked an OPFS call.
+ * Huawei and some WebViews throw a plain Error, not a DOMException.
+ */
 function isPolicyError(error: unknown): boolean {
-  if (!(error instanceof DOMException)) return false;
-  return error.name === "SecurityError" || error.message.includes("security policy");
+  if (!(error instanceof Error)) return false;
+  if (error instanceof DOMException) {
+    if (error.name === "SecurityError" || error.name === "NotAllowedError") return true;
+  }
+  const message = error.message.toLowerCase();
+  return message.includes("security policy") || message.includes("getfilehandle");
 }
 
 /** One path segment that `getFileHandle` will accept. */
@@ -126,10 +133,19 @@ export async function readTextFile(
     return file.text();
   } catch (error) {
     if (!isPolicyError(error)) return null;
-    const response = await callWorker(root, "read", path);
-    if (!response.ok) throw new Error(response.message || "无法读取图库文件");
-    if (response.missing || !response.data) return null;
-    return new TextDecoder().decode(response.data);
+    try {
+      const response = await callWorker(root, "read", path);
+      if (!response.ok) {
+        // Worker blocked too (Huawei): treat as missing so migration can skip.
+        if (isPolicyError(new Error(response.message || ""))) return null;
+        throw new Error(response.message || "无法读取图库文件");
+      }
+      if (response.missing || !response.data) return null;
+      return new TextDecoder().decode(response.data);
+    } catch (workerError) {
+      if (isPolicyError(workerError)) return null;
+      throw workerError;
+    }
   }
 }
 
@@ -165,10 +181,18 @@ export async function readBlobFile(
     return handle.getFile();
   } catch (error) {
     if (!isPolicyError(error)) return null;
-    const response = await callWorker(root, "read", path);
-    if (!response.ok) throw new Error(response.message || "无法读取图库文件");
-    if (response.missing || !response.data) return null;
-    return new Blob([response.data]);
+    try {
+      const response = await callWorker(root, "read", path);
+      if (!response.ok) {
+        if (isPolicyError(new Error(response.message || ""))) return null;
+        throw new Error(response.message || "无法读取图库文件");
+      }
+      if (response.missing || !response.data) return null;
+      return new Blob([response.data]);
+    } catch (workerError) {
+      if (isPolicyError(workerError)) return null;
+      throw workerError;
+    }
   }
 }
 

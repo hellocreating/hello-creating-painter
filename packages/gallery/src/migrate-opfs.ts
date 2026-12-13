@@ -13,8 +13,22 @@ type IterableDirectory = FileSystemDirectoryHandle & {
 
 type OldDocument = { id?: string; abccanPath?: string };
 
-/** Copies `library.json` and package directories when the new store is empty. */
+/**
+ * Copies `library.json` and package directories when the new store is empty.
+ * OPFS is best-effort: Huawei and some WebViews block `getFileHandle`, and the
+ * app already stores new work in IndexedDB, so a blocked migration must not
+ * fail startup.
+ */
 export async function migrateOpfsOnce(store: GalleryByteStore): Promise<string | null> {
+  try {
+    return await migrateOpfsOnceInner(store);
+  } catch {
+    return null;
+  }
+}
+
+/** Runs the OPFS → IndexedDB copy. Callers must catch. */
+async function migrateOpfsOnceInner(store: GalleryByteStore): Promise<string | null> {
   let root: FileSystemDirectoryHandle;
   try {
     root = await getOpfsRoot();
