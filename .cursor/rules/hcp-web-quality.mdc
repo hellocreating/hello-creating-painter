@@ -1,0 +1,23 @@
+---
+description: HCP Web 启动与 TDZ 质量闸门（ESLint、madge、冒烟）
+alwaysApply: true
+---
+
+# HCP Web 质量（TDZ / 启动）
+
+仓库 [hellocreating/hello-creating-painter](https://github.com/hellocreating/hello-creating-painter)。生产曾出现 `Cannot access 'et' before initialization`（`let` TDZ，压缩后难读）。
+
+## 硬规则
+
+1. **`mount*` / 长生命周期 setup 里**：会被早期路径调用的 helper 所依赖的 `let` / `const`，必须写在**该函数体靠前**（在首次调用之前）。不要把 `let x` 放在中段，却在更上面的 `applyEntry` / 初始化里用到 `x`。
+2. 改 `apps/app-web/**` 收工前，至少本地或 CI 跑通：`npm run lint:web`。涉及启动路径时再跑 `npm run check:cycles` 与（有 dist 时）`npm run smoke:boot`。
+3. **不要**为了过 lint 把 `no-use-before-define` 改成 warn/off；真要豁免单行用注释并写明原因。
+4. 公开贡献者说明可写进 `README`；Agent 执行细节见 skill **`hcp-web-quality`**（项目 `.cursor/skills/`）。
+
+## 命令（仓库根）
+
+```bash
+npm run lint:web       # ESLint：@typescript-eslint/no-use-before-define
+npm run check:cycles   # madge 循环依赖
+npm run build && npm run smoke:boot   # 生产 dist 冒烟：无「启动失败」/ TDZ
+```

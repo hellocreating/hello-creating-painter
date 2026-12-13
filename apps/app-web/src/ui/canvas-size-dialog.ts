@@ -44,6 +44,9 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
   const firstReady = CANVAS_SIZE_CATEGORIES.find((category) => category.presets?.length);
   let categoryId = firstReady?.id ?? "";
   let selected: CanvasPreset | null = firstReady?.presets?.[0] ?? null;
+  let chosen: CanvasSizeChoice | null = null;
+  /** Wired after `openDialog`; grid builders run before the handle exists. */
+  let confirmDialog: (value: string) => void = () => {};
 
   /** Paints the card grid for the active category and marks the current size. */
   function renderGrid(): void {
@@ -84,7 +87,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       });
       card.addEventListener("dblclick", () => {
         selected = preset;
-        handle.trigger("accept");
+        confirmDialog("accept");
       });
       panel.append(card);
     }
@@ -102,7 +105,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       openImageBtn.textContent = category.label;
       openImageBtn.addEventListener("click", () => {
         chosen = { presetId: CANVAS_CHOICE_OPEN_IMAGE, width: 0, height: 0 };
-        handle.trigger("accept");
+        confirmDialog("accept");
       });
       nav.append(openImageBtn);
       continue;
@@ -147,7 +150,6 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
 
   renderGrid();
 
-  let chosen: CanvasSizeChoice | null = null;
   const handle = openDialog({
     title: "新建画布",
     className: "ui-dialog-canvas-size",
@@ -173,6 +175,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       return true;
     },
   });
+  confirmDialog = (value) => handle.trigger(value);
 
   return handle.result.then((value) => (value === "accept" ? chosen : null));
 }
