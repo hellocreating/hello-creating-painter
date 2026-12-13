@@ -1297,22 +1297,21 @@ html[data-chrome="float"] {
     display: block;
   }
 
-  /* Sits above the size bar beside the layer button, so the slider does not
-   * cover the new-layer row. The offset matches that bar: button, gap, bar, gap. */
+  /* Opens level with the layer button. Size and opacity live on the left edge,
+   * so this card no longer has to clear a slider on the right. */
   .mobile-layers-sheet {
     position: absolute;
     right: calc(100% + 10px);
     top: auto;
-    bottom: calc(var(--float-corner-btn) + 8px + 36px + 8px);
+    bottom: 0;
     z-index: var(--ui-z-sheet);
     display: none;
     flex-direction: column;
     /* Leaves room for the trigger on the right and the tool rail on the left,
      * so the card never sits on top of either. */
     width: min(272px, calc(100vw - 116px));
-    /* §9.3: floating sheets stay under 55% of the viewport height, and also
-     * inside the space left above the size bar. */
-    max-height: min(55vh, 440px, calc(100vh - 12px - var(--float-corner-btn) - 8px - 36px - 8px - 12px));
+    /* §9.3: floating sheets stay under 55% of the viewport height. */
+    max-height: min(55vh, 440px);
     padding: var(--ui-space-3);
     border: 1px solid var(--ui-line);
     background: var(--ui-panel-glass);
@@ -2489,18 +2488,7 @@ html[data-chrome="float"] #saveBtn > span {
 }
 
 html[data-chrome="float"] .mobile-size-bar {
-  position: fixed;
-  z-index: var(--ui-z-sheet);
-  display: flex;
-  align-items: center;
-  right: calc(12px + env(safe-area-inset-right));
-  bottom: calc(12px + var(--float-corner-btn) + 8px + env(safe-area-inset-bottom));
-  width: min(168px, 46vw);
-  height: 36px;
-  padding: 0 8px;
-  border: 1px solid var(--ui-line-strong);
-  background: var(--ui-panel-2);
-  box-shadow: var(--ui-shadow-2);
+  display: none;
 }
 
 html[data-chrome="float"] .mobile-size-bar[hidden] {
@@ -2621,7 +2609,7 @@ html[data-layout-edit="1"] .chrome-shelf-btn.is-drop {
 }
 
 .chrome-shelf,
-.size-card,
+.brush-preview-card,
 .brush-library {
   position: fixed;
   z-index: 2100;
@@ -2661,38 +2649,76 @@ html[data-layout-edit="1"] .chrome-shelf-btn.is-drop {
   font-size: var(--ui-font-xs);
 }
 
-.size-card {
-  width: 148px;
-  padding: 10px;
+/* Tiny tabs on the rail edge. The visible nub is a few pixels; the button is the hit target. */
+.edge-sliders {
+  position: fixed;
+  z-index: 40;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  gap: 2px;
+  width: 28px;
 }
 
-.size-card-readout {
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.size-card-preview {
-  width: 88px;
-  height: 88px;
+.edge-nub {
   display: flex;
   align-items: center;
-  justify-content: center;
-  background: var(--ui-panel-2);
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: ns-resize;
+  touch-action: none;
 }
 
-.size-card-dot {
-  display: block;
+.edge-nub-tab {
+  width: 10px;
+  height: 18px;
+  border-radius: 0 4px 4px 0;
+  background: var(--ui-accent);
+  pointer-events: none;
+}
+
+.edge-nub[data-edge="opacity"] .edge-nub-tab {
+  height: 14px;
+  background: var(--ui-text);
+  opacity: 0.55;
+}
+
+.edge-nub.is-active .edge-nub-tab {
+  width: 12px;
+  background: var(--ui-accent);
+  opacity: 1;
+}
+
+/* Square readout: value in the corner, a circle for the current size or opacity. */
+.brush-preview-card {
+  width: 120px;
+  height: 120px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.brush-preview-label {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.brush-preview-dot {
+  position: absolute;
+  left: 50%;
+  top: 58%;
   border-radius: 50%;
   background: var(--ui-text);
+  transform: translate(-50%, -50%);
 }
 
-.size-card input[type="range"] {
-  width: 100%;
-  margin: 0;
+html[data-layout-edit="1"] .edge-sliders {
+  pointer-events: none;
 }
 
 .brush-library {

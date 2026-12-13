@@ -11,7 +11,6 @@ const STORAGE_KEY = "hcp-chrome-layout";
 
 export type ChromeItemId =
   | "library"
-  | "size"
   | "color"
   | "layers"
   | "fill"
@@ -37,7 +36,6 @@ const ITEMS: ChromeItem[] = [
   { id: "line", label: "直线", icon: "timeline", kind: "tool" },
   { id: "shape", label: "形状", icon: "crop_square", kind: "tool" },
   { id: "view", label: "视图", icon: "pan_tool", kind: "tool" },
-  { id: "size", label: "粗细", icon: "tune", kind: "widget" },
   { id: "color", label: "调色", icon: "palette", kind: "widget" },
   { id: "layers", label: "图层", icon: "layers", kind: "widget" },
 ];
@@ -61,16 +59,11 @@ export type ChromeLayoutOptions = {
   onOpenLibrary: () => void;
   onOpenColor: () => void;
   onOpenLayers: () => void;
-  getSize: () => number;
-  /** Writes the shared brush size. The dock sliders stay the source of truth. */
-  onSetSize: (size: number) => void;
 };
 
 export type ChromeLayoutHandle = {
   /** Repaints accents after the active tool changes. */
   syncActive(entryId: string): void;
-  /** Updates the size card when the brush diameter changes elsewhere. */
-  syncSize(): void;
   /** Layout-edit mode: buttons can be reordered and shelved, not activated. */
   setEditing(editing: boolean): void;
   close(): void;
@@ -142,9 +135,7 @@ export function createChromeLayout(options: ChromeLayoutOptions): ChromeLayoutHa
   let state = loadLayout();
   let editing = false;
   let shelfOpen = false;
-  let sizeOpen = false;
   let shelfEl: HTMLElement | null = null;
-  let sizeEl: HTMLElement | null = null;
   let draggingId: ChromeItemId | null = null;
 
   /** Moves `id` to sit just before `before`, and sets whether it is shelved. */
@@ -169,14 +160,11 @@ export function createChromeLayout(options: ChromeLayoutOptions): ChromeLayoutHa
     render();
   }
 
-  /** Closes the shelf menu and the size card. */
+  /** Closes the shelf menu. */
   function closePopovers(): void {
     shelfEl?.remove();
-    sizeEl?.remove();
     shelfEl = null;
-    sizeEl = null;
     shelfOpen = false;
-    sizeOpen = false;
     options.mount.querySelectorAll<HTMLElement>("[aria-expanded='true']").forEach((el) => {
       el.setAttribute("aria-expanded", "false");
     });
@@ -187,7 +175,6 @@ export function createChromeLayout(options: ChromeLayoutOptions): ChromeLayoutHa
     if (editing) return;
     if (item.kind === "widget") {
       if (item.id === "library") options.onOpenLibrary();
-      else if (item.id === "size") toggleSize(anchor);
       else if (item.id === "color") options.onOpenColor();
       else if (item.id === "layers") options.onOpenLayers();
       return;
@@ -220,7 +207,7 @@ export function createChromeLayout(options: ChromeLayoutOptions): ChromeLayoutHa
       : itemIcon(item);
     button.setAttribute("aria-label", item.label);
     button.dataset.tooltip = item.label;
-    if (item.id === "size" || item.id === "library") button.setAttribute("aria-expanded", "false");
+    if (item.id === "library") button.setAttribute("aria-expanded", "false");
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       activate(item, button);
@@ -298,48 +285,6 @@ export function createChromeLayout(options: ChromeLayoutOptions): ChromeLayoutHa
     });
   }
 
-  /** Writes the current diameter into an open size card. */
-  function syncSize(): void {
-    if (!sizeEl) return;
-    const size = options.getSize();
-    const px = Math.max(1, Math.round(size));
-    const readout = sizeEl.querySelector("[data-size-readout]");
-    if (readout) readout.textContent = `${px}px`;
-    const range = sizeEl.querySelector("input");
-    if (range && document.activeElement !== range) range.value = String(size);
-    const dot = sizeEl.querySelector<HTMLElement>(".size-card-dot");
-    if (dot) {
-      const diameter = Math.max(6, Math.min(72, px));
-      dot.style.width = `${diameter}px`;
-      dot.style.height = `${diameter}px`;
-    }
-  }
-
-  /** Shows or hides the diameter card next to the size button. */
-  function toggleSize(anchor: HTMLElement): void {
-    if (sizeOpen) {
-      closePopovers();
-      return;
-    }
-    closePopovers();
-    sizeOpen = true;
-    anchor.setAttribute("aria-expanded", "true");
-    const card = document.createElement("div");
-    card.className = "size-card chrome-popover";
-    card.innerHTML = `<div class="size-card-readout" data-size-readout></div><div class="size-card-preview"><span class="size-card-dot"></span></div><input type="range" min="1" max="128" step="1" aria-label="笔刷粗细" />`;
-    const range = card.querySelector("input");
-    range?.addEventListener("input", () => {
-      const size = Number(range.value);
-      if (!Number.isFinite(size)) return;
-      options.onSetSize(size);
-      syncSize();
-    });
-    document.body.appendChild(card);
-    sizeEl = card;
-    placePopover(card, anchor);
-    syncSize();
-  }
-
   /** Positions a popover to the right of its button, clamped to the window. */
   function placePopover(el: HTMLElement, anchor: HTMLElement): void {
     const rect = anchor.getBoundingClientRect();
@@ -394,7 +339,6 @@ export function createChromeLayout(options: ChromeLayoutOptions): ChromeLayoutHa
   /** Rebuilds the rail strip from the saved order. */
   function render(): void {
     const wasShelf = shelfOpen;
-    const wasSize = sizeOpen;
     closePopovers();
     options.mount.replaceChildren();
     const out = state.order.filter((id) => !state.shelved.includes(id));
@@ -431,10 +375,6 @@ export function createChromeLayout(options: ChromeLayoutOptions): ChromeLayoutHa
       options.mount.appendChild(shelfBtn);
       if (wasShelf || editing) toggleShelf(shelfBtn);
     }
-    if (wasSize && !editing) {
-      const sizeBtn = options.mount.querySelector<HTMLElement>("[data-chrome-id='size'] .chrome-btn");
-      if (sizeBtn) toggleSize(sizeBtn);
-    }
     syncActive(options.getActiveEntryId());
   }
 
@@ -443,7 +383,7 @@ export function createChromeLayout(options: ChromeLayoutOptions): ChromeLayoutHa
     if (editing) return;
     const target = event.target;
     if (!(target instanceof Node)) return;
-    if (shelfEl?.contains(target) || sizeEl?.contains(target)) return;
+    if (shelfEl?.contains(target)) return;
     if (target instanceof Element && target.closest("#chromeShelfMount")) return;
     closePopovers();
   }
@@ -453,15 +393,9 @@ export function createChromeLayout(options: ChromeLayoutOptions): ChromeLayoutHa
 
   return {
     syncActive,
-    syncSize,
     /** Turns drag-and-shelve on. Painting stays blocked by the host. */
     setEditing(next: boolean): void {
       editing = next;
-      if (next) {
-        sizeEl?.remove();
-        sizeEl = null;
-        sizeOpen = false;
-      }
       render();
     },
     /** Drops listeners when the board host is torn down. */

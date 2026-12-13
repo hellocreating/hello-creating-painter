@@ -45,6 +45,7 @@ import {
 import { toolIconHtml } from "./icons";
 import { createBrushLibrary, type BrushLibraryHandle } from "./tools/brush-library";
 import { createChromeLayout, type ChromeLayoutHandle } from "./chrome/chrome-layout";
+import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
 import { createToolRail, type ToolRailHandle } from "./tools/tool-rail";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { bindThemeToggle } from "./ui/theme-toggle";
@@ -149,6 +150,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   let brushLibrary: BrushLibraryHandle | null = null;
   let chromeBar: ChromeLayoutHandle | null = null;
+  let edgeSliders: EdgeSliderHandle | null = null;
   const toolRail: ToolRailHandle = createToolRail({
     mount: toolRailMount,
     onSelect: (entryId) => applyEntry(entryId),
@@ -706,6 +708,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     else delete document.documentElement.dataset.toolMenu;
     mobileToolBtn?.setAttribute("aria-expanded", open ? "true" : "false");
     if (!open) toolRail.close();
+    requestAnimationFrame(() => edgeSliders?.place());
   }
 
   /**
@@ -808,8 +811,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       if (document.documentElement.dataset.handset === "1") layerDrawer?.open(true);
       else revealRightDock("#dockRightBottom");
     },
+  });
+  edgeSliders = createEdgeSliders({
     getSize: () => engine.getParams().size,
-    onSetSize: (size) => applySize(String(size)),
+    setSize: (size) => applySize(String(size)),
+    getOpacity: () => engine.getParams().dynamics?.opacity ?? 1,
+    setOpacity: (opacity) => {
+      const dynamics = engine.getParams().dynamics ?? {};
+      engine.setParams({ dynamics: { ...dynamics, opacity } });
+    },
   });
 
   // Restore the remembered brush preset so the rail icon matches the engine.
@@ -834,7 +844,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     syncSizePreview();
     toolRail.syncActive(activeEntryId);
     chromeBar?.syncActive(activeEntryId);
-    chromeBar?.syncSize();
+    edgeSliders?.place();
     const context = dockContext();
     if (dockRight) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
@@ -1382,6 +1392,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const onResize = () => {
     engine.resizeToStage(stage);
     viewport.refreshBase();
+    edgeSliders?.place();
   };
   window.addEventListener("resize", onResize);
   // Crossing the narrow threshold changes the stage width without a second resize.
@@ -1408,6 +1419,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     toolRail.destroy();
     brushLibrary?.close();
     chromeBar?.close();
+    edgeSliders?.close();
     delete document.documentElement.dataset.layoutEdit;
     autosave.destroy();
     mobilePalette?.destroy();

@@ -85,6 +85,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private maskEditing = false;
   private readonly mypaint: MyPaintStroke;
   private layerPtr = 0;
+  /** Layer pixels at stroke start, used to fade the stroke by its opacity. */
+  private strokeBase: Uint8Array | null = null;
   private lastMs = 0;
   private usingBrush = false;
   private openSamples: RecordedSample[] | null = null;
@@ -201,10 +203,12 @@ class CoreBrushEngine implements WebBrushEngine {
       this.painting = false;
     }
     this.finishRecord(last);
+    this.strokeBase = null;
   }
 
   /** Drops the open stroke without an undo step or a history line. */
   cancelStroke(): void {
+    this.strokeBase = null;
     this.openSamples = null;
     this.strokeDirty = null;
     this.needsFullPresent = false;
@@ -498,6 +502,9 @@ class CoreBrushEngine implements WebBrushEngine {
     if (this.layerPtr === 0) this.layerPtr = this.mypaint.module._malloc(bytes);
     if (phase === 0) {
       const opened = core_open_layer();
+      // Kept so a lower stroke opacity can fade the new dabs against the
+      // pixels that were already on the layer, without compounding each frame.
+      this.strokeBase = opened.slice();
       this.mypaint.module.HEAPU8.set(opened, this.layerPtr);
     }
     const now = sample.time ?? performance.now();
@@ -567,9 +574,21 @@ class CoreBrushEngine implements WebBrushEngine {
   private blitDirty(rect: DirtyRect): void {
     const rgba = new Uint8Array(rect.width * rect.height * 4);
     const src = this.mypaint.module.HEAPU8;
+    const fade = this.params.dynamics?.opacity;
+    const base = this.strokeBase;
+    const scale = fade != null && fade < 0.999 && base ? fade : 1;
     for (let row = 0; row < rect.height; row++) {
       const from = this.layerPtr + ((rect.y + row) * this.width + rect.x) * 4;
-      rgba.set(src.subarray(from, from + rect.width * 4), row * rect.width * 4);
+      if (scale === 1 || !base) {
+        rgba.set(src.subarray(from, from + rect.width * 4), row * rect.width * 4);
+        continue;
+      }
+      const origin = ((rect.y + row) * this.width + rect.x) * 4;
+      const dest = row * rect.width * 4;
+      for (let col = 0; col < rect.width * 4; col++) {
+        const before = base[origin + col] ?? src[from + col];
+        rgba[dest + col] = Math.round(before + (src[from + col] - before) * scale);
+      }
     }
     core_blit(rect.x, rect.y, rect.width, rect.height, rgba);
   }
