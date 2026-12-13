@@ -19,6 +19,7 @@ import { notify } from "../ui/feedback";
 import { pickFolder } from "../ui/folder-dialog";
 import { CANVAS_CHOICE_OPEN_IMAGE, pickCanvasSize } from "../ui/canvas-size-dialog";
 import { askText } from "../ui/text-dialog";
+import { iconHtml } from "../icons";
 import SettingsDialog from "../ui/SettingsDialog.vue";
 import type { GalleryOpenRequest } from "./open-request";
 
@@ -371,16 +372,16 @@ defineExpose({ refresh });
       <div class="gallery-topbar-right">
         <SettingsDialog />
         <button type="button" class="ws-btn" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
-          <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">history</span><span>清除最近</span>
+          <span class="ws-btn-icon" v-html="iconHtml('history')"></span><span>清除最近</span>
         </button>
         <button v-show="inTrash" type="button" class="ws-btn" data-tooltip="清空回收站" aria-label="清空回收站" @click="emptyTrashFlow">
-          <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">delete_forever</span><span>清空回收站</span>
+          <span class="ws-btn-icon" v-html="iconHtml('delete_forever')"></span><span>清空回收站</span>
         </button>
         <button type="button" class="ws-btn" :class="{ 'is-active': selectMode }" data-tooltip="选择" aria-label="选择" @click="toggleSelectMode">
-          <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">checklist</span><span>{{ selectMode ? "取消选择" : "选择" }}</span>
+          <span class="ws-btn-icon" v-html="iconHtml('checklist')"></span><span>{{ selectMode ? "取消选择" : "选择" }}</span>
         </button>
         <button type="button" class="ws-btn gallery-new-primary" data-tooltip="新建画布" aria-label="新建画布" @click="newDocumentFlow">
-          <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">add</span><span>新建画布</span>
+          <span class="ws-btn-icon" v-html="iconHtml('add')"></span><span>新建画布</span>
         </button>
         <input
           ref="importInput"
@@ -431,15 +432,15 @@ defineExpose({ refresh });
         <span v-if="covers[folder.id]" class="gallery-folder-cover">
           <img class="gallery-folder-cover-img" :src="covers[folder.id]" alt="" />
         </span>
-        <span v-else class="gallery-folder-icon material-symbols-outlined" aria-hidden="true">folder</span>
+        <span v-else class="gallery-folder-icon" v-html="iconHtml('folder')"></span>
         <span>{{ folder.name }}</span>
       </button>
       <button type="button" class="gallery-folder-chip" @click="openFolder(TRASH_FOLDER_ID)">
-        <span class="gallery-folder-icon material-symbols-outlined" aria-hidden="true">delete</span>
+        <span class="gallery-folder-icon" v-html="iconHtml('delete')"></span>
         <span>回收站</span>
       </button>
       <button type="button" class="gallery-folder-chip is-add" aria-label="新建文件夹" @click="createFolderFlow">
-        <span class="gallery-folder-icon material-symbols-outlined" aria-hidden="true">add</span><span>新建</span>
+        <span class="gallery-folder-icon" v-html="iconHtml('add')"></span><span>新建</span>
       </button>
     </div>
 
@@ -457,7 +458,7 @@ defineExpose({ refresh });
         <div class="gallery-thumb">
           <img v-if="thumbs[doc.id]" class="gallery-thumb-img" :src="thumbs[doc.id]" alt="" />
           <div v-else class="gallery-thumb-placeholder">
-            <span class="gallery-thumb-ph-icon material-symbols-outlined" aria-hidden="true">image</span>
+            <span class="gallery-thumb-ph-icon" v-html="iconHtml('image')"></span>
           </div>
         </div>
         <div class="gallery-doc-meta">
@@ -470,17 +471,17 @@ defineExpose({ refresh });
     <div class="gallery-selection-bar" :class="{ hidden: !selectionVisible }">
       <span>已选 <strong>{{ selectedIds.length }}</strong></span>
       <button v-if="!inTrash" type="button" class="ws-btn" @click="moveSelectedFlow">
-        <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">drive_file_move</span><span>移动到…</span>
+        <span class="ws-btn-icon" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>
       </button>
       <button v-if="!inTrash" type="button" class="ws-btn" @click="trashSelected">
-        <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">delete</span><span>移入回收站</span>
+        <span class="ws-btn-icon" v-html="iconHtml('delete')"></span><span>移入回收站</span>
       </button>
       <template v-else>
         <button type="button" class="ws-btn" @click="restoreSelected">
-          <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">restore_from_trash</span><span>恢复</span>
+          <span class="ws-btn-icon" v-html="iconHtml('restore_from_trash')"></span><span>恢复</span>
         </button>
         <button type="button" class="ws-btn" @click="deleteSelectedForever">
-          <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">delete_forever</span><span>永久删除</span>
+          <span class="ws-btn-icon" v-html="iconHtml('delete_forever')"></span><span>永久删除</span>
         </button>
       </template>
     </div>

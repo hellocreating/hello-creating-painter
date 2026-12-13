@@ -8,6 +8,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import PressureSettings from "../canvas/PressureSettings.vue";
+import { iconHtml } from "../icons";
 import ThemeToggle from "./ThemeToggle.vue";
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
 import type { BoardBridge } from "../board/board-ui";
@@ -104,7 +105,7 @@ onBeforeUnmount(() => {
     aria-label="设置"
     @click="show"
   >
-    <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">settings_applications</span><span>设置</span>
+    <span class="ws-btn-icon" v-html="iconHtml('settings_applications')"></span><span>设置</span>
   </button>
   <Teleport to="body">
     <div v-if="open" class="settings-backdrop" @click="hide">
@@ -112,7 +113,7 @@ onBeforeUnmount(() => {
         <header class="settings-head">
           <span class="settings-title">设置</span>
           <button type="button" class="ui-btn is-icon" aria-label="关闭设置" @click="hide">
-            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+            <span v-html="iconHtml('close')"></span>
           </button>
         </header>
         <div class="settings-main">
@@ -125,7 +126,7 @@ onBeforeUnmount(() => {
               :class="{ 'is-active': active === cat.id }"
               @click="active = cat.id"
             >
-              <span class="material-symbols-outlined" aria-hidden="true">{{ cat.icon }}</span><span>{{ cat.label }}</span>
+              <span v-html="iconHtml(cat.icon)"></span><span>{{ cat.label }}</span>
             </button>
           </nav>
           <div class="settings-body">
