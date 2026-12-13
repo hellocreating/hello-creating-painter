@@ -9,6 +9,7 @@ or store any deploy secret.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -194,12 +195,59 @@ def publish_tree(staging: Path, root: Path) -> None:
             os.chmod(os.path.join(dirpath, filename), 0o644)
 
 
-def read_state(path: Path) -> str:
-    """Return the last published asset identity, or an empty string."""
+def index_script_src(index_html: Path) -> str:
+    """Return the first module script src from index.html, or empty."""
     try:
-        return path.read_text().strip()
-    except FileNotFoundError:
+        text = index_html.read_text(encoding="utf-8")
+    except OSError:
         return ""
+    marker = 'src="'
+    start = text.find(marker)
+    while start != -1:
+        start += len(marker)
+        end = text.find('"', start)
+        if end == -1:
+            return ""
+        src = text[start:end]
+        if "/assets/" in src or src.startswith("assets/"):
+            return src
+        start = text.find(marker, end)
+    return ""
+
+
+def read_publish_state(path: Path) -> tuple[str, str]:
+    """Return (asset identity, last published script src)."""
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return "", ""
+    identity = lines[0].strip() if lines else ""
+    script_src = lines[1].strip() if len(lines) > 1 else ""
+    return identity, script_src
+
+
+def live_matches_publish(root: Path, script_src: str) -> bool:
+    """True when the live index still points at the script from the last publish."""
+    if not script_src:
+        return False
+    live_src = index_script_src(root / "index.html")
+    if live_src != script_src:
+        return False
+    asset_name = Path(script_src.split("?")[0]).name
+    return (root / "assets" / asset_name).is_file()
+
+
+def assert_download_digest(archive: Path, asset: dict) -> None:
+    """Reject mirrored bytes that do not match the GitHub release digest."""
+    digest = str(asset.get("digest") or "")
+    if not digest.startswith("sha256:"):
+        return
+    expected = digest.removeprefix("sha256:")
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if actual != expected:
+        raise RuntimeError(
+            f"downloaded asset digest mismatch: expected {expected}, got {actual}"
+        )
 
 
 def main() -> int:
@@ -211,9 +259,12 @@ def main() -> int:
         print("release not published yet")
         return 0
     identity = asset_identity(asset)
-    if identity == read_state(state_path):
+    previous_identity, previous_src = read_publish_state(state_path)
+    if identity == previous_identity and live_matches_publish(SITE_ROOT, previous_src):
         print("unchanged")
         return 0
+    if identity == previous_identity:
+        print("identity matched but live index drifted; republishing")
     download_url = asset.get("browser_download_url")
     if not download_url:
         raise RuntimeError("release asset has no download url")
@@ -223,12 +274,14 @@ def main() -> int:
         staging = tmp_path / "site"
         staging.mkdir()
         download_asset(str(download_url), archive)
+        assert_download_digest(archive, asset)
         assert_safe_archive(archive)
         extract_archive(archive, staging)
         if not (staging / "index.html").is_file():
             raise RuntimeError("extracted site has no index.html")
+        script_src = index_script_src(staging / "index.html")
         publish_tree(staging, SITE_ROOT)
-    state_path.write_text(identity + "\n")
+    state_path.write_text(identity + "\n" + script_src + "\n")
     print(f"published {identity}")
     return 0
 

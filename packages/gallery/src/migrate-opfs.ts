@@ -4,7 +4,7 @@
  */
 
 import { base64ToBytes, bytesToBase64 } from "./bytes";
-import { getDir, getOpfsRoot, readBlobFile, readTextFile } from "./opfs";
+import { getDir, getOpfsRoot, isPolicyError, readBlobFile, readTextFile } from "./opfs";
 import { draftKey, projectKey, thumbKey, type GalleryByteStore } from "./store";
 
 type IterableDirectory = FileSystemDirectoryHandle & {
@@ -14,12 +14,40 @@ type IterableDirectory = FileSystemDirectoryHandle & {
 type OldDocument = { id?: string; abccanPath?: string };
 
 /**
+ * True when this browser is known to block OPFS `getFileHandle`.
+ * Huawei Browser and Harmony WebViews raise a security-policy error; probing
+ * them still throws, so migration must not touch OPFS at all.
+ */
+function opfsMigrationBlockedByUa(): boolean {
+  if (typeof navigator === "undefined") return true;
+  if (!navigator.storage?.getDirectory) return true;
+  const ua = navigator.userAgent;
+  return /HuaweiBrowser|HUAWEI|HarmonyOS|OpenHarmony|ArkWeb/i.test(ua);
+}
+
+/**
+ * Probes `getFileHandle` on the page thread only (no worker fallback).
+ * Huawei blocks both page and worker; skipping avoids a second throw during boot.
+ */
+async function opfsFileHandleAllowed(root: FileSystemDirectoryHandle): Promise<boolean> {
+  try {
+    await root.getFileHandle("__hcp_opfs_probe__", { create: false });
+    return true;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "NotFoundError") return true;
+    if (isPolicyError(error)) return false;
+    return false;
+  }
+}
+
+/**
  * Copies `library.json` and package directories when the new store is empty.
  * OPFS is best-effort: Huawei and some WebViews block `getFileHandle`, and the
  * app already stores new work in IndexedDB, so a blocked migration must not
  * fail startup.
  */
 export async function migrateOpfsOnce(store: GalleryByteStore): Promise<string | null> {
+  if (opfsMigrationBlockedByUa()) return null;
   try {
     return await migrateOpfsOnceInner(store);
   } catch {
@@ -35,6 +63,7 @@ async function migrateOpfsOnceInner(store: GalleryByteStore): Promise<string | n
   } catch {
     return null;
   }
+  if (!(await opfsFileHandleAllowed(root))) return null;
   const raw = await readTextFile(root, "library.json");
   if (!raw) return null;
   let index: { documents?: OldDocument[]; trash?: OldDocument[] };

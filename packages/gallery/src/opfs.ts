@@ -18,14 +18,15 @@ const pending = new Map<number, (response: WorkerResponse) => void>();
 
 /**
  * True when the browser blocked an OPFS call.
- * Huawei and some WebViews throw a plain Error, not a DOMException.
+ * Huawei WebView 132 and some engines throw DOMException that is not
+ * `instanceof Error`, so name/message are read without that check.
  */
-function isPolicyError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  if (error instanceof DOMException) {
-    if (error.name === "SecurityError" || error.name === "NotAllowedError") return true;
-  }
-  const message = error.message.toLowerCase();
+export function isPolicyError(error: unknown): boolean {
+  if (error == null || typeof error !== "object") return false;
+  const name = "name" in error ? String((error as { name?: unknown }).name) : "";
+  if (name === "SecurityError" || name === "NotAllowedError") return true;
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message).toLowerCase() : "";
   return message.includes("security policy") || message.includes("getfilehandle");
 }
 
@@ -133,18 +134,14 @@ export async function readTextFile(
     return file.text();
   } catch (error) {
     if (!isPolicyError(error)) return null;
+    // Worker may work on Chrome when the page is refused. On Huawei both fail;
+    // any worker failure is treated as missing so boot never dies on OPFS.
     try {
       const response = await callWorker(root, "read", path);
-      if (!response.ok) {
-        // Worker blocked too (Huawei): treat as missing so migration can skip.
-        if (isPolicyError(new Error(response.message || ""))) return null;
-        throw new Error(response.message || "无法读取图库文件");
-      }
-      if (response.missing || !response.data) return null;
+      if (!response.ok || response.missing || !response.data) return null;
       return new TextDecoder().decode(response.data);
-    } catch (workerError) {
-      if (isPolicyError(workerError)) return null;
-      throw workerError;
+    } catch {
+      return null;
     }
   }
 }
@@ -183,15 +180,10 @@ export async function readBlobFile(
     if (!isPolicyError(error)) return null;
     try {
       const response = await callWorker(root, "read", path);
-      if (!response.ok) {
-        if (isPolicyError(new Error(response.message || ""))) return null;
-        throw new Error(response.message || "无法读取图库文件");
-      }
-      if (response.missing || !response.data) return null;
+      if (!response.ok || response.missing || !response.data) return null;
       return new Blob([response.data]);
-    } catch (workerError) {
-      if (isPolicyError(workerError)) return null;
-      throw workerError;
+    } catch {
+      return null;
     }
   }
 }
