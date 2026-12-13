@@ -1,12 +1,12 @@
 /**
  * Color dock / popup palette modules ported from inkmesh board/color.
+ * The interactive surfaces are Vue components now (ColorPickerPanel,
+ * ColorPickerSurface, ColorPairSwatches, PopupPalette); what remains here
+ * are the shared models and settings the controller still owns.
  */
 
 export { ColorPairState, type ColorPairSnapshot, type ColorSlot } from "./color-pair-state";
-export { createColorPairControl, type ColorPairControlHandle } from "./color-pair-control";
 export { createMobilePalette, type MobilePaletteHandle } from "./mobile-palette";
-export { ColorPicker } from "./color-picker";
-export { ColorPickerSurface } from "./color-picker-surface";
 export {
   COLOR_PICKER_MODES,
   loadMode,
@@ -14,5 +14,4 @@ export {
   saveMode,
   type ColorPickerMode,
 } from "./color-settings";
-export { PopupPalette } from "./popup-palette";
 export { RecentColors } from "./recent-colors";

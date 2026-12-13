@@ -6,16 +6,13 @@ import type { BrushEngineId, DocumentSnapshot, DocumentView } from "@hcp/brush-a
 import type { GalleryLibrary } from "@hcp/gallery";
 import { abcbruBlob, createAbcbruPackage, readAbcbruFile } from "@hcp/gallery";
 import {
-  COLOR_PICKER_MODES,
   ColorPairState,
-  ColorPicker,
-  createColorPairControl,
   createMobilePalette,
-  modeLabel,
-  PopupPalette,
   RecentColors,
+  saveMode,
   type ColorPairSnapshot,
   type ColorPickerMode,
+  type ColorSlot,
   type MobilePaletteHandle,
 } from "./color";
 import { createEngineById } from "./engine-registry";
@@ -27,14 +24,11 @@ import { createLayerDrawer, type LayerDrawerHandle } from "./layers/layer-drawer
 import type { LayerAction, LayerView } from "./layers/layer-types";
 import {
   BRUSH_PRESETS,
-  entryOfGroup,
   findEntry,
   findGroupByEntry,
-  getToolGroups,
   importBrushPresets,
   rememberEntry,
   resolveActiveEntryId,
-  resolveGroupEntryId,
 } from "./tools/tool-set";
 import { toolIconHtml } from "./icons";
 import { createChromeLayout, type ChromeLayoutHandle } from "./chrome/chrome-layout";
@@ -266,20 +260,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const mobileLayersDock = root.querySelector<HTMLElement>("#mobileLayers");
   const mobileLayersBtn = root.querySelector<HTMLButtonElement>("#mobileLayersBtn");
   const mobileLayersSheet = root.querySelector<HTMLElement>("#mobileLayersSheet");
-  const colorPickerMount = root.querySelector<HTMLElement>("#colorPickerMount");
-  const colorModeSelect = root.querySelector<HTMLSelectElement>("#colorModeSelect");
-  const recentPaletteEl = root.querySelector<HTMLElement>("#recentPalette");
-  const dockPairMount = root.querySelector<HTMLElement>('[data-color-pair="dock"]');
-
   // Mobile floater mirrors the dock palette so phones get a colour panel at all.
   const mobileDock = root.querySelector<HTMLElement>("#mobilePalette");
   const mobilePuck = root.querySelector<HTMLButtonElement>("#mobilePalettePuck");
   const mobileSheet = root.querySelector<HTMLElement>("#mobilePaletteSheet");
-  const mobilePickerMount = root.querySelector<HTMLElement>("#mobileColorPickerMount");
-  const mobileModeSelect = root.querySelector<HTMLSelectElement>("#mobileColorModeSelect");
-  const mobileRecentEl = root.querySelector<HTMLElement>("#mobileRecentPalette");
-  const mobileSlotLabel = root.querySelector<HTMLElement>("#mobilePaletteSlot");
-  const mobilePairMount = root.querySelector<HTMLElement>('[data-color-pair="mobile"]');
   const mobileSizeInput = root.querySelector<HTMLInputElement>("#mobileBrushSize");
   const mobileSizeNumber = root.querySelector<HTMLInputElement>("#mobileBrushSizeNumber");
   const handsetSizeInput = root.querySelector<HTMLInputElement>("#handsetBrushSize");
@@ -517,114 +501,48 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   }
 
-  if (!colorPickerMount) throw new Error("board host markup missing colorPickerMount");
-
   /** Stroke routing lives in the pointer session; assigned once the chrome exists. */
   let canvasPointer: CanvasPointerHandle | null = null;
+
+  // The popup palette (Vue) refuses to open mid-stroke or on a viewport tool.
+  bridge.hooks.isDrawing = () => (canvasPointer?.isDrawing() ?? false) || Boolean(stage.dataset.tool);
 
   const colorPair = new ColorPairState({
     foreground: engine.getParams().color,
     background: engine.getParams().color2,
-    onChange: (snap) => applyColorPair(snap, false),
+    onChange: (snap) => applyColorPair(snap),
   });
 
   const recentColors = new RecentColors({
     onChange: () => {
-      renderRecentPalette();
-      if (popupPalette?.isOpen()) popupPalette.refresh();
+      bridge.ui.recentColors = recentColors.getDisplayColors();
     },
   });
 
-  let popupPalette: PopupPalette | null = null;
   let mobilePalette: MobilePaletteHandle | null = null;
-
-  /**
-   * One swatch control per palette surface; both read the same pair state so
-   * the dock and the mobile card cannot drift apart.
-   */
-  const pairControls = [dockPairMount, mobilePairMount]
-    .filter((mount): mount is HTMLElement => Boolean(mount))
-    .map((mount) =>
-      createColorPairControl({
-        mount,
-        getSnapshot: () => colorPair.getSnapshot(),
-        onSelectSlot: (slot) => selectColorSlot(slot),
-        onSwap: () => {
-          colorPair.swap();
-          applyColorPair(colorPair.getSnapshot(), true);
-          if (popupPalette?.isOpen()) popupPalette.refresh();
-        },
-      }),
-    );
 
   // Diameter rings sit inside the size rows; `syncSizePreview` keeps them sized.
   const sizePreviews = sizePreviewStrips.map((strip) => createBrushSizePreview(strip));
 
-  /** Both dock and mobile pickers follow the same colour pair state. */
-  const pickers: ColorPicker[] = [];
-  let syncingMode = false;
-
   /**
-   * Applies a picker mode to every picker and both mode selects.
-   * `syncingMode` keeps the mirrored onModeChange callbacks from bouncing.
+   * Applies a picker mode to every Vue surface (bridge-driven) and persists it.
    */
   function applyPickerMode(mode: ColorPickerMode): void {
-    if (syncingMode) return;
-    syncingMode = true;
-    for (const picker of pickers) picker.setMode(mode);
-    for (const select of [colorModeSelect, mobileModeSelect]) {
-      if (select) select.value = mode;
-    }
-    syncingMode = false;
-    if (popupPalette?.isOpen()) popupPalette.refresh();
+    saveMode(mode);
+    bridge.ui.pickerMode = mode;
   }
 
-  const colorPicker = new ColorPicker(colorPickerMount, {
-    initialColor: colorPair.getActiveColor(),
-    onChange: (color) => {
-      colorPair.setActiveColor(color);
-    },
-    onCommit: (color) => {
-      recentColors.push(color);
-    },
-    onModeChange: (mode) => applyPickerMode(mode),
-    onPickSwatch: (hex) => pickRecent(hex),
-    onClearSwatches: () => recentColors.clear(),
-  });
-  pickers.push(colorPicker);
-
-  const mobileColorPicker = mobilePickerMount
-    ? new ColorPicker(mobilePickerMount, {
-        initialColor: colorPair.getActiveColor(),
-        compact: true,
-        onChange: (color) => {
-          colorPair.setActiveColor(color);
-        },
-        onCommit: (color) => {
-          recentColors.push(color);
-        },
-        onModeChange: (mode) => applyPickerMode(mode),
-        onPickSwatch: (hex) => pickRecent(hex),
-        onClearSwatches: () => recentColors.clear(),
-      })
-    : null;
-  if (mobileColorPicker) pickers.push(mobileColorPicker);
-
-  /** Fills a mode <select> with the shared option list. */
-  function fillModeOptions(select: HTMLSelectElement, current: ColorPickerMode): void {
-    select.innerHTML = COLOR_PICKER_MODES.map(
-      (mode) => `<option value="${mode}"${mode === current ? " selected" : ""}>${modeLabel(mode)}</option>`,
-    ).join("");
-    select.addEventListener("change", () => {
-      const mode = select.value;
-      if (COLOR_PICKER_MODES.includes(mode as ColorPickerMode)) {
-        applyPickerMode(mode as ColorPickerMode);
-      }
-    });
-  }
-
-  if (colorModeSelect) fillModeOptions(colorModeSelect, colorPicker.getMode());
-  if (mobileModeSelect) fillModeOptions(mobileModeSelect, colorPicker.getMode());
+  // Colour intents shared by the dock picker, the mobile sheet, the popup
+  // palette, the fg/bg swatches, and every recent-color strip.
+  bridge.actions.color = {
+    selectSlot: (slot) => selectColorSlot(slot),
+    swap: () => colorPair.swap(),
+    pick: (hex) => colorPair.setActiveColor(hex),
+    commit: (hex) => recentColors.push(hex),
+    pickRecent: (hex) => pickRecent(hex),
+    clearRecent: () => recentColors.clear(),
+    setMode: (mode) => applyPickerMode(mode),
+  };
 
   if (mobileDock && mobilePuck && mobileSheet) {
     mobilePalette = createMobilePalette({
@@ -643,33 +561,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
-   * Pushes fg/bg into the brush engine and refreshes dock swatches.
+   * Pushes fg/bg into the brush engine and onto the bridge; every Vue colour
+   * surface (swatches, pickers, popup palette) renders from that snapshot.
    */
-  function applyColorPair(snap: ColorPairSnapshot, syncPicker: boolean): void {
+  function applyColorPair(snap: ColorPairSnapshot): void {
     engine.setParams({ color: snap.foreground, color2: snap.background });
-    for (const control of pairControls) control.sync();
+    bridge.ui.colorPair = snap;
     mobilePalette?.setColors(snap.foreground, snap.background);
-    if (mobileSlotLabel) {
-      mobileSlotLabel.textContent = snap.activeSlot === "fg" ? "前景色" : "背景色";
-    }
-    if (syncPicker) {
-      for (const picker of pickers) picker.setColor(snap.activeColor);
-    }
-  }
-
-  /** Renders recent-color chips in the dock and the mobile sheet. */
-  function renderRecentPalette(): void {
-    const colors = recentColors.getDisplayColors();
-    const html = colors
-      .map(
-        (hex) =>
-          `<button type="button" class="recent-swatch" data-recent-color="${hex}" style="background:${hex}" title="${hex}" aria-label="${hex}"></button>`,
-      )
-      .join("");
-    for (const mount of [recentPaletteEl, mobileRecentEl]) {
-      if (mount) mount.innerHTML = html;
-    }
-    for (const picker of pickers) picker.setSwatches(colors);
   }
 
   /**
@@ -730,28 +628,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     syncToolbarFromEngine();
     setToolMenu(false);
-    if (popupPalette?.isOpen()) popupPalette.refresh();
   }
 
-  popupPalette = new PopupPalette({
-    colorPicker,
-    colorPair,
-    recentColors,
-    stage,
-    getEntries: () =>
-      getToolGroups()
-        // The popup palette is a colour/tool wheel; viewport tools are not
-        // painting tools and only live in the rail.
-        .filter((group) => group.id !== "view")
-        .map((group) => entryOfGroup(group, resolveGroupEntryId(group.id))),
-    getEntryId: () => activeEntryId,
-    setEntryId: (entryId) => applyEntry(entryId),
-    isDrawing: () => (canvasPointer?.isDrawing() ?? false) || Boolean(stage.dataset.tool),
-    onColorApplied: (snap) => applyColorPair(snap, true),
-  });
-
-  applyColorPair(colorPair.getSnapshot(), true);
-  renderRecentPalette();
+  // Initial push: engine colours and the saved recent ring onto the bridge.
+  applyColorPair(colorPair.getSnapshot());
+  bridge.ui.recentColors = recentColors.getDisplayColors();
 
   const chromeMount = root.querySelector<HTMLElement>("#chromeShelfMount");
   if (!chromeMount) throw new Error("board host markup missing chromeShelfMount");
@@ -819,8 +700,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const params = engine.getParams();
     if (params.color !== colorPair.foreground) colorPair.setColor("fg", params.color);
     if (params.color2 !== colorPair.background) colorPair.setColor("bg", params.color2);
-    pickers.forEach((picker) => picker.setColor(colorPair.getActiveColor()));
-    applyColorPair(colorPair.getSnapshot(), false);
+    applyColorPair(colorPair.getSnapshot());
     if (filledInput) filledInput.checked = params.filled;
     bridge.ui.brushSize = params.size;
     syncSizeInputs(params.size);
@@ -907,7 +787,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       mobilePalette?.close();
       layerDrawer?.close();
       closeLayerDetails();
-      popupPalette?.close();
+      bridge.apis.popup?.close();
       setToolMenu(false);
     }
     const toggle = root.querySelector<HTMLButtonElement>("#uiToggleBtn");
@@ -980,7 +860,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     spaceDown: () => spaceDown,
     isPinching: () => gestures.isPinching(),
     dismissTransientUi: () => {
-      if (popupPalette?.isOpen()) popupPalette.close();
+      bridge.apis.popup?.close();
     },
     noteView,
     syncToolbar: syncToolbarFromEngine,
@@ -990,7 +870,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Wheel: ctrl/trackpad pinch zooms, shift or horizontal delta pans. */
   function onWheel(event: WheelEvent): void {
-    if (popupPalette?.isOpen()) return;
+    if (bridge.apis.popup?.isOpen()) return;
     if (!stage.contains(event.target as Node)) return;
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
@@ -1036,34 +916,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
 
   /**
-   * Selects which colour slot the pickers edit and mirrors it into the pickers.
-   * Shared by the dock swatches and the mobile sheet swatches.
+   * Selects which colour slot the pickers edit. The pair onChange propagates
+   * the new snapshot to the engine and every Vue surface.
    */
-  function selectColorSlot(slot: "fg" | "bg"): void {
+  function selectColorSlot(slot: ColorSlot): void {
     colorPair.setActive(slot);
-    applyColorPair(colorPair.getSnapshot(), true);
   }
 
-  /** Applies a recent swatch to the active slot and both pickers. */
+  /** Applies a recent swatch to the active slot and re-pushes it. */
   function pickRecent(hex: string): void {
     colorPair.setActiveColor(hex);
-    pickers.forEach((picker) => picker.setColor(hex));
     recentColors.push(hex);
-    applyColorPair(colorPair.getSnapshot(), false);
   }
-
-  /** Recent chips pick a colour for the active slot; mounts may be several. */
-  function bindRecentPalette(mount: HTMLElement | null): void {
-    mount?.addEventListener("click", (event) => {
-      const btn = (event.target as HTMLElement).closest<HTMLElement>("[data-recent-color]");
-      const hex = btn?.dataset.recentColor;
-      if (!hex) return;
-      pickRecent(hex);
-    });
-  }
-
-  bindRecentPalette(recentPaletteEl);
-  bindRecentPalette(mobileRecentEl);
 
   filledInput?.addEventListener("change", () => {
     engine.setParams({ filled: Boolean(filledInput.checked) });
@@ -1430,9 +1294,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     autosave.destroy();
     mobilePalette?.destroy();
     layerDrawer?.destroy();
-    for (const control of pairControls) control.destroy();
     for (const preview of sizePreviews) preview.destroy();
-    popupPalette?.dispose();
     engine.destroy();
   };
 }

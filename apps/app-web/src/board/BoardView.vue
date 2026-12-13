@@ -10,6 +10,14 @@ import ThemeToggle from "../ui/ThemeToggle.vue";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
 import LayerStrip from "../layers/LayerStrip.vue";
+import ColorPairSwatches from "../color/ColorPairSwatches.vue";
+import ColorPickerPanel from "../color/ColorPickerPanel.vue";
+import PopupPalette from "../color/PopupPalette.vue";
+import {
+  COLOR_PICKER_MODES,
+  modeLabel,
+  type ColorPickerMode,
+} from "../color/color-settings";
 import type { BoardBridge } from "./board-ui";
 
 const props = defineProps<{
@@ -27,6 +35,17 @@ const engineChoice = ref<BrushEngineId>(props.engineId);
 function onSizeInput(value: number | undefined): void {
   if (typeof value !== "number" || !Number.isFinite(value)) return;
   props.bridge.actions.applySize?.(value);
+}
+
+/** Mode selects mirror bridge.ui.pickerMode; changes go through the action. */
+function onPickerModeSelect(event: Event): void {
+  const mode = (event.target as HTMLSelectElement).value as ColorPickerMode;
+  props.bridge.actions.color?.setMode(mode);
+}
+
+/** Recent-color chips apply the swatch to the active slot. */
+function onPickRecent(hex: string): void {
+  props.bridge.actions.color?.pickRecent(hex);
 }
 
 defineExpose({ rootEl });
@@ -132,14 +151,33 @@ defineExpose({ rootEl });
             <div class="ws-panel-head">调色 / 工具</div>
             <div class="ws-panel-body">
               <div class="color-top-row">
-                <div class="color-pair-mount" data-color-pair="dock"></div>
+                <div class="color-pair-mount"><ColorPairSwatches :bridge="bridge" /></div>
                 <label class="color-mode-field">
                   <span class="color-mode-label">模式</span>
-                  <select id="colorModeSelect" class="color-mode-select" aria-label="取色模式"></select>
+                  <select
+                    id="colorModeSelect"
+                    class="color-mode-select"
+                    aria-label="取色模式"
+                    :value="bridge.ui.pickerMode"
+                    @change="onPickerModeSelect"
+                  >
+                    <option v-for="m in COLOR_PICKER_MODES" :key="m" :value="m">{{ modeLabel(m) }}</option>
+                  </select>
                 </label>
               </div>
-              <div id="colorPickerMount"></div>
-              <div id="recentPalette" class="palette recent-palette" aria-label="最近颜色"></div>
+              <div id="colorPickerMount"><ColorPickerPanel :bridge="bridge" /></div>
+              <div id="recentPalette" class="palette recent-palette" aria-label="最近颜色">
+                <button
+                  v-for="hex in bridge.ui.recentColors"
+                  :key="hex"
+                  type="button"
+                  class="recent-swatch"
+                  :style="{ background: hex }"
+                  :title="hex"
+                  :aria-label="hex"
+                  @click="onPickRecent(hex)"
+                ></button>
+              </div>
               <div class="tool-opts">
                 <div class="brush-size-block">
                   <div class="brush-size-preview" data-size-preview="dock" aria-hidden="true"></div>
@@ -201,19 +239,27 @@ defineExpose({ rootEl });
         <div id="mobilePalette" class="mobile-palette">
           <div id="mobilePaletteSheet" class="mobile-palette-sheet" role="dialog" aria-label="调色板" aria-hidden="true">
             <header class="mobile-palette-head">
-              <span class="mobile-palette-title" id="mobilePaletteSlot">调色</span>
+              <span class="mobile-palette-title" id="mobilePaletteSlot">{{ bridge.ui.colorPair.activeSlot === "fg" ? "前景色" : "背景色" }}</span>
               <button type="button" class="mobile-palette-close" data-mobile-palette-close aria-label="收起调色板">
                 <span class="mobile-palette-close-icon material-symbols-outlined" aria-hidden="true">arrow_downward</span>
               </button>
             </header>
             <div class="color-top-row">
-              <div class="color-pair-mount" data-color-pair="mobile"></div>
+              <div class="color-pair-mount"><ColorPairSwatches :bridge="bridge" /></div>
               <label class="color-mode-field">
                 <span class="color-mode-label">模式</span>
-                <select id="mobileColorModeSelect" class="color-mode-select" aria-label="取色模式"></select>
+                <select
+                  id="mobileColorModeSelect"
+                  class="color-mode-select"
+                  aria-label="取色模式"
+                  :value="bridge.ui.pickerMode"
+                  @change="onPickerModeSelect"
+                >
+                  <option v-for="m in COLOR_PICKER_MODES" :key="m" :value="m">{{ modeLabel(m) }}</option>
+                </select>
               </label>
             </div>
-            <div id="mobileColorPickerMount"></div>
+            <div id="mobileColorPickerMount"><ColorPickerPanel :bridge="bridge" compact /></div>
             <div class="brush-size-block mobile-palette-size">
               <div class="brush-size-preview" data-size-preview="mobile" aria-hidden="true"></div>
               <label class="brush-size-row">
@@ -225,7 +271,18 @@ defineExpose({ rootEl });
                 </span>
               </label>
             </div>
-            <div id="mobileRecentPalette" class="palette recent-palette" aria-label="最近颜色"></div>
+            <div id="mobileRecentPalette" class="palette recent-palette" aria-label="最近颜色">
+              <button
+                v-for="hex in bridge.ui.recentColors"
+                :key="hex"
+                type="button"
+                class="recent-swatch"
+                :style="{ background: hex }"
+                :title="hex"
+                :aria-label="hex"
+                @click="onPickRecent(hex)"
+              ></button>
+            </div>
           </div>
           <button type="button" id="mobilePalettePuck" class="mobile-palette-puck" aria-label="调色板" aria-expanded="false" aria-controls="mobilePaletteSheet">
             <span class="mobile-palette-chip" aria-hidden="true"><span class="mobile-palette-chip-fg"></span></span>
@@ -272,5 +329,6 @@ defineExpose({ rootEl });
       <span class="ui-restore-icon material-symbols-outlined" aria-hidden="true">fullscreen_exit</span><span>显示界面</span>
     </button>
     <BrushLibrary :bridge="bridge" />
+    <PopupPalette :bridge="bridge" />
   </div>
 </template>

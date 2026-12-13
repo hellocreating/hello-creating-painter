@@ -8,6 +8,8 @@
 import { reactive } from "vue";
 import { getToolGroups, resolveActiveEntryId, resolveGroupEntryId } from "../tools/tool-set";
 import type { LayerOps, LayerPanelCapabilities, LayerView } from "../layers/layer-types";
+import { loadMode, type ColorPickerMode } from "../color/color-settings";
+import type { ColorPairSnapshot, ColorSlot } from "../color/color-pair-state";
 
 /** Imperative surface of the Vue tool rail, used by the chrome shelf. */
 export type RailApi = {
@@ -33,6 +35,29 @@ export type LayerStripApi = {
   closeDetail(): void;
 };
 
+/** Imperative surface of the right-click radial palette. */
+export type PopupApi = {
+  isOpen(): boolean;
+  close(): void;
+};
+
+/** Colour intents the controller fills once, shared by every Vue surface. */
+export type ColorOps = {
+  /** Switches which fg/bg slot the pickers edit. */
+  selectSlot(slot: ColorSlot): void;
+  /** Exchanges foreground and background. */
+  swap(): void;
+  /** Live drag from any picker surface: writes the active slot + engine. */
+  pick(hex: string): void;
+  /** A settled pick: pushes the hex into the recent ring. */
+  commit(hex: string): void;
+  /** A recent swatch: applies it to the active slot and re-pushes it. */
+  pickRecent(hex: string): void;
+  clearRecent(): void;
+  /** Applies a picker mode to every surface and persists the preference. */
+  setMode(mode: ColorPickerMode): void;
+};
+
 /** Builds a fresh bridge; called every time a board session opens. */
 export function createBoardBridge() {
   const ui = reactive({
@@ -53,6 +78,17 @@ export function createBoardBridge() {
     maskEditing: false,
     /** Engine features the strips may use, refreshed with every snapshot. */
     layerCaps: { groups: false, blend: false, masks: false } as LayerPanelCapabilities,
+    /** Fg/bg pair + the slot the pickers edit; the controller pushes snapshots. */
+    colorPair: {
+      foreground: "#111827",
+      background: "#ffffff",
+      activeSlot: "fg",
+      activeColor: "#111827",
+    } as ColorPairSnapshot,
+    /** Picker mode shared by dock picker, mobile sheet, and popup palette. */
+    pickerMode: loadMode("hsv") as ColorPickerMode,
+    /** Recent colors in display order, mirrored from the RecentColors model. */
+    recentColors: [] as string[],
   });
 
   /**
@@ -66,6 +102,8 @@ export function createBoardBridge() {
     exportBrushes: undefined as ((entryIds: string[]) => Promise<void>) | undefined,
     /** Layer intents; assigned once by the controller, shared by both strips. */
     layers: undefined as LayerOps | undefined,
+    /** Colour intents; assigned once by the controller, shared by all pickers. */
+    color: undefined as ColorOps | undefined,
   });
 
   /** Vue surfaces register here so the controller can steer them. */
@@ -74,9 +112,20 @@ export function createBoardBridge() {
     library: undefined as LibraryApi | undefined,
     /** Every mounted layer strip; both detail menus close together. */
     layerStrips: [] as LayerStripApi[],
+    /** Right-click radial palette; registered by PopupPalette.vue. */
+    popup: undefined as PopupApi | undefined,
   });
 
-  return { ui, actions, apis };
+  /**
+   * Imperative predicates the controller fills and Vue surfaces read live.
+   * Plain object: callers invoke them, nothing derives from them.
+   */
+  const hooks = {
+    /** True while a stroke is in flight or a viewport tool owns the stage. */
+    isDrawing: () => false,
+  };
+
+  return { ui, actions, apis, hooks };
 }
 
 export type BoardBridge = ReturnType<typeof createBoardBridge>;
