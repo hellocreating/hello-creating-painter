@@ -1,4 +1,5 @@
-#!/bin/sh
+#!/bin/bash
+# bash, not sh: emsdk_env.sh uses BASH_SOURCE, and Ubuntu's /bin/sh is dash.
 # Builds libmypaint v1.6.1 and json-c the way
 # `./configure --without-glib --disable-introspection` does:
 # no GLib, no GObject introspection, no GEGL.

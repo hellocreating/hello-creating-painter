@@ -54,7 +54,10 @@ jobs:
           /tmp/emsdk/emsdk activate 3.1.74
 
       - name: Build the static site
-        run: npm run build
+        run: |
+          # shellcheck disable=SC1091
+          source /tmp/emsdk/emsdk_env.sh
+          npm run build
 
       - name: Pack the site bundle
         run: |
