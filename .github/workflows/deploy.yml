@@ -2,6 +2,8 @@ name: Deploy hcp
 
 # Build the static site and publish it as the rolling "hcp" release.
 # The server timer pulls that asset. This workflow stores no server credentials.
+# Site updates: PR → main only. Do not treat a long-lived spike branch as the deploy trunk
+# (see .cursor/rules/main-via-pr.mdc).
 on:
   push:
     branches: [main]

@@ -1,0 +1,29 @@
+---
+description: HCP 分支规范：main 只经 PR；spike 仅短命实验；日常走 feature
+alwaysApply: true
+---
+
+# 分支与 main（hello-creating-painter）
+
+仓库 [hellocreating/hello-creating-painter](https://github.com/hellocreating/hello-creating-painter)。`main` 已开分支保护，管理员也不能直接推。
+
+## Git / XP 里的 spike（本仓要对齐的定义）
+
+在 GitFlow / XP 语境里，**spike 不是开发主干**，而是：
+
+- **短命、可丢弃**的探索分支，用来回答一个技术或设计问题；
+- 产出是**结论 / 知识**，不是「直接进生产的代码」；
+- 通常**不合并**进 `main` / `develop`；有价值的做法在正式功能分支上**重做或精简落地**；
+- 建议命名 `spike/<问题或主题>`，时间盒约数小时～数天（超过约 72 小时就不再当 spike，改走功能分支）。
+
+**禁止**把长期存活的单名分支 `spike` 当默认集成 / 日常开发主干（那是误用，相当于匿名的 develop）。
+
+## 硬规则
+
+1. **禁止** `git push` 到 `main` / `master`，包括收工时的常驻推送授权。当前分支是 `main` 时，先切到功能分支再改、再推、再开 PR。
+2. 进 `main` 的唯一路径是 **Pull Request → 合并**。不要求第二个人批准，作者可以合并自己的 PR。
+3. **禁止** force push、删除 `main`。
+4. **日常开发**：用 `feature/<主题>`（或 `fix/…`）从最新 `main`（或已同步的基线）拉出 → 直接推该功能分支 → **开 PR 进 main**。不要往长命 `spike` 上堆正式功能。
+5. **探索 / 不确定方案**：用短命 `spike/<主题>`；可推远程备份；**不要**为了上线或「收工合进主干」而把 spike 分支直接 PR 进 `main`。结论记下后删分支；要落地则新开 `feature/…` 按结论实现。
+6. **网站发布**：合并进 `main` 会触发部署（见 `README` / `.github/workflows/deploy.yml`）。不要为了更新网站而硬推 `main`，也不要把长命 `spike` 当预览发布主干。
+7. 长命远程分支 `origin/spike` 视为**遗留集成线**：仅处理未迁完的旧提交；新会话默认从 `main` 拉 `feature/…`，不要在 `spike` 上开新功能（除非用户本场明确要求继续收尾该遗留线）。遗留线上若仍有「推 spike 也部署」的旧配置，迁完后应删掉，与 `main` 工作流对齐。
