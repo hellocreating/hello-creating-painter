@@ -4,12 +4,12 @@
  * mobile floaters. Behaviour stays in the board controller (board-host.ts),
  * which queries the same ids this markup has always emitted.
  */
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
-import { layerPanelHtml } from "../layers/layer-panel";
 import ThemeToggle from "../ui/ThemeToggle.vue";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
+import LayerStrip from "../layers/LayerStrip.vue";
 import type { BoardBridge } from "./board-ui";
 
 const props = defineProps<{
@@ -22,8 +22,6 @@ const props = defineProps<{
 const rootEl = ref<HTMLElement | null>(null);
 /** Initial value of the engine debug switch; the controller reads changes. */
 const engineChoice = ref<BrushEngineId>(props.engineId);
-/** First paint of the layer panel; the panel module re-renders it later. */
-const layersHtml = computed(() => layerPanelHtml());
 
 /** Applies a dock slider / number-field value through the controller. */
 function onSizeInput(value: number | undefined): void {
@@ -194,7 +192,9 @@ defineExpose({ rootEl });
             <div class="dock-bottom-tabs">
               <button type="button" class="dock-bottom-tab is-active" data-bottom-tab="layers">图层</button>
             </div>
-            <div id="layerPanelPane" class="dock-bottom-pane is-active" data-bottom-pane="layers" v-html="layersHtml"></div>
+            <div id="layerPanelPane" class="dock-bottom-pane is-active" data-bottom-pane="layers">
+              <LayerStrip :bridge="bridge" />
+            </div>
           </div>
         </aside>
 
@@ -241,7 +241,9 @@ defineExpose({ rootEl });
                 <span class="mobile-layers-close-icon material-symbols-outlined" aria-hidden="true">chevron_right</span>
               </button>
             </header>
-            <div id="mobileLayerPanelMount" class="mobile-layers-body"></div>
+            <div id="mobileLayerPanelMount" class="mobile-layers-body">
+              <LayerStrip :bridge="bridge" />
+            </div>
           </div>
           <button type="button" id="mobileLayersBtn" class="mobile-panel-btn" aria-label="图层" aria-expanded="false" aria-controls="mobileLayersSheet">
             <span class="mobile-panel-icon material-symbols-outlined" aria-hidden="true">layers</span>

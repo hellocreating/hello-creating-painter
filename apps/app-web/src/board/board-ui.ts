@@ -7,6 +7,7 @@
  */
 import { reactive } from "vue";
 import { getToolGroups, resolveActiveEntryId, resolveGroupEntryId } from "../tools/tool-set";
+import type { LayerOps, LayerPanelCapabilities, LayerView } from "../layers/layer-types";
 
 /** Imperative surface of the Vue tool rail, used by the chrome shelf. */
 export type RailApi = {
@@ -26,6 +27,12 @@ export type LibraryApi = {
   refresh(): void;
 };
 
+/** Imperative surface of one Vue layer strip (dock pane or mobile drawer). */
+export type LayerStripApi = {
+  /** Closes the floating layer menu, e.g. when its drawer collapses. */
+  closeDetail(): void;
+};
+
 /** Builds a fresh bridge; called every time a board session opens. */
 export function createBoardBridge() {
   const ui = reactive({
@@ -39,21 +46,35 @@ export function createBoardBridge() {
     brushSize: 8,
     /** Bumped when `.abcbru` presets register, so rail/library re-derive. */
     presetsVersion: 0,
+    /** Layer snapshot (bottom → top) the strips render; the controller pushes. */
+    layers: [] as LayerView[],
+    activeLayerId: "",
+    /** Active layer's strokes currently target its mask. */
+    maskEditing: false,
+    /** Engine features the strips may use, refreshed with every snapshot. */
+    layerCaps: { groups: false, blend: false, masks: false } as LayerPanelCapabilities,
   });
 
-  /** Filled by the controller; components tolerate them being absent early. */
-  const actions = {
+  /**
+   * Filled by the controller; components tolerate them being absent early.
+   * Reactive so computeds re-evaluate once the assignments land.
+   */
+  const actions = reactive({
     selectEntry: undefined as ((entryId: string) => void) | undefined,
     applySize: undefined as ((size: number) => void) | undefined,
     importBrushes: undefined as (() => void) | undefined,
     exportBrushes: undefined as ((entryIds: string[]) => Promise<void>) | undefined,
-  };
+    /** Layer intents; assigned once by the controller, shared by both strips. */
+    layers: undefined as LayerOps | undefined,
+  });
 
   /** Vue surfaces register here so the controller can steer them. */
-  const apis = {
+  const apis = reactive({
     rail: undefined as RailApi | undefined,
     library: undefined as LibraryApi | undefined,
-  };
+    /** Every mounted layer strip; both detail menus close together. */
+    layerStrips: [] as LayerStripApi[],
+  });
 
   return { ui, actions, apis };
 }

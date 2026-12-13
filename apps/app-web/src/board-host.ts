@@ -24,12 +24,7 @@ import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-
 import { createTouchGestures } from "./canvas/touch-gestures";
 import { createCanvasViewport } from "./canvas/viewport";
 import { createLayerDrawer, type LayerDrawerHandle } from "./layers/layer-drawer";
-import {
-  createLayerPanel,
-  type LayerAction,
-  type LayerPanelHandle,
-  type LayerView,
-} from "./layers/layer-panel";
+import type { LayerAction, LayerView } from "./layers/layer-types";
 import {
   BRUSH_PRESETS,
   entryOfGroup,
@@ -268,8 +263,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
   const engineSelect = root.querySelector<HTMLSelectElement>("#engineSelect");
-  const dockLayerMount = root.querySelector<HTMLElement>("#layerPanelPane");
-  const mobileLayerMount = root.querySelector<HTMLElement>("#mobileLayerPanelMount");
   const mobileLayersDock = root.querySelector<HTMLElement>("#mobileLayers");
   const mobileLayersBtn = root.querySelector<HTMLButtonElement>("#mobileLayersBtn");
   const mobileLayersSheet = root.querySelector<HTMLElement>("#mobileLayersSheet");
@@ -304,9 +297,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   );
   const sizeNumbers = [mobileSizeNumber].filter((el): el is HTMLInputElement => Boolean(el));
 
-  // Layer panels: the desktop dock pane and the mobile drawer body are two
-  // views of the same engine state, so both are mounted from one snapshot.
-  const layerPanels: LayerPanelHandle[] = [];
+  // Layer strips: the desktop dock pane and the mobile drawer body are two
+  // Vue views of the same bridge snapshot; intents come back through
+  // `bridge.actions.layers`, assigned below.
   let layerDrawer: LayerDrawerHandle | null = null;
 
   /** Snapshot of engine layers (bottom → top) plus their preview images. */
@@ -330,22 +323,26 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     return Boolean(engine.isMaskEditing?.());
   }
 
-  /** Re-renders every layer panel from the engine state. */
+  /** Pushes the engine's layer state onto the bridge for both Vue strips. */
   function renderLayers(): void {
     const views = layerViews();
     const active = engine.activeLayerId();
-    const state = { maskEditing: isMaskEditing() };
-    for (const panel of layerPanels) panel.render(views, active, state);
+    const maskEditing = isMaskEditing();
+    bridge.ui.layers = views;
+    bridge.ui.activeLayerId = active;
+    bridge.ui.maskEditing = maskEditing;
+    const caps = engine.capabilities();
+    bridge.ui.layerCaps = { groups: caps.groups, blend: caps.blend, masks: caps.masks };
     if (maskBadge) {
       const masking = views.find((view) => view.id === active);
-      maskBadge.hidden = !(state.maskEditing && masking?.maskEnabled);
+      maskBadge.hidden = !(maskEditing && masking?.maskEnabled);
     }
-    stage.dataset.maskEditing = state.maskEditing ? "true" : "false";
+    stage.dataset.maskEditing = maskEditing ? "true" : "false";
   }
 
-  /** Closes the floating layer menus (they outlive the panel they came from). */
+  /** Closes the floating layer menus (they outlive the strip they came from). */
   function closeLayerDetails(): void {
-    for (const panel of layerPanels) panel.closeDetail();
+    for (const strip of bridge.apis.layerStrips) strip.closeDetail();
   }
 
   /** Runs a layer command against the active layer. */
@@ -394,114 +391,105 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     renderLayers();
   }
 
-  /** Panel wiring shared by the dock pane and the mobile drawer. */
-  function mountLayerPanel(mount: HTMLElement): void {
-    layerPanels.push(
-      createLayerPanel({
-        mount,
-        capabilities: () => {
-          const caps = engine.capabilities();
-          return { groups: caps.groups, blend: caps.blend, masks: caps.masks };
-        },
-        onSelect: (id, keepOpen) => {
-          engine.setActiveLayer(id);
-          renderLayers();
-          // Preview taps keep a transient mobile drawer open for the second tap
-          // that reveals the layer menu; row taps close it as before.
-          if (!keepOpen) layerDrawer?.notifySelection();
-        },
-        onToggleVisible: (id) => {
-          const layer = engine.listLayers().find((item) => item.id === id);
-          if (!layer) return;
-          engine.setLayerVisible(id, !layer.visible);
+  /** Layer intents shared by the dock strip and the mobile drawer strip. */
+  bridge.actions.layers = {
+    select: (id, keepOpen) => {
+      engine.setActiveLayer(id);
+      renderLayers();
+      // Preview taps keep a transient mobile drawer open for the second tap
+      // that reveals the layer menu; row taps close it as before.
+      if (!keepOpen) layerDrawer?.notifySelection();
+    },
+    toggleVisible: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer) return;
+      engine.setLayerVisible(id, !layer.visible);
+      noteEdit();
+      renderLayers();
+    },
+    toggleLock: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer) return;
+      engine.setLayerLocked(id, !layer.locked);
+      noteEdit();
+      renderLayers();
+    },
+    rename: (id, name) => {
+      engine.renameLayer(id, name);
+      noteEdit();
+      renderLayers();
+    },
+    opacityCommit: (id, percent) => {
+      engine.setLayerOpacity(id, percent / 100);
+      noteEdit();
+      renderLayers();
+    },
+    createGroup: () => {
+      engine.createGroup?.();
+      noteEdit();
+      renderLayers();
+    },
+    wrapInGroup: (id) => {
+      // Wrap means: new group on top, the layer becomes its only child.
+      const groupId = engine.createGroup?.();
+      if (groupId) engine.setLayerParent?.(id, groupId);
+      engine.setActiveLayer(id);
+      noteEdit();
+      renderLayers();
+    },
+    unparent: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer) return;
+      if (layer.kind === "group") {
+        // Dissolving keeps the children, so it needs no confirmation.
+        engine.deleteLayer(id);
+      } else {
+        engine.setLayerParent?.(id, "");
+      }
+      noteEdit();
+      renderLayers();
+    },
+    blend: (id, mode) => {
+      engine.setLayerBlend?.(id, mode);
+      noteEdit();
+      renderLayers();
+    },
+    toggleMask: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer) return;
+      const enabled = !layer.maskEnabled;
+      engine.setLayerMaskEnabled?.(id, enabled);
+      // Removing a mask while painting it would leave a dangling mode.
+      if (!enabled && engine.activeLayerId() === id && isMaskEditing()) {
+        engine.setMaskEditing?.(false);
+      }
+      noteEdit();
+      renderLayers();
+    },
+    toggleMaskEditing: (id) => {
+      engine.setActiveLayer(id);
+      const next = !isMaskEditing();
+      engine.setMaskEditing?.(next);
+      if (next) ensureMaskCapableTool();
+      noteEdit();
+      renderLayers();
+    },
+    action: runLayerAction,
+    // Drag-and-drop needs absolute placement; engines without `insertLayer`
+    // simply get a strip that only accepts tap commands.
+    move: engine.insertLayer
+      ? (ids, parentId, index) => {
+          const ok =
+            ids.length > 1
+              ? engine.moveLayers?.(ids, parentId, index)
+              : engine.insertLayer?.(ids[0] || "", parentId, index);
+          if (!ok) return;
+          engine.setActiveLayer(ids[ids.length - 1] || ids[0] || "");
           noteEdit();
           renderLayers();
-        },
-        onToggleLock: (id) => {
-          const layer = engine.listLayers().find((item) => item.id === id);
-          if (!layer) return;
-          engine.setLayerLocked(id, !layer.locked);
-          noteEdit();
-          renderLayers();
-        },
-        onRename: (id, name) => {
-          engine.renameLayer(id, name);
-          noteEdit();
-          renderLayers();
-        },
-        onOpacityCommit: (id, percent) => {
-          engine.setLayerOpacity(id, percent / 100);
-          noteEdit();
-          renderLayers();
-        },
-        onCreateGroup: () => {
-          engine.createGroup?.();
-          noteEdit();
-          renderLayers();
-        },
-        onWrapInGroup: (id) => {
-          // Wrap means: new group on top, the layer becomes its only child.
-          const groupId = engine.createGroup?.();
-          if (groupId) engine.setLayerParent?.(id, groupId);
-          engine.setActiveLayer(id);
-          noteEdit();
-          renderLayers();
-        },
-        onUnparent: (id) => {
-          const layer = engine.listLayers().find((item) => item.id === id);
-          if (!layer) return;
-          if (layer.kind === "group") {
-            // Dissolving keeps the children, so it needs no confirmation.
-            engine.deleteLayer(id);
-          } else {
-            engine.setLayerParent?.(id, "");
-          }
-          noteEdit();
-          renderLayers();
-        },
-        onBlend: (id, mode) => {
-          engine.setLayerBlend?.(id, mode);
-          noteEdit();
-          renderLayers();
-        },
-        onToggleMask: (id) => {
-          const layer = engine.listLayers().find((item) => item.id === id);
-          if (!layer) return;
-          const enabled = !layer.maskEnabled;
-          engine.setLayerMaskEnabled?.(id, enabled);
-          // Removing a mask while painting it would leave a dangling mode.
-          if (!enabled && engine.activeLayerId() === id && isMaskEditing()) {
-            engine.setMaskEditing?.(false);
-          }
-          noteEdit();
-          renderLayers();
-        },
-        onToggleMaskEditing: (id) => {
-          engine.setActiveLayer(id);
-          const next = !isMaskEditing();
-          engine.setMaskEditing?.(next);
-          if (next) ensureMaskCapableTool();
-          noteEdit();
-          renderLayers();
-        },
-        onAction: runLayerAction,
-        // Drag-and-drop needs absolute placement; engines without `insertLayer`
-        // simply get a strip that only accepts tap commands.
-        onMove: engine.insertLayer
-          ? (ids, parentId, index) => {
-              const ok =
-                ids.length > 1
-                  ? engine.moveLayers?.(ids, parentId, index)
-                  : engine.insertLayer?.(ids[0] || "", parentId, index);
-              if (!ok) return;
-              engine.setActiveLayer(ids[ids.length - 1] || ids[0] || "");
-              noteEdit();
-              renderLayers();
-            }
-          : undefined,
-      }),
-    );
-  }
+        }
+      : undefined,
+  };
 
   /**
    * Mask paint is black-to-hide / eraser-to-reveal. Fill and gradient have no
@@ -512,9 +500,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (tool !== "fill" && tool !== "gradient") return;
     applyEntry("core.brush.round");
   }
-
-  if (dockLayerMount) mountLayerPanel(dockLayerMount);
-  if (mobileLayerMount) mountLayerPanel(mobileLayerMount);
 
   if (mobileLayersDock && mobileLayersBtn && mobileLayersSheet) {
     layerDrawer = createLayerDrawer({
@@ -1445,7 +1430,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     autosave.destroy();
     mobilePalette?.destroy();
     layerDrawer?.destroy();
-    for (const panel of layerPanels) panel.destroy();
     for (const control of pairControls) control.destroy();
     for (const preview of sizePreviews) preview.destroy();
     popupPalette?.dispose();
