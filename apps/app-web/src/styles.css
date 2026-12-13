@@ -2946,8 +2946,9 @@ html[data-debug="1"] .engine-switch {
 
 .studio-cluster {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  /* Flush with #canvasStage top-right; square that corner so radius doesn't leave a gap. */
+  top: 0;
+  right: 0;
   z-index: 6;
   display: flex;
   align-items: center;
@@ -2955,7 +2956,7 @@ html[data-debug="1"] .engine-switch {
   padding: 0 2px;
   background: var(--ui-panel);
   border: 1px solid var(--ui-line);
-  border-radius: 8px;
+  border-radius: 8px 0 8px 8px;
   box-shadow: var(--ui-shadow-2);
 }
 
