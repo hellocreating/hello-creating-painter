@@ -28,7 +28,9 @@ compile_one() {
   shift
   extra="$*"
   base=$(basename "$src" .c)
-  "$cc" -c "$src" -O2 -std=c11 -fPIC $extra -o "$OUT/$base.o"
+  # gnu11 plus _GNU_SOURCE matches the emscripten build. c11 hides strdup,
+  # and Ubuntu gcc then rejects json-c.
+  "$cc" -c "$src" -O2 -std=gnu11 -D_GNU_SOURCE -fPIC $extra -o "$OUT/$base.o"
 }
 
 build_host() {
@@ -43,7 +45,7 @@ build_host() {
   done
   ar rcs "$OUT/libmypaint.a" "$OUT"/*.o
   rm -f "$OUT"/*.o
-  cc -c "$HERE/surface.c" -O2 -fPIC -I"$HERE" -I"$HERE/mypaint-config" -I"$MP" -I"$HERE/json-config" -I"$JSON" -o "$OUT/surface.o"
+  cc -c "$HERE/surface.c" -O2 -std=gnu11 -D_GNU_SOURCE -fPIC -I"$HERE" -I"$HERE/mypaint-config" -I"$MP" -I"$HERE/json-config" -I"$JSON" -o "$OUT/surface.o"
   ar rcs "$OUT/libhcp_mypaint.a" "$OUT/surface.o"
   cc -o "$OUT/dump" "$HERE/dump.c" -I"$HERE/mypaint-config" -I"$MP" -L"$OUT" -lhcp_mypaint -lmypaint -ljson-c -lm
   (cd "$ROOT" && "$OUT/dump")
