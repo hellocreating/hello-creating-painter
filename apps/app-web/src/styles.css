@@ -2845,6 +2845,7 @@ html[data-layout-edit="1"] .edge-sliders {
 }
 
 .brush-library-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2857,9 +2858,26 @@ html[data-layout-edit="1"] .edge-sliders {
   cursor: pointer;
 }
 
-.brush-library-card.is-active {
+.brush-library-card.is-active,
+.brush-library-card.is-picked {
   border-color: var(--ui-accent);
   box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+.brush-library-check {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  color: var(--ui-muted);
+}
+
+.brush-library-card.is-picked .brush-library-check {
+  color: var(--ui-accent);
+}
+
+.brush-library-import:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .brush-library-stroke {

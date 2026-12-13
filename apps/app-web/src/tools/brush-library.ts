@@ -30,6 +30,8 @@ export type BrushLibraryOptions = {
   getSize: () => number;
   /** Opens the existing brush-package file picker. */
   onImport: () => void;
+  /** Writes the chosen brushes after the user picks a save location. */
+  onExport: (entryIds: string[]) => Promise<void>;
   /** Entry that should appear selected when the panel opens. */
   getActiveEntryId: () => string;
 };
@@ -41,6 +43,8 @@ export type BrushLibraryHandle = {
   close(): void;
   /** Opens when closed and closes when open. */
   toggle(): void;
+  /** Opens the library in multi-select mode so the user can export a subset. */
+  startExport(): void;
   /** Repaints cards after a brush package is imported. */
   refresh(): void;
 };
@@ -114,6 +118,8 @@ export function createBrushLibrary(options: BrushLibraryOptions): BrushLibraryHa
   let panel: HTMLDivElement | null = null;
   let categoryId = "all";
   let query = "";
+  let exportMode = false;
+  const picked = new Set<string>();
 
   /** Places the panel just to the right of the tool dock. */
   function place(el: HTMLElement): void {
@@ -164,7 +170,7 @@ export function createBrushLibrary(options: BrushLibraryOptions): BrushLibraryHa
 
     const head = document.createElement("div");
     head.className = "brush-library-head";
-    head.innerHTML = `<strong>笔刷库</strong><button type="button" class="brush-library-close" aria-label="关闭笔刷库">${iconHtml("close")}</button>`;
+    head.innerHTML = `<strong>${exportMode ? "导出笔刷" : "笔刷库"}</strong><button type="button" class="brush-library-close" aria-label="关闭笔刷库">${iconHtml("close")}</button>`;
     head.querySelector("button")?.addEventListener("click", () => close());
 
     const search = document.createElement("input");
@@ -209,10 +215,12 @@ export function createBrushLibrary(options: BrushLibraryOptions): BrushLibraryHa
       list.appendChild(empty);
     }
     for (const entry of shown) {
+      const pickedOn = exportMode && picked.has(entry.id);
       const card = document.createElement("button");
       card.type = "button";
-      card.className = `brush-library-card${entry.id === activeId ? " is-active" : ""}`;
+      card.className = `brush-library-card${exportMode ? (pickedOn ? " is-picked" : "") : entry.id === activeId ? " is-active" : ""}`;
       card.setAttribute("aria-label", entry.label);
+      card.setAttribute("aria-pressed", pickedOn ? "true" : "false");
       const canvas = document.createElement("canvas");
       canvas.className = "brush-library-stroke";
       const meta = document.createElement("span");
@@ -221,7 +229,19 @@ export function createBrushLibrary(options: BrushLibraryOptions): BrushLibraryHa
       meta.querySelector(".brush-library-name")!.textContent = entry.label;
       meta.querySelector(".brush-library-size")!.textContent = sizeLabel;
       card.append(canvas, meta);
+      if (exportMode) {
+        const mark = document.createElement("span");
+        mark.className = "brush-library-check";
+        mark.innerHTML = iconHtml(pickedOn ? "check_circle" : "circle");
+        card.append(mark);
+      }
       card.addEventListener("click", () => {
+        if (exportMode) {
+          if (picked.has(entry.id)) picked.delete(entry.id);
+          else picked.add(entry.id);
+          render();
+          return;
+        }
         options.onSelect(entry.id);
         render();
       });
@@ -233,12 +253,52 @@ export function createBrushLibrary(options: BrushLibraryOptions): BrushLibraryHa
 
     const foot = document.createElement("div");
     foot.className = "brush-library-foot";
-    const importBtn = document.createElement("button");
-    importBtn.type = "button";
-    importBtn.className = "brush-library-import";
-    importBtn.innerHTML = `${iconHtml("upload")}<span>导入笔刷</span>`;
-    importBtn.addEventListener("click", () => options.onImport());
-    foot.appendChild(importBtn);
+    if (exportMode) {
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "brush-library-import";
+      cancel.textContent = "取消";
+      cancel.addEventListener("click", () => {
+        exportMode = false;
+        picked.clear();
+        render();
+      });
+      const confirm = document.createElement("button");
+      confirm.type = "button";
+      confirm.className = "brush-library-import";
+      confirm.disabled = picked.size === 0;
+      confirm.innerHTML = `${iconHtml("download")}<span>导出 ${picked.size} 个</span>`;
+      confirm.addEventListener("click", () => {
+        const ids = [...picked];
+        if (!ids.length) return;
+        void options.onExport(ids)
+          .then(() => {
+            exportMode = false;
+            picked.clear();
+            if (panel) render();
+          })
+          .catch(() => {
+            if (panel) render();
+          });
+      });
+      foot.append(cancel, confirm);
+    } else {
+      const importBtn = document.createElement("button");
+      importBtn.type = "button";
+      importBtn.className = "brush-library-import";
+      importBtn.innerHTML = `${iconHtml("upload")}<span>导入笔刷</span>`;
+      importBtn.addEventListener("click", () => options.onImport());
+      const exportBtn = document.createElement("button");
+      exportBtn.type = "button";
+      exportBtn.className = "brush-library-import";
+      exportBtn.innerHTML = `${iconHtml("download")}<span>导出笔刷</span>`;
+      exportBtn.addEventListener("click", () => {
+        exportMode = true;
+        picked.clear();
+        render();
+      });
+      foot.append(importBtn, exportBtn);
+    }
 
     panel.append(head, search, body, foot);
     place(panel);
@@ -246,6 +306,8 @@ export function createBrushLibrary(options: BrushLibraryOptions): BrushLibraryHa
 
   /** Removes the panel and its outside-pointer listener. */
   function close(): void {
+    exportMode = false;
+    picked.clear();
     panel?.remove();
     panel = null;
     document.removeEventListener("pointerdown", onPointerDown, true);
@@ -298,6 +360,12 @@ export function createBrushLibrary(options: BrushLibraryOptions): BrushLibraryHa
     toggle(): void {
       if (panel) close();
       else open();
+    },
+    /** Shows the library and turns card clicks into export checkboxes. */
+    startExport(): void {
+      exportMode = true;
+      picked.clear();
+      open();
     },
     /** Repaints an open panel after the brush list changes. */
     refresh(): void {

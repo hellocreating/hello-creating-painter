@@ -56,7 +56,7 @@ import { confirmAction } from "./ui/confirm";
 import { notify } from "./ui/feedback";
 import { startInlineEdit } from "./ui/inline-edit";
 import { isStatusDebugEnabled } from "./util/debug";
-import { downloadBlob } from "./util/download";
+import { saveBlobAs } from "./util/download";
 
 /**
  * Single-letter tool shortcuts (lowercase key → rail entry). Photoshop/Krita
@@ -802,6 +802,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     getSize: () => engine.getParams().size,
     getActiveEntryId: () => activeEntryId,
     onImport: () => root.querySelector<HTMLButtonElement>("#brushImportBtn")?.click(),
+    onExport: (entryIds) => exportBrushPackage(entryIds),
   });
   chromeBar = createChromeLayout({
     mount: chromeMount,
@@ -1124,11 +1125,36 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // —— `.abcbru` brush packages ————————————————————————————————
   const brushFileInput = root.querySelector<HTMLInputElement>("#brushFileInput");
 
-  /** Exports every known preset (built-in + imported) as one shareable file. */
-  function exportBrushPackage(): void {
-    const pkg = createAbcbruPackage(BRUSH_PRESETS, "HCP 笔刷");
+  /**
+   * Packs the chosen brushes and asks the system where to save them.
+   * Cancelling the dialog leaves the selection in place.
+   */
+  async function exportBrushPackage(entryIds: string[]): Promise<void> {
+    const presets = entryIds.flatMap((id) => {
+      const known = BRUSH_PRESETS.find((preset) => preset.id === id);
+      if (known) return [known];
+      const entry = findEntry(id);
+      if (!entry?.tool) return [];
+      return [
+        {
+          id: entry.id,
+          label: entry.label,
+          tool: entry.tool,
+          dynamics: entry.dynamics ?? {},
+          icon: entry.icon,
+        },
+      ];
+    });
+    if (!presets.length) return;
+    const pkg = createAbcbruPackage(presets, "HCP 笔刷");
     const stamp = new Date().toISOString().slice(0, 10);
-    downloadBlob(abcbruBlob(pkg), `hcp-brushes-${stamp}.abcbru`);
+    try {
+      const saved = await saveBlobAs(abcbruBlob(pkg), `hcp-brushes-${stamp}.abcbru`);
+      if (saved) notify(`已导出 ${presets.length} 个笔刷`, "success");
+    } catch (err) {
+      notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      throw err;
+    }
   }
 
   /** Registers a picked package and repaints the rail so new faces show up. */
@@ -1142,7 +1168,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     notify(`已导入 ${pkg.presets.length} 个笔刷（新增 ${added.length}）`, "success");
   }
 
-  root.querySelector("#brushExportBtn")?.addEventListener("click", exportBrushPackage);
+  root.querySelector("#brushExportBtn")?.addEventListener("click", () => brushLibrary?.startExport());
   root.querySelector("#brushImportBtn")?.addEventListener("click", () => brushFileInput?.click());
   brushFileInput?.addEventListener("change", () => {
     const file = brushFileInput.files?.[0];

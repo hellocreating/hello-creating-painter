@@ -7,7 +7,7 @@
 import { iconHtml, toolIconHtml } from "../icons";
 import { entryOfGroup, findGroup, resolveGroupEntryId } from "../tools/tool-set";
 
-const STORAGE_KEY = "hcp-chrome-layout";
+const STORAGE_KEY = "hcp-chrome-layout-v2";
 
 export type ChromeItemId =
   | "library"
@@ -41,7 +41,7 @@ const ITEMS: ChromeItem[] = [
 ];
 
 const DEFAULT_ORDER: ChromeItemId[] = ITEMS.map((item) => item.id);
-const DEFAULT_SHELVED: ChromeItemId[] = ["color", "layers"];
+const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers"];
 
 type LayoutState = {
   order: ChromeItemId[];
