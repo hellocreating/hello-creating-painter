@@ -1556,6 +1556,8 @@ html[data-chrome="float"] {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--ui-line);
+  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
+  overflow: hidden;
   background: var(--ui-panel-2);
   color: inherit;
   padding: 0;
