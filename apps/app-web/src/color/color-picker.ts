@@ -89,7 +89,7 @@ export class ColorPicker {
 
   /** Tells CSS whether the artistic square is the active layout. */
   private _markLayout(): void {
-    const artistic = this.mode === "hsv";
+    const artistic = this.mode === "hsv" || this.mode === "rgb" || this.mode === "hsl";
     this.mount.dataset.pickerLayout = artistic ? "artistic" : "plain";
     this.mount.querySelector(".color-picker-root")?.classList.toggle("is-artistic", artistic);
   }

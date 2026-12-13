@@ -132,8 +132,9 @@ export class ColorPickerSurface {
   }
 
   /**
-   * Square shade field: hue bar, saturation/value square, recent-color column,
-   * then H/S/V sliders. Same DOM on the dock and the phone sheet.
+   * Square shade field shared by HSV, RGB, and HSL: hue bar, saturation/value
+   * square, recent-color column, then the mode's channel bars. Same DOM on
+   * the dock and the phone sheet.
    */
   private _renderArtistic(): void {
     this.mount.innerHTML = `
@@ -156,11 +157,7 @@ export class ColorPickerSurface {
           <button type="button" class="krita-revert" data-revert aria-label="还原颜色">
             <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
           </button>
-          <div class="krita-channel-stack">
-            <input class="krita-channel" type="range" min="0" max="360" step="1" aria-label="色相" data-channel="h">
-            <input class="krita-channel" type="range" min="0" max="100" step="1" aria-label="饱和度" data-channel="s">
-            <input class="krita-channel" type="range" min="0" max="100" step="1" aria-label="明度" data-channel="v">
-          </div>
+          <div class="krita-channel-stack">${this._channelMarkup()}</div>
         </div>
       </div>`;
     this.svArea = this.mount.querySelector("[data-sv]");
@@ -215,46 +212,118 @@ export class ColorPickerSurface {
     this._noteCommit();
   }
 
-  /** Hue, saturation, and value sliders under the square. */
+  /** Channel bars under the square. RGB and HSL use the same chrome as HSV. */
+  private _channelMarkup(): string {
+    if (this.mode === "rgb") {
+      return [
+        this._channelInput("红", 255, "r"),
+        this._channelInput("绿", 255, "g"),
+        this._channelInput("蓝", 255, "b"),
+      ].join("");
+    }
+    if (this.mode === "hsl") {
+      return [
+        this._channelInput("色相", 360, "h"),
+        this._channelInput("饱和度", 100, "s"),
+        this._channelInput("亮度", 100, "l"),
+      ].join("");
+    }
+    return [
+      this._channelInput("色相", 360, "h"),
+      this._channelInput("饱和度", 100, "s"),
+      this._channelInput("明度", 100, "v"),
+    ].join("");
+  }
+
+  /** One thin range. The track is painted later from the other channels. */
+  private _channelInput(label: string, max: number, channel: string): string {
+    return `<input class="krita-channel" type="range" min="0" max="${max}" step="1" aria-label="${label}" data-channel="${channel}">`;
+  }
+
+  /** Reads the three bars and writes HSV plus the hex color. */
+  private _applyChannels(): void {
+    if (!this.channelInputs) return;
+    const [a, b, c] = this.channelInputs.map((input) => Number(input.value));
+    if (this.mode === "rgb") {
+      this.color = rgbToHex(a, b, c);
+      const rgb = hexToRgb(this.color);
+      this.hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
+      return;
+    }
+    if (this.mode === "hsl") {
+      this.color = hslToRgb(a, b, c);
+      const rgb = hexToRgb(this.color);
+      this.hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
+      return;
+    }
+    this.hsv = { h: a, s: b, v: c };
+    this.color = hsvToRgb(a, b, c);
+  }
+
+  /** Wires the channel bars. Tracks are repainted after every change. */
   private _bindChannels(): void {
     if (!this.channelInputs) return;
     this.channelInputs.forEach((input) => {
       input.addEventListener("input", () => {
-        if (!this.channelInputs) return;
-        this.hsv = {
-          h: Number(this.channelInputs[0].value),
-          s: Number(this.channelInputs[1].value),
-          v: Number(this.channelInputs[2].value),
-        };
-        this.color = hsvToRgb(this.hsv.h, this.hsv.s, this.hsv.v);
+        this._applyChannels();
         this._syncFromColor(true);
       });
       input.addEventListener("change", () => this._noteCommit());
     });
   }
 
-  /** Moves the H/S/V sliders and repaints their tracks from the current color. */
+  /**
+   * Moves the channel thumbs and repaints each track as that channel runs
+   * from empty to full while the other two stay put.
+   */
   private _syncChannels(): void {
-    if (!this.channelInputs) return;
-    const [hue, sat, val] = this.channelInputs;
-    hue.value = String(Math.round(this.hsv.h));
-    sat.value = String(Math.round(this.hsv.s));
-    val.value = String(Math.round(this.hsv.v));
+    if (!this.channelInputs || this.channelInputs.length < 3) return;
+    const [first, second, third] = this.channelInputs;
+    if (this.mode === "rgb") {
+      const { r, g, b } = hexToRgb(this.color);
+      first.value = String(r);
+      second.value = String(g);
+      third.value = String(b);
+      first.style.background = this._ramp([rgbToHex(0, g, b), rgbToHex(255, g, b)]);
+      second.style.background = this._ramp([rgbToHex(r, 0, b), rgbToHex(r, 255, b)]);
+      third.style.background = this._ramp([rgbToHex(r, g, 0), rgbToHex(r, g, 255)]);
+      return;
+    }
+    if (this.mode === "hsl") {
+      const { r, g, b } = hexToRgb(this.color);
+      const hsl = rgbToHsl(r, g, b);
+      first.value = String(Math.round(hsl.h));
+      second.value = String(Math.round(hsl.s));
+      third.value = String(Math.round(hsl.l));
+      first.style.background = this._ramp([0, 60, 120, 180, 240, 300, 360].map((hue) => hslToRgb(hue, hsl.s, hsl.l)));
+      second.style.background = this._ramp([0, 25, 50, 75, 100].map((sat) => hslToRgb(hsl.h, sat, hsl.l)));
+      third.style.background = this._ramp([0, 25, 50, 75, 100].map((light) => hslToRgb(hsl.h, hsl.s, light)));
+      return;
+    }
+    first.value = String(Math.round(this.hsv.h));
+    second.value = String(Math.round(this.hsv.s));
+    third.value = String(Math.round(this.hsv.v));
     const pure = hsvToRgb(this.hsv.h, 100, 100);
-    hue.style.background = "linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)";
-    sat.style.background = `linear-gradient(to right, #ffffff, ${pure})`;
-    val.style.background = `linear-gradient(to right, #000000, ${hsvToRgb(this.hsv.h, this.hsv.s, 100)})`;
+    first.style.background = this._ramp([0, 60, 120, 180, 240, 300, 360].map((hue) => hsvToRgb(hue, 100, 100)));
+    second.style.background = this._ramp(["#ffffff", pure]);
+    third.style.background = this._ramp(["#000000", hsvToRgb(this.hsv.h, this.hsv.s, 100)]);
+  }
+
+  /** CSS gradient for a channel track. */
+  private _ramp(stops: string[]): string {
+    return `linear-gradient(to right, ${stops.join(", ")})`;
   }
 
   private _syncFromColor(emit: boolean): void {
     if (emit !== false) this._emit();
-    if (this.mode === "hsv") {
+    const artisticField = this.layout === "artistic" && (this.mode === "hsv" || this.mode === "rgb" || this.mode === "hsl");
+    if (this.mode === "hsv" || artisticField) {
       this._paintHsv();
-      if (this.showRgbSliders) this._syncRgbChannelSliders();
+      if (this.mode === "hsv" && this.showRgbSliders) this._syncRgbChannelSliders();
     }
     if (this.mode === "wheel") this._paintWheel();
-    if (this.mode === "rgb") this._syncRgbSliders();
-    if (this.mode === "hsl") this._syncHslSliders();
+    if (this.mode === "rgb" && !artisticField) this._syncRgbSliders();
+    if (this.mode === "hsl" && !artisticField) this._syncHslSliders();
   }
 
   private _renderMode(): void {
@@ -264,11 +333,12 @@ export class ColorPickerSurface {
     this.sliderInputs = null;
     this.numberInputs = null;
     this.mount.classList.toggle("is-compact", this.compact);
-    this.mount.classList.toggle("is-artistic", this.layout === "artistic" && this.mode === "hsv");
+    const artistic = this.layout === "artistic" && (this.mode === "hsv" || this.mode === "rgb" || this.mode === "hsl");
+    this.mount.classList.toggle("is-artistic", artistic);
     this.historyList = null;
     this.channelInputs = null;
 
-    if (this.mode === "hsv" && this.layout === "artistic") {
+    if (artistic) {
       this._renderArtistic();
       return;
     }
