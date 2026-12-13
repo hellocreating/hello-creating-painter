@@ -2856,12 +2856,12 @@ html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"][data-dock-ri
   grid-template-columns: 1fr;
 }
 
-/* 浮窗左轨：贴画布左上，高度跟工具走，避免整列空壳。 */
+/* 浮窗左轨：左缘贴紧屏幕左边（响应式也不留缝），高度跟工具走，避免整列空壳。 */
 html[data-chrome="float"] #dockLeft,
 html[data-handset="1"] #dockLeft {
   display: flex;
   position: absolute;
-  left: 8px;
+  left: 0;
   top: 8px;
   bottom: auto;
   width: var(--ui-rail-w);
@@ -2871,7 +2871,8 @@ html[data-handset="1"] #dockLeft {
   overflow-x: hidden;
   overflow-y: auto;
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
+  border-left: none;
+  border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
   background: color-mix(in srgb, var(--ui-panel) 94%, transparent);
   box-shadow: var(--ui-shadow-2);
 }
