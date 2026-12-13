@@ -3,10 +3,12 @@
  * The 设置 entry in the topbar menu plus the floating settings window it
  * opens. Categories sit in a left nav and each renders its panel on the
  * right; the window teleports to body and closes on Escape, the backdrop,
- * or the × button.
+ * or the × button. Escape/focus-trap/scroll-lock come from the shared
+ * `dialog-shell` (same as `ui/dialog.ts`).
  */
-import { onBeforeUnmount, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import PressureSettings from "../canvas/PressureSettings.vue";
+import { attachDialogShell, type DialogShell } from "./dialog-shell";
 
 type SettingsCategory = { id: string; label: string; icon: string };
 
@@ -15,6 +17,8 @@ const CATEGORIES: SettingsCategory[] = [{ id: "brush", label: "画笔", icon: "b
 
 const open = ref(false);
 const active = ref(CATEGORIES[0].id);
+const dialogEl = ref<HTMLElement | null>(null);
+let shell: DialogShell | null = null;
 
 /** Opens the settings window. The host folds the topbar menu on the same click. */
 function show(): void {
@@ -26,17 +30,22 @@ function hide(): void {
   open.value = false;
 }
 
-/** Escape closes the window while it is up. */
-function onKey(event: KeyboardEvent): void {
-  if (event.key === "Escape") hide();
-}
-
-watch(open, (isOpen) => {
-  if (isOpen) document.addEventListener("keydown", onKey);
-  else document.removeEventListener("keydown", onKey);
+watch(open, async (isOpen) => {
+  if (isOpen) {
+    await nextTick();
+    if (open.value && dialogEl.value) {
+      shell = attachDialogShell({ dialog: dialogEl.value, onDismiss: hide });
+    }
+    return;
+  }
+  shell?.release();
+  shell = null;
 });
 
-onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
+onBeforeUnmount(() => {
+  shell?.release();
+  shell = null;
+});
 </script>
 
 <template>
@@ -52,10 +61,10 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
   </button>
   <Teleport to="body">
     <div v-if="open" class="settings-backdrop" @click="hide">
-      <div class="settings-dialog" role="dialog" aria-modal="true" aria-label="设置" @click.stop>
+      <div ref="dialogEl" class="settings-dialog" role="dialog" aria-modal="true" aria-label="设置" @click.stop>
         <header class="settings-head">
           <span class="settings-title">设置</span>
-          <button type="button" class="settings-close" aria-label="关闭设置" @click="hide">
+          <button type="button" class="ui-btn is-icon" aria-label="关闭设置" @click="hide">
             <span class="material-symbols-outlined" aria-hidden="true">close</span>
           </button>
         </header>

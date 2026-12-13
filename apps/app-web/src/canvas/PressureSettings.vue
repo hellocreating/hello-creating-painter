@@ -324,13 +324,13 @@ onBeforeUnmount(() => {
         />
         <div class="pressure-pad-actions">
           <span class="pressure-pad-hint">试笔区 · 停笔 0.5s 清空</span>
-          <button type="button" class="pressure-curve-reset" @click="clearPad">清空</button>
+          <button type="button" class="ui-btn is-sm is-quiet" @click="clearPad">清空</button>
         </div>
       </div>
     </div>
 
     <div class="pressure-footer">
-      <button type="button" class="pressure-curve-reset" @click="resetPressureCurve">重置曲线</button>
+      <button type="button" class="ui-btn is-sm is-quiet" @click="resetPressureCurve">重置曲线</button>
     </div>
   </div>
 </template>

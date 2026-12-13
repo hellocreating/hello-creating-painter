@@ -57,6 +57,7 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 ## 3. P0 — 一致性收敛 ✅（2026-12-08 完成）
 
 > 已落地：`apps/app-web/src/vendor/ink-ui/ui-tokens.css`（暗色全量 + 浅色结构 + `--ws-*` 别名 + z/字号/图标档）、`src/platform.ts`（`data-theme`/`data-platform`/`color-scheme`）、`src/ui/{feedback,confirm,inline-edit}.ts`（替代 alert/confirm/prompt）。自检：全仓 CSS 除 token 文件外无 hex/rgb 字面量，无 9/10px 字号，无 `inset 1px 1px 0`。遗留：图库两处 `window.prompt`（P1 债务）已于 2026-12-10 清偿：`ui/dialog.ts` 统一模态壳，`ui/text-dialog.ts`（新建文件夹）与 `ui/folder-dialog.ts`（移动到…）取代原生对话框。同日补图库文件夹封面（`ui/cover-dialog.ts`，长按/右键胶囊 → 选本夹作品），封面用文档缩略图而非色块（§6.4）。
+> 续（2026-12-13，UI 可复用性首批）：`.ui-btn` 统一按钮体系落地，`.ui-dialog-btn` 降为布局别名，`.settings-close` / `.pressure-curve-reset` 删除并改用 `is-icon` / `is-sm is-quiet`；`ui/dialog-shell.ts` 抽出共享模态行为，`SettingsDialog.vue` 与 `ui/dialog.ts` 的 Escape / 焦点陷阱 / 滚动锁 / 焦点恢复同源，`.settings-backdrop` 对齐 `--ui-scrim` / `--ui-z-modal` token。滑块本轮**不**统一 5 种实现：粗细 / 不透明度的 canonical 值仍走 `board-ui.ts` bridge → engine，UI 层只是不同皮肤（dock 数字滑块、edge-sliders、移动 sheet、设置内滑块、径向盘），去留下一轮随 Element Plus（全壳仅用 3 组件）一起定。外复用候选（不抽包，仅标记）：`color/*` 与 `BrushStrokePreview.vue` 解耦较好。
 
 ### P0-1 建立 token 表 ✅
 

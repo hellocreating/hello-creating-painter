@@ -2200,9 +2200,15 @@ html[data-chrome="float"] .gallery-selection-bar {
   gap: var(--ui-space-3);
 }
 
-.ui-dialog-btn {
+/* ── .ui-btn：壳内按钮的唯一视觉来源（design language「一套视觉语言」）──
+   变体：is-primary / is-danger / is-quiet（透明次要）/ is-icon（纯图标）；
+   尺寸：is-sm。历史类名（.ui-dialog-btn 等）只留布局差异，视觉一律走这里。 */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-2);
   min-height: var(--ui-hit-touch);
-  min-width: 84px;
   padding: 0 var(--ui-space-4);
   border: 1px solid var(--ui-line-strong);
   border-radius: var(--ui-radius-control);
@@ -2214,34 +2220,78 @@ html[data-chrome="float"] .gallery-selection-bar {
   cursor: pointer;
 }
 
-.ui-dialog-btn:hover {
+.ui-btn:hover {
   background: var(--ui-panel-3);
 }
 
-.ui-dialog-btn:active {
+.ui-btn:active {
   box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 
-.ui-dialog-btn.is-primary {
+.ui-btn.is-primary {
   border-color: var(--ui-accent);
   background: var(--ui-accent);
   color: var(--ui-on-accent);
 }
 
-.ui-dialog-btn.is-primary:hover {
+.ui-btn.is-primary:hover {
   background: var(--ui-accent-strong);
   border-color: var(--ui-accent-strong);
 }
 
-.ui-dialog-btn.is-danger {
+.ui-btn.is-danger {
   border-color: var(--ui-danger-strong);
   background: var(--ui-danger-strong);
   color: var(--ui-on-accent);
 }
 
-.ui-dialog-btn.is-danger:hover {
+.ui-btn.is-danger:hover {
   background: var(--ui-danger);
   border-color: var(--ui-danger);
+}
+
+/* 次要文字按钮（重置/清空）：透明底，hover 才亮 accent 描边。 */
+.ui-btn.is-quiet {
+  border-color: var(--ui-line);
+  background: transparent;
+  font-weight: 400;
+}
+
+.ui-btn.is-quiet:hover {
+  background: transparent;
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+/* 纯图标按钮（对话框 ×）：无边框，hover 出底。 */
+.ui-btn.is-icon {
+  min-width: 0;
+  min-height: 0;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  font-weight: 400;
+}
+
+.ui-btn.is-icon:hover {
+  background: var(--ui-line);
+}
+
+.ui-btn.is-icon:active {
+  box-shadow: none;
+}
+
+/* 小号尺寸（面板内嵌动作）。 */
+.ui-btn.is-sm {
+  min-height: 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* 对话框动作按钮：视觉走 .ui-btn，这里只留动作行尺寸。 */
+.ui-dialog-btn {
+  min-width: 84px;
 }
 
 /* 打开模态时锁掉底层滚动，但不改变布局宽度。 */
@@ -2439,11 +2489,11 @@ html[data-debug="1"] .engine-switch {
 .settings-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 2200;
+  z-index: var(--ui-z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--ui-scrim);
 }
 
 .settings-dialog {
@@ -2454,9 +2504,9 @@ html[data-debug="1"] .engine-switch {
   max-height: calc(100vh - 64px);
   background: var(--ui-panel);
   color: var(--ui-text);
-  border: 1px solid var(--ui-line);
-  border-radius: 10px;
-  box-shadow: var(--ui-shadow-2);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  box-shadow: var(--ui-shadow-3);
 }
 
 .settings-head {
@@ -2470,20 +2520,6 @@ html[data-debug="1"] .engine-switch {
 .settings-title {
   font-size: 14px;
   font-weight: 600;
-}
-
-.settings-close {
-  display: inline-flex;
-  padding: 2px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ui-text);
-  cursor: pointer;
-}
-
-.settings-close:hover {
-  background: var(--ui-line);
 }
 
 .settings-main {
@@ -2726,21 +2762,6 @@ html[data-debug="1"] .engine-switch {
 .pressure-footer {
   display: flex;
   justify-content: flex-end;
-}
-
-.pressure-curve-reset {
-  padding: 2px 8px;
-  border: 1px solid var(--ui-line);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ui-text);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.pressure-curve-reset:hover {
-  border-color: var(--ui-accent);
-  color: var(--ui-accent);
 }
 
 /* Float-only narrow layout; dock chrome scales instead of stacking. */

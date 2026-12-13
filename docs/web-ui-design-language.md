@@ -10,7 +10,7 @@
 > - v1 — token / 控件 / 效率度量 / Canvas 与 Gallery 双密度
 > - v1.1 — 动效改为三类（反馈 / 状态切换 / 手势驱动）+ 连续性规则；新增拖放 §3.6、撤销 §5.6、全屏 §5.7；反馈分级 §4.4
 > - v1.2 — 补浅色模式全套 token（§2.1，含阴影覆盖与对比度实测）；新增平台原生优先 §1.2 与平台映射 §2.8；修正暗色 `--ui-danger` 小字号对比度；文件名改为 web 专用
-> - v1.3 — 新增 §0.5 桌面固定布局 + 等比缩放（`--shell-scale`）；本节对应代码已落地（`platform.ts` / `shell-scale.ts`），不再属于「规范先行」
+> - v1.3 — 新增 §0.5 桌面固定布局 + 等比缩放（`--shell-scale`），代码已落地（`platform.ts` / `shell-scale.ts`）；实现侧确立 `.ui-btn` 为壳内唯一按钮体系（变体 `is-primary/is-danger/is-quiet/is-icon`、尺寸 `is-sm`，历史类名只留布局差异）与 `ui/dialog-shell.ts` 共享模态行为（Escape / 焦点陷阱 / 滚动锁 / 焦点恢复，`ui/dialog.ts` 与 `SettingsDialog.vue` 同源）
 
 ---
 
