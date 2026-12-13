@@ -391,10 +391,13 @@ class CoreBrushEngine implements WebBrushEngine {
     return ok;
   }
 
+  /** When false, undo/redo skip the canvas upload so a burst can present once. */
+  private presentHistory = true;
+
   /** Restores the previous stroke or layer edit and redraws. */
   undo(): boolean {
     const ok = core_undo();
-    if (ok) this.present();
+    if (ok && this.presentHistory) this.present();
     return ok;
   }
 
@@ -407,8 +410,29 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Replays the last undone step and redraws. */
   redo(): boolean {
     const ok = core_redo();
-    if (ok) this.present();
+    if (ok && this.presentHistory) this.present();
     return ok;
+  }
+
+  /**
+   * Applies a net undo/redo count with a single canvas present.
+   * Negative `delta` undoes; positive redoes. Returns how many steps moved.
+   */
+  runHistory(delta: number): number {
+    if (!delta) return 0;
+    this.presentHistory = false;
+    let moved = 0;
+    try {
+      if (delta < 0) {
+        while (moved > delta && this.undo()) moved -= 1;
+      } else {
+        while (moved < delta && this.redo()) moved += 1;
+      }
+    } finally {
+      this.presentHistory = true;
+    }
+    if (moved !== 0) this.present();
+    return moved;
   }
 
   /** True when a document selection mask is active. */

@@ -289,8 +289,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // `bridge.actions.layers`, assigned below. The drawer itself is Vue and
   // registers on bridge.apis.layerDrawer.
 
-  /** Snapshot of engine layers (bottom → top) plus their preview images. */
-  function layerViews(): LayerView[] {
+  /**
+   * Snapshot of engine layers (bottom → top).
+   * Pass `thumbs: false` after stroke undo/redo so we do not rebuild every
+   * preview PNG on the hot path — strip chrome can refresh on the next idle.
+   */
+  function layerViews(thumbs = true): LayerView[] {
     return engine.listLayers().map((layer) => ({
       id: layer.id,
       name: layer.name,
@@ -301,7 +305,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       parentId: layer.parentId,
       blend: layer.blend,
       maskEnabled: layer.maskEnabled,
-      thumbnail: layer.kind === "group" ? null : engine.layerThumbnail?.(layer.id, 96) ?? null,
+      thumbnail:
+        !thumbs || layer.kind === "group" ? null : engine.layerThumbnail?.(layer.id, 96) ?? null,
     }));
   }
 
@@ -335,8 +340,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let lastLayersFp = "";
 
   /** Pushes the engine's layer state onto the bridge for both Vue strips. */
-  function renderLayers(): void {
-    const views = layerViews();
+  function renderLayers(options?: { thumbs?: boolean }): void {
+    const thumbs = options?.thumbs !== false;
+    const views = layerViews(thumbs);
     const active = engine.activeLayerId();
     const maskEditing = isMaskEditing();
     const caps = engine.capabilities();
@@ -350,7 +356,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       bridge.ui.layerCaps = layerCaps;
     }
     if (maskBadge) {
-      const masking = views.find((view) => view.id === active);
+      const masking =
+        views.find((view) => view.id === active) ??
+        bridge.ui.layers.find((view) => view.id === active);
       maskBadge.hidden = !(maskEditing && masking?.maskEnabled);
     }
     stage.dataset.maskEditing = maskEditing ? "true" : "false";
@@ -817,26 +825,84 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     noteEdit();
   }
 
-  /** Undo one step and say which edit came back. */
-  function performUndo(): void {
-    const label = engine.peekUndoLabel?.() ?? "";
-    if (!engine.undo()) return;
-    notify(label ? `撤销 ${label}` : "撤销");
+  /**
+   * Net undo/redo queued for the current turn.
+   * Negative undoes; positive redoes. One canvas present covers a sync burst.
+   */
+  let historyBurst = 0;
+  let historyBurstQueued = false;
+  /** Accumulated `.hcpcan` head moves to apply after the canvas catches up. */
+  let historyLogDelta = 0;
+  let historyChromeRaf = 0;
+
+  /**
+   * Queues one undo/redo. Microtask coalesces same-turn repeats without waiting
+   * a full animation frame (click undo stays immediate).
+   */
+  function queueHistoryStep(delta: -1 | 1): void {
+    historyBurst += delta;
+    if (historyBurstQueued) return;
+    historyBurstQueued = true;
+    queueMicrotask(flushHistoryBurst);
+  }
+
+  /** Applies the queued undo/redo burst, then schedules non-visual chrome work. */
+  function flushHistoryBurst(): void {
+    historyBurstQueued = false;
+    const delta = historyBurst;
+    historyBurst = 0;
+    if (!delta) return;
+
+    const runner = engine as { runHistory?: (steps: number) => number };
+    let moved = 0;
+    if (typeof runner.runHistory === "function") {
+      moved = runner.runHistory(delta);
+    } else if (delta < 0) {
+      while (moved > delta && engine.undo()) moved -= 1;
+    } else {
+      while (moved < delta && engine.redo()) moved += 1;
+    }
+    if (!moved) return;
+
     syncHistoryButtons();
-    void library.stepHistory(documentId, -1);
+    historyLogDelta += moved;
+    if (!historyChromeRaf) {
+      historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
+    }
+  }
+
+  /**
+   * After the canvas has painted: move the history file head, autosave, and
+   * refresh layer chrome without rebuilding thumbnails on the hot path.
+   */
+  function flushHistoryChrome(): void {
+    historyChromeRaf = 0;
+    const logDelta = historyLogDelta;
+    historyLogDelta = 0;
+    if (logDelta) {
+      const dir: -1 | 1 = logDelta < 0 ? -1 : 1;
+      const count = Math.abs(logDelta);
+      void (async () => {
+        for (let i = 0; i < count; i++) {
+          await library.stepHistory(documentId, dir);
+        }
+      })().catch((err) => {
+        notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      });
+    }
     autosave.schedule();
-    renderLayers();
+    renderLayers({ thumbs: false });
     selectionOverlay?.sync();
   }
 
-  /** Redo one step. The history file only moves `head`. */
+  /** Undo one step (coalesced with same-frame repeats). */
+  function performUndo(): void {
+    queueHistoryStep(-1);
+  }
+
+  /** Redo one step (coalesced with same-frame repeats). */
   function performRedo(): void {
-    if (!engine.redo()) return;
-    syncHistoryButtons();
-    void library.stepHistory(documentId, 1);
-    autosave.schedule();
-    renderLayers();
-    selectionOverlay?.sync();
+    queueHistoryStep(1);
   }
 
   /**
