@@ -132,7 +132,7 @@
 | **1（已完成）** | 图库状态机；`.abccan` / `.abcbru` 内存编解码；`hcp-ffi` 与 `hcp-wasm` | 笔刷、七个壳 | §7 |
 | **2（下一刀）** | `hcp-document` 的图层 RGBA、撤销；`hcp-brush` 的圆头笔与橡皮；视图数学。网页默认改画核心帧缓冲 | 填充、形状、组、蒙版、删 ink 包、新壳 | §8 |
 | **3** | 填充、渐变、直线、矩形、椭圆、吸管、组、蒙版、混合模式。仍是同一份 CPU 合成 | 新壳 | 这些工具的结果测试不依赖 Canvas；七个 target 仍 check 通过 |
-| **4** | `.abccan` 存核心笔画。默认引擎不再加载 ink。`brush-engine-ink` 退出产品路径 | 翻译 vendor | 网页上画一笔不再执行 `vendor/` |
+| **4** | 不再写 `.abccan`。笔画进 `.hcpcan`，保存的工程是 `.psd`。见文档仓 `docs/formats/psd-hcpcan-abcbru.md` | 在该规范确认前写编码器 | 规范确认后再实现 |
 | **5** | 六个原生壳只贴 RGBA、送指针、链接 `hcp-ffi` | 重写笔刷 | 同一夹具在七端的图层与像素一致 |
 | **P5** | Pyawa 宿主 | — | 宿主在领域层，七个 target 都能 check |
 

@@ -155,11 +155,12 @@
       /**
        * 解析 perfect-freehand 选项（整笔或单段）。
        * 几何 taper 读 segment / 预设，缺省 false；strokePart 只控制圆帽。
+       * 缺省不根据速度模拟压感。要速度影响笔画，写在笔刷设置里。
        */
       proto._freehandOptionsFor = function(segment, sizePx, strokePart) {
         const part = strokePart || segment.strokePart || 'mid';
         const simulatePressure = segment.simulatePressure == null
-          ? true
+          ? false
           : Boolean(segment.simulatePressure);
         const freehandOpts = { simulatePressure };
         if (segment.streamline != null) freehandOpts.streamline = Number(segment.streamline);

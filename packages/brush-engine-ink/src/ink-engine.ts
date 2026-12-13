@@ -1073,7 +1073,9 @@ class InkBrushEngine implements WebBrushEngine {
       size: this.params.size,
       tool: this.params.tool,
       strokePart: part,
-      simulatePressure: this.points.every((p) => p.pressure == null),
+      // Missing pressure stays a constant. Speed must not fill in pressure;
+      // a brush preset can map speed itself.
+      simulatePressure: false,
       points: this.points.map((p) => ({ ...p })),
       ...dynamicsFields(this.params.dynamics),
     };
