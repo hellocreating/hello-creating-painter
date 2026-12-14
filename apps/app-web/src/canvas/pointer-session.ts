@@ -15,8 +15,6 @@ import type { CanvasViewportHandle } from "./viewport";
 const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
   "brush",
   "eraser",
-  "glow",
-  "spray",
   "line",
   "rect",
   "ellipse",

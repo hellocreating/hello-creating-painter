@@ -83,12 +83,10 @@ export interface BrushCapabilities {
   masks: boolean;
 }
 
-/** Still-board tool ids aligned with inkmesh DrawingBoard segment tools. */
+/** Still-board tool ids the core understands. */
 export type BrushTool =
   | "brush"
   | "eraser"
-  | "glow"
-  | "spray"
   | "fill"
   | "gradient"
   | "line"
@@ -100,44 +98,18 @@ export type BrushTool =
   | "selectWand";
 
 /**
- * Per-stroke shaping parameters handed to the engine's stroke renderer.
- * Every field is optional so engines may ignore what they cannot express.
- */
-export interface BrushDynamics {
-  /** Pressure-to-width falloff (0 = constant width, 1 = full taper). */
-  thinning?: number;
-  /** Path smoothing strength fed to perfect-freehand. */
-  smoothing?: number;
-  /** Extra streamline, applied when the host has no stroke stabilizer. */
-  streamline?: number;
-  /** Stroke alpha for the baked segment (0..1). */
-  opacity?: number;
-  /**
-   * Solid core of a dab, as a fraction of the radius (0..1).
-   * 1 clears the whole disk. Lower values fade from a full erase out to the rim.
-   */
-  hardness?: number;
-  /** Per-dab paint amount (0..1); <1 lets overlapping dabs build up. */
-  flow?: number;
-  /** Dab spacing as a multiple of stroke radius. */
-  spacing?: number;
-  /** Random dab offset as a fraction of stroke size (spray-like brushes). */
-  randomJitter?: number;
-  /** Geometric tip taper at the stroke start. */
-  taperStart?: boolean;
-  /** Geometric tip taper at the stroke end. */
-  taperEnd?: boolean;
-}
-
-/**
  * Serializable brush preset; the minimum field set a `.abcbru` file must carry.
- * `previewPath` is reserved for a future stroke thumbnail.
+ *
+ * `presetId` names the engine-side `.myb` preset (for example `classic/pen`).
+ * It is the only thing that changes how a dab is computed: the UI no longer
+ * carries per-brush shaping knobs, so a preset switch means a real brush switch.
  */
 export interface BrushPreset {
   id: string;
   label: string;
   tool: BrushTool;
-  dynamics: BrushDynamics;
+  /** Engine preset key (`.myb` name). Missing means the core default. */
+  presetId?: string;
   /** Material Symbols ligature or Lucide icon key used by the UI. */
   icon?: string;
   previewPath?: string;
@@ -152,8 +124,10 @@ export interface BrushParams {
   tool: BrushTool;
   /** Whether rect/ellipse are filled. */
   filled: boolean;
-  /** Shaping parameters of the active preset; undefined means engine defaults. */
-  dynamics?: BrushDynamics;
+  /** Engine preset key of the active brush; undefined means the core default. */
+  presetId?: string;
+  /** Stroke alpha in the unit interval applied to every dab (1 = opaque). */
+  opacity?: number;
 }
 
 /** Layer row shown in the still UI. */
@@ -365,8 +339,8 @@ export type CreateBrushEngine = (
   options: WebBrushEngineOptions,
 ) => WebBrushEngine | Promise<WebBrushEngine>;
 
-/** Known engine ids. `core` is the Rust document and is the default. */
-export type BrushEngineId = "core" | "ink" | "stub";
+/** Known engine ids. `core` is the Rust document and the only shipped path. */
+export type BrushEngineId = "core" | "stub";
 
 /** Default brush params for new engines / hosts. */
 export const DEFAULT_BRUSH_PARAMS: BrushParams = {

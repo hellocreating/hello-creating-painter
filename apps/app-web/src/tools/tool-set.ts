@@ -1,10 +1,10 @@
 /**
  * Tool rail model: groups (rail cells) own one or more entries (flyout items).
- * An entry is either a distinct engine tool or a dynamics preset of one tool,
+ * An entry is either a distinct engine tool or an engine preset of one tool,
  * so adding a brush means appending one entry - no UI code changes.
  */
 
-import type { BrushDynamics, BrushPreset, BrushTool } from "@hcp/brush-api";
+import type { BrushPreset, BrushTool } from "@hcp/brush-api";
 import {
   createAbcbruPackage,
   parseAbcbru,
@@ -23,7 +23,6 @@ import {
   SVG_PENCIL,
   SVG_PIPETTE,
   SVG_SELECT_RECT,
-  SVG_SPRAY_CAN,
   SVG_WAND,
   SVG_ZOOM,
   type ToolIconMeta,
@@ -41,8 +40,8 @@ export type ToolEntry = ToolIconMeta & {
   tool?: BrushTool;
   /** When set, selecting the entry switches the canvas view tool instead. */
   viewportTool?: ViewportTool;
-  /** Shaping parameters forwarded to the engine; undefined = engine defaults. */
-  dynamics?: BrushDynamics;
+  /** Engine preset key (`.myb` name) forwarded to the core; undefined = default. */
+  presetId?: string;
   /** Shape fill override; rect/ellipse leave this unset so the dock checkbox rules. */
   filled?: boolean;
 };
@@ -69,70 +68,16 @@ const PRESET_ICONS: Record<string, ToolIconMeta> = {
 };
 
 /**
- * Built-in presets. These are exactly what a `.abcbru` file will serialize
- * (id / label / tool / dynamics), so the registry stays format-friendly.
+ * Built-in presets. `presetId` is the engine-side `.myb` name, so the rail and
+ * the core agree on what a "brush" is; there are no UI-side shaping knobs.
+ * Spray / glow need engine presets that do not exist yet, so they are not in
+ * the rail until the `.myb` files and `set_brush` land.
  */
 export const BRUSH_PRESETS: BrushPreset[] = [
-  {
-    id: "core.brush.round",
-    label: "圆头笔",
-    tool: "brush",
-    icon: "edit",
-    dynamics: {
-      thinning: 0.5,
-      smoothing: 0.5,
-      streamline: 0.5,
-      opacity: 1,
-      flow: 1,
-      spacing: 0.25,
-      randomJitter: 0,
-    },
-  },
-  {
-    id: "core.brush.pencil",
-    label: "铅笔",
-    tool: "brush",
-    icon: "edit",
-    dynamics: {
-      thinning: 0.85,
-      smoothing: 0.25,
-      streamline: 0.2,
-      opacity: 0.85,
-      flow: 0.9,
-      spacing: 0.12,
-      randomJitter: 0.08,
-    },
-  },
-  {
-    id: "core.brush.marker",
-    label: "马克笔",
-    tool: "brush",
-    icon: "border_color",
-    dynamics: {
-      thinning: 0.08,
-      smoothing: 0.55,
-      streamline: 0.45,
-      opacity: 0.95,
-      flow: 1,
-      spacing: 0.2,
-    },
-  },
-  {
-    id: "core.brush.calligraphy",
-    label: "毛笔",
-    tool: "brush",
-    icon: "brush",
-    // No geometric taper: with ink's start/mid/end segments a tapered single tap
-    // would vanish. Strong thinning + smoothing already reads as a soft brush.
-    dynamics: {
-      thinning: 0.9,
-      smoothing: 0.6,
-      streamline: 0.55,
-      opacity: 1,
-      flow: 1,
-      spacing: 0.2,
-    },
-  },
+  { id: "core.brush.round", label: "圆头笔", tool: "brush", presetId: "classic/pen", icon: "edit" },
+  { id: "core.brush.pencil", label: "铅笔", tool: "brush", presetId: "classic/pencil", icon: "edit" },
+  { id: "core.brush.marker", label: "马克笔", tool: "brush", presetId: "classic/marker", icon: "border_color" },
+  { id: "core.brush.calligraphy", label: "毛笔", tool: "brush", presetId: "classic/calligraphy", icon: "brush" },
 ];
 
 /** Converts a serializable preset into a rail entry, keeping UI-only glyph data. */
@@ -142,7 +87,7 @@ function presetEntry(preset: BrushPreset, icons: Record<string, ToolIconMeta>): 
     id: preset.id,
     label: preset.label,
     tool: preset.tool,
-    dynamics: preset.dynamics,
+    presetId: preset.presetId,
     ...(glyph || { icon: preset.icon || "brush" }),
   };
 }
@@ -152,18 +97,7 @@ const groups: ToolGroup[] = [
     id: "brush",
     label: "画笔",
     defaultEntryId: "core.brush.round",
-    entries: [
-      ...BRUSH_PRESETS.map((preset) => presetEntry(preset, PRESET_ICONS)),
-      // Colour-stroke variants keep their ink defaults: no dynamics needed.
-      { id: "core.brush.glow", label: "光晕笔", tool: "glow", icon: "flare" },
-      {
-        id: "core.brush.spray",
-        label: "喷笔",
-        tool: "spray",
-        icon: "blur_on",
-        svgHtml: SVG_SPRAY_CAN,
-      },
-    ],
+    entries: BRUSH_PRESETS.map((preset) => presetEntry(preset, PRESET_ICONS)),
   },
   {
     id: "eraser",
@@ -178,7 +112,7 @@ const groups: ToolGroup[] = [
         tool: "eraser",
         icon: "ink_eraser",
         svgHtml: SVG_ERASER,
-        dynamics: { hardness: 1, opacity: 1 },
+        presetId: "classic/eraser",
       },
       {
         id: "core.eraser.soft",
@@ -186,8 +120,7 @@ const groups: ToolGroup[] = [
         tool: "eraser",
         icon: "ink_eraser",
         svgHtml: SVG_ERASER_SOFT,
-        // Inner third is fully cleared; the rest fades out to the rim.
-        dynamics: { hardness: 0.3, opacity: 1 },
+        presetId: "classic/eraser-soft",
       },
     ],
   },

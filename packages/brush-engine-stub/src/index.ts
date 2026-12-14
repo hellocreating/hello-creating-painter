@@ -1,11 +1,10 @@
 /**
  * Minimal brush engine used to prove engine swapping.
- * Supports path stamps plus simple fill / shapes / eyedropper (no ink import).
+ * Supports path stamps plus simple fill / shapes / eyedropper (no vendor import).
  */
 
 import type {
   BrushCapabilities,
-  BrushDynamics,
   WebBrushEngine,
   WebBrushEngineOptions,
   BrushParams,
@@ -31,11 +30,8 @@ type StubStroke = {
   active: boolean;
   /** Extra stroke alpha folded in when merging a semi-transparent layer. */
   alpha: number;
-  /**
-   * Preset dynamics. The stub only honours `opacity` as extra alpha; thinning,
-   * taper, spacing and jitter are ink-only effects and are intentionally ignored.
-   */
-  dynamics?: BrushDynamics;
+  /** Stroke opacity the preset asked for; the stub only honours this knob. */
+  presetOpacity?: number;
 };
 
 type StubLayer = {
@@ -47,7 +43,7 @@ type StubLayer = {
   opacity: number;
 };
 
-const PATH_TOOLS = new Set<BrushTool>(["brush", "eraser", "glow", "spray"]);
+const PATH_TOOLS = new Set<BrushTool>(["brush", "eraser"]);
 const DRAG_TOOLS = new Set<BrushTool>(["gradient", "line", "rect", "ellipse"]);
 
 /**
@@ -160,7 +156,7 @@ class StubBrushEngine implements WebBrushEngine {
       points: [point],
       active: true,
       alpha: 1,
-      dynamics: this.params.dynamics,
+      presetOpacity: this.params.opacity ?? 1,
     };
     this.strokes.push(this.drawing);
     this.redraw();
@@ -627,15 +623,12 @@ class StubBrushEngine implements WebBrushEngine {
     target.globalCompositeOperation =
       stroke.tool === "eraser" ? "destination-out" : "source-over";
     target.fillStyle = stroke.color;
-    // Stub approximation: preset opacity becomes extra alpha; other dynamics are ink-only.
-    const presetOpacity = stroke.dynamics?.opacity != null ? stroke.dynamics.opacity : 1;
-    target.globalAlpha *= stroke.alpha * presetOpacity * (stroke.tool === "glow" ? 0.35 : 1);
+    target.globalAlpha *= stroke.alpha * (stroke.presetOpacity ?? 1);
     for (const point of stroke.points) {
       const radius =
         (stroke.size * (this.width / 640) * (0.35 + 0.65 * point.pressure)) / 2;
-      const jitter = stroke.tool === "spray" ? (Math.random() - 0.5) * radius : 0;
-      const x = point.x * this.width + jitter;
-      const y = point.y * this.height + jitter;
+      const x = point.x * this.width;
+      const y = point.y * this.height;
       target.beginPath();
       target.arc(x, y, Math.max(0.5, radius), 0, Math.PI * 2);
       target.fill();

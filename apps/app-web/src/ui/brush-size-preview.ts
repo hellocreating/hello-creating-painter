@@ -13,8 +13,6 @@ import type { BrushTool } from "@hcp/brush-api";
 const SIZED_TOOLS: ReadonlySet<BrushTool> = new Set<BrushTool>([
   "brush",
   "eraser",
-  "glow",
-  "spray",
   "line",
   "rect",
   "ellipse",

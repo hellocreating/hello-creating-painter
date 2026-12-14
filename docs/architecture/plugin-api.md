@@ -149,7 +149,7 @@ Pyawa 的边界规则要求「跨 ABI 只传裸数据与不透明句柄」，Pyt
 
 | 名称 | 消费者 | 机制 | 状态 |
 |------|--------|------|------|
-| **笔刷引擎契约** | 笔刷实现者（ink / stub / 未来 hokusai） | TS `BrushEngine` / Rust `BrushEngine` trait，由宿主工厂创建 | 已有；属于内部/集成边界 |
+| **笔刷引擎契约** | 笔刷实现者（core / stub） | TS `BrushEngine` / Rust `BrushEngine` trait，由宿主工厂创建 | 已有；属于内部/集成边界 |
 | **插件 API** | Pyawa 插件作者 | `hcp.*` 宿主函数 + 扩展点注册 + 权限代理 | 本文；P5 实现 |
 
 **硬规则：** 插件不能实现 `BrushEngine`，也不能拿到引擎实例。插件想扩展笔刷，v0 只允许**数据型笔刷预设**（`.abcbru`）；真正的引擎替换走未来的受信任模块通道（A7）。
@@ -591,19 +591,14 @@ hcp.formats.register_exporter(
 ```json
 {
   "format": "abcbru",
-  "version": 0,
+  "version": 1,
   "presets": [
     {
       "id": "org.example.brush.stamp",
       "label": "Stamp",
       "tool": "brush",
-      "dynamics": {
-        "thinning": 0.2,
-        "smoothing": 0.4,
-        "opacity": 1,
-        "flow": 0.8,
-        "spacing": 0.18
-      }
+      "presetId": "classic/pen",
+      "icon": "star"
     }
   ]
 }
@@ -1005,7 +1000,8 @@ def on_panel_event(panel_id, event):
 | 现有 | 现在是什么 | 与插件 API 的关系 |
 |------|------------|-------------------|
 | `packages/brush-api` | TS 笔刷引擎契约 | **不是**插件 API；未来由 Rust `hcp-brush-api` 接替 |
-| `packages/brush-engine-ink` / `stub` | 引擎实现 | 插件不能 import；未来由核心调度 |
+| `packages/brush-engine-stub` | 调试用引擎实现 | 插件不能 import；产品只走 `core` |
+| `crates/hcp-brush` + `third_party/hokusai` | **唯一笔刷实现**（`.myb` 预设，纯 Rust，wasm/FFI 共用） | 插件只能提供数据型预设，不能替换实现 |
 | `packages/gallery` | Web OPFS 图库过渡实现 | 插件通过 `hcp.gallery` 访问，未来换 `hcp-gallery` |
 | `apps/app-web` | Web 壳 + TS 过渡画板 | 未来只做渲染/平台适配；不放插件运行时 |
 | `crates/hcp-*` | Rust 骨架 | `hcp-plugin-host` 将依赖这些域 |
@@ -1018,7 +1014,7 @@ crates/
   hcp-plugin-host/      # Pyawa 嵌入、生命周期、能力代理、调度、审计
   hcp-document/         # 文档/图层/命令/撤销
   hcp-brush-api/        # 笔刷契约（非插件）
-  hcp-brush-ink/        # 默认笔刷
+  hcp-brush/            # 默认（且唯一）笔刷：hokusai + .myb
   hcp-file/             # .abccan/.abcbru 权威读写
   hcp-gallery/          # 图库索引
   hcp-animation/        # 动画（P3 后）
@@ -1192,21 +1188,14 @@ def safe_name(title):
 ```json
 {
   "format": "abcbru",
-  "version": 0,
+  "version": 1,
   "presets": [
     {
       "id": "org.hcp.examples.stamp-brush.stamp",
       "label": "Stamp",
       "tool": "brush",
-      "icon": "star",
-      "dynamics": {
-        "thinning": 0.1,
-        "smoothing": 0.3,
-        "opacity": 1,
-        "flow": 0.85,
-        "spacing": 0.2,
-        "randomJitter": 0.05
-      }
+      "presetId": "classic/pen",
+      "icon": "star"
     }
   ]
 }

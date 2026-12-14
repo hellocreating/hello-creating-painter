@@ -5,7 +5,6 @@
 
 import type {
   BrushCapabilities,
-  BrushDynamics,
   BrushParams,
   BrushTool,
   DocumentSnapshot,
@@ -58,7 +57,8 @@ export type RecordedStroke = {
   tool: BrushTool;
   color: string;
   size: number;
-  dynamics: BrushDynamics;
+  /** Engine preset key active for this stroke (`.myb` name). */
+  presetId?: string;
   seed: number;
   layerId: string;
   samples: RecordedSample[];
@@ -715,7 +715,7 @@ class CoreBrushEngine implements WebBrushEngine {
       tool: this.params.tool,
       color: this.params.color,
       size: this.params.size,
-      dynamics: { ...(this.params.dynamics ?? {}) },
+      presetId: this.params.presetId,
       seed: this.strokeSeed,
       layerId: this.strokeLayerId,
       samples: this.openSamples,
@@ -904,16 +904,23 @@ class CoreBrushEngine implements WebBrushEngine {
     if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
   }
 
-  /** Current brush color as straight RGBA. */
+  /** Current brush color as straight RGBA; `opacity` scales the alpha lane. */
   private rgba(): [number, number, number, number] {
     const [red, green, blue] = parseHex(this.params.color);
-    return [red, green, blue, 255];
+    return [red, green, blue, this.alphaByte()];
   }
 
-  /** Secondary color (gradient end) as straight RGBA. */
+  /** Secondary color (gradient end) as straight RGBA; shares the stroke alpha. */
   private rgba2(): [number, number, number, number] {
     const [red, green, blue] = parseHex(this.params.color2);
-    return [red, green, blue, 255];
+    return [red, green, blue, this.alphaByte()];
+  }
+
+  /** Stroke alpha as an 8-bit lane, clamped so a 0 opacity still paints nothing. */
+  private alphaByte(): number {
+    const raw = this.params.opacity;
+    if (raw == null) return 255;
+    return Math.max(0, Math.min(255, Math.round(raw * 255)));
   }
 
   /** Copies the Rust frame onto the host canvas. */

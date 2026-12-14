@@ -69,7 +69,6 @@ defineExpose({ rootEl });
             <span>引擎</span>
             <select id="engineSelect" v-model="engineChoice" class="engine-select" aria-label="笔刷引擎">
               <option value="core">core</option>
-              <option value="ink">ink</option>
               <option value="stub">stub</option>
             </select>
           </label>

@@ -825,7 +825,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       engine.setParams({
         tool: entry.tool,
         filled: entry.filled != null ? entry.filled : engine.getParams().filled,
-        dynamics: entry.dynamics,
+        presetId: entry.presetId,
       });
       // Fill and gradient have no mask semantics; picking them leaves mask mode
       // instead of silently painting the layer while the badge says otherwise.
@@ -895,12 +895,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   edgeSliders = createEdgeSliders({
     getSize: () => engine.getParams().size,
     setSize: (size) => applySize(String(size)),
-    getOpacity: () => engine.getParams().dynamics?.opacity ?? 1,
+    getOpacity: () => engine.getParams().opacity ?? 1,
     setOpacity: (opacity) => {
-      const current = engine.getParams().dynamics?.opacity ?? 1;
+      const current = engine.getParams().opacity ?? 1;
       if (Math.round(current * 100) === Math.round(opacity * 100)) return;
-      const dynamics = engine.getParams().dynamics ?? {};
-      engine.setParams({ dynamics: { ...dynamics, opacity } });
+      engine.setParams({ opacity });
     },
   });
 
@@ -1332,7 +1331,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           id: entry.id,
           label: entry.label,
           tool: entry.tool,
-          dynamics: entry.dynamics ?? {},
+          presetId: entry.presetId,
           icon: entry.icon,
         },
       ];
@@ -1632,8 +1631,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   });
 
+  /**
+   * Engine switch: only `core` and `stub` exist now, and the choice lives in the
+   * URL so a reload picks it up. `stub` is a deliberate debugging fallback.
+   */
   engineSelect?.addEventListener("change", () => {
-    const next = engineSelect.value === "ink" || engineSelect.value === "stub" ? engineSelect.value : "core";
+    const next = engineSelect.value === "stub" ? "stub" : "core";
     const url = new URL(window.location.href);
     url.searchParams.set("engine", next);
     url.searchParams.set("doc", documentId);

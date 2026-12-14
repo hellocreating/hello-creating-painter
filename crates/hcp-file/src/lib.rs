@@ -102,7 +102,8 @@ mod tests {
                 "id": " p1 ",
                 "label": " 圆头 ",
                 "tool": "brush",
-                "dynamics": { "opacity": 2, "unknown": 1, "taperStart": true },
+                "presetId": " classic/pen ",
+                "dynamics": { "opacity": 2, "unknown": 1 },
                 "icon": "brush"
             })],
             Some("  收藏  "),
@@ -111,8 +112,8 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&decode_abcbru(&text).unwrap()).unwrap();
         assert_eq!(parsed["name"], "收藏");
         assert_eq!(parsed["presets"][0]["id"], "p1");
-        assert_eq!(parsed["presets"][0]["dynamics"]["opacity"], 1.0);
-        assert!(parsed["presets"][0]["dynamics"].get("unknown").is_none());
-        assert_eq!(parsed["presets"][0]["dynamics"]["taperStart"], true);
+        assert_eq!(parsed["presets"][0]["presetId"], "classic/pen");
+        // Legacy shaping knobs are not part of the format any more.
+        assert!(parsed["presets"][0].get("dynamics").is_none());
     }
 }

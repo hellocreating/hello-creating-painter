@@ -19,7 +19,7 @@ npm install
 npm run dev
 ```
 
-浏览器打开终端提示的本地地址。默认引擎是 `core`。`/?engine=ink` 或 `/?engine=stub` 可切换。
+浏览器打开终端提示的本地地址。默认引擎是 `core`（唯一产品路径）。`/?engine=stub` 只用于换引擎调试。
 
 ## 网站发布
 
