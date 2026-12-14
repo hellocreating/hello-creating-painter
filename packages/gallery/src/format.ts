@@ -44,7 +44,8 @@ export type AbccanManifestV1 = {
   background: string;
   engineHint?: string;
   savedAt: string;
-  documentFile: "document.json" | "document.json.gz";
+  /** Legacy abccan JSON, or `document.hcpd` when the package is reconstructed from `.hcpcan`. */
+  documentFile: "document.json" | "document.json.gz" | "document.hcpd";
   layerFiles?: string[];
 };
 

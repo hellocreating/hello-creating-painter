@@ -1,6 +1,48 @@
-//! Axis-aligned line, rectangle, and ellipse stamps. Coordinates are pixel space.
+//! Axis-aligned line, rectangle, ellipse, and linear gradient stamps. Coordinates are pixel space.
 
 use crate::stamp_disk;
+
+/// Fills the layer with a linear gradient from `(x1,y1)` color `from` to `(x2,y2)` color `to`.
+///
+/// Pixels before the start get `from`; past the end get `to`. Midpoints lerp channels.
+pub fn paint_linear_gradient(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    from: [u8; 4],
+    to: [u8; 4],
+) {
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+    let len2 = dx * dx + dy * dy;
+    if len2 < 1e-6 {
+        for chunk in pixels.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&from);
+        }
+        return;
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let cx = x as f32 + 0.5;
+            let cy = y as f32 + 0.5;
+            let t = ((cx - x1) * dx + (cy - y1) * dy) / len2;
+            let t = t.clamp(0.0, 1.0);
+            let index = ((y * width + x) * 4) as usize;
+            pixels[index] = lerp_u8(from[0], to[0], t);
+            pixels[index + 1] = lerp_u8(from[1], to[1], t);
+            pixels[index + 2] = lerp_u8(from[2], to[2], t);
+            pixels[index + 3] = lerp_u8(from[3], to[3], t);
+        }
+    }
+}
+
+fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
+    (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+}
 
 /// Stamps a hard line. `diameter` is the stroke width in pixels.
 pub fn paint_line(

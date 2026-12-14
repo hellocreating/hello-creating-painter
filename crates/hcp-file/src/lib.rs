@@ -1,8 +1,7 @@
-//! In-memory `.abccan`, `.abcbru`, and `.hcpcan` codecs.
+//! In-memory `.hcpcan`, `.psd` (import/export), `.abcbru`, and read-only `.abccan` codecs.
 //!
-//! Callers hand in a relative-path → bytes table. Strokes and PNGs are opaque:
-//! gzip wraps the document bytes and unwraps them back to the same sequence.
-//! Nothing here reads the disk or a canvas.
+//! Default save/export is `.hcpcan`. PSD is interchange only. Nothing here reads
+//! the disk or a canvas.
 
 #![forbid(unsafe_code)]
 
@@ -11,6 +10,7 @@ mod abcbru;
 mod envelope;
 mod gzip;
 mod hcpcan;
+mod psd;
 
 pub use abccan::{
     decode_v0, decode_v1, encode_v0, encode_v1, file_map, DecodedV0, DecodedV1, EncodedPackage,
@@ -23,6 +23,7 @@ pub use envelope::{
 };
 pub use gzip::GZIP_THRESHOLD;
 pub use hcpcan::hcpcan_json;
+pub use psd::{decode_psd, encode_psd, psd_json, PsdDoc, PsdLayer, PsdLayerKind};
 
 #[cfg(test)]
 mod tests {

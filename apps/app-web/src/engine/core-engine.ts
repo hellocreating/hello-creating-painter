@@ -168,9 +168,8 @@ class CoreBrushEngine implements WebBrushEngine {
     return { ...this.params };
   }
 
-  /** Starts a stroke or a one-shot tool. Gradient is left for a later round. */
+  /** Starts a stroke or a one-shot tool. */
   beginStroke(sample: PointerSample): void {
-    if (!this.paints()) return;
     this.usingBrush = this.params.tool === "brush" || this.params.tool === "eraser";
     this.lastMs = sample.time ?? performance.now();
     this.brushFrom = null;
@@ -651,7 +650,6 @@ class CoreBrushEngine implements WebBrushEngine {
   private beginRecord(sample: PointerSample): void {
     if (
       this.params.tool === "eyedropper" ||
-      this.params.tool === "gradient" ||
       this.params.tool === "selectRect" ||
       this.params.tool === "selectLasso" ||
       this.params.tool === "selectWand"
@@ -690,11 +688,6 @@ class CoreBrushEngine implements WebBrushEngine {
       samples: this.openSamples,
     };
     this.openSamples = null;
-  }
-
-  /** True when this engine paints the tool. Gradient is deferred. */
-  private paints(): boolean {
-    return this.params.tool !== "gradient";
   }
 
   /**
@@ -808,6 +801,7 @@ class CoreBrushEngine implements WebBrushEngine {
       pressure,
       this.params.size,
       ...this.rgba(),
+      ...this.rgba2(),
       erase,
       toolCode(this.params.tool),
       this.params.filled,
@@ -834,6 +828,12 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Current brush color as straight RGBA. */
   private rgba(): [number, number, number, number] {
     const [red, green, blue] = parseHex(this.params.color);
+    return [red, green, blue, 255];
+  }
+
+  /** Secondary color (gradient end) as straight RGBA. */
+  private rgba2(): [number, number, number, number] {
+    const [red, green, blue] = parseHex(this.params.color2);
     return [red, green, blue, 255];
   }
 
@@ -942,6 +942,8 @@ function toolCode(tool: BrushTool): number {
       return 8;
     case "selectWand":
       return 9;
+    case "gradient":
+      return 10;
     default:
       return 0;
   }

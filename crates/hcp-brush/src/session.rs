@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand};
 use crate::surface::{DirtyRect, LayerTileSurface};
-use crate::{dab, flood_fill, paint_ellipse, paint_line, paint_rect};
+use crate::{dab, flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 
 /// Which edge of a pointer gesture this sample is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub enum Phase {
     Cancel,
 }
 
-/// Tool carried with a pointer sample. Gradient is intentionally absent.
+/// Tool carried with a pointer sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Brush,
@@ -34,6 +34,7 @@ pub enum Tool {
     SelectRect,
     SelectLasso,
     SelectWand,
+    Gradient,
 }
 
 impl Tool {
@@ -48,6 +49,7 @@ impl Tool {
             7 => Self::SelectRect,
             8 => Self::SelectLasso,
             9 => Self::SelectWand,
+            10 => Self::Gradient,
             _ => {
                 if erase {
                     Self::Eraser
@@ -69,6 +71,8 @@ pub struct Sample {
     pub pressure: f32,
     pub diameter: f32,
     pub color: [u8; 4],
+    /// Secondary color (gradient end). Ignored by tools that need one color.
+    pub color2: [u8; 4],
     pub erase: bool,
     pub tool: Tool,
     pub filled: bool,
@@ -85,6 +89,7 @@ struct ShapeDrag {
     start_y: f32,
     diameter: f32,
     color: [u8; 4],
+    color2: [u8; 4],
     erase: bool,
     filled: bool,
 }
@@ -194,7 +199,7 @@ impl Session {
                 self.document.end_stroke();
                 true
             }
-            Tool::Line | Tool::Rect | Tool::Ellipse => {
+            Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Gradient => {
                 if !self.document.begin_stroke() {
                     return false;
                 }
@@ -204,6 +209,7 @@ impl Session {
                     start_y: sample.y,
                     diameter: sample.diameter,
                     color: sample.color,
+                    color2: sample.color2,
                     erase: sample.erase,
                     filled: sample.filled,
                 });
@@ -413,14 +419,34 @@ impl Session {
             start_y: shape.start_y,
             diameter: shape.diameter,
             color: shape.color,
+            color2: shape.color2,
             erase: shape.erase,
             filled: shape.filled,
         };
         let (x1, y1) = self.to_px(shape.start_x, shape.start_y);
         let (x2, y2) = self.to_px(x, y);
-        let bounds = Self::shape_dirty_rect(x1, y1, x2, y2, shape.diameter, self.document.width(), self.document.height());
+        let (bounds, paint_bounds) = if matches!(shape.tool, Tool::Gradient) {
+            let full = DirtyRect {
+                x: 0,
+                y: 0,
+                width: self.document.width(),
+                height: self.document.height(),
+            };
+            (full, None)
+        } else {
+            let piece = Self::shape_dirty_rect(
+                x1,
+                y1,
+                x2,
+                y2,
+                shape.diameter,
+                self.document.width(),
+                self.document.height(),
+            );
+            (piece, Some((piece.x, piece.y, piece.width, piece.height)))
+        };
         self.stroke_dirty = Some(bounds);
-        self.document.paint_bounded(Some((bounds.x, bounds.y, bounds.width, bounds.height)), |pixels, width, height| match shape.tool {
+        self.document.paint_bounded(paint_bounds, |pixels, width, height| match shape.tool {
             Tool::Line => paint_line(pixels, width, height, x1, y1, x2, y2, shape.diameter, shape.color, shape.erase),
             Tool::Rect => paint_rect(
                 pixels,
@@ -448,6 +474,9 @@ impl Session {
                 shape.filled,
                 shape.erase,
             ),
+            Tool::Gradient => {
+                paint_linear_gradient(pixels, width, height, x1, y1, x2, y2, shape.color, shape.color2)
+            }
             _ => {}
         });
     }
