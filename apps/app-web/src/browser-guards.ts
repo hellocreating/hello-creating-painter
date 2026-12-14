@@ -1,8 +1,12 @@
 /**
  * Disables browser chrome that fights a painting shell: page pinch-zoom,
- * ctrl/cmd+wheel zoom, text selection callouts, and context menus outside
- * form fields. App-owned canvas pinch/pan stays in touch-gestures.
+ * Safari double-tap zoom, ctrl/cmd+wheel zoom, text selection callouts, and
+ * context menus outside form fields. App-owned canvas pinch/pan stays in
+ * touch-gestures.
  */
+
+/** Max gap between two taps that Safari treats as a page-zoom double-tap. */
+const DOUBLE_TAP_ZOOM_MS = 350;
 
 /** True when the event target is a field that still needs native editing UX. */
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -20,6 +24,23 @@ export function installBrowserGuards(): void {
   document.addEventListener("gesturestart", blockZoomGesture, { passive: false });
   document.addEventListener("gesturechange", blockZoomGesture, { passive: false });
   document.addEventListener("gestureend", blockZoomGesture, { passive: false });
+
+  // iOS Safari still double-tap zooms even with user-scalable=no (a11y override).
+  // Blocking the second touchend stops page zoom; leave form fields alone.
+  let lastTouchEndAt = 0;
+  document.addEventListener(
+    "touchend",
+    (event) => {
+      if (isEditableTarget(event.target)) return;
+      if (event.touches.length > 0) return;
+      const now = Date.now();
+      if (now - lastTouchEndAt <= DOUBLE_TAP_ZOOM_MS) {
+        event.preventDefault();
+      }
+      lastTouchEndAt = now;
+    },
+    { passive: false, capture: true },
+  );
 
   document.addEventListener(
     "wheel",
