@@ -22,14 +22,14 @@ body,
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+  /* Prefer tap over double-tap zoom; canvas sets touch-action: none itself. */
+  touch-action: manipulation;
 }
 
 /* Homepage ICP strip. #app keeps the rest of the viewport. */
 body {
   display: flex;
   flex-direction: column;
-  /* Blocks double-tap zoom; canvas/tools set touch-action: none themselves. */
-  touch-action: manipulation;
 }
 
 input,
