@@ -39,6 +39,8 @@ export type WorkerRequest =
       pressure: number;
       diameter: number;
       rgba: [number, number, number, number];
+      /** Gradient end; defaults to `rgba` when omitted. */
+      rgba2?: [number, number, number, number];
       erase: boolean;
       tool: number;
       filled: boolean;
@@ -87,7 +89,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true };
       case "open":
         return { id: msg.id, ok: true, result: core_open(msg.width, msg.height, msg.red, msg.green, msg.blue) };
-      case "stroke":
+      case "stroke": {
+        const color2 = msg.rgba2 ?? msg.rgba;
         return {
           id: msg.id,
           ok: true,
@@ -101,6 +104,10 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
             msg.rgba[1],
             msg.rgba[2],
             msg.rgba[3],
+            color2[0],
+            color2[1],
+            color2[2],
+            color2[3],
             msg.erase,
             msg.tool,
             msg.filled,
@@ -109,6 +116,7 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
             msg.ytilt,
           ),
         };
+      }
       case "strokeBatch":
         return {
           id: msg.id,
