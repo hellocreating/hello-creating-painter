@@ -926,7 +926,7 @@ body.is-dock-split-dragging * {
 
 .krita-picker {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 22px;
+  grid-template-columns: minmax(0, 1fr) var(--krita-history-cell, 22px);
   /* Tight like Krita: history column hugs the SV field. */
   column-gap: 2px;
   row-gap: 6px;
@@ -950,22 +950,22 @@ body.is-dock-split-dragging * {
   box-shadow: 0 0 0 1px #141414;
 }
 .krita-picker-history {
-  /* Krita-style: clear + dense flush strip, no spare gap beside the SV square. */
+  /* Krita-style: clear + dense flush strip of equal squares, no gaps. */
   display: flex;
   flex-direction: column;
   gap: 0;
   min-height: 0;
   height: 100%;
   align-self: stretch;
-  width: 22px;
+  width: var(--krita-history-cell, 22px);
 }
 .krita-history-clear,
 .krita-revert {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 18px;
+  width: var(--krita-history-cell, 22px);
+  height: var(--krita-history-cell, 22px);
   padding: 0;
   border: 0;
   background: transparent;
@@ -986,8 +986,10 @@ body.is-dock-split-dragging * {
   border: 1px solid var(--ui-line);
 }
 .krita-history-swatch {
+  /* Perfect squares, flush stack — width == height, no margin/gap/radius. */
   width: 100%;
-  height: 12px;
+  height: auto;
+  aspect-ratio: 1 / 1;
   padding: 0;
   margin: 0;
   border: 0;

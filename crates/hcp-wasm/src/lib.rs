@@ -154,7 +154,60 @@ mod bind {
         })
     }
 
+    /// Feeds many samples in one wasm call. Layout per sample in `coords` is
+    /// `[x, y, pressure, diameter, dtime, xtilt, ytilt]` (7 f32s). `colors` is
+    /// RGBA bytes per sample; `phases` / `tools` / `flags` are parallel u8 lanes
+    /// (`flags` bit0 = erase, bit1 = filled).
+    #[wasm_bindgen]
+    pub fn core_stroke_batch(
+        phases: &[u8],
+        coords: &[f32],
+        colors: &[u8],
+        tools: &[u8],
+        flags: &[u8],
+    ) -> bool {
+        let n = phases.len();
+        if coords.len() < n * 7 || colors.len() < n * 4 || tools.len() < n || flags.len() < n {
+            return false;
+        }
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        let mut samples = Vec::with_capacity(n);
+        for i in 0..n {
+            let Some(phase) = phase_of(u32::from(phases[i])) else {
+                return false;
+            };
+            let base = i * 7;
+            let erase = flags[i] & 1 != 0;
+            samples.push(Sample {
+                phase,
+                x: coords[base],
+                y: coords[base + 1],
+                pressure: coords[base + 2],
+                diameter: coords[base + 3],
+                color: [
+                    colors[i * 4],
+                    colors[i * 4 + 1],
+                    colors[i * 4 + 2],
+                    colors[i * 4 + 3],
+                ],
+                erase,
+                tool: hcp_brush::Tool::from_code(u32::from(tools[i]), erase),
+                filled: flags[i] & 2 != 0,
+                dtime: f64::from(coords[base + 4]),
+                xtilt: coords[base + 5],
+                ytilt: coords[base + 6],
+            });
+        }
+        session.stroke_many(&samples)
+    }
+
     /// Last brush dirty rectangle as `[x, y, width, height]`, or empty when none.
+    /// Flushes deferred brush tiles into the layer first.
     #[wasm_bindgen]
     pub fn core_last_dirty() -> Vec<u32> {
         let Ok(mut guard) = CORE.lock() else {

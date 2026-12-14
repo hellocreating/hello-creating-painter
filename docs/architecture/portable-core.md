@@ -142,6 +142,26 @@
 
 ---
 
+## 6.1 StrokeRuntime / 移动 Web 流畅 / 原生复用
+
+产品门槛：
+
+1. **Web 手机/平板浏览器**中速拖笔跟手（主线程不被同步 dab 占满）。
+2. **桌面/移动原生壳**只链 `hcp-ffi`，零第二套笔刷；笔中不得在 UI 线程跑 `stroke_to`。
+3. **原生可更快**：后台线程、平台贴屏/GPU blit；下限是不复现 Web 主线程同步笔刷坑。
+
+共享契约（`hcp-wasm` 与 `hcp-ffi` 同形）：
+
+- `Session::stroke` / `stroke_many`（批量采样）
+- 笔中 **延迟 tile→层 flush**：脏瓦片在 `take_dirty_rect` / 抬笔时再写入图层
+- 壳侧背压：最多一帧一批 move、未发送指针被覆盖合并、历史/autosave/缩略图禁止进笔中队列
+- Web：`core_stroke_batch` + Dedicated Worker 脚手架（`paint-worker` / `paint-bridge`）；Session 权威仍在领域 crate
+- 弃用：Web 专用假笔刷；JS 侧再拆 N 次 `stroke_to`（hokusai 已沿段布 dab）；无背压的盲目 Worker 队列
+
+壳接入验收（`verify-native-reuse-perf`）：调用栈只进 `hcp-ffi`；同一像素夹具与 wasm 一致；UI 线程无同步 dab；跟手 ≥ Web 门槛并尽量更好。
+
+---
+
 ## 7. 切片 1 验收
 
 1. `cargo test --workspace` 覆盖：建夹、重名、移入回收站时封面被清掉、跨夹开关关闭时移动清封面、打开时保留、脏 `coverDocId` 读出来为空、最近列表上限、v0 与 v1 往返且 `strokes` 原样保留。

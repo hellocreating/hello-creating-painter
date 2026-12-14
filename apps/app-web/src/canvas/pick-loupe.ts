@@ -7,13 +7,13 @@
 import { shellScale } from "../shell-scale";
 
 /** Outer diameter of the loupe in CSS px (pre-scale). */
-const LOUPE_SIZE_PX = 120;
-/** Ring thickness around the magnifier. */
-const RING_WIDTH_PX = 16;
+const LOUPE_SIZE_PX = 128;
+/** Ring thickness around the magnifier (new colour on top, old on bottom). */
+const RING_WIDTH_PX = 18;
 /** Source neighbourhood half-size in canvas bitmap pixels. */
-const SAMPLE_RADIUS_PX = 6;
-/** Lift the loupe above the finger so it stays visible while sampling. */
-const FINGER_OFFSET_Y_PX = 56;
+const SAMPLE_RADIUS_PX = 8;
+/** Lift the loupe above the finger / pen tip so the hand does not cover it. */
+const FINGER_OFFSET_Y_PX = 64;
 
 export type PickLoupeHandle = {
   /** Opens the loupe at the first sample point with the pre-pick colour. */

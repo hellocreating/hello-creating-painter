@@ -133,9 +133,22 @@ impl Session {
         })
     }
 
-    /// Rectangle dirtied by the last brush/eraser samples, then cleared.
+    /// Flushes deferred brush tiles into the layer, then returns and clears the dirty rect.
     pub fn take_dirty_rect(&mut self) -> Option<DirtyRect> {
+        self.flush_pending_brush();
         self.stroke_dirty.take()
+    }
+
+    /// Feeds several samples in order. Brush dab spacing and tile flush are batched inside.
+    pub fn stroke_many(&mut self, samples: &[Sample]) -> bool {
+        if samples.is_empty() {
+            return false;
+        }
+        let mut ok = true;
+        for sample in samples {
+            ok = self.stroke(*sample) && ok;
+        }
+        ok
     }
 
     /// Feeds one pointer sample. Shapes preview until end; fill and the eyedropper finish on begin.
@@ -346,7 +359,8 @@ impl Session {
         self.surface.begin_stroke(pixels, width, height);
     }
 
-    /// Runs one hokusai stroke_to and flushes dirty tiles into the open layer.
+    /// Runs one hokusai `stroke_to`. Dab spacing along the segment is inside
+    /// hokusai; tile→layer conversion waits for `take_dirty_rect` / finish.
     fn apply_brush_sample(&mut self, sample: Sample, is_begin: bool) {
         let erase = sample.erase || matches!(sample.tool, Tool::Eraser);
         apply_stroke_style(&mut self.brush, sample.diameter, sample.color, erase);
@@ -377,11 +391,17 @@ impl Session {
             dtime,
         );
         let _ = self.surface.end_atomic();
-        self.flush_surface();
+        if let Some(piece) = self.surface.dirty_aabb() {
+            self.stroke_dirty = Some(match self.stroke_dirty {
+                Some(existing) => existing.union(piece),
+                None => piece,
+            });
+        }
     }
 
-    /// Flushes slow_tracking lag on pen-up before the document stroke commits.
+    /// Flushes deferred tiles, then finishes slow_tracking lag on pen-up.
     fn finish_brush_stroke(&mut self) {
+        self.flush_pending_brush();
         self.surface.begin_atomic();
         self.brush
             .finish_stroke(&mut self.brush_state, &mut self.surface);
@@ -389,6 +409,16 @@ impl Session {
         self.flush_surface();
         self.surface.clear();
         self.brush_state.reset();
+    }
+
+    /// Writes any dirty tiles into the open layer (once per present / pen-up).
+    fn flush_pending_brush(&mut self) {
+        if self.surface.in_atomic() {
+            let _ = self.surface.end_atomic();
+        }
+        if self.surface.dirty_tile_count() > 0 {
+            self.flush_surface();
+        }
     }
 
     /// Writes dirty tiles into the open layer and unions the dirty rectangle.

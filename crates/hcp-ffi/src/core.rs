@@ -99,6 +99,65 @@ pub unsafe extern "C" fn hcp_core_stroke(
     }
 }
 
+/// Feeds `count` samples in one call (StrokeRuntime batch).
+/// Each sample is 13 little-endian f32 values:
+/// `phase, x, y, pressure, diameter, r, g, b, a, tool, flags, dtime, xtilt`
+/// followed by one more f32 `ytilt` — 14 floats total per sample:
+/// phase, x, y, pressure, diameter, r, g, b, a, tool, flags, dtime, xtilt, ytilt.
+/// `flags`: bit0 erase, bit1 filled (encoded as the integer value of those bits).
+///
+/// # Safety
+/// `samples` must point to `count * 14` readable f32 values. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_stroke_batch(samples: *const f32, count: usize) -> i32 {
+    if samples.is_null() && count > 0 {
+        return HCP_BAD_INPUT;
+    }
+    let Some(ok) = with_session(|session| {
+        let mut list = Vec::with_capacity(count);
+        for i in 0..count {
+            let base = unsafe { samples.add(i * 14) };
+            let phase = match unsafe { *base } as u32 {
+                0 => Phase::Begin,
+                1 => Phase::Move,
+                2 => Phase::End,
+                3 => Phase::Cancel,
+                _ => return false,
+            };
+            let flags = unsafe { *base.add(10) } as u32;
+            let erase = flags & 1 != 0;
+            let tool = Tool::from_code(unsafe { *base.add(9) } as u32, erase);
+            list.push(Sample {
+                phase,
+                x: unsafe { *base.add(1) },
+                y: unsafe { *base.add(2) },
+                pressure: unsafe { *base.add(3) },
+                diameter: unsafe { *base.add(4) },
+                color: [
+                    unsafe { *base.add(5) } as u8,
+                    unsafe { *base.add(6) } as u8,
+                    unsafe { *base.add(7) } as u8,
+                    unsafe { *base.add(8) } as u8,
+                ],
+                erase,
+                tool,
+                filled: flags & 2 != 0,
+                dtime: f64::from(unsafe { *base.add(11) }),
+                xtilt: unsafe { *base.add(12) },
+                ytilt: unsafe { *base.add(13) },
+            });
+        }
+        session.stroke_many(&list)
+    }) else {
+        return HCP_BAD_INPUT;
+    };
+    if ok {
+        HCP_OK
+    } else {
+        HCP_REJECTED
+    }
+}
+
 /// Writes the last brush dirty rectangle as four i32s: x, y, width, height.
 /// When nothing was dirtied, `needed` is 0 and the call returns OK with empty output.
 ///
