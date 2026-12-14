@@ -15,6 +15,19 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return Boolean(el);
 }
 
+/**
+ * True for chrome that must keep rapid taps (undo, tools, menus).
+ * Double-tap zoom blocking must not swallow their click/pointerup.
+ */
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      "button, a, input, textarea, select, label, summary, option, [role='button'], [role='menuitem'], [contenteditable='true']",
+    ),
+  );
+}
+
 /** Installs one-shot document listeners; safe to call once at boot. */
 export function installBrowserGuards(): void {
   const blockZoomGesture = (event: Event): void => {
@@ -26,12 +39,12 @@ export function installBrowserGuards(): void {
   document.addEventListener("gestureend", blockZoomGesture, { passive: false });
 
   // iOS Safari still double-tap zooms even with user-scalable=no (a11y override).
-  // Blocking the second touchend stops page zoom; leave form fields alone.
+  // Only block on non-interactive surfaces so toolbar taps stay 1:1 with presses.
   let lastTouchEndAt = 0;
   document.addEventListener(
     "touchend",
     (event) => {
-      if (isEditableTarget(event.target)) return;
+      if (isEditableTarget(event.target) || isInteractiveTarget(event.target)) return;
       if (event.touches.length > 0) return;
       const now = Date.now();
       if (now - lastTouchEndAt <= DOUBLE_TAP_ZOOM_MS) {
