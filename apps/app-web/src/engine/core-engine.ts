@@ -21,9 +21,9 @@ import { clampMappedPressure } from "../canvas/pressure-settings";
 import {
   core_document_export,
   core_document_import,
+  core_dirty_rects,
   core_frame,
   core_frame_rect,
-  core_last_dirty,
   core_layer,
   core_layer_rgba,
   core_load_rgba,
@@ -118,8 +118,13 @@ class CoreBrushEngine implements WebBrushEngine {
   private layerRecords: object[] = [];
   /** One upload per frame. Pointer events only queue the rectangle they dirtied. */
   private presentFrame: number | null = null;
-  private strokeDirty: DirtyRect | null = null;
-  private needsFullPresent = false;
+  /**
+   * Rectangles the core reported since the last present. The core hands back
+   * bands (one per dirty tile row), so a stroke presents exactly what it
+   * touched instead of a whole frame. Edits that can repaint anywhere (undo,
+   * layer ops) call `present()` directly instead of queueing rects.
+   */
+  private pendingRects: DirtyRect[] = [];
   /** Reused host buffers so thick strokes do not allocate a full frame every tick. */
   private frameScratch: Uint8ClampedArray | null = null;
   private frameImage: ImageData | null = null;
@@ -213,11 +218,8 @@ class CoreBrushEngine implements WebBrushEngine {
     }
     if (this.params.tool === "fill" || this.params.tool === "selectWand") {
       this.painting = false;
-      this.needsFullPresent = this.params.tool === "fill";
-    } else if (this.painting && !this.usingBrush && !this.strokeDirty && !isSelectTool(this.params.tool)) {
-      this.needsFullPresent = true;
     }
-    if (this.needsFullPresent || this.strokeDirty) this.schedulePresent();
+    this.schedulePresent();
   }
 
   /**
@@ -231,7 +233,6 @@ class CoreBrushEngine implements WebBrushEngine {
     else {
       this.flushBrushMoves();
       this.send(1, sample);
-      if (!this.strokeDirty && !isSelectTool(this.params.tool)) this.needsFullPresent = true;
     }
     this.schedulePresent();
   }
@@ -258,7 +259,6 @@ class CoreBrushEngine implements WebBrushEngine {
       } else {
         this.flushBrushMoves();
         this.send(2, last);
-        if (!this.strokeDirty && !isSelectTool(this.params.tool)) this.needsFullPresent = true;
         this.flushPresent();
       }
       this.painting = false;
@@ -272,8 +272,7 @@ class CoreBrushEngine implements WebBrushEngine {
     this.brushFrom = null;
     this.pendingMoves = [];
     this.openSamples = null;
-    this.strokeDirty = null;
-    this.needsFullPresent = false;
+    this.pendingRects = [];
     this.cancelPresent();
     if (!this.painting) return;
     this.send(3, { x: 0, y: 0 });
@@ -674,8 +673,7 @@ class CoreBrushEngine implements WebBrushEngine {
   destroy(): void {
     this.painting = false;
     this.brushFrom = null;
-    this.strokeDirty = null;
-    this.needsFullPresent = false;
+    this.pendingRects = [];
     this.cancelPresent();
   }
 
@@ -832,20 +830,17 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Flushes deferred brush tiles once per frame, then presents the dirty rect
-   * (or the full frame for shapes/fill).
+   * Flushes deferred brush tiles once per frame, then presents every rectangle
+   * the core reported. Fill and gradient commit a document-sized rect, so they
+   * still repaint fully — but because the core said so, not because the shell
+   * guesses from a dirty area.
    */
   private publish(): void {
     this.flushBrushMoves();
-    this.noteDirty();
-    const dirty = this.strokeDirty;
-    this.strokeDirty = null;
-    if (this.needsFullPresent) {
-      this.needsFullPresent = false;
-      this.present();
-      return;
-    }
-    if (dirty) this.presentRect(dirty);
+    this.collectDirty();
+    const rects = this.pendingRects;
+    this.pendingRects = [];
+    for (const rect of rects) this.presentRect(rect);
   }
 
   /** Sends one sample with default pressure/tilt/dtime for shapes and one-shots. */
@@ -892,16 +887,21 @@ class CoreBrushEngine implements WebBrushEngine {
     );
   }
 
-  /** Unions the core's latest dirty rectangle into the pending present. */
-  private noteDirty(): void {
-    const dirty = core_last_dirty();
-    if (dirty.length !== 4) return;
-    const clamped = clampDirty(
-      { x: dirty[0]!, y: dirty[1]!, width: dirty[2]!, height: dirty[3]! },
-      this.width,
-      this.height,
-    );
-    if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
+  /**
+   * Pulls every rectangle the core dirtied since the last present.
+   * `core_dirty_rects` flushes deferred tiles first, so this is also the point
+   * where a frame's dabs reach the layer.
+   */
+  private collectDirty(): void {
+    const flat = core_dirty_rects();
+    for (let i = 0; i + 3 < flat.length; i += 4) {
+      const clamped = clampDirty(
+        { x: flat[i]!, y: flat[i + 1]!, width: flat[i + 2]!, height: flat[i + 3]! },
+        this.width,
+        this.height,
+      );
+      if (clamped) this.pendingRects.push(clamped);
+    }
   }
 
   /** Current brush color as straight RGBA; `opacity` scales the alpha lane. */
@@ -923,11 +923,11 @@ class CoreBrushEngine implements WebBrushEngine {
     return Math.max(0, Math.min(255, Math.round(raw * 255)));
   }
 
-  /** Copies the Rust frame onto the host canvas. */
+  /** Copies the whole Rust frame onto the host canvas. */
   private present(): void {
     // Commit any deferred brush tiles before compositing the full frame.
-    this.noteDirty();
-    this.strokeDirty = null;
+    this.collectDirty();
+    this.pendingRects = [];
     const frame = core_frame();
     const need = this.width * this.height * 4;
     if (frame.length !== need) return;
@@ -941,23 +941,16 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /**
    * Copies one composited rectangle onto the host canvas.
-   * Oversized dirty unions (thick strokes) fall back to a full present so we
-   * do not allocate a near-canvas ImageData on every frame.
+   *
+   * No size threshold and no fallback: the core already merged its dirty tiles
+   * into bands, so a thick stroke costs its bands and a full-canvas rect (paper
+   * swap, gradient commit) is a legitimate whole-frame present.
    */
   private presentRect(rect: DirtyRect): void {
     const area = rect.width * rect.height;
-    const full = this.width * this.height;
     if (area <= 0) return;
-    if (area > full * 0.35) {
-      this.present();
-      return;
-    }
-    // `publish` already flushed via `noteDirty`; composite the dirtied rectangle.
     const frame = core_frame_rect(rect.x, rect.y, rect.width, rect.height);
-    if (frame.length !== area * 4) {
-      this.present();
-      return;
-    }
+    if (frame.length !== area * 4) return;
     this.ensureRectPool(rect.width, rect.height);
     const stride = this.rectCapW * 4;
     const rowBytes = rect.width * 4;

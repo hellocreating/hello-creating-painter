@@ -187,6 +187,32 @@ pub unsafe extern "C" fn hcp_core_last_dirty(out_ptr: *mut u8, out_len: usize, n
     unsafe { write_out(&bytes, out_ptr, out_len, needed) }
 }
 
+/// Writes every dirty rectangle as packed little-endian u32 quads
+/// (x, y, width, height per rectangle). Lets a native shell present bands
+/// instead of whole frames.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_dirty_rects(out_ptr: *mut u8, out_len: usize, needed: *mut usize) -> i32 {
+    let Some(bytes) = with_session(|session| {
+        let mut raw = Vec::new();
+        for rect in session.take_dirty_rects() {
+            if rect.is_empty() {
+                continue;
+            }
+            raw.extend_from_slice(&rect.x.to_le_bytes());
+            raw.extend_from_slice(&rect.y.to_le_bytes());
+            raw.extend_from_slice(&rect.width.to_le_bytes());
+            raw.extend_from_slice(&rect.height.to_le_bytes());
+        }
+        raw
+    }) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
 /// Copies one paint layer's straight RGBA by id. Empty when missing or a group.
 ///
 /// # Safety

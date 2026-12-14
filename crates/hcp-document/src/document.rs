@@ -1,5 +1,7 @@
 //! Layer stack and the undo log. Pixel bytes are straight RGBA8, row-major.
 
+use std::sync::Arc;
+
 use crate::blend::{blend_pixel, BlendMode};
 
 /// In-memory undo depth. Each pixel step keeps a full-layer RGBA buffer; 64
@@ -63,8 +65,10 @@ pub(crate) struct Layer {
 
 pub(crate) struct StrokeBase {
     pub(crate) index: usize,
-    pub(crate) pixels: Vec<u8>,
-    pub(crate) mask: Option<Vec<u8>>,
+    /// Snapshot shared with the tile surface, which seeds its tiles from it.
+    /// Sharing keeps pen-down at one full-frame copy instead of two.
+    pub(crate) pixels: Arc<Vec<u8>>,
+    pub(crate) mask: Option<Arc<Vec<u8>>>,
 }
 
 pub(crate) enum UndoStep {
@@ -395,8 +399,8 @@ impl Document {
         }
         self.live = Some(StrokeBase {
             index: self.active,
-            pixels: layer.pixels.clone(),
-            mask: layer.mask.clone(),
+            pixels: Arc::new(layer.pixels.clone()),
+            mask: layer.mask.clone().map(Arc::new),
         });
         true
     }
@@ -471,6 +475,32 @@ impl Document {
     where
         F: FnOnce(&mut [u8], u32, u32),
     {
+        self.write_mask(true, bounds, paint)
+    }
+
+    /// Writes mask bytes without the selection restore pass, so the caller can
+    /// clip a known rectangle itself.
+    pub fn paint_mask_unclipped<F>(&mut self, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
+        self.write_mask(false, None, paint)
+    }
+
+    /// Restores the open stroke's mask outside the selection, limited to `bounds`.
+    pub fn clip_open_mask(&mut self, bounds: Option<(u32, u32, u32, u32)>) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let index = live.index;
+        self.clip_layer_mask_to_selection(index, bounds);
+    }
+
+    /// Writes the open layer's mask buffer.
+    fn write_mask<F>(&mut self, clip: bool, bounds: Option<(u32, u32, u32, u32)>, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
         let Some(live) = &self.live else {
             return false;
         };
@@ -482,7 +512,9 @@ impl Document {
         let height = self.height;
         let mask = self.layers[index].mask.as_mut().expect("mask checked");
         paint(mask, width, height);
-        self.clip_layer_mask_to_selection(index, bounds);
+        if clip {
+            self.clip_layer_mask_to_selection(index, bounds);
+        }
         true
     }
 
@@ -502,10 +534,10 @@ impl Document {
             return;
         };
         let index = live.index;
-        self.layers[index].pixels.clone_from(&live.pixels);
-        match (&mut self.layers[index].mask, &live.mask) {
+        self.layers[index].pixels.clone_from(live.pixels.as_ref());
+        match (&mut self.layers[index].mask, live.mask.as_deref()) {
             (Some(dst), Some(src)) => dst.clone_from(src),
-            (dst, src) => *dst = src.clone(),
+            (dst, src) => *dst = src.map(|src| src.to_vec()),
         }
     }
 
@@ -514,20 +546,42 @@ impl Document {
         self.live.as_ref().map(|live| live.pixels.as_slice())
     }
 
+    /// Borrow of the open stroke's undo snapshot mask, when the layer has one.
+    pub fn stroke_base_mask(&self) -> Option<&[u8]> {
+        self.live
+            .as_ref()
+            .and_then(|live| live.mask.as_deref())
+            .map(|mask| mask.as_slice())
+    }
+
+    /// Shared borrow of the stroke base pixels, so tile seeding costs no copy.
+    pub fn stroke_base_pixels_shared(&self) -> Option<&Arc<Vec<u8>>> {
+        self.live.as_ref().map(|live| &live.pixels)
+    }
+
+    /// Shared borrow of the stroke base mask, when the layer has one.
+    pub fn stroke_base_mask_shared(&self) -> Option<&Arc<Vec<u8>>> {
+        self.live.as_ref().and_then(|live| live.mask.as_ref())
+    }
+
     /// Commits the open stroke when pixels or the mask changed.
     pub fn end_stroke(&mut self) -> bool {
         let Some(before) = self.live.take() else {
             return false;
         };
         let layer = &self.layers[before.index];
-        if layer.pixels == before.pixels && layer.mask == before.mask {
+        if layer.pixels == *before.pixels
+            && layer.mask.as_deref() == before.mask.as_deref().map(|mask| mask.as_slice())
+        {
             return false;
         }
         self.redo.clear();
         self.push_undo(UndoStep::Pixels {
             index: before.index,
-            before: before.pixels,
-            before_mask: before.mask,
+            before: Arc::try_unwrap(before.pixels).unwrap_or_else(|shared| shared.as_ref().clone()),
+            before_mask: before
+                .mask
+                .map(|mask| Arc::try_unwrap(mask).unwrap_or_else(|shared| shared.as_ref().clone())),
             label: "笔画".to_string(),
         });
         true
@@ -538,8 +592,11 @@ impl Document {
         let Some(before) = self.live.take() else {
             return;
         };
-        self.layers[before.index].pixels = before.pixels;
-        self.layers[before.index].mask = before.mask;
+        self.layers[before.index].pixels =
+            Arc::try_unwrap(before.pixels).unwrap_or_else(|shared| shared.as_ref().clone());
+        self.layers[before.index].mask = before
+            .mask
+            .map(|mask| Arc::try_unwrap(mask).unwrap_or_else(|shared| shared.as_ref().clone()));
     }
 
     /// Routes later dabs into the active layer's mask. Ignored when that layer has no mask.

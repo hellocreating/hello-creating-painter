@@ -2,8 +2,21 @@
 //!
 //! Tiles stay in fix15 premultiplied linear space during a stroke. Dirty tiles
 //! convert to straight sRGB8 and overwrite the matching region in the layer.
+//!
+//! Two invariants keep painting cheap:
+//!
+//! 1. The dirty set only grows by `insert`; the bounding box is maintained
+//!    incrementally, so a stroke never rescans every touched tile.
+//! 2. `flush` drains the set once and reports a short list of rectangles. The
+//!    caller presents those, never a whole frame.
+//!
+//! The same surface also paints layer masks: `begin_mask_stroke` seeds tiles
+//! with the mask as grey RGBA, and `flush_mask_into` reads premultiplied luma
+//! back as coverage. That keeps soft brush edges in masks instead of the hard
+//! disk stamp the old path used.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use hokusai::color::{linear_to_srgb, srgb_to_linear};
 use hokusai::fix15;
@@ -20,12 +33,22 @@ pub struct DirtyRect {
 }
 
 impl DirtyRect {
+    /// True when the rectangle covers at least one pixel.
+    pub fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+
+    /// Document area in pixels.
+    pub fn area(self) -> u64 {
+        u64::from(self.width) * u64::from(self.height)
+    }
+
     /// Grows this rectangle to cover `other`.
     pub fn union(self, other: Self) -> Self {
-        if self.width == 0 || self.height == 0 {
+        if self.is_empty() {
             return other;
         }
-        if other.width == 0 || other.height == 0 {
+        if other.is_empty() {
             return self;
         }
         let x0 = self.x.min(other.x);
@@ -39,17 +62,62 @@ impl DirtyRect {
             height: y1 - y0,
         }
     }
+
+    /// Clamps the rectangle to a document of `width` × `height`.
+    pub fn clamp_to(self, width: u32, height: u32) -> Option<Self> {
+        let x0 = self.x.min(width);
+        let y0 = self.y.min(height);
+        let x1 = (self.x + self.width).min(width);
+        let y1 = (self.y + self.height).min(height);
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        Some(Self {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
+    }
 }
 
-/// 64×64 fix15 tiles that seed from, and flush back into, layer RGBA.
+/// What the open stroke is painting into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceTarget {
+    /// Layer RGBA (brush, smudge): tiles are seeded from the layer and flush
+    /// overwrites the touched pixels.
+    Color,
+    /// Layer mask: tiles accumulate dab coverage and flush moves mask values
+    /// toward hidden (paint) or revealed (eraser).
+    Mask,
+    /// Layer alpha: tiles accumulate dab coverage and flush removes that much
+    /// paint. hokusai's `alpha_eraser` blends toward a transparent brush color,
+    /// which is a no-op for an opaque eraser, so coverage is read instead.
+    Erase,
+}
+
+/// 64×64 fix15 tiles that seed from, and flush back into, a layer buffer.
+///
+/// `base` is the stroke-start snapshot the tiles are lazily seeded from, so an
+/// untouched tile costs nothing even on a large canvas.
 pub struct LayerTileSurface {
     tiles: HashMap<(i32, i32), Box<TilePixels>>,
-    dirty: HashSet<(i32, i32)>,
+    /// Distinct dirty tiles in first-touch order; `dirty_set` guards duplicates.
+    dirty: Vec<(i32, i32)>,
+    dirty_set: HashSet<(i32, i32)>,
+    /// Incremental union of the dirty tiles, in document pixels.
+    bounds: Option<DirtyRect>,
     in_atomic: bool,
+    target: SurfaceTarget,
     width: u32,
     height: u32,
-    /// Straight sRGB8 snapshot of the open layer at stroke begin (for tile seed).
-    base: Vec<u8>,
+    /// Straight sRGB8 (color) or A8-as-grey (mask) snapshot at stroke begin.
+    /// Shared with the document's stroke base: pen-down makes one copy, not two.
+    base: Arc<Vec<u8>>,
+    /// Bytes per pixel in `base`: 4 for RGBA, 1 for a mask.
+    base_bpp: usize,
+    /// Mask strokes: true when the dab reveals paint instead of hiding it.
+    reveal: bool,
 }
 
 impl Default for LayerTileSurface {
@@ -63,26 +131,63 @@ impl LayerTileSurface {
     pub fn new() -> Self {
         Self {
             tiles: HashMap::new(),
-            dirty: HashSet::new(),
+            dirty: Vec::new(),
+            dirty_set: HashSet::new(),
+            bounds: None,
             in_atomic: false,
+            target: SurfaceTarget::Color,
             width: 0,
             height: 0,
-            base: Vec::new(),
+            base: Arc::new(Vec::new()),
+            base_bpp: 4,
+            reveal: false,
         }
     }
 
-    /// Clears tiles and seeds from the open layer's straight RGBA.
-    pub fn begin_stroke(&mut self, pixels: &[u8], width: u32, height: u32) {
+    /// Prepares a color stroke seeded from the layer's stroke-base pixels.
+    pub fn begin_color_stroke(&mut self, pixels: Arc<Vec<u8>>, width: u32, height: u32) {
+        self.begin(pixels, width, height, SurfaceTarget::Color);
+    }
+
+    /// Prepares a mask stroke. Dabs accumulate coverage on a clean surface and
+    /// the flush blends the starting mask toward hidden (`reveal = false`) or
+    /// revealed (`reveal = true`) by that coverage, so mask edges are as soft
+    /// as the brush instead of a hard disk.
+    pub fn begin_mask_stroke(&mut self, mask: Arc<Vec<u8>>, reveal: bool, width: u32, height: u32) {
+        self.begin(mask, width, height, SurfaceTarget::Mask);
+        self.reveal = reveal;
+    }
+
+    /// Prepares an eraser stroke. Dabs land on a transparent surface so the
+    /// tile alpha is exactly the brush coverage; the flush applies it as
+    /// "remove this much paint" instead of painting toward a color.
+    pub fn begin_erase_stroke(&mut self, width: u32, height: u32) {
+        self.begin(Arc::new(Vec::new()), width, height, SurfaceTarget::Erase);
+    }
+
+    fn begin(&mut self, source: Arc<Vec<u8>>, width: u32, height: u32, target: SurfaceTarget) {
         self.tiles.clear();
         self.dirty.clear();
+        self.dirty_set.clear();
+        self.bounds = None;
         self.in_atomic = false;
+        self.target = target;
         self.width = width;
         self.height = height;
-        let needed = (width as usize).saturating_mul(height as usize).saturating_mul(4);
-        self.base = if pixels.len() >= needed {
-            pixels[..needed].to_vec()
+        self.base_bpp = match target {
+            SurfaceTarget::Color => 4,
+            SurfaceTarget::Mask => 1,
+            // No seed: the eraser must not start from the layer's paint.
+            SurfaceTarget::Erase => 4,
+        };
+        if target != SurfaceTarget::Mask {
+            self.reveal = false;
+        }
+        let needed = (width as usize).saturating_mul(height as usize).saturating_mul(self.base_bpp);
+        self.base = if source.len() >= needed {
+            source
         } else {
-            vec![0; needed]
+            Arc::new(vec![0; needed])
         };
     }
 
@@ -90,10 +195,17 @@ impl LayerTileSurface {
     pub fn clear(&mut self) {
         self.tiles.clear();
         self.dirty.clear();
+        self.dirty_set.clear();
+        self.bounds = None;
         self.in_atomic = false;
         self.width = 0;
         self.height = 0;
-        self.base.clear();
+        self.base = Arc::new(Vec::new());
+    }
+
+    /// What this surface currently paints into.
+    pub fn target(&self) -> SurfaceTarget {
+        self.target
     }
 
     /// Whether an atomic dab batch is open (flush still pending).
@@ -101,105 +213,205 @@ impl LayerTileSurface {
         self.in_atomic
     }
 
-    /// Number of tiles waiting to flush into the layer.
+    /// Number of tiles waiting to flush.
     pub fn dirty_tile_count(&self) -> usize {
         self.dirty.len()
     }
 
-    /// Axis-aligned union of currently dirty tiles without converting pixels.
-    pub fn dirty_aabb(&self) -> Option<DirtyRect> {
-        if self.dirty.is_empty() || self.width == 0 || self.height == 0 {
-            return None;
-        }
-        let ts = TILE_SIZE as i32;
-        let mut rect: Option<DirtyRect> = None;
-        for &(tx, ty) in &self.dirty {
-            let x0 = (tx * ts).max(0) as u32;
-            let y0 = (ty * ts).max(0) as u32;
-            if x0 >= self.width || y0 >= self.height {
-                continue;
-            }
-            let x1 = ((tx + 1) * ts).max(0) as u32;
-            let y1 = ((ty + 1) * ts).max(0) as u32;
-            let x1 = x1.min(self.width);
-            let y1 = y1.min(self.height);
-            if x1 <= x0 || y1 <= y0 {
-                continue;
-            }
-            let piece = DirtyRect {
-                x: x0,
-                y: y0,
-                width: x1 - x0,
-                height: y1 - y0,
-            };
-            rect = Some(match rect {
-                Some(existing) => existing.union(piece),
-                None => piece,
-            });
-        }
-        rect
+    /// Incremental union of the dirty tiles, without converting any pixels.
+    pub fn dirty_bounds(&self) -> Option<DirtyRect> {
+        self.bounds
     }
 
-    /// Writes dirty tiles into `pixels` as straight sRGB8. Returns the union rect.
-    pub fn flush_dirty_into(&mut self, pixels: &mut [u8], width: u32, height: u32) -> Option<DirtyRect> {
-        let tiles: Vec<(i32, i32)> = self.dirty.drain().collect();
-        if tiles.is_empty() {
-            return None;
-        }
-        let mut rect: Option<DirtyRect> = None;
-        let ts = TILE_SIZE as i32;
-        for (tx, ty) in tiles {
-            let Some(tile) = self.tiles.get(&(tx, ty)) else {
-                continue;
-            };
-            let x0 = (tx * ts).max(0) as u32;
-            let y0 = (ty * ts).max(0) as u32;
-            if x0 >= width || y0 >= height {
-                continue;
-            }
-            let x1 = ((tx + 1) * ts).max(0) as u32;
-            let y1 = ((ty + 1) * ts).max(0) as u32;
-            let x1 = x1.min(width);
-            let y1 = y1.min(height);
-            if x1 <= x0 || y1 <= y0 {
-                continue;
-            }
-            for wy in y0..y1 {
-                for wx in x0..x1 {
-                    let lx = (wx as i32 - tx * ts) as usize;
-                    let ly = (wy as i32 - ty * ts) as usize;
-                    let out = fix15_premul_to_srgb8(tile[ly][lx]);
+    /// Writes dirty color tiles into `pixels` (straight sRGB8).
+    ///
+    /// Returns the rectangles that changed, merged per tile row so a stroke
+    /// reports a handful of bands instead of one rect per tile.
+    pub fn flush_color_into(&mut self, pixels: &mut [u8], width: u32) -> Vec<DirtyRect> {
+        let rects = self.flush_rects();
+        for rect in &rects {
+            for wy in rect.y..rect.y + rect.height {
+                for wx in rect.x..rect.x + rect.width {
+                    let Some(px) = self.tile_pixel(wx, wy) else {
+                        continue;
+                    };
+                    let out = fix15_premul_to_srgb8(px);
                     let index = ((wy * width + wx) * 4) as usize;
                     if index + 4 <= pixels.len() {
                         pixels[index..index + 4].copy_from_slice(&out);
                     }
                 }
             }
+        }
+        rects
+    }
+
+    /// Blends dirty mask tiles into `mask` (A8 coverage).
+    ///
+    /// The stroke started from `base` (the mask at pen-down) and dab coverage
+    /// pulls each pixel toward the stroke's target: 0 hides paint when painting,
+    /// 255 reveals it when erasing. Tiles were seeded from that same base, but
+    /// blending from `base` keeps repeated flush passes idempotent.
+    pub fn flush_mask_into(&mut self, mask: &mut [u8], width: u32) -> Vec<DirtyRect> {
+        let rects = self.flush_rects();
+        let target: f32 = if self.reveal { 255.0 } else { 0.0 };
+        for rect in &rects {
+            for wy in rect.y..rect.y + rect.height {
+                for wx in rect.x..rect.x + rect.width {
+                    let Some(px) = self.tile_pixel(wx, wy) else {
+                        continue;
+                    };
+                    let index = (wy * width + wx) as usize;
+                    if index >= mask.len() {
+                        continue;
+                    }
+                    let coverage = fix15::to_f32(px[3]).clamp(0.0, 1.0);
+                    if coverage <= 0.0 {
+                        continue;
+                    }
+                    let from = self.base.get(index).copied().unwrap_or(255) as f32;
+                    let value = from * (1.0 - coverage) + target * coverage;
+                    mask[index] = value.clamp(0.0, 255.0).round() as u8;
+                }
+            }
+        }
+        rects
+    }
+
+    /// Applies dirty eraser tiles to `pixels` (straight RGBA): each covered
+    /// pixel loses `coverage` of its alpha, and lost-alpha pixels go fully
+    /// transparent so no stale color is left behind.
+    pub fn flush_erase_into(&mut self, pixels: &mut [u8], width: u32) -> Vec<DirtyRect> {
+        let rects = self.flush_rects();
+        for rect in &rects {
+            for wy in rect.y..rect.y + rect.height {
+                for wx in rect.x..rect.x + rect.width {
+                    let Some(px) = self.tile_pixel(wx, wy) else {
+                        continue;
+                    };
+                    let index = ((wy * width + wx) * 4) as usize;
+                    if index + 4 > pixels.len() {
+                        continue;
+                    }
+                    let coverage = fix15::to_f32(px[3]).clamp(0.0, 1.0);
+                    if coverage <= 0.0 {
+                        continue;
+                    }
+                    let alpha = pixels[index + 3] as f32 / 255.0;
+                    let left = alpha * (1.0 - coverage);
+                    let byte = (left.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    pixels[index + 3] = byte;
+                    if byte == 0 {
+                        pixels[index] = 0;
+                        pixels[index + 1] = 0;
+                        pixels[index + 2] = 0;
+                    }
+                }
+            }
+        }
+        rects
+    }
+
+    /// Reads one pixel out of the tile grid, or `None` when that tile is clean.
+    fn tile_pixel(&self, wx: u32, wy: u32) -> Option<[u16; 4]> {
+        let ts = TILE_SIZE as i32;
+        let tx = (wx as i32).div_euclid(ts);
+        let ty = (wy as i32).div_euclid(ts);
+        let tile = self.tiles.get(&(tx, ty))?;
+        let lx = (wx as i32).rem_euclid(ts) as usize;
+        let ly = (wy as i32).rem_euclid(ts) as usize;
+        Some(tile[ly][lx])
+    }
+
+    /// Drains dirty tiles into merged document rectangles.
+    fn flush_rects(&mut self) -> Vec<DirtyRect> {
+        if self.dirty.is_empty() {
+            return Vec::new();
+        }
+        let ts = TILE_SIZE as i32;
+        let mut tiles: Vec<(i32, i32)> = self.dirty.drain(..).collect();
+        self.dirty_set.clear();
+        self.bounds = None;
+        if self.width == 0 || self.height == 0 {
+            return Vec::new();
+        }
+        tiles.sort_unstable();
+        let mut rects: Vec<DirtyRect> = Vec::new();
+        let mut row: Option<DirtyRect> = None;
+        for (tx, ty) in tiles {
+            let x0 = (tx * ts).max(0) as u32;
+            let y0 = (ty * ts).max(0) as u32;
+            let x1 = (((tx + 1) * ts).max(0) as u32).min(self.width);
+            let y1 = (((ty + 1) * ts).max(0) as u32).min(self.height);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
             let piece = DirtyRect {
                 x: x0,
                 y: y0,
                 width: x1 - x0,
                 height: y1 - y0,
             };
-            rect = Some(match rect {
-                Some(existing) => existing.union(piece),
-                None => piece,
-            });
+            // Merge tiles that share a tile row into one band.
+            row = match row.take() {
+                Some(existing) if existing.y == piece.y && existing.height == piece.height => Some(existing.union(piece)),
+                Some(existing) => {
+                    rects.push(existing);
+                    Some(piece)
+                }
+                None => Some(piece),
+            };
         }
-        rect
+        if let Some(last) = row {
+            rects.push(last);
+        }
+        rects
+    }
+
+    /// Records one dirty tile and grows the incremental bounds.
+    fn mark_dirty(&mut self, tx: i32, ty: i32) {
+        let ts = TILE_SIZE as i32;
+        let x0 = (tx * ts).max(0) as u32;
+        let y0 = (ty * ts).max(0) as u32;
+        let x1 = (((tx + 1) * ts).max(0) as u32).min(self.width);
+        let y1 = (((ty + 1) * ts).max(0) as u32).min(self.height);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let piece = DirtyRect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        };
+        self.bounds = Some(match self.bounds {
+            Some(existing) => existing.union(piece),
+            None => piece,
+        });
+        if self.dirty_set.insert((tx, ty)) {
+            self.dirty.push((tx, ty));
+        }
     }
 }
 
 impl TiledSurface for LayerTileSurface {
     fn tile_request_start(&mut self, tx: i32, ty: i32) -> &mut TilePixels {
-        // Always record dirty tiles so flush can run without end_atomic draining first.
-        self.dirty.insert((tx, ty));
-        if !self.tiles.contains_key(&(tx, ty)) {
-            let mut tile = empty_tile();
-            seed_tile_from_base(&mut tile, tx, ty, &self.base, self.width, self.height);
-            self.tiles.insert((tx, ty), tile);
-        }
-        self.tiles.get_mut(&(tx, ty)).expect("tile inserted")
+        self.mark_dirty(tx, ty);
+        let bpp = self.base_bpp;
+        let width = self.width;
+        let height = self.height;
+        let base = &self.base;
+        let seeded = self.target == SurfaceTarget::Color;
+        self.tiles
+            .entry((tx, ty))
+            .or_insert_with(|| {
+                let mut tile = empty_tile();
+                if seeded {
+                    seed_tile_from_base(&mut tile, tx, ty, base, bpp, width, height);
+                }
+                tile
+            })
+            .as_mut()
     }
 
     fn tile_request_end(&mut self, _tx: i32, _ty: i32) {}
@@ -210,20 +422,27 @@ impl TiledSurface for LayerTileSurface {
 
     fn begin_atomic(&mut self) {
         self.in_atomic = true;
-        // Keep dirty tiles across atomics so the session can flush once per
-        // present instead of after every pointer sample.
+        // Dirty tiles accumulate across atomics so the session can flush once
+        // per presented frame instead of once per pointer sample.
     }
 
     fn end_atomic(&mut self) -> Vec<(i32, i32)> {
         self.in_atomic = false;
-        // Leave `dirty` populated for `flush_dirty_into`; callers that only
-        // need the list can clone from the drained set via flush instead.
-        self.dirty.iter().copied().collect()
+        // Tiles stay dirty until `flush_*_into` drains them.
+        self.dirty.clone()
     }
 }
 
-/// Fills a new tile from the stroke-base layer so eraser/smudge see existing paint.
-fn seed_tile_from_base(tile: &mut TilePixels, tx: i32, ty: i32, base: &[u8], width: u32, height: u32) {
+/// Fills a new tile from the stroke-base buffer so eraser/smudge see paint.
+fn seed_tile_from_base(
+    tile: &mut TilePixels,
+    tx: i32,
+    ty: i32,
+    base: &[u8],
+    bpp: usize,
+    width: u32,
+    height: u32,
+) {
     if width == 0 || height == 0 || base.is_empty() {
         return;
     }
@@ -235,16 +454,19 @@ fn seed_tile_from_base(tile: &mut TilePixels, tx: i32, ty: i32, base: &[u8], wid
             if wx < 0 || wy < 0 || wx >= width as i32 || wy >= height as i32 {
                 continue;
             }
-            let index = ((wy as u32 * width + wx as u32) * 4) as usize;
-            if index + 4 > base.len() {
+            let pixel_index = (wy as u32 * width + wx as u32) as usize;
+            let index = pixel_index * bpp;
+            if index + bpp > base.len() {
                 continue;
             }
-            tile[ly][lx] = srgb8_to_fix15_premul([
-                base[index],
-                base[index + 1],
-                base[index + 2],
-                base[index + 3],
-            ]);
+            let px = if bpp == 4 {
+                [base[index], base[index + 1], base[index + 2], base[index + 3]]
+            } else {
+                // Mask coverage reads as opaque grey so dabs blend on coverage.
+                let level = base[index];
+                [level, level, level, 255]
+            };
+            tile[ly][lx] = srgb8_to_fix15_premul(px);
         }
     }
 }
@@ -286,6 +508,7 @@ fn fix15_premul_to_srgb8(px: [u16; 4]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hokusai::tile::TILE_SIZE;
 
     #[test]
     fn round_trip_opaque_red_through_fix15() {
@@ -312,11 +535,84 @@ mod tests {
             height: 10,
         };
         let u = a.union(b);
-        assert_eq!(u, DirtyRect {
-            x: 0,
-            y: 0,
-            width: 18,
-            height: 18,
-        });
+        assert_eq!(
+            u,
+            DirtyRect {
+                x: 0,
+                y: 0,
+                width: 18,
+                height: 18,
+            }
+        );
+    }
+
+    #[test]
+    fn mask_dab_hides_paint_by_its_coverage() {
+        let mut mask = vec![255u8; 8 * 8];
+        let mut surface = LayerTileSurface::new();
+        surface.begin_mask_stroke(Arc::new(mask.clone()), false, 8, 8);
+        {
+            let tile = surface.tile_request_start(0, 0);
+            // A full-alpha black dab hides the pixel completely.
+            tile[0][0] = srgb8_to_fix15_premul([0, 0, 0, 255]);
+        }
+        let rects = surface.flush_mask_into(&mut mask, 8);
+        assert_eq!(rects.len(), 1);
+        assert_eq!(mask[0], 0);
+    }
+
+    #[test]
+    fn mask_eraser_reveals_paint() {
+        let mut mask = vec![0u8; 8 * 8];
+        let mut surface = LayerTileSurface::new();
+        surface.begin_mask_stroke(Arc::new(mask.clone()), true, 8, 8);
+        {
+            let tile = surface.tile_request_start(0, 0);
+            tile[0][0] = srgb8_to_fix15_premul([255, 255, 255, 255]);
+        }
+        surface.flush_mask_into(&mut mask, 8);
+        assert_eq!(mask[0], 255);
+    }
+
+    #[test]
+    fn eraser_coverage_removes_layer_alpha() {
+        // Opaque red pixel at (0, 0) in an 8×8 layer.
+        let mut layer = vec![0u8; 8 * 8 * 4];
+        layer[0..4].copy_from_slice(&[200, 10, 10, 255]);
+        let mut surface = LayerTileSurface::new();
+        surface.begin_erase_stroke(8, 8);
+        {
+            let tile = surface.tile_request_start(0, 0);
+            tile[0][0] = srgb8_to_fix15_premul([0, 0, 0, 255]);
+        }
+        surface.flush_erase_into(&mut layer, 8);
+        assert_eq!(layer[0..4], [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn flush_reports_tile_bands_not_one_rect_per_tile() {
+        let mut layer = vec![0u8; (TILE_SIZE * 2) * TILE_SIZE * 4];
+        let mut surface = LayerTileSurface::new();
+        surface.begin_color_stroke(Arc::new(layer.clone()), TILE_SIZE as u32 * 2, TILE_SIZE as u32);
+        surface.tile_request_start(0, 0);
+        surface.tile_request_start(1, 0);
+        let rects = surface.flush_color_into(&mut layer, TILE_SIZE as u32 * 2);
+        // Two tiles on the same row merge into one band.
+        assert_eq!(rects.len(), 1);
+        assert_eq!(rects[0].width, TILE_SIZE as u32 * 2);
+    }
+
+    #[test]
+    fn clean_tiles_are_not_flushed_twice() {
+        let mut layer = vec![0u8; TILE_SIZE * TILE_SIZE * 4];
+        let mut surface = LayerTileSurface::new();
+        surface.begin_color_stroke(Arc::new(layer.clone()), TILE_SIZE as u32, TILE_SIZE as u32);
+        surface.tile_request_start(0, 0);
+        assert_eq!(
+            surface.flush_color_into(&mut layer, TILE_SIZE as u32).len(),
+            1
+        );
+        assert!(surface.flush_color_into(&mut layer, TILE_SIZE as u32).is_empty());
+        assert!(surface.dirty_bounds().is_none());
     }
 }

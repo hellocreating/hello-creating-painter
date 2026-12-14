@@ -18,7 +18,6 @@ pub use fill::flood_fill;
 pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 pub use surface::DirtyRect;
-use hcp_document::Document;
 
 /// Covers a disk in a straight-RGBA buffer. `erase` clears alpha inside the disk.
 pub fn stamp_disk(
@@ -61,72 +60,6 @@ pub fn stamp_disk(
     }
 }
 
-/// Stamps one dab into the open stroke. Coordinates are normalized 0..1.
-/// Mask editing writes coverage instead of color: dark hides, the eraser reveals.
-pub fn dab(document: &mut Document, x: f32, y: f32, pressure: f32, diameter: f32, color: [u8; 4], erase: bool) -> bool {
-    let radius = radius_px(diameter, pressure);
-    let cx = x.clamp(0.0, 1.0) * document.width() as f32;
-    let cy = y.clamp(0.0, 1.0) * document.height() as f32;
-    let bounds = disk_bounds(cx, cy, radius, document.width(), document.height());
-    if document.writes_mask() {
-        let coverage = if erase { 255 } else { color[0].max(color[1]).max(color[2]) };
-        return document.paint_mask_bounded(bounds, |mask, width, height| {
-            stamp_mask(mask, width, height, cx, cy, radius, coverage)
-        });
-    }
-    document.paint_bounded(bounds, |pixels, width, height| {
-        stamp_disk(pixels, width, height, cx, cy, radius, color, erase)
-    })
-}
-
-/// Pixel rectangle covering a disk, or `None` when the disk misses the document.
-fn disk_bounds(cx: f32, cy: f32, radius: f32, width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
-    if width == 0 || height == 0 || radius <= 0.0 {
-        return None;
-    }
-    let min_x = (cx - radius).floor().max(0.0) as u32;
-    let min_y = (cy - radius).floor().max(0.0) as u32;
-    let max_x = ((cx + radius).ceil() as u32).saturating_add(1).min(width);
-    let max_y = ((cy + radius).ceil() as u32).saturating_add(1).min(height);
-    if min_x >= max_x || min_y >= max_y {
-        return None;
-    }
-    Some((min_x, min_y, max_x - min_x, max_y - min_y))
-}
-
-/// Writes one coverage value into a mask disk.
-pub fn stamp_mask(mask: &mut [u8], width: u32, height: u32, cx: f32, cy: f32, radius: f32, coverage: u8) {
-    if radius <= 0.0 || width == 0 || height == 0 {
-        return;
-    }
-    let r2 = radius * radius;
-    let min_x = (cx - radius).floor().max(0.0) as u32;
-    let max_x = (cx + radius).ceil().max(0.0) as u32;
-    let min_y = (cy - radius).floor().max(0.0) as u32;
-    let max_y = (cy + radius).ceil().max(0.0) as u32;
-    let max_x = max_x.min(width - 1);
-    let max_y = max_y.min(height - 1);
-    if min_x > max_x || min_y > max_y {
-        return;
-    }
-    for y in min_y..=max_y {
-        for x in min_x..=max_x {
-            let dx = (x as f32 + 0.5) - cx;
-            let dy = (y as f32 + 0.5) - cy;
-            if dx * dx + dy * dy > r2 {
-                continue;
-            }
-            mask[(y * width + x) as usize] = coverage;
-        }
-    }
-}
-
-/// Disk radius in pixels. Missing or non-positive pressure is treated as a full press.
-pub fn radius_px(diameter: f32, pressure: f32) -> f32 {
-    let pressure = if pressure > 0.0 { pressure.min(1.0) } else { 1.0 };
-    (diameter.max(1.0) * pressure * 0.5).max(0.5)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,32 +69,131 @@ mod tests {
         Document::new(8, 8, [255, 255, 255, 255]).unwrap()
     }
 
-    #[test]
-    fn round_brush_covers_the_pixel_under_the_tip() {
-        let mut document = tiny();
-        let id = document.active_id().to_string();
-        assert!(document.begin_stroke());
-        // Pixel (4, 4) has its center at 4.5. 4.5 / 8 = 0.5625.
-        assert!(dab(&mut document, 0.5625, 0.5625, 1.0, 2.0, [10, 20, 30, 255], false));
-        assert_eq!(document.layer_pixel(&id, 4, 4), Some([10, 20, 30, 255]));
-        assert_eq!(document.end_stroke(), true);
-        assert_eq!(document.undo(), Some(UndoKind::Pixels));
-        assert_eq!(document.layer_pixel(&id, 4, 4), Some([0, 0, 0, 0]));
+    /// One brush sample helper so tests read like pointer input.
+    fn brush_sample(phase: Phase, x: f32, y: f32, dtime: f64) -> Sample {
+        Sample {
+            phase,
+            x,
+            y,
+            pressure: 1.0,
+            diameter: 2.0,
+            color: [10, 20, 30, 255],
+            color2: [255, 255, 255, 255],
+            erase: false,
+            tool: Tool::Brush,
+            filled: false,
+            dtime,
+            xtilt: 0.0,
+            ytilt: 0.0,
+        }
     }
 
     #[test]
-    fn eraser_clears_the_dab() {
-        let mut document = tiny();
-        let id = document.active_id().to_string();
-        document.begin_stroke();
-        dab(&mut document, 0.5625, 0.5625, 1.0, 2.0, [10, 20, 30, 255], false);
-        document.end_stroke();
-        document.begin_stroke();
-        dab(&mut document, 0.5625, 0.5625, 1.0, 2.0, [0, 0, 0, 255], true);
-        document.end_stroke();
-        assert_eq!(document.layer_pixel(&id, 4, 4), Some([0, 0, 0, 0]));
-        assert_eq!(document.undo(), Some(UndoKind::Pixels));
-        assert_eq!(document.layer_pixel(&id, 4, 4), Some([10, 20, 30, 255]));
+    fn brush_stroke_covers_the_pixel_under_the_tip() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        // One tap plus a short drag; hokusai only lays a dab once the pointer
+        // travels one dab spacing, so a zero-length press paints nothing.
+        assert!(session.stroke(brush_sample(Phase::Begin, 0.50, 0.50, 6.0)));
+        assert!(session.stroke(brush_sample(Phase::Move, 0.58, 0.50, 0.016)));
+        assert!(session.stroke(brush_sample(Phase::End, 0.58, 0.50, 0.016)));
+        let layer = session.layer_rgba(&id).expect("layer");
+        let mid = ((64usize * 128) + 64) * 4;
+        assert!(layer[mid + 3] > 0, "dab must land on the dragged band");
+        assert!(session.undo());
+        assert_eq!(session.layer_rgba(&id).expect("layer after undo")[mid + 3], 0);
+    }
+
+    #[test]
+    fn eraser_stroke_clears_painted_pixels() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        // Thick enough that the middle of the band is fully covered: a thin
+        // brush only reaches partial coverage on any given pixel, so asserting
+        // an exact zero there would be asserting the antialiasing.
+        let thick = |phase: Phase, x: f32, dtime: f64| {
+            let mut sample = brush_sample(phase, x, 0.50, dtime);
+            sample.diameter = 24.0;
+            sample
+        };
+        assert!(session.stroke(thick(Phase::Begin, 0.40, 6.0)));
+        assert!(session.stroke(thick(Phase::Move, 0.60, 0.016)));
+        assert!(session.stroke(thick(Phase::End, 0.60, 0.016)));
+        let mid = ((64usize * 128) + 64) * 4;
+        assert_eq!(session.layer_rgba(&id).unwrap()[mid + 3], 255);
+
+        let mut erase = thick(Phase::Begin, 0.40, 6.0);
+        erase.erase = true;
+        erase.tool = Tool::Eraser;
+        assert!(session.stroke(erase));
+        // Follow-up samples must carry a real frame delta, not the begin's 6s
+        // reset value, or hokusai treats each one as a fresh stroke start.
+        let mut erase_move = erase;
+        erase_move.phase = Phase::Move;
+        erase_move.x = 0.60;
+        erase_move.dtime = 0.016;
+        assert!(session.stroke(erase_move));
+        let mut erase_end = erase;
+        erase_end.phase = Phase::End;
+        erase_end.x = 0.60;
+        erase_end.dtime = 0.016;
+        assert!(session.stroke(erase_end));
+        assert_eq!(session.layer_rgba(&id).unwrap()[mid + 3], 0);
+        assert!(session.undo());
+        assert!(session.layer_rgba(&id).unwrap()[mid + 3] > 0);
+    }
+
+    /// Opening a flattened v0 composite must leave a usable document: the layer
+    /// list intact, a composited frame, and strokes that still report dirty rects.
+    #[test]
+    fn v0_composite_open_then_paint_works() {
+        let (w, h) = (1920u32, 1080u32);
+        let mut session = Session::open(w, h, [255, 255, 255]).unwrap();
+        let rgba = vec![200u8; (w as usize) * (h as usize) * 4];
+        assert!(session.load_rgba(&rgba), "composite load must succeed");
+
+        let list = session.layer(r#"{"op":"list"}"#);
+        assert!(list.contains("\"ok\":true"), "layer list must succeed: {list}");
+        assert!(list.contains("\"id\""), "at least one layer row: {list}");
+
+        assert_eq!(session.frame_rect(0, 0, 8, 8).len(), 8 * 8 * 4);
+
+        assert!(session.stroke(brush_sample(Phase::Begin, 0.30, 0.50, 6.0)));
+        assert!(session.stroke(brush_sample(Phase::Move, 0.60, 0.50, 0.016)));
+        assert!(session.stroke(brush_sample(Phase::End, 0.60, 0.50, 0.016)));
+        let rects = session.take_dirty_rects();
+        assert!(!rects.is_empty(), "stroke after a v0 load must dirty rectangles");
+    }
+
+    /// Pen-down must share the stroke base with the tile surface instead of
+    /// cloning the whole layer a second time (a 4096² canvas is 64 MB a copy).
+    #[test]
+    fn pen_down_shares_stroke_base_instead_of_copying_twice() {
+        let mut session = Session::open(1024, 1024, [255, 255, 255]).unwrap();
+        assert!(session.stroke(brush_sample(Phase::Begin, 0.5, 0.5, 6.0)));
+        assert_eq!(
+            session.stroke_base_sharing(),
+            2,
+            "document stroke base and tile surface must share one buffer"
+        );
+        assert!(session.stroke(brush_sample(Phase::Cancel, 0.5, 0.5, 0.016)));
+        assert_eq!(session.stroke_base_sharing(), 0);
+    }
+
+    /// A brush stroke inside a mask must report dirty rectangles, otherwise the
+    /// shell never repaints and mask painting looks broken.
+    #[test]
+    fn mask_stroke_reports_dirty_rectangles() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        session.layer(&format!(r#"{{"op":"mask","id":"{id}","value":true}}"#));
+        session.layer(r#"{"op":"maskEditing","value":true}"#);
+        assert!(session.stroke(brush_sample(Phase::Begin, 0.40, 0.50, 6.0)));
+        assert!(session.stroke(brush_sample(Phase::Move, 0.60, 0.50, 0.016)));
+        assert!(session.stroke(brush_sample(Phase::End, 0.60, 0.50, 0.016)));
+        let rects = session.take_dirty_rects();
+        assert!(!rects.is_empty(), "mask strokes must dirty a rectangle");
+        assert!(rects.iter().any(|rect| !rect.is_empty()));
     }
 
     #[test]
@@ -192,12 +224,12 @@ mod tests {
 
     #[test]
     fn locked_layer_refuses_the_stroke() {
-        let mut document = tiny();
-        let id = document.active_id().to_string();
-        document.set_locked(&id, true);
-        assert!(!document.begin_stroke());
-        assert!(!dab(&mut document, 0.5, 0.5, 1.0, 4.0, [1, 2, 3, 255], false));
-        assert_eq!(document.layer_pixel(&id, 4, 4), Some([0, 0, 0, 0]));
+        let mut session = Session::open(8, 8, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        session.layer(&format!(r#"{{"op":"lock","id":"{id}","value":true}}"#));
+        assert!(!session.stroke(brush_sample(Phase::Begin, 0.5, 0.5, 6.0)));
+        let layer = session.layer_rgba(&id).expect("layer");
+        assert_eq!(layer[((4 * 8) + 4) * 4 + 3], 0);
     }
 
     /// Same pointer sequence must leave stable coverage (cross-target fixture).
@@ -378,5 +410,46 @@ mod tests {
         let mid = 3 * 4;
         assert!((layer[mid] as i32 - 127).abs() <= 20, "mid red ≈ half, got {}", layer[mid]);
         assert!((layer[mid + 2] as i32 - 127).abs() <= 20, "mid blue ≈ half, got {}", layer[mid + 2]);
+    }
+}
+
+#[cfg(test)]
+mod pressure {
+    use super::*;
+
+    /// Paints a horizontal band at `pressure` and returns the widest row of
+    /// pixels above 50% alpha, in pixels.
+    fn band_width(pressure: f32) -> usize {
+        let mut session = Session::open(256, 256, [255, 255, 255]).unwrap();
+        let make = |phase: Phase, x: f32, dtime: f64| Sample {
+            phase, x, y: 0.5, pressure, diameter: 30.0,
+            color: [0, 0, 0, 255], color2: [0, 0, 0, 255],
+            erase: false, tool: Tool::Brush, filled: false, dtime, xtilt: 0.0, ytilt: 0.0,
+        };
+        session.stroke(make(Phase::Begin, 0.30, 6.0));
+        session.stroke(make(Phase::Move, 0.70, 0.016));
+        session.stroke(make(Phase::End, 0.70, 0.016));
+        let id = session.active_id().to_string();
+        let layer = session.layer_rgba(&id).expect("layer");
+        let col = 128usize;
+        (0..256usize)
+            .filter(|y| layer[(y * 256 + col) * 4 + 3] > 128)
+            .count()
+    }
+
+    /// Pressure must change the stroke: a light press is visibly thinner than a
+    /// full one, and the width grows monotonically in between.
+    #[test]
+    fn pressure_changes_stroke_width() {
+        let light = band_width(0.05);
+        let half = band_width(0.5);
+        let full = band_width(1.0);
+        assert!(light > 0, "a light press still paints");
+        assert!(light < half, "0.05 must be thinner than 0.5 ({light} vs {half})");
+        assert!(half < full, "0.5 must be thinner than 1.0 ({half} vs {full})");
+        assert!(
+            (full as i32 - 30).abs() <= 6,
+            "full pressure should paint the dock diameter (30 px), got {full}"
+        );
     }
 }

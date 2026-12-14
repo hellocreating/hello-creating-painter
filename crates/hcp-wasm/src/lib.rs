@@ -226,6 +226,29 @@ mod bind {
         }
     }
 
+    /// Every rectangle dirtied since the previous call, flattened as
+    /// `[x, y, w, h, x, y, w, h, …]`. Flushes deferred brush tiles first.
+    ///
+    /// The host presents each rectangle instead of a whole frame, so a thick
+    /// stroke costs its bands rather than the document area.
+    #[wasm_bindgen]
+    pub fn core_dirty_rects() -> Vec<u32> {
+        let Ok(mut guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_mut() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for rect in session.take_dirty_rects() {
+            if rect.is_empty() {
+                continue;
+            }
+            out.extend_from_slice(&[rect.x, rect.y, rect.width, rect.height]);
+        }
+        out
+    }
+
     /// Hex color from the last eyedropper sample, or an empty string.
     #[wasm_bindgen]
     pub fn core_picked() -> String {
