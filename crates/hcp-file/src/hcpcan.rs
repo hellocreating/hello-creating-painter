@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 
 const MANIFEST_NAME: &str = "manifest.json";
 const OPS_NAME: &str = "ops.jsonl";
+/// Current document snapshot (HCPD bytes) rewritten on save.
+const DOCUMENT_NAME: &str = "document.hcpd";
 
 /// Runs one history command and returns a JSON envelope. `zipBase64` is the new archive.
 pub fn hcpcan_json(request: &str) -> String {
@@ -27,6 +29,7 @@ pub fn hcpcan_json(request: &str) -> String {
         "append" => append_archive(&value),
         "step" => step_archive(&value),
         "read" => read_archive(&value),
+        "putDocument" => put_document(&value),
         _ => Err("bad_command".to_string()),
     };
     match result {
@@ -36,19 +39,24 @@ pub fn hcpcan_json(request: &str) -> String {
 }
 
 /// Builds an empty log for one document. `head` starts at 0.
+/// Optional `documentBase64` seeds `document.hcpd` for the first save.
 fn create_archive(value: &Value) -> Result<Value, String> {
     let document_id = text(value, "documentId")?;
     let width = value.get("width").and_then(Value::as_u64).unwrap_or(0);
     let height = value.get("height").and_then(Value::as_u64).unwrap_or(0);
     let background = value.get("background").and_then(Value::as_str).unwrap_or("#ffffff");
-    let manifest = json!({
+    let document = optional_document(value)?;
+    let mut manifest = json!({
         "format": "hcpcan",
         "version": 1,
         "documentId": document_id,
         "canvas": { "width": width, "height": height, "background": background },
         "head": 0
     });
-    let zip = encode_zip(&manifest.to_string(), b"")?;
+    if let Some(ref bytes) = document {
+        manifest["saved"] = json!({ "rev": 0, "docSha256": sha256_hex(bytes) });
+    }
+    let zip = encode_zip(&manifest.to_string(), b"", document.as_deref())?;
     Ok(json!({
         "ok": true,
         "zipBase64": STANDARD.encode(zip),
@@ -57,18 +65,45 @@ fn create_archive(value: &Value) -> Result<Value, String> {
 }
 
 /// Appends one line. Previous `ops.jsonl` bytes stay a prefix of the new file.
+/// Optional `documentBase64` replaces `document.hcpd` (typical on checkpoint/save).
 fn append_archive(value: &Value) -> Result<Value, String> {
     let zip = decode_field(value, "zipBase64")?;
-    let (manifest_text, ops) = decode_zip(&zip)?;
+    let (manifest_text, ops, existing_doc) = decode_zip(&zip)?;
     let mut manifest = serde_json::from_str::<Value>(&manifest_text).map_err(|err| err.to_string())?;
     let kind = text(value, "kind")?;
     if kind != "stroke" && kind != "layer" && kind != "checkpoint" {
         return Err("bad_kind".to_string());
     }
-    let payload = value.get("payload").cloned().unwrap_or_else(|| json!({}));
+    let mut payload = value.get("payload").cloned().unwrap_or_else(|| json!({}));
     let timelapse = value.get("timelapse").and_then(Value::as_bool).unwrap_or(false);
     let head = manifest.get("head").and_then(Value::as_u64).unwrap_or(0);
     let rev = max_rev(&ops) + 1;
+    let document = match optional_document(value)? {
+        Some(bytes) => Some(bytes),
+        None => existing_doc,
+    };
+    if kind == "checkpoint" {
+        if let Some(ref bytes) = document {
+            let hash = sha256_hex(bytes);
+            if payload.get("docSha256").is_none() && payload.get("psdSha256").is_none() {
+                payload["docSha256"] = json!(hash);
+            }
+            let hash = payload
+                .get("docSha256")
+                .or_else(|| payload.get("psdSha256"))
+                .and_then(Value::as_str)
+                .unwrap_or(&hash)
+                .to_string();
+            manifest["saved"] = json!({ "rev": rev, "docSha256": hash });
+        } else {
+            let hash = payload
+                .get("docSha256")
+                .or_else(|| payload.get("psdSha256"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            manifest["saved"] = json!({ "rev": rev, "docSha256": hash });
+        }
+    }
     let line = json!({
         "rev": rev,
         "parent": head,
@@ -87,11 +122,7 @@ fn append_archive(value: &Value) -> Result<Value, String> {
         return Err("ops_rewritten".to_string());
     }
     manifest["head"] = json!(rev);
-    if kind == "checkpoint" {
-        let hash = payload.get("psdSha256").and_then(Value::as_str).unwrap_or("");
-        manifest["saved"] = json!({ "rev": rev, "psdSha256": hash });
-    }
-    let zip = encode_zip(&manifest.to_string(), &next_ops)?;
+    let zip = encode_zip(&manifest.to_string(), &next_ops, document.as_deref())?;
     Ok(json!({
         "ok": true,
         "zipBase64": STANDARD.encode(zip),
@@ -101,10 +132,10 @@ fn append_archive(value: &Value) -> Result<Value, String> {
 }
 
 /// Moves `head` to its parent (`direction` -1) or to the latest child (`direction` 1).
-/// `ops.jsonl` is copied through unchanged.
+/// `ops.jsonl` and `document.hcpd` are copied through unchanged.
 fn step_archive(value: &Value) -> Result<Value, String> {
     let zip = decode_field(value, "zipBase64")?;
-    let (manifest_text, ops) = decode_zip(&zip)?;
+    let (manifest_text, ops, document) = decode_zip(&zip)?;
     let mut manifest = serde_json::from_str::<Value>(&manifest_text).map_err(|err| err.to_string())?;
     let head = manifest.get("head").and_then(Value::as_u64).unwrap_or(0);
     let direction = value.get("direction").and_then(Value::as_i64).unwrap_or(0);
@@ -116,8 +147,8 @@ fn step_archive(value: &Value) -> Result<Value, String> {
         head
     };
     manifest["head"] = json!(next);
-    let zip = encode_zip(&manifest.to_string(), &ops)?;
-    let (_again, ops_again) = decode_zip(&zip)?;
+    let zip = encode_zip(&manifest.to_string(), &ops, document.as_deref())?;
+    let (_again, ops_again, _) = decode_zip(&zip)?;
     if ops_again != ops {
         return Err("ops_rewritten".to_string());
     }
@@ -128,17 +159,39 @@ fn step_archive(value: &Value) -> Result<Value, String> {
     }))
 }
 
-/// Returns the manifest text and the raw `ops.jsonl` bytes as text.
+/// Returns the manifest text, raw `ops.jsonl`, and optional `document.hcpd`.
 fn read_archive(value: &Value) -> Result<Value, String> {
     let zip = decode_field(value, "zipBase64")?;
-    let (manifest_text, ops) = decode_zip(&zip)?;
+    let (manifest_text, ops, document) = decode_zip(&zip)?;
     let manifest = serde_json::from_str::<Value>(&manifest_text).map_err(|err| err.to_string())?;
     let head = manifest.get("head").and_then(Value::as_u64).unwrap_or(0);
-    Ok(json!({
+    let mut body = json!({
         "ok": true,
         "manifest": manifest_text,
         "ops": String::from_utf8_lossy(&ops),
         "head": head
+    });
+    if let Some(bytes) = document {
+        body["documentBase64"] = json!(STANDARD.encode(bytes));
+    }
+    Ok(body)
+}
+
+/// Rewrites `document.hcpd` without appending an op. Used by save / autosave.
+fn put_document(value: &Value) -> Result<Value, String> {
+    let zip = decode_field(value, "zipBase64")?;
+    let (manifest_text, ops, _) = decode_zip(&zip)?;
+    let mut manifest = serde_json::from_str::<Value>(&manifest_text).map_err(|err| err.to_string())?;
+    let document = optional_document(value)?.ok_or_else(|| "missing_documentBase64".to_string())?;
+    let head = manifest.get("head").and_then(Value::as_u64).unwrap_or(0);
+    let hash = sha256_hex(&document);
+    manifest["saved"] = json!({ "rev": head, "docSha256": hash });
+    let zip = encode_zip(&manifest.to_string(), &ops, Some(&document))?;
+    Ok(json!({
+        "ok": true,
+        "zipBase64": STANDARD.encode(zip),
+        "head": head,
+        "docSha256": hash
     }))
 }
 
@@ -204,17 +257,35 @@ fn decode_field(value: &Value, key: &str) -> Result<Vec<u8>, String> {
     STANDARD.decode(text).map_err(|err| err.to_string())
 }
 
+/// Optional `documentBase64` field for HCPD snapshot bytes.
+fn optional_document(value: &Value) -> Result<Option<Vec<u8>>, String> {
+    match value.get("documentBase64").and_then(Value::as_str) {
+        Some(text) if !text.is_empty() => STANDARD.decode(text).map(Some).map_err(|err| err.to_string()),
+        _ => Ok(None),
+    }
+}
+
+/// Hex SHA-256 of document bytes for `manifest.saved.docSha256`.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn fail(error: &str) -> String {
     json!({ "ok": false, "error": error }).to_string()
 }
 
-/// Writes the two members. `ops` is stored as given, including its newlines.
-fn encode_zip(manifest: &str, ops: &[u8]) -> Result<Vec<u8>, String> {
+/// Writes manifest, ops, and optional document snapshot. `ops` keeps its newlines.
+fn encode_zip(manifest: &str, ops: &[u8], document: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     let mut count = 0u16;
     write_member(&mut out, &mut central, &mut count, MANIFEST_NAME, manifest.as_bytes())?;
     write_member(&mut out, &mut central, &mut count, OPS_NAME, ops)?;
+    if let Some(bytes) = document {
+        write_member(&mut out, &mut central, &mut count, DOCUMENT_NAME, bytes)?;
+    }
     let central_offset = out.len() as u32;
     out.extend_from_slice(&central);
     let central_size = central.len() as u32;
@@ -289,10 +360,11 @@ fn compress(bytes: &[u8]) -> Result<(u16, Vec<u8>), String> {
     }
 }
 
-/// Reads `manifest.json` and `ops.jsonl`. Extra members are ignored.
-fn decode_zip(zip: &[u8]) -> Result<(String, Vec<u8>), String> {
+/// Reads `manifest.json`, `ops.jsonl`, and optional `document.hcpd`. Extra members are ignored.
+fn decode_zip(zip: &[u8]) -> Result<(String, Vec<u8>, Option<Vec<u8>>), String> {
     let mut manifest: Option<Vec<u8>> = None;
     let mut ops: Option<Vec<u8>> = None;
+    let mut document: Option<Vec<u8>> = None;
     let mut offset = 0usize;
     while offset + 4 <= zip.len() {
         let sig = u32::from_le_bytes(zip[offset..offset + 4].try_into().unwrap());
@@ -320,13 +392,15 @@ fn decode_zip(zip: &[u8]) -> Result<(String, Vec<u8>), String> {
             manifest = Some(bytes);
         } else if name == OPS_NAME {
             ops = Some(bytes);
+        } else if name == DOCUMENT_NAME {
+            document = Some(bytes);
         }
         offset = data_end;
     }
     let manifest = manifest.ok_or_else(|| "missing_manifest".to_string())?;
     let ops = ops.ok_or_else(|| "missing_ops".to_string())?;
     let text = String::from_utf8(manifest).map_err(|err| err.to_string())?;
-    Ok((text, ops))
+    Ok((text, ops, document))
 }
 
 /// Inflates one member. Method 0 is stored, method 8 is raw deflate.
@@ -455,5 +529,24 @@ mod tests {
         assert_eq!(last["parent"], 0);
         assert_eq!(last["rev"], 2);
         assert_eq!(value["head"], 2);
+    }
+
+    /// Save embeds `document.hcpd`; read returns the same bytes.
+    #[test]
+    fn put_document_round_trips_hcpd() {
+        let zip = zip_of(&create());
+        let doc = b"HCPD-fake-snapshot";
+        let saved = hcpcan_json(&json!({
+            "op": "putDocument",
+            "zipBase64": zip,
+            "documentBase64": STANDARD.encode(doc)
+        }).to_string());
+        let saved_zip = zip_of(&saved);
+        let read = hcpcan_json(&json!({"op":"read","zipBase64": saved_zip}).to_string());
+        let value: Value = serde_json::from_str(&read).unwrap();
+        let got = STANDARD.decode(value["documentBase64"].as_str().unwrap()).unwrap();
+        assert_eq!(got, doc);
+        let saved_value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved_value["docSha256"].as_str().unwrap().len(), 64);
     }
 }

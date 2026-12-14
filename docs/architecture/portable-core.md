@@ -52,7 +52,7 @@
         ▼
 领域（七端同一份）
   hcp-gallery    库索引
-  hcp-file       .abccan / .abcbru
+  hcp-file       .hcpcan / .psd（互通）/ .abcbru；.abccan 只读迁移
   hcp-document   图层树、RGBA 缓冲、撤销
   hcp-brush      纯 Rust 笔刷（hokusai + `.myb` dab → 图层 RGBA；形状/填充仍在本 crate）
   hcp-brush-api  笔刷契约
@@ -131,12 +131,14 @@
 |------|------------------------|------------|----------|
 | **1（已完成）** | 图库状态机；`.abccan` / `.abcbru` 内存编解码；`hcp-ffi` 与 `hcp-wasm` | 笔刷、七个壳 | §7 |
 | **2（下一刀）** | `hcp-document` 的图层 RGBA、撤销；`hcp-brush` 的圆头笔与橡皮；视图数学。网页默认改画核心帧缓冲 | 填充、形状、组、蒙版、删 ink 包、新壳 | §8 |
-| **3** | 填充、渐变、直线、矩形、椭圆、吸管、组、蒙版、混合模式。仍是同一份 CPU 合成 | 新壳 | 这些工具的结果测试不依赖 Canvas；七个 target 仍 check 通过 |
-| **4** | 不再写 `.abccan`。笔画进 `.hcpcan`，保存的工程是 `.psd`。见文档仓 `docs/formats/psd-hcpcan-abcbru.md` | 在该规范确认前写编码器 | 规范确认后再实现 |
+| **3（已完成）** | 填充、渐变、直线、矩形、椭圆、吸管、组、蒙版、混合模式。仍是同一份 CPU 合成 | 新壳 | 这些工具的结果测试不依赖 Canvas；七个 target 仍 check 通过 |
+| **4（进行中）** | 不再写 `.abccan`。默认保存/导出是 `.hcpcan`（含 `document.hcpd` + ops）。`.psd` 仅导入/导出。见文档仓 `docs/formats/psd-hcpcan-abcbru.md`。内部若仍有 abccan → 迁成 hcpcan 后删除（`RELEASE: remove abccan auto-purge`） | 六个壳；完整 PS 兼容 | 渐变/FFI 对齐/PSD 编解码/hcpcan 默认存取已落地；发布前删 purge |
 | **5** | 六个原生壳只贴 RGBA、送指针、链接 `hcp-ffi` | 重写笔刷 | 同一夹具在七端的图层与像素一致 |
 | **P5** | Pyawa 宿主 | — | 宿主在领域层，七个 target 都能 check |
 
 完全复用指切片 4 做完：七端能链接的库里已经包含笔刷和图层，不依赖 Inkmesh。切片 5 只是把这同一份库接到各系统的窗口上。
+
+**RELEASE: remove abccan auto-purge** — 正式发布前删掉图库里「检测到旧 `doc/{id}/psd` abccan → 迁成 `.hcpcan` 后删除」的逻辑（见 `packages/gallery` 内同名注释）。
 
 ---
 

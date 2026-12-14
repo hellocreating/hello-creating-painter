@@ -33,14 +33,25 @@ export interface GalleryByteStore {
   delete(key: string): Promise<void>;
 }
 
-/** Project bytes for one document. Not a Photoshop file until that encoder exists. */
+/**
+ * Default project file: `.hcpcan` zip (manifest + ops + document.hcpd).
+ * Same path as the operation log — one archive per document.
+ */
 export function projectKey(documentId: string): string {
-  return `doc/${documentId}/psd`;
+  return `doc/${documentId}/hcpcan`;
 }
 
-/** Operation record for one document. Unused until the history encoder lands. */
+/** Alias of {@link projectKey}; kept for call sites that say “history”. */
 export function historyKey(documentId: string): string {
-  return `doc/${documentId}/hcpcan`;
+  return projectKey(documentId);
+}
+
+/**
+ * Legacy abccan bytes from before hcpcan became the default save format.
+ * // RELEASE: remove abccan auto-purge before public launch
+ */
+export function legacyAbccanKey(documentId: string): string {
+  return `doc/${documentId}/psd`;
 }
 
 /** Thumbnail PNG for one document. */

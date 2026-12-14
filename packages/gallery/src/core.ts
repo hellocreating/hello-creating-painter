@@ -6,6 +6,7 @@
 import init, {
   file_decode_abcbru,
   file_hcpcan,
+  file_psd,
   file_decode_v0,
   file_decode_v1,
   file_encode_abcbru,
@@ -91,4 +92,10 @@ export function decodeAbcbru(text: string): string {
 export function hcpcan(requestJson: string): string {
   assertReady();
   return file_hcpcan(requestJson);
+}
+
+/** Encodes or decodes a PSD subset for import/export (not default save). */
+export function filePsd(requestJson: string): string {
+  assertReady();
+  return file_psd(requestJson);
 }

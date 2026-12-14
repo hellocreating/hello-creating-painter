@@ -67,6 +67,12 @@ mod bind {
         hcp_file::hcpcan_json(request_json)
     }
 
+    /// Encodes or decodes a PSD subset for import/export (not default save).
+    #[wasm_bindgen]
+    pub fn file_psd(request_json: &str) -> String {
+        hcp_file::psd_json(request_json)
+    }
+
     use hcp_brush::{Phase, Sample, Session};
     use std::sync::Mutex;
 
@@ -99,6 +105,7 @@ mod bind {
 
     /// Feeds one pointer sample. `phase` is 0 begin, 1 move, 2 end, 3 cancel.
     /// `dtime` is seconds; `xtilt` / `ytilt` use libmypaint's -1..1 range.
+    /// `red2..alpha2` is the gradient end color (ignored by other tools).
     #[wasm_bindgen]
     pub fn core_stroke(
         phase: u32,
@@ -110,6 +117,10 @@ mod bind {
         green: u8,
         blue: u8,
         alpha: u8,
+        red2: u8,
+        green2: u8,
+        blue2: u8,
+        alpha2: u8,
         erase: bool,
         tool: u32,
         filled: bool,
@@ -133,6 +144,7 @@ mod bind {
             pressure,
             diameter,
             color: [red, green, blue, alpha],
+            color2: [red2, green2, blue2, alpha2],
             erase,
             tool: hcp_brush::Tool::from_code(tool, erase),
             filled,

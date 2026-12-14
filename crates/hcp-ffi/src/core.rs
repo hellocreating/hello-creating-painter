@@ -40,6 +40,7 @@ pub unsafe extern "C" fn hcp_core_open(width: u32, height: u32, red: u8, green: 
 /// Feeds one sample through `Session::stroke` (hokusai for brush/eraser).
 /// `phase` is 0 begin, 1 move, 2 end, 3 cancel.
 /// `dtime` is seconds. `xtilt` and `ytilt` are the library's -1..1 range.
+/// `red2..alpha2` is the gradient end color.
 ///
 /// # Safety
 /// No pointers. Requires `hcp_core_open`.
@@ -54,6 +55,10 @@ pub unsafe extern "C" fn hcp_core_stroke(
     green: u8,
     blue: u8,
     alpha: u8,
+    red2: u8,
+    green2: u8,
+    blue2: u8,
+    alpha2: u8,
     erase: i32,
     tool: u32,
     filled: i32,
@@ -76,6 +81,7 @@ pub unsafe extern "C" fn hcp_core_stroke(
         pressure,
         diameter,
         color: [red, green, blue, alpha],
+        color2: [red2, green2, blue2, alpha2],
         erase: erase != 0,
         tool,
         filled: filled != 0,
@@ -118,12 +124,37 @@ pub unsafe extern "C" fn hcp_core_last_dirty(out_ptr: *mut u8, out_len: usize, n
     unsafe { write_out(&bytes, out_ptr, out_len, needed) }
 }
 
-/// Copies the active layer's straight RGBA. `needed` is `width * height * 4`.
+/// Copies one paint layer's straight RGBA by id. Empty when missing or a group.
+///
+/// # Safety
+/// `id` must be readable UTF-8. `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_layer_rgba(
+    id_ptr: *const u8,
+    id_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(id) = (unsafe { read_text(id_ptr, id_len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let Some(bytes) = with_session(|session| session.layer_rgba(&id).unwrap_or_default()) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
+/// Copies the active layer's straight RGBA (open stroke flushed). Prefer id form for stacks.
 ///
 /// # Safety
 /// `out` and `needed` follow `write_out`.
 #[no_mangle]
-pub unsafe extern "C" fn hcp_core_layer_rgba(out_ptr: *mut u8, out_len: usize, needed: *mut usize) -> i32 {
+pub unsafe extern "C" fn hcp_core_layer_rgba_active(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
     let Some(bytes) = with_session(|session| session.snapshot_active_layer().unwrap_or_default()) else {
         return HCP_BAD_INPUT;
     };
@@ -239,5 +270,214 @@ pub unsafe extern "C" fn hcp_core_layer(
         }
     } else {
         HCP_OK
+    }
+}
+
+/// Copies one source-over rectangle. Empty when the rect misses the document.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_frame_rect(
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| session.frame_rect(x, y, width, height)) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
+/// Writes the undo label for the next undo, or empty when the stack is empty.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_undo_label(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(text) = with_session(|session| session.undo_label().unwrap_or("").to_string()) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
+}
+
+/// Exports layers plus capped undo/redo as an `HCPD` blob.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_document_export(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| session.export_state()) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
+/// Restores an `HCPD` blob. Returns rejected when decode fails.
+///
+/// # Safety
+/// `bytes` must be readable for `bytes_len`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_document_import(bytes_ptr: *const u8, bytes_len: usize) -> i32 {
+    if bytes_ptr.is_null() && bytes_len != 0 {
+        return HCP_BAD_INPUT;
+    }
+    let slice = if bytes_len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(bytes_ptr, bytes_len) }
+    };
+    match with_session(|session| session.import_state(slice)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Paper color as `#rrggbb`.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_paper_hex(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(text) = with_session(|session| {
+        let [r, g, b, _] = session.paper();
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
+}
+
+/// Selection bounds JSON `{ active, x, y, width, height }`.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_info(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(text) = with_session(|session| {
+        if !session.has_selection() {
+            return "{\"active\":false}".to_string();
+        }
+        match session.selection_bounds() {
+            Some((x, y, width, height)) => {
+                format!("{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}}}")
+            }
+            None => "{\"active\":false}".to_string(),
+        }
+    }) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
+}
+
+/// Full A8 selection mask, or empty when none.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_mask(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| session.selection_mask()) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
+/// Inverts the document selection.
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_invert() -> i32 {
+    match with_session(|session| session.invert_selection()) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Clears the document selection.
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_clear() -> i32 {
+    match with_session(|session| session.clear_selection()) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Replaces the picture with a flattened RGBA buffer of `width * height * 4` bytes.
+///
+/// # Safety
+/// `bytes` must be readable for `bytes_len`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_load_rgba(bytes_ptr: *const u8, bytes_len: usize) -> i32 {
+    if bytes_ptr.is_null() && bytes_len != 0 {
+        return HCP_BAD_INPUT;
+    }
+    let slice = if bytes_len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(bytes_ptr, bytes_len) }
+    };
+    match with_session(|session| session.load_rgba(slice)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Copies a straight-RGBA rectangle into the open layer.
+///
+/// # Safety
+/// `rgba` must be readable for `rgba_len`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_blit(
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    rgba_ptr: *const u8,
+    rgba_len: usize,
+) -> i32 {
+    if rgba_ptr.is_null() && rgba_len != 0 {
+        return HCP_BAD_INPUT;
+    }
+    let slice = if rgba_len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(rgba_ptr, rgba_len) }
+    };
+    match with_session(|session| session.blit_rgba(x, y, width, height, slice)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
     }
 }

@@ -227,6 +227,36 @@ pub unsafe extern "C" fn hcp_file_decode_abcbru(
     forward_file(text_ptr, text_len, out_ptr, out_len, needed, hcp_file::decode_abcbru_json)
 }
 
+/// Creates, appends, steps, or reads an `.hcpcan` zip (same JSON as wasm `file_hcpcan`).
+///
+/// # Safety
+/// Input span must be readable. `out` / `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_file_hcpcan(
+    request_ptr: *const u8,
+    request_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    forward_file(request_ptr, request_len, out_ptr, out_len, needed, hcp_file::hcpcan_json)
+}
+
+/// Encodes or decodes a PSD subset for import/export (not default save).
+///
+/// # Safety
+/// Input span must be readable. `out` / `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_file_psd(
+    request_ptr: *const u8,
+    request_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    forward_file(request_ptr, request_len, out_ptr, out_len, needed, hcp_file::psd_json)
+}
+
 /// Shared path for file codecs: read UTF-8, call the domain function, write the body.
 ///
 /// # Safety

@@ -22,6 +22,7 @@ import { migrateOpfsOnce } from "./migrate-opfs";
 import {
   draftKey,
   historyKey,
+  legacyAbccanKey,
   projectKey,
   thumbKey,
   type GalleryByteStore,
@@ -200,7 +201,10 @@ export class GalleryLibrary {
     return result.document;
   }
 
-  /** Writes a v0 composite/thumb package and updates the document record. */
+  /**
+   * Flat-engine fallback: keeps a PNG thumb and updates the index.
+   * Does not write `.abccan`; prefers an existing `.hcpcan` and only stores thumb.
+   */
   async saveDocumentComposite(options: {
     docId: string;
     title?: string;
@@ -215,34 +219,17 @@ export class GalleryLibrary {
       throw new Error(`document not found: ${options.docId}`);
     }
     const thumb = await this.thumbOf(options.composite);
-    const manifest: AbccanManifestV0 = {
-      format: "abccan",
-      version: 0,
-      width: options.width,
-      height: options.height,
-      title: options.title?.trim() || doc.title,
-      background: options.background,
-      savedAt: new Date().toISOString(),
-    };
-    if (options.engineHint) manifest.engineHint = options.engineHint;
-    const stored = await this.writePackage(
-      projectKey(doc.id),
-      encodePackageV0(
-        JSON.stringify({
-          manifest: JSON.stringify(manifest),
-          compositeBase64: bytesToBase64(new Uint8Array(await options.composite.arrayBuffer())),
-          thumbBase64: bytesToBase64(new Uint8Array(await thumb.arrayBuffer())),
-        }),
-      ),
-    );
-    await this.appendHistory(doc.id, "checkpoint", { psdSha256: await sha256Hex(stored) }, false);
+    await this.putBytes(thumbKey(doc.id), new Uint8Array(await thumb.arrayBuffer()));
+    // Ensure a project archive exists even without an HCPD snapshot.
+    await this.ensureProjectArchive(doc.id, options.width, options.height, options.background);
+    const savedAt = new Date().toISOString();
     const result = await this.transition({
       op: "updateDocument",
       docId: doc.id,
-      title: manifest.title,
+      title: options.title?.trim() || doc.title,
       width: options.width,
       height: options.height,
-      now: manifest.savedAt,
+      now: savedAt,
       touchRecent: true,
     });
     if (!result.document) throw new Error(`document not found: ${options.docId}`);
@@ -255,7 +242,10 @@ export class GalleryLibrary {
     return bundle?.kind === "v0" ? bundle.pack : null;
   }
 
-  /** Writes a v1 package and refreshes the index row. */
+  /**
+   * Default save: writes `.hcpcan` with `document.hcpd` from the core snapshot.
+   * Stops writing `.abccan`. Optional composite becomes the thumb only.
+   */
   async saveDocumentSnapshot(options: {
     docId: string;
     title?: string;
@@ -270,31 +260,33 @@ export class GalleryLibrary {
     if (!doc || doc.folderId === TRASH_FOLDER_ID) {
       throw new Error(`document not found: ${options.docId}`);
     }
-    const manifest: AbccanManifestV1 = {
-      format: "abccan",
-      version: 1,
-      width: options.width,
-      height: options.height,
-      title: options.title?.trim() || doc.title,
-      background: options.background,
-      savedAt: new Date().toISOString(),
-      documentFile: "document.json",
-    };
-    if (options.engineHint) manifest.engineHint = options.engineHint;
-    const composite = options.composite ?? null;
-    const thumb = composite ? await this.thumbOf(composite) : null;
-    const stored = await this.writePackage(
-      projectKey(doc.id),
-      encodePackageV1(await this.v1Request(manifest, options.document, composite, thumb, false)),
+    const hcpd = hcpdBase64FromDocument(options.document);
+    if (!hcpd) throw new Error("snapshot missing core-history-v1");
+    const zipBase64 = await this.writeProjectDocument(
+      doc.id,
+      options.width,
+      options.height,
+      options.background,
+      hcpd,
     );
-    await this.appendHistory(doc.id, "checkpoint", { psdSha256: await sha256Hex(stored) }, false);
+    const stored = base64ToBytes(zipBase64);
+    const docSha = await sha256Hex(stored);
+    await this.appendHistory(doc.id, "checkpoint", { docSha256: docSha }, false);
+    if (options.composite) {
+      const thumb = await this.thumbOf(options.composite);
+      await this.putBytes(thumbKey(doc.id), new Uint8Array(await thumb.arrayBuffer()));
+    }
+    // RELEASE: remove abccan auto-purge before public launch
+    await this.store.delete(legacyAbccanKey(doc.id));
+    const savedAt = new Date().toISOString();
+    const title = options.title?.trim() || doc.title;
     const result = await this.transition({
       op: "updateDocument",
       docId: doc.id,
-      title: manifest.title,
+      title,
       width: options.width,
       height: options.height,
-      now: manifest.savedAt,
+      now: savedAt,
       touchRecent: true,
     });
     if (!result.document) throw new Error(`document not found: ${options.docId}`);
@@ -302,8 +294,8 @@ export class GalleryLibrary {
   }
 
   /**
-   * Reads either format for the board. v1 wins when present; a v0 package
-   * reports `flat: true`.
+   * Opens the default `.hcpcan` project. Falls back to legacy `.abccan` under
+   * `doc/{id}/psd`, migrates it, then deletes the old bytes.
    */
   async loadDocumentBundle(
     docId: string,
@@ -314,35 +306,44 @@ export class GalleryLibrary {
   > {
     const doc = this.getDocument(docId);
     if (!doc) return null;
-    return this.loadBundleAt(projectKey(doc.id));
+    const hcp = await this.loadHcpcanAsPackage(projectKey(doc.id), doc.id);
+    if (hcp) return { kind: "v1", pack: hcp };
+
+    // RELEASE: remove abccan auto-purge before public launch
+    const legacy = await this.loadBundleAt(legacyAbccanKey(doc.id));
+    if (!legacy) return null;
+    await this.migrateLegacyAbccan(doc.id, legacy);
+    const again = await this.loadHcpcanAsPackage(projectKey(doc.id), doc.id);
+    if (again) return { kind: "v1", pack: again };
+    return legacy;
   }
 
-  /** Writes an autosave draft for `docId` (document only, no previews). */
+  /** Writes an autosave draft as `.hcpcan` (document.hcpd only, no thumb). */
   async saveDraft(
     docId: string,
     options: { title: string; document: AbccanDocumentV1; savedAt: string; engineHint?: string },
   ): Promise<void> {
-    const manifest: AbccanManifestV1 = {
-      format: "abccan",
-      version: 1,
-      width: options.document.width,
-      height: options.document.height,
-      title: options.title,
-      background: options.document.background,
-      savedAt: options.savedAt,
-      documentFile: "document.json",
-    };
-    if (options.engineHint) manifest.engineHint = options.engineHint;
-    await this.writePackage(
-      draftKey(docId),
-      encodePackageV1(await this.v1Request(manifest, options.document, null, null, true)),
+    const hcpd = hcpdBase64FromDocument(options.document);
+    if (!hcpd) throw new Error("draft missing core-history-v1");
+    const created = parseHcpcan(
+      hcpcan(
+        JSON.stringify({
+          op: "create",
+          documentId: docId,
+          width: options.document.width,
+          height: options.document.height,
+          background: options.document.background,
+          documentBase64: hcpd,
+        }),
+      ),
     );
+    await this.putBytes(draftKey(docId), base64ToBytes(created.zipBase64));
   }
 
   /** Reads the draft left by an interrupted session, if any. */
   async readDraft(docId: string): Promise<AbccanPackageV1 | null> {
-    const bundle = await this.loadBundleAt(draftKey(docId));
-    return bundle?.kind === "v1" ? bundle.pack : null;
+    const pack = await this.loadHcpcanAsPackage(draftKey(docId), docId);
+    return pack;
   }
 
   /**
@@ -609,10 +610,11 @@ export class GalleryLibrary {
     }
   }
 
-  /** Removes the project, history, thumbnail, and draft for one document. */
+  /** Removes the project, legacy abccan, thumbnail, and draft for one document. */
   private async deleteDocumentBytes(documentId: string): Promise<void> {
     await this.store.delete(projectKey(documentId));
-    await this.store.delete(historyKey(documentId));
+    // RELEASE: remove abccan auto-purge before public launch
+    await this.store.delete(legacyAbccanKey(documentId));
     await this.store.delete(thumbKey(documentId));
     await this.store.delete(draftKey(documentId));
   }
@@ -744,6 +746,176 @@ export class GalleryLibrary {
     const current = await this.store.read(key);
     await this.store.write(key, bytes, current?.rev ?? 0);
   }
+
+  /** Creates an empty `.hcpcan` when the project archive is missing. */
+  private async ensureProjectArchive(
+    docId: string,
+    width: number,
+    height: number,
+    background: string,
+  ): Promise<string> {
+    const key = projectKey(docId);
+    const current = await this.store.read(key);
+    if (current) return bytesToBase64(current.bytes);
+    const created = parseHcpcan(
+      hcpcan(
+        JSON.stringify({
+          op: "create",
+          documentId: docId,
+          width,
+          height,
+          background,
+        }),
+      ),
+    );
+    await this.putBytes(key, base64ToBytes(created.zipBase64));
+    return created.zipBase64;
+  }
+
+  /** Writes `document.hcpd` into the project `.hcpcan` and returns the new zip base64. */
+  private async writeProjectDocument(
+    docId: string,
+    width: number,
+    height: number,
+    background: string,
+    documentBase64: string,
+  ): Promise<string> {
+    const zipBase64 = await this.ensureProjectArchive(docId, width, height, background);
+    const saved = parseHcpcan(
+      hcpcan(
+        JSON.stringify({
+          op: "putDocument",
+          zipBase64,
+          documentBase64,
+        }),
+      ),
+    );
+    await this.putBytes(projectKey(docId), base64ToBytes(saved.zipBase64));
+    return saved.zipBase64;
+  }
+
+  /**
+   * Reads a `.hcpcan` zip and rebuilds a board-facing package whose strokes
+   * carry `core-history-v1` from `document.hcpd`.
+   */
+  private async loadHcpcanAsPackage(key: string, docId: string): Promise<AbccanPackageV1 | null> {
+    const stored = await this.store.read(key);
+    if (!stored) return null;
+    // Legacy abccan was JSON `{ files: [...] }`; hcpcan is a raw zip.
+    if (stored.bytes.length >= 2 && stored.bytes[0] === 0x7b) {
+      return null;
+    }
+    let read: {
+      ok?: boolean;
+      manifest?: string;
+      documentBase64?: string;
+      head?: number;
+    };
+    try {
+      read = JSON.parse(
+        hcpcan(JSON.stringify({ op: "read", zipBase64: bytesToBase64(stored.bytes) })),
+      ) as typeof read;
+    } catch {
+      return null;
+    }
+    if (!read.ok || !read.manifest || !read.documentBase64) return null;
+    let manifestJson: {
+      canvas?: { width?: number; height?: number; background?: string };
+      documentId?: string;
+    };
+    try {
+      manifestJson = JSON.parse(read.manifest) as typeof manifestJson;
+    } catch {
+      return null;
+    }
+    const width = manifestJson.canvas?.width ?? 0;
+    const height = manifestJson.canvas?.height ?? 0;
+    const background = manifestJson.canvas?.background ?? "#ffffff";
+    const document: AbccanDocumentV1 = {
+      version: 1,
+      width,
+      height,
+      background,
+      activeLayerId: "",
+      layers: [],
+      strokes: [{ kind: "core-history-v1", data: read.documentBase64 }],
+    };
+    const thumbStored = await this.store.read(thumbKey(docId));
+    return {
+      manifest: {
+        format: "abccan",
+        version: 1,
+        width,
+        height,
+        title: this.getDocument(docId)?.title ?? "",
+        background,
+        savedAt: new Date().toISOString(),
+        documentFile: "document.hcpd",
+      },
+      document,
+      composite: null,
+      thumb: thumbStored ? blobFromBytes(thumbStored.bytes) : null,
+    };
+  }
+
+  /**
+   * Decodes legacy abccan at `doc/{id}/psd`, writes `.hcpcan`, deletes the old key.
+   * // RELEASE: remove abccan auto-purge before public launch
+   */
+  private async migrateLegacyAbccan(
+    docId: string,
+    legacy:
+      | { kind: "v1"; pack: AbccanPackageV1 }
+      | { kind: "v0"; pack: AbccanPackageV0; flat: true },
+  ): Promise<void> {
+    if (legacy.kind === "v1") {
+      const hcpd = hcpdBase64FromDocument(legacy.pack.document);
+      if (hcpd) {
+        await this.writeProjectDocument(
+          docId,
+          legacy.pack.document.width,
+          legacy.pack.document.height,
+          legacy.pack.document.background,
+          hcpd,
+        );
+      } else {
+        await this.ensureProjectArchive(
+          docId,
+          legacy.pack.document.width,
+          legacy.pack.document.height,
+          legacy.pack.document.background,
+        );
+      }
+      if (legacy.pack.thumb) {
+        await this.putBytes(thumbKey(docId), new Uint8Array(await legacy.pack.thumb.arrayBuffer()));
+      }
+    } else {
+      await this.ensureProjectArchive(
+        docId,
+        legacy.pack.manifest.width,
+        legacy.pack.manifest.height,
+        legacy.pack.manifest.background,
+      );
+      if (legacy.pack.thumb) {
+        await this.putBytes(thumbKey(docId), new Uint8Array(await legacy.pack.thumb.arrayBuffer()));
+      }
+    }
+    await this.store.delete(legacyAbccanKey(docId));
+  }
+}
+
+/** Pulls HCPD base64 out of a snapshot's `core-history-v1` stroke entry. */
+function hcpdBase64FromDocument(document: AbccanDocumentV1): string | null {
+  const strokes = document.strokes;
+  if (!Array.isArray(strokes)) return null;
+  for (const row of strokes) {
+    if (!row || typeof row !== "object") continue;
+    const entry = row as { kind?: unknown; data?: unknown };
+    if (entry.kind === "core-history-v1" && typeof entry.data === "string" && entry.data) {
+      return entry.data;
+    }
+  }
+  return null;
 }
 
 /** Reads a successful `.hcpcan` envelope. */
@@ -761,10 +933,17 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** `doc/{id}/psd` yields the document id. Draft keys do not. */
+/** `doc/{id}/hcpcan` or legacy `doc/{id}/psd` yields the document id. */
 function documentIdFromKey(key: string): string | null {
-  const match = /^doc\/([^/]+)\/psd$/.exec(key);
+  const match = /^doc\/([^/]+)\/(hcpcan|psd)$/.exec(key);
   return match?.[1] ?? null;
+}
+
+/** Copies bytes into a PNG blob for thumbnails. */
+function blobFromBytes(bytes: Uint8Array): Blob {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return new Blob([buffer], { type: "image/png" });
 }
 
 /** Turns a data URL into PNG bytes. Unusable URLs are skipped. */

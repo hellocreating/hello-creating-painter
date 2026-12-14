@@ -16,7 +16,7 @@ pub use view_cmd::view_command;
 
 pub use fill::flood_fill;
 pub use session::{layer_command, Phase, Sample, Session, Tool};
-pub use shape::{paint_ellipse, paint_line, paint_rect};
+pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 pub use surface::DirtyRect;
 use hcp_document::Document;
 
@@ -210,6 +210,7 @@ mod tests {
             pressure: 1.0,
             diameter: 20.0,
             color: [30, 60, 200, 255],
+            color2: [255, 255, 255, 255],
             erase: false,
             tool: Tool::Brush,
             filled: false,
@@ -240,6 +241,7 @@ mod tests {
             pressure: 1.0,
             diameter: 24.0,
             color: [200, 40, 40, 255],
+            color2: [255, 255, 255, 255],
             erase: false,
             tool: Tool::Brush,
             filled: false,
@@ -264,6 +266,7 @@ mod tests {
             pressure: 1.0,
             diameter: 12.0,
             color: [10, 20, 30, 255],
+            color2: [255, 255, 255, 255],
             erase: false,
             tool: Tool::Brush,
             filled: false,
@@ -281,6 +284,7 @@ mod tests {
             pressure: 1.0,
             diameter: 1.0,
             color: [0, 0, 0, 255],
+            color2: [255, 255, 255, 255],
             erase: false,
             tool: Tool::Eyedropper,
             filled: false,
@@ -291,5 +295,55 @@ mod tests {
         assert!(session.stroke(pick));
         let color = session.picked_color().expect("picked");
         assert!(color[3] > 0, "eyedropper should see coverage");
+    }
+
+    /// Linear gradient mid-pixel is halfway between the two endpoint colors.
+    #[test]
+    fn linear_gradient_midpoint_lerps() {
+        let mut pixels = vec![0u8; 8 * 1 * 4];
+        paint_linear_gradient(
+            &mut pixels,
+            8,
+            1,
+            0.5,
+            0.5,
+            7.5,
+            0.5,
+            [0, 0, 0, 255],
+            [254, 0, 0, 255],
+        );
+        // Pixel 3.5 is t=(3.5-0.5)/7 ≈ 0.429 → red ≈ 109.
+        let mid = 3 * 4;
+        assert!((pixels[mid] as i32 - 109).abs() <= 2, "mid red ≈ 109, got {}", pixels[mid]);
+        assert_eq!(pixels[mid + 3], 255);
+        assert_eq!(&pixels[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&pixels[7 * 4..8 * 4], &[254, 0, 0, 255]);
+    }
+
+    /// Session gradient stroke writes interpolated pixels on the active layer.
+    #[test]
+    fn session_gradient_writes_mid_color() {
+        let mut session = Session::open(8, 1, [255, 255, 255]).unwrap();
+        let sample = |phase: Phase, x: f32| Sample {
+            phase,
+            x,
+            y: 0.5,
+            pressure: 1.0,
+            diameter: 1.0,
+            color: [0, 0, 255, 255],
+            color2: [255, 0, 0, 255],
+            erase: false,
+            tool: Tool::Gradient,
+            filled: false,
+            dtime: 0.0,
+            xtilt: 0.0,
+            ytilt: 0.0,
+        };
+        assert!(session.stroke(sample(Phase::Begin, 0.0)));
+        assert!(session.stroke(sample(Phase::End, 1.0)));
+        let layer = session.snapshot_active_layer().expect("layer");
+        let mid = 3 * 4;
+        assert!((layer[mid] as i32 - 127).abs() <= 20, "mid red ≈ half, got {}", layer[mid]);
+        assert!((layer[mid + 2] as i32 - 127).abs() <= 20, "mid blue ≈ half, got {}", layer[mid + 2]);
     }
 }
