@@ -981,8 +981,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let historyChromeRaf = 0;
 
   /**
-   * Queues one undo/redo. Microtask coalesces same-turn repeats without waiting
-   * a full animation frame (click undo stays immediate).
+   * Queues one undo/redo. Microtask coalesces same-turn repeats so a burst
+   * presents the canvas once; pointerdown (not click) feeds this path so a
+   * layout shift mid-press cannot drop the step.
    */
   function queueHistoryStep(delta: -1 | 1): void {
     historyBurst += delta;
@@ -1014,6 +1015,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (!historyChromeRaf) {
       historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
     }
+  }
+
+  /**
+   * Fires history on pointerdown so each press counts even when the canvas
+   * present shifts layout before mouseup (click would be lost).
+   */
+  function bindHistoryPress(selector: string, action: () => void): void {
+    const button = root.querySelector<HTMLElement>(selector);
+    if (!button) return;
+    button.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      action();
+    });
   }
 
   /**
@@ -1520,10 +1535,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   root.querySelector("#uiToggleBtn")?.addEventListener("click", () => setUiHidden(!uiHidden));
   root.querySelector("#uiRestoreBtn")?.addEventListener("click", () => setUiHidden(false));
-  root.querySelector("#undoBtn")?.addEventListener("click", performUndo);
-  root.querySelector("#redoBtn")?.addEventListener("click", performRedo);
-  root.querySelector("#mobileUndoBtn")?.addEventListener("click", performUndo);
-  root.querySelector("#mobileRedoBtn")?.addEventListener("click", performRedo);
+  bindHistoryPress("#undoBtn", performUndo);
+  bindHistoryPress("#redoBtn", performRedo);
+  bindHistoryPress("#mobileUndoBtn", performUndo);
+  bindHistoryPress("#mobileRedoBtn", performRedo);
 
   /** Toggles the phone tool menu. A second tap on the current group still opens its flyout. */
   mobileToolBtn?.addEventListener("click", () => {
