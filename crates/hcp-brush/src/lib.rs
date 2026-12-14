@@ -212,6 +212,7 @@ mod tests {
                 pressure: 0.85,
                 diameter: 14.0,
                 color: [40, 80, 160, 255],
+                color2: [255, 255, 255, 255],
                 erase: false,
                 tool: Tool::Brush,
                 filled: false,
