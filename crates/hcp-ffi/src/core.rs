@@ -127,18 +127,22 @@ pub unsafe extern "C" fn hcp_core_stroke_batch(samples: *const f32, count: usize
             let flags = unsafe { *base.add(10) } as u32;
             let erase = flags & 1 != 0;
             let tool = Tool::from_code(unsafe { *base.add(9) } as u32, erase);
+            // Batch samples currently ship one RGBA; mirror into color2 so
+            // Sample stays complete after gradient support landed.
+            let color = [
+                unsafe { *base.add(5) } as u8,
+                unsafe { *base.add(6) } as u8,
+                unsafe { *base.add(7) } as u8,
+                unsafe { *base.add(8) } as u8,
+            ];
             list.push(Sample {
                 phase,
                 x: unsafe { *base.add(1) },
                 y: unsafe { *base.add(2) },
                 pressure: unsafe { *base.add(3) },
                 diameter: unsafe { *base.add(4) },
-                color: [
-                    unsafe { *base.add(5) } as u8,
-                    unsafe { *base.add(6) } as u8,
-                    unsafe { *base.add(7) } as u8,
-                    unsafe { *base.add(8) } as u8,
-                ],
+                color,
+                color2: color,
                 erase,
                 tool,
                 filled: flags & 2 != 0,

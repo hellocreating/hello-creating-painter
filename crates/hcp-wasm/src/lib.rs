@@ -183,18 +183,22 @@ mod bind {
             };
             let base = i * 7;
             let erase = flags[i] & 1 != 0;
+            // Batch layout carries one RGBA; color2 mirrors color until the
+            // web flush path grows an 8-byte lane (gradients still use core_stroke).
+            let color = [
+                colors[i * 4],
+                colors[i * 4 + 1],
+                colors[i * 4 + 2],
+                colors[i * 4 + 3],
+            ];
             samples.push(Sample {
                 phase,
                 x: coords[base],
                 y: coords[base + 1],
                 pressure: coords[base + 2],
                 diameter: coords[base + 3],
-                color: [
-                    colors[i * 4],
-                    colors[i * 4 + 1],
-                    colors[i * 4 + 2],
-                    colors[i * 4 + 3],
-                ],
+                color,
+                color2: color,
                 erase,
                 tool: hcp_brush::Tool::from_code(u32::from(tools[i]), erase),
                 filled: flags[i] & 2 != 0,
