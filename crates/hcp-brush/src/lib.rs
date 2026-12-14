@@ -200,6 +200,38 @@ mod tests {
         assert_eq!(document.layer_pixel(&id, 4, 4), Some([0, 0, 0, 0]));
     }
 
+    /// Same pointer sequence must leave stable coverage (cross-target fixture).
+    #[test]
+    fn spaced_stroke_fixture_is_deterministic() {
+        let run = || {
+            let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+            let sample = |phase: Phase, x: f32, y: f32, dtime: f64| Sample {
+                phase,
+                x,
+                y,
+                pressure: 0.85,
+                diameter: 14.0,
+                color: [40, 80, 160, 255],
+                erase: false,
+                tool: Tool::Brush,
+                filled: false,
+                dtime,
+                xtilt: 0.0,
+                ytilt: 0.0,
+            };
+            assert!(session.stroke(sample(Phase::Begin, 0.15, 0.5, 6.0)));
+            assert!(session.stroke(sample(Phase::Move, 0.85, 0.5, 0.02)));
+            assert!(session.stroke(sample(Phase::End, 0.85, 0.5, 0.02)));
+            let _ = session.take_dirty_rect();
+            session.snapshot_active_layer().expect("layer")
+        };
+        let a = run();
+        let b = run();
+        assert_eq!(a, b, "identical samples must yield identical layer RGBA");
+        let mid = ((64u32 * 128 + 64) * 4) as usize;
+        assert!(a[mid + 3] > 0, "gap-filled stroke should cover the mid-point");
+    }
+
     #[test]
     fn hokusai_session_stroke_writes_layer_pixels() {
         let mut session = Session::open(64, 64, [255, 255, 255]).unwrap();

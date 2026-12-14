@@ -96,6 +96,50 @@ impl LayerTileSurface {
         self.base.clear();
     }
 
+    /// Whether an atomic dab batch is open (flush still pending).
+    pub fn in_atomic(&self) -> bool {
+        self.in_atomic
+    }
+
+    /// Number of tiles waiting to flush into the layer.
+    pub fn dirty_tile_count(&self) -> usize {
+        self.dirty.len()
+    }
+
+    /// Axis-aligned union of currently dirty tiles without converting pixels.
+    pub fn dirty_aabb(&self) -> Option<DirtyRect> {
+        if self.dirty.is_empty() || self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let ts = TILE_SIZE as i32;
+        let mut rect: Option<DirtyRect> = None;
+        for &(tx, ty) in &self.dirty {
+            let x0 = (tx * ts).max(0) as u32;
+            let y0 = (ty * ts).max(0) as u32;
+            if x0 >= self.width || y0 >= self.height {
+                continue;
+            }
+            let x1 = ((tx + 1) * ts).max(0) as u32;
+            let y1 = ((ty + 1) * ts).max(0) as u32;
+            let x1 = x1.min(self.width);
+            let y1 = y1.min(self.height);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let piece = DirtyRect {
+                x: x0,
+                y: y0,
+                width: x1 - x0,
+                height: y1 - y0,
+            };
+            rect = Some(match rect {
+                Some(existing) => existing.union(piece),
+                None => piece,
+            });
+        }
+        rect
+    }
+
     /// Writes dirty tiles into `pixels` as straight sRGB8. Returns the union rect.
     pub fn flush_dirty_into(&mut self, pixels: &mut [u8], width: u32, height: u32) -> Option<DirtyRect> {
         let tiles: Vec<(i32, i32)> = self.dirty.drain().collect();
@@ -166,7 +210,8 @@ impl TiledSurface for LayerTileSurface {
 
     fn begin_atomic(&mut self) {
         self.in_atomic = true;
-        self.dirty.clear();
+        // Keep dirty tiles across atomics so the session can flush once per
+        // present instead of after every pointer sample.
     }
 
     fn end_atomic(&mut self) -> Vec<(i32, i32)> {

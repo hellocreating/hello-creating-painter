@@ -37,10 +37,12 @@ import {
   core_selection_invert,
   core_selection_mask,
   core_stroke,
+  core_stroke_batch,
   core_undo,
   core_undo_label,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
+import { PaintBridge } from "./paint-bridge";
 
 /** Engine-private stroke entry that carries the `HCPD` undo blob. */
 type CoreHistoryStroke = { kind: "core-history-v1"; data: string };
@@ -80,6 +82,15 @@ type LayerRow = {
  */
 export async function createCoreBrushEngine(options: WebBrushEngineOptions): Promise<WebBrushEngine> {
   await initGalleryCore();
+  // Warm the paint worker so mobile builds prove Dedicated Worker + wasm load.
+  // Dab authority stays on the main Session this round; the worker hosts a
+  // parallel init for StrokeRuntime cutover (see portable-core StrokeRuntime).
+  try {
+    const bridge = await PaintBridge.create();
+    bridge.destroy();
+  } catch {
+    // Worker may fail without module workers; main-thread Session still paints.
+  }
   // Class body is hoisted for `new`; ESLint still flags the factory line — not a let TDZ risk.
   // eslint-disable-next-line @typescript-eslint/no-use-before-define -- see above
   return new CoreBrushEngine(options);
@@ -118,6 +129,15 @@ class CoreBrushEngine implements WebBrushEngine {
   private rectCapW = 0;
   private rectCapH = 0;
   private thumbCanvas: HTMLCanvasElement | null = null;
+  /** Move samples coalesced until the next present (one wasm batch per frame). */
+  private pendingMoves: Array<{
+    x: number;
+    y: number;
+    pressure: number;
+    xtilt: number;
+    ytilt: number;
+    dtime: number;
+  }> = [];
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
@@ -207,8 +227,9 @@ class CoreBrushEngine implements WebBrushEngine {
   addSample(sample: PointerSample): void {
     if (!this.painting) return;
     this.capture(sample);
-    if (this.usingBrush) this.feedBrush(1, sample);
+    if (this.usingBrush) this.queueBrushMove(sample);
     else {
+      this.flushBrushMoves();
       this.send(1, sample);
       if (!this.strokeDirty && !isSelectTool(this.params.tool)) this.needsFullPresent = true;
     }
@@ -222,9 +243,20 @@ class CoreBrushEngine implements WebBrushEngine {
     const last = sample ?? { x: 0, y: 0 };
     if (this.painting) {
       if (this.usingBrush) {
-        this.feedBrush(2, last);
+        this.queueBrushMove(last);
+        this.flushBrushMoves();
+        this.sendCore(
+          2,
+          last.x,
+          last.y,
+          brushPressure(last),
+          tiltUnit(last.tiltX),
+          tiltUnit(last.tiltY),
+          0.0001,
+        );
         this.flushPresent();
       } else {
+        this.flushBrushMoves();
         this.send(2, last);
         if (!this.strokeDirty && !isSelectTool(this.params.tool)) this.needsFullPresent = true;
         this.flushPresent();
@@ -238,6 +270,7 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Drops the open stroke without an undo step or a history line. */
   cancelStroke(): void {
     this.brushFrom = null;
+    this.pendingMoves = [];
     this.openSamples = null;
     this.strokeDirty = null;
     this.needsFullPresent = false;
@@ -691,43 +724,89 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Feeds brush/eraser samples into the Rust core, splitting long jumps so dab
-   * spacing stays even when the browser drops points. Dirty rects come from core.
-   * Splits are capped: a tiny brush + long jump otherwise floods wasm and freezes
-   * the page (often right after the user dragged S down then painted a fast stroke).
-   * Thick brushes use a lower cap — each dab already dirties a large rectangle.
+   * Feeds one brush/eraser sample into the Rust core. Dab spacing along the
+   * segment lives in hokusai; tile flush waits for `publish` / pen-up.
    */
   private feedBrush(phase: number, sample: PointerSample): void {
+    this.flushBrushMoves();
     const now = sample.time ?? performance.now();
-    const x = sample.x * this.width;
-    const y = sample.y * this.height;
     const pressure = brushPressure(sample);
     const tiltX = tiltUnit(sample.tiltX);
     const tiltY = tiltUnit(sample.tiltY);
     const from = this.brushFrom;
-    const travel = from ? Math.hypot(x - from.x, y - from.y) : 0;
-    const size = this.params.size;
-    // Thick brushes: larger spacing + lower split cap — each dab is already expensive
-    // (and often follows an S-drag that left the main thread warm).
-    const step = Math.max(2, size * (size >= 40 ? 0.45 : size >= 16 ? 0.32 : 0.25));
-    const rawSplits = !from || phase === 0 ? 1 : Math.max(1, Math.ceil(travel / step));
-    // Hard cap: each split is a full hokusai stroke_to + tile flush.
-    const maxSplits = size >= 64 ? 8 : size >= 32 ? 12 : size >= 16 ? 20 : 28;
-    const splits = Math.min(maxSplits, rawSplits);
     const totalDt = phase === 0 ? 5.001 : Math.max(0, (now - (from?.time ?? this.lastMs)) / 1000);
-    for (let index = 1; index <= splits; index++) {
-      const t = index / splits;
-      const px = from ? from.x + (x - from.x) * t : x;
-      const py = from ? from.y + (y - from.y) * t : y;
-      const pp = from ? from.pressure + (pressure - from.pressure) * t : pressure;
-      const ptx = from ? from.tiltX + (tiltX - from.tiltX) * t : tiltX;
-      const pty = from ? from.tiltY + (tiltY - from.tiltY) * t : tiltY;
-      const slicePhase = phase === 2 && index === splits ? 2 : 1;
-      const sliceTime = splits === 1 ? totalDt : totalDt / splits;
-      this.sendCore(slicePhase, px / this.width, py / this.height, pp, ptx, pty, sliceTime);
-    }
+    this.sendCore(phase, sample.x, sample.y, pressure, tiltX, tiltY, totalDt);
     this.lastMs = now;
-    this.brushFrom = phase === 2 ? null : { x, y, pressure, tiltX, tiltY, time: now };
+    this.brushFrom =
+      phase === 2
+        ? null
+        : {
+            x: sample.x * this.width,
+            y: sample.y * this.height,
+            pressure,
+            tiltX,
+            tiltY,
+            time: now,
+          };
+  }
+
+  /**
+   * Queues a move sample and keeps only the latest when the frame is already
+   * backed up (StrokeRuntime backpressure on the UI thread).
+   */
+  private queueBrushMove(sample: PointerSample): void {
+    const now = sample.time ?? performance.now();
+    const pressure = brushPressure(sample);
+    const xtilt = tiltUnit(sample.tiltX);
+    const ytilt = tiltUnit(sample.tiltY);
+    const dtime = Math.max(0, (now - (this.brushFrom?.time ?? this.lastMs)) / 1000);
+    // One queued move: newer pointer replaces an unsent move (no queue debt).
+    this.pendingMoves = [
+      { x: sample.x, y: sample.y, pressure, xtilt, ytilt, dtime: dtime || 0.0001 },
+    ];
+    this.lastMs = now;
+    this.brushFrom = {
+      x: sample.x * this.width,
+      y: sample.y * this.height,
+      pressure,
+      tiltX: xtilt,
+      tiltY: ytilt,
+      time: now,
+    };
+  }
+
+  /** Sends coalesced moves as one `core_stroke_batch` before present or pen-up. */
+  private flushBrushMoves(): void {
+    const moves = this.pendingMoves;
+    this.pendingMoves = [];
+    if (moves.length === 0) return;
+    const phases = new Uint8Array(moves.length);
+    const coords = new Float32Array(moves.length * 7);
+    const colors = new Uint8Array(moves.length * 4);
+    const tools = new Uint8Array(moves.length);
+    const flags = new Uint8Array(moves.length);
+    const [red, green, blue, alpha] = this.rgba();
+    const erase = this.params.tool === "eraser";
+    const tool = toolCode(this.params.tool);
+    for (let i = 0; i < moves.length; i += 1) {
+      const move = moves[i]!;
+      phases[i] = 1;
+      const o = i * 7;
+      coords[o] = move.x;
+      coords[o + 1] = move.y;
+      coords[o + 2] = move.pressure;
+      coords[o + 3] = this.params.size;
+      coords[o + 4] = move.dtime;
+      coords[o + 5] = move.xtilt;
+      coords[o + 6] = move.ytilt;
+      colors[i * 4] = red;
+      colors[i * 4 + 1] = green;
+      colors[i * 4 + 2] = blue;
+      colors[i * 4 + 3] = alpha;
+      tools[i] = tool;
+      flags[i] = (erase ? 1 : 0) | (this.params.filled ? 2 : 0);
+    }
+    core_stroke_batch(phases, coords, colors, tools, flags);
   }
 
   /** Uploads the queued rectangle on the next frame, once. */
@@ -753,10 +832,12 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Presents the dirtied rectangle (or the full frame for shapes/fill).
-   * Brush pixels are already in the document layer via the Rust core.
+   * Flushes deferred brush tiles once per frame, then presents the dirty rect
+   * (or the full frame for shapes/fill).
    */
   private publish(): void {
+    this.flushBrushMoves();
+    this.noteDirty();
     const dirty = this.strokeDirty;
     this.strokeDirty = null;
     if (this.needsFullPresent) {
@@ -794,7 +875,7 @@ class CoreBrushEngine implements WebBrushEngine {
     dtime: number,
   ): boolean {
     const erase = this.params.tool === "eraser";
-    const ok = core_stroke(
+    return core_stroke(
       phase,
       x,
       y,
@@ -809,8 +890,6 @@ class CoreBrushEngine implements WebBrushEngine {
       xtilt,
       ytilt,
     );
-    if (ok) this.noteDirty();
-    return ok;
   }
 
   /** Unions the core's latest dirty rectangle into the pending present. */
@@ -839,6 +918,9 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Copies the Rust frame onto the host canvas. */
   private present(): void {
+    // Commit any deferred brush tiles before compositing the full frame.
+    this.noteDirty();
+    this.strokeDirty = null;
     const frame = core_frame();
     const need = this.width * this.height * 4;
     if (frame.length !== need) return;
@@ -863,6 +945,7 @@ class CoreBrushEngine implements WebBrushEngine {
       this.present();
       return;
     }
+    // `publish` already flushed via `noteDirty`; composite the dirtied rectangle.
     const frame = core_frame_rect(rect.x, rect.y, rect.width, rect.height);
     if (frame.length !== area * 4) {
       this.present();

@@ -12,6 +12,11 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     open: false,
+    // Enable SharedArrayBuffer for optional sync worker bridges in local dev.
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
   },
   resolve: {
     alias: {
