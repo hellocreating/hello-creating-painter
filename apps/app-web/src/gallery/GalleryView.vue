@@ -350,6 +350,20 @@ function formatTime(iso: string): string {
   }
 }
 
+/**
+ * CSS vars for a preview "paper" that keeps the document's canvas ratio
+ * (画世界 Pro style: silhouette follows the work, not a fixed landscape box).
+ */
+function thumbPaperStyle(doc: GalleryDocument): Record<string, string> {
+  const w = Math.max(1, doc.width || 4);
+  const h = Math.max(1, doc.height || 3);
+  return {
+    "--doc-ar": `${w} / ${h}`,
+    "--doc-w": String(w),
+    "--doc-h": String(h),
+  };
+}
+
 onMounted(() => {
   void refresh();
 });
@@ -405,8 +419,10 @@ defineExpose({ refresh });
           @click="openRecent(doc)"
         >
           <div class="gallery-thumb is-small">
-            <img v-if="thumbs[`recent-${doc.id}`]" class="gallery-thumb-img" :src="thumbs[`recent-${doc.id}`]" alt="" />
-            <div v-else class="gallery-thumb-placeholder is-small"></div>
+            <div class="gallery-thumb-paper" :style="thumbPaperStyle(doc)">
+              <img v-if="thumbs[`recent-${doc.id}`]" class="gallery-thumb-img" :src="thumbs[`recent-${doc.id}`]" alt="" />
+              <div v-else class="gallery-thumb-placeholder"></div>
+            </div>
           </div>
           <span>{{ doc.title }}</span>
         </button>
@@ -456,9 +472,11 @@ defineExpose({ refresh });
       >
         <span v-if="selectMode" class="gallery-select-mark" aria-hidden="true">{{ selectedIds.includes(doc.id) ? "✓" : "" }}</span>
         <div class="gallery-thumb">
-          <img v-if="thumbs[doc.id]" class="gallery-thumb-img" :src="thumbs[doc.id]" alt="" />
-          <div v-else class="gallery-thumb-placeholder">
-            <span class="gallery-thumb-ph-icon" v-html="iconHtml('image')"></span>
+          <div class="gallery-thumb-paper" :style="thumbPaperStyle(doc)">
+            <img v-if="thumbs[doc.id]" class="gallery-thumb-img" :src="thumbs[doc.id]" alt="" />
+            <div v-else class="gallery-thumb-placeholder">
+              <span class="gallery-thumb-ph-icon" v-html="iconHtml('image')"></span>
+            </div>
           </div>
         </div>
         <div class="gallery-doc-meta">

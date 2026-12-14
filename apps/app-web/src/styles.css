@@ -1660,23 +1660,21 @@ html[data-chrome="float"] {
   display: flex;
   flex-direction: column;
   gap: 0;
-  /* Same footprint family as .gallery-doc-card (landscape thumb + meta). */
-  width: 160px;
+  /* Same footprint family as .gallery-doc-card (paper preview + meta). */
+  width: 140px;
   flex-shrink: 0;
-  border: 1px solid var(--ui-line);
-  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
-  overflow: hidden;
-  background: var(--ui-panel-2);
+  border: none;
+  background: transparent;
   color: inherit;
   padding: 0;
   cursor: pointer;
-  text-align: left;
+  text-align: center;
   font-size: var(--ui-font-xs);
 }
 
 .gallery-recent-card > span {
   display: block;
-  padding: 8px;
+  padding: 8px 4px 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1771,18 +1769,18 @@ html[data-chrome="float"] {
   position: relative;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--ui-line);
-  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
-  overflow: hidden;
-  background: var(--ui-panel-2);
+  align-items: stretch;
+  border: none;
+  background: transparent;
   color: inherit;
   padding: 0;
   cursor: pointer;
-  text-align: left;
+  text-align: center;
 }
 
-.gallery-doc-card.is-selected {
+.gallery-doc-card.is-selected .gallery-thumb-paper {
   outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
 }
 
 .gallery-select-mark {
@@ -1799,29 +1797,51 @@ html[data-chrome="float"] {
   font-size: var(--ui-font-sm);
 }
 
+/*
+ * Fixed-height slot; the inner .gallery-thumb-paper keeps the document's
+ * canvas aspect ratio (tall → narrow paper, wide → short paper), matching
+ * 画世界 Pro gallery previews. Width uses min(100%, slotH * w/h) so both
+ * portrait and landscape fit without cropping the paper silhouette.
+ */
 .gallery-thumb {
-  height: 120px;
-  background: var(--ui-bg);
-  overflow: hidden;
-  display: grid;
-  place-items: center;
+  --thumb-slot-h: 148px;
+  height: var(--thumb-slot-h);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  overflow: visible;
 }
 
-/* Recent strip shares the grid thumb ratio (fixed height landscape), not a square. */
 .gallery-thumb.is-small {
-  aspect-ratio: unset;
-  width: 100%;
-  height: 120px;
+  --thumb-slot-h: 112px;
+}
+
+.gallery-thumb-paper {
+  aspect-ratio: var(--doc-ar, 4 / 3);
+  width: min(100%, calc(var(--thumb-slot-h) * var(--doc-w, 4) / var(--doc-h, 3)));
+  height: auto;
+  overflow: hidden;
+  border-radius: var(--ui-radius-card);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  display: grid;
+  place-items: center;
 }
 
 .gallery-thumb-img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   display: block;
 }
 
 .gallery-thumb-placeholder {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
   color: var(--ui-muted);
 }
 
@@ -1832,8 +1852,9 @@ html[data-chrome="float"] {
 .gallery-doc-meta {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 2px;
-  padding: 8px;
+  padding: 8px 4px 0;
 }
 
 .gallery-doc-title {
@@ -1842,6 +1863,7 @@ html[data-chrome="float"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .gallery-doc-time {
