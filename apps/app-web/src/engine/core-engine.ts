@@ -43,6 +43,9 @@ import {
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 import { PaintBridge } from "./paint-bridge";
 
+/** Move samples one batch can carry before it flushes mid-frame. */
+const MOVE_CAPACITY = 256;
+
 /** Engine-private stroke entry that carries the `HCPD` undo blob. */
 type CoreHistoryStroke = { kind: "core-history-v1"; data: string };
 
@@ -134,15 +137,20 @@ class CoreBrushEngine implements WebBrushEngine {
   private rectCapW = 0;
   private rectCapH = 0;
   private thumbCanvas: HTMLCanvasElement | null = null;
-  /** Move samples coalesced until the next present (one wasm batch per frame). */
-  private pendingMoves: Array<{
-    x: number;
-    y: number;
-    pressure: number;
-    xtilt: number;
-    ytilt: number;
-    dtime: number;
-  }> = [];
+  /**
+   * Move samples buffered for the next `core_stroke_batch`. These live in
+   * preallocated lanes and are appended, not replaced: a single pointer event
+   * carries many coalesced points, and keeping only the newest turned fast
+   * strokes into chords.
+   */
+  private moveCoords = new Float32Array(MOVE_CAPACITY * 7);
+  private movePhases = new Uint8Array(MOVE_CAPACITY);
+  private moveColors = new Uint8Array(MOVE_CAPACITY * 4);
+  private moveTools = new Uint8Array(MOVE_CAPACITY);
+  private moveFlags = new Uint8Array(MOVE_CAPACITY);
+  private moveCount = 0;
+  /** Last queued sample, so a duplicate point costs no wasm work. */
+  private lastQueued: { x: number; y: number; time: number } | null = null;
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
@@ -270,7 +278,8 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Drops the open stroke without an undo step or a history line. */
   cancelStroke(): void {
     this.brushFrom = null;
-    this.pendingMoves = [];
+    this.moveCount = 0;
+    this.lastQueued = null;
     this.openSamples = null;
     this.pendingRects = [];
     this.cancelPresent();
@@ -749,62 +758,64 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Queues a move sample and keeps only the latest when the frame is already
-   * backed up (StrokeRuntime backpressure on the UI thread).
+   * Appends one move sample to the batch lanes.
+   *
+   * Samples are appended, never replaced: `getCoalescedEvents` hands us every
+   * point the browser captured between frames, and dropping all but the last
+   * made a fast stroke a straight chord between frames.
    */
   private queueBrushMove(sample: PointerSample): void {
     const now = sample.time ?? performance.now();
-    const pressure = brushPressure(sample);
-    const xtilt = tiltUnit(sample.tiltX);
-    const ytilt = tiltUnit(sample.tiltY);
-    const dtime = Math.max(0, (now - (this.brushFrom?.time ?? this.lastMs)) / 1000);
-    // One queued move: newer pointer replaces an unsent move (no queue debt).
-    this.pendingMoves = [
-      { x: sample.x, y: sample.y, pressure, xtilt, ytilt, dtime: dtime || 0.0001 },
-    ];
+    const from = this.brushFrom?.time ?? this.lastMs;
+    if (this.lastQueued && this.lastQueued.x === sample.x && this.lastQueued.y === sample.y) {
+      return;
+    }
+    if (this.moveCount >= MOVE_CAPACITY) this.flushBrushMoves();
+    const i = this.moveCount;
+    const o = i * 7;
+    this.moveCoords[o] = sample.x;
+    this.moveCoords[o + 1] = sample.y;
+    this.moveCoords[o + 2] = brushPressure(sample);
+    this.moveCoords[o + 3] = this.params.size;
+    this.moveCoords[o + 4] = Math.max(0, (now - from) / 1000) || 0.0001;
+    this.moveCoords[o + 5] = tiltUnit(sample.tiltX);
+    this.moveCoords[o + 6] = tiltUnit(sample.tiltY);
+    this.movePhases[i] = 1;
+    const [red, green, blue, alpha] = this.rgba();
+    this.moveColors[i * 4] = red;
+    this.moveColors[i * 4 + 1] = green;
+    this.moveColors[i * 4 + 2] = blue;
+    this.moveColors[i * 4 + 3] = alpha;
+    this.moveTools[i] = toolCode(this.params.tool);
+    const erase = this.params.tool === "eraser";
+    this.moveFlags[i] = (erase ? 1 : 0) | (this.params.filled ? 2 : 0);
+    this.moveCount = i + 1;
+    this.lastQueued = { x: sample.x, y: sample.y, time: now };
     this.lastMs = now;
     this.brushFrom = {
       x: sample.x * this.width,
       y: sample.y * this.height,
-      pressure,
-      tiltX: xtilt,
-      tiltY: ytilt,
+      pressure: brushPressure(sample),
+      tiltX: tiltUnit(sample.tiltX),
+      tiltY: tiltUnit(sample.tiltY),
       time: now,
     };
   }
 
-  /** Sends coalesced moves as one `core_stroke_batch` before present or pen-up. */
+  /** Sends buffered moves as one `core_stroke_batch` before present or pen-up. */
   private flushBrushMoves(): void {
-    const moves = this.pendingMoves;
-    this.pendingMoves = [];
-    if (moves.length === 0) return;
-    const phases = new Uint8Array(moves.length);
-    const coords = new Float32Array(moves.length * 7);
-    const colors = new Uint8Array(moves.length * 4);
-    const tools = new Uint8Array(moves.length);
-    const flags = new Uint8Array(moves.length);
-    const [red, green, blue, alpha] = this.rgba();
-    const erase = this.params.tool === "eraser";
-    const tool = toolCode(this.params.tool);
-    for (let i = 0; i < moves.length; i += 1) {
-      const move = moves[i]!;
-      phases[i] = 1;
-      const o = i * 7;
-      coords[o] = move.x;
-      coords[o + 1] = move.y;
-      coords[o + 2] = move.pressure;
-      coords[o + 3] = this.params.size;
-      coords[o + 4] = move.dtime;
-      coords[o + 5] = move.xtilt;
-      coords[o + 6] = move.ytilt;
-      colors[i * 4] = red;
-      colors[i * 4 + 1] = green;
-      colors[i * 4 + 2] = blue;
-      colors[i * 4 + 3] = alpha;
-      tools[i] = tool;
-      flags[i] = (erase ? 1 : 0) | (this.params.filled ? 2 : 0);
-    }
-    core_stroke_batch(phases, coords, colors, tools, flags);
+    const count = this.moveCount;
+    if (count === 0) return;
+    this.moveCount = 0;
+    this.lastQueued = null;
+    // Subarrays cost a view, not a copy, so a batch never allocates per frame.
+    core_stroke_batch(
+      this.movePhases.subarray(0, count),
+      this.moveCoords.subarray(0, count * 7),
+      this.moveColors.subarray(0, count * 4),
+      this.moveTools.subarray(0, count),
+      this.moveFlags.subarray(0, count),
+    );
   }
 
   /** Uploads the queued rectangle on the next frame, once. */
