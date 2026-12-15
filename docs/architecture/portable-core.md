@@ -36,7 +36,7 @@
 
 ```text
 壳（每端重写，切片 1 不创建）
-  Web          TypeScript + DOM + OPFS + Canvas
+  Web          TypeScript + DOM + IndexedDB（旧 OPFS 仅迁移）+ Canvas
   Windows      该平台官方 UI，链接 hcp-ffi 的 .dll
   macOS        SwiftUI / AppKit，链接 hcp-ffi
   Linux        该平台原生 UI，链接 hcp-ffi 的 .so
@@ -70,7 +70,7 @@
 | 今天在哪 | 迁完后谁拥有 | 壳留下什么 |
 |----------|----------------|------------|
 | `library.ts` 的夹、回收站、最近、封面是否失效 | `hcp-gallery` | 按相对路径读写字节 |
-| `abccan-*.ts` / `abcbru.ts` 的目录布局、gzip、字段 | `hcp-file` | 把编好的字节写入存储；PNG 预览由壳画好再交进去 |
+| `abcbru.ts` 的目录布局、gzip、字段（`.abccan` 只剩迁移读取） | `hcp-file` | 把编好的字节写入存储；PNG 预览由壳画好再交进去 |
 | 图层树、蒙版、混合、撤销、笔画记录 | `hcp-document` | 无 |
 | dab、橡皮、填充、形状、吸管、合成 | `hcp-brush`（hokusai + `.myb`，输出图层 RGBA） | 把核心返回的缓冲贴到窗口；Web 不再走 Emscripten libmypaint |
 | `apps/app-web` 的面板、对话框、手势、主题 | 不进核心 | 各端自己的界面 |
@@ -87,7 +87,7 @@
 1. 新业务规则写进领域 crate，并带不依赖浏览器和 SDK 的单元测试。
 2. 领域 crate 能在 §5 的全部 target 上 `cargo check`。某个 target 上要用的 API，其它 target 也必须能编过。
 3. 原生壳只链接 `hcp-ffi`。禁止在 Kotlin、Swift、C#、ArkTS 里重写封面、回收站或包格式。
-4. 网页只通过 `hcp-wasm` 调用领域函数。`packages/gallery` 只保留 OPFS。
+4. 网页只通过 `hcp-wasm` 调用领域函数。`packages/gallery` 只保留字节存储（IndexedDB）与文件对话。
 5. 一个域迁入 Rust 的同时删掉 TS 里的规则。
 6. 笔画用核心自己的记录，并写进 `.hcpcan`。禁止再把外部 strokes JSON 当作跨端格式。
 
@@ -129,7 +129,7 @@
 
 | 切片 | 进入领域 crate 的内容 | 这一刀不做 | 完成标准 |
 |------|------------------------|------------|----------|
-| **1（已完成）** | 图库状态机；`.abccan` / `.abcbru` 内存编解码；`hcp-ffi` 与 `hcp-wasm` | 笔刷、七个壳 | §7 |
+| **1（已完成）** | 图库状态机；`.abcbru` 内存编解码（`.abccan` 现为只读迁移） | 笔刷、七个壳 | §7 |
 | **2（已完成）** | `hcp-document` 的图层 RGBA、撤销；`hcp-brush` 的圆头笔与橡皮；视图数学。网页默认改画核心帧缓冲 | 填充、形状、组、蒙版、删 ink 包、新壳 | §8 |
 | **3（已完成）** | 填充、渐变、直线、矩形、椭圆、吸管、组、蒙版、混合模式。仍是同一份 CPU 合成 | 新壳 | 这些工具的结果测试不依赖 Canvas；七个 target 仍 check 通过 |
 | **4（进行中）** | 不再写 `.abccan`。默认保存/导出是 `.hcpcan`（含 `document.hcpd` + ops）。`.psd` 仅导入/导出：8 位 RGB，通道压缩 raw / RLE / ZIP，图层分开还原。不读 PSB、16 位、CMYK。见文档仓 `docs/formats/psd-hcpcan-abcbru.md`。内部若仍有 abccan → 迁成 hcpcan 后删除（`RELEASE: remove abccan auto-purge`） | 六个壳；完整 PS 兼容 | 渐变/FFI 对齐/PSD 编解码/hcpcan 默认存取已落地；发布前删 purge |
@@ -167,7 +167,7 @@
 1. `cargo test --workspace` 覆盖：建夹、重名、移入回收站时封面被清掉、跨夹开关关闭时移动清封面、打开时保留、脏 `coverDocId` 读出来为空、最近列表上限、v0 与 v1 往返且 `strokes` 原样保留。
 2. §5 表格里每个检查 target 都 `cargo check` 通过。`hcp-gallery` 与 `hcp-file` 的依赖树里没有 wasm-bindgen、JNI、NAPI。
 3. `hcp-ffi` 至少导出图库索引操作和包编解码，入参是指针与长度。`hcp-wasm` 调用同一批 Rust 函数。
-4. `packages/gallery` 不再判断封面、回收站、最近。OPFS 只按相对路径存取字节，再调用 WASM。
+4. `packages/gallery` 不再判断封面、回收站、最近。存储层只按键读写字节，再调用 WASM。
 5. `DocumentSnapshot`、`LayerSnapshot`、`PointerSample`、图层命令不再引用 `HTMLCanvasElement`、`HTMLElement`、`Blob`。画布方法留在 Web 专用类型上。stub 的绘画行为不变。
 6. `npm run build` 通过。图库的新建、保存、打开、回收站、封面、最近与改前一致。`ALLOW_CROSS_FOLDER_COVER` 默认仍是 `false`。
 7. 回复列出删掉的 TS 函数和对应的 Rust 函数，并写明 §5 里七个 target 的 check 结果。
@@ -187,6 +187,8 @@
 
 ## 9. 交给主对话的提示词
 
+> 历史记录：下面这段是切片 3 当时的派发文案，**已完成**，仅留作范例。新任务按当前阶段重写，不要直接复用。
+
 ```text
 按 docs/architecture/portable-core.md 做切片 3。切片 2 已经完成：默认引擎是 core，圆头笔和橡皮在 hcp-brush / hcp-document。不要做切片 4（不要把笔画写进 .abccan，不要删 ink 包），不要新建六个壳，不要翻译 vendor。
 
@@ -194,7 +196,7 @@
 填充、直线、矩形、椭圆、吸管、图层组、蒙版、混合模式。
 渐变若做不完可以留到下一轮，但不要为了渐变去改 ink。
 
-先读 docs/agent/agent-collab.md 的「上手」和「活跃泳道」。只改：
+先读文档仓 `docs/agent/agent-collab.md` 的「上手」和「活跃泳道」。只改：
 - crates/hcp-document/**
 - crates/hcp-brush/**
 - crates/hcp-ffi/**

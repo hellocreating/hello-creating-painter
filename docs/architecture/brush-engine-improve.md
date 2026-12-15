@@ -47,17 +47,18 @@
 - 一笔一个撤销；填充 / 形状与 dab 分路径；Web / FFI 同一 `Session`。
 - 压力、`dtime`、倾斜已进 `Sample`；橡皮可看见底色（surface seed）。
 
-卡住手感与可信度的缺口（在已默认 core 的前提下，**残留的 inkmesh 语义仍在拖后腿**）：
+卡住手感与可信度的缺口（inkmesh 已删除，剩下的是「core 自己能做多少」的问题）：
+
+**已经做到的**（2026-12-15 核对代码）：UI 预设改成 `presetId` 指向 `.myb`，不再有 UI 侧 shaping 假参数；`crates/hcp-brush/brushes/classic/` 已有 5 个 `.myb`（pen / brush / charcoal / calligraphy / marker_fat），另有 `speed`、`tilt` 两支由代码在 pen 基础上加单条输入曲线；轨道标签会写「吃压力 / 吃速度 / 吃倾斜」（`presets.rs` 的 `preset_eats()`）。
 
 | 缺口 | 现象 | 为何要先修 |
 |---|---|---|
-| **仍挂着 ink 退路** | `?engine=ink`、vendor 包、ink 式 `BrushDynamics` 还在仓库与 UI | 双真相：改 core 手感时容易继续迁就 ink；跨端无法复用 ink |
-| **UI 预设 ≠ 引擎预设** | 工具栏「铅笔 / 马克笔 / 毛笔」仍是 ink 时代的 `BrushDynamics`；core 实际几乎只用内嵌 `classic/pen.myb` + 直径/颜色 | 用户换笔无体感 → 再调算法也像「没换引擎」 |
-| **只有一支 `.myb`** | `crates/hcp-brush/brushes/classic/pen.myb`，且加载时 `slow_tracking` 被置 0 | 速度 / 软边 / 书法差异无法靠产品表面露出 |
-| **倾斜未产品化** | 字段传到 `stroke_to`，无招牌倾斜笔、无 UI 说明 | 数位板优势浪费 |
-| **无涂抹工具家族** | surface 具备看底色能力，但没有「从画布取样再画」的工具/预设 | 油彩感上不去 |
-| **蒙版仍硬圆** | `writes_mask` 走 `stamp_disk` | 笔画与蒙版手感割裂 |
-| **回归不足** | 有 session 写像素测试，缺与 libmypaint / 多预设的稳定金标 | 改曲线易 silently 漂 |
+| **预设与笔尖资产未闭环** | 5 支预设全是纯程序化 dab，没有笔尖位图 / 纹理；`.abcbru` v1 也只存少量字段 | 用户导出的「笔刷」装不下笔尖，换到另一台机器手感就变 |
+| **速度笔没进回归** | `five_presets_leave_different_ink` 覆盖 pen/pencil/marker/calligraphy/tilt，**不含 speed** | 速度曲线是最容易静默失效的一支，缺测试等于没做 |
+| **倾斜只到椭圆** | `tilt` 预设改的是 `EllipticalDabRatio` / `EllipticalDabAngle`，没有 UI 说明，也没验证压力与倾斜同时变化 | 数位板优势只发挥了很小一部分 |
+| **无涂抹工具家族** | surface 能 seed 已有像素供 eraser/smudge 看见，但没有「从画布取样再画」的工具/预设 | 油彩感上不去 |
+| **蒙版仍硬圆** | `writes_mask` 走 `stamp_disk`，和笔画的 dab 管线不同 | 同一支笔在蒙版上换了个手感 |
+| **回归只有 ink mass** | 现有断言比的是总墨量，没有像素级金标，也没有与 libmypaint 的对照 | 改曲线时「看起来没变」但实际已漂 |
 
 ## 2. 参照什么（各学一块）
 
@@ -68,7 +69,7 @@
 | 学 | 落到 HCP |
 |---|---|
 | **预设 = 输入曲线表**（setting 的 base + 对 pressure/speed/tilt… 的折线） | `.abcbru` 以 `.myb`（或等价 JSON）为真相；换预设 = 换 `hokusai::Brush`，不是改 thinning 假字段 |
-| **速度、跟踪、堆色** 是程序化手感的核心 | 内置 3～5 支差异明显的 `.myb`（硬笔、软铅、速度墨、倾斜书法、橡皮） |
+| **速度、跟踪、堆色** 是程序化手感的核心 | ✅ 已有 5 支内置 `.myb` + speed/tilt 曲线预设；下一步补笔尖位图与纹理 |
 | **引擎与宿主解耦**：库只 `stroke_to` / dab，像素在宿主 | 保持现状：hokusai → `surface.rs` → `hcp-document` |
 | 可选：本机 libmypaint 做 **像素回归金标**（开发依赖） | 不把 C 库编进 `wasm32-unknown-unknown`；对照即可 |
 
@@ -104,24 +105,24 @@ Procreate / CSP / PS：只记用户期望的响应与预览，闭源实现不跟
 
 按依赖排序；做完一项应能被用户感知或被测试钉死。**§0 未满足前，不算笔刷改进完成。**
 
-0. **脱离 inkmesh → 新架构收口（P0，前置）**  
-   - 产品与文档只宣传 core；画板默认永不加载 vendor。  
-   - 新功能、新预设、新回归只落在 `hcp-brush` / hokusai / `hcp-document`。  
-   - 去掉或隔离 ink 专用 API 对 UI 的影响（`BrushDynamics` 等）。  
-   - 明确退场标准：无 ink 也能完成主路径绘画；`?engine=ink` 降为调试或删除。  
-   - **禁止**为「兼容 ink 笔画重放」阻塞新架构。
+0. **脱离 inkmesh → 新架构收口（P0，已完成 2026-12-14）**  
+   - ✅ `packages/brush-engine-ink`、`vendor/`、`?engine=ink`、`BrushDynamics` 已删除。  
+   - 后续只允许：新功能、新预设、新回归落在 `hcp-brush` / hokusai / `hcp-document`。  
+   - **禁止**为「兼容 ink 笔画重放」阻塞新架构。  
+   - 剩余动作：文档与 README 里残留的 ink 表述陆续清掉（不影响功能）。
 
-1. **统一预设真相（P0）**  
-   - 内置 ≥3 支真实 `.myb`；工具栏切换换 `Brush`。  
-   - `BrushDynamics`：映射到 `.myb` settings，或对 core 删除；禁止 ink 假参数。  
-   - `.abcbru` 能导出/导入这些预设。
+1. **统一预设真相（✅ 2026-12-15）**  
+   - 已内置 5 个 `.myb` + 2 条曲线预设（speed / tilt）；工具栏切换即换 `Brush`。  
+   - `BrushDynamics` 已从 API 删除，没有 ink 假参数残留。  
+   - **剩余**：`.abcbru` 目前只导出 id/label/presetId，v1 装不下笔尖与曲线 → 见第 6 项。
 
-2. **招牌手感笔（P0）**  
-   - 至少一支「速度影响粗细/透明」、一支「倾斜影响椭圆/书法」。  
-   - 文档与 UI 各写一句「这支笔吃什么输入」。
+2. **招牌手感笔（🟡 部分完成）**  
+   - ✅ 已有「速度笔 · 吃速度」「倾斜笔 · 吃倾斜」，标签写明输入。  
+   - **剩余**：速度笔没有回归测试；倾斜只调了椭圆比率/角度，未验证与压力叠加。
 
-3. **回归夹具（P0）**  
-   - 固定指针序列 → 像素断言（多预设），断言只打 core。  
+3. **回归夹具（⛔ 未做，优先级应提到 P0）**  
+   - 现有 `ink_of()` 只比总墨量；需要固定指针序列 + 像素断言（多预设）。  
+   - 补 `classic/speed` 到 `five_presets_leave_different_ink`（或新增独立用例）。  
    - 可选：开发机对照 libmypaint；CI 说明不强制装 C 库。  
    - **不**用 ink Canvas 输出当金标。
 
@@ -132,14 +133,15 @@ Procreate / CSP / PS：只记用户期望的响应与预览，闭源实现不跟
 5. **蒙版与笔画同路径（P1）**  
    - 蒙版编辑尽量走同一 dab 管线（coverage），去掉「笔画软、蒙版硬圆」的割裂。
 
-6. **位图笔尖（P2）**  
-   - 学 Pixel tip；进包格式与七端解码后再做。
+6. **`.abcbru` v2 + 笔尖位图（P1 提前，已成瓶颈）**  
+   - 学 Pixel tip；v2 zip 装 `tip.png` / `grain.png` / `.myb`，见文档仓格式规范 §4.2。  
+   - 不做这步，前面所有「预设」都无法导出给别人用。
 
 7. **笔刷编辑器（P2）**  
    - 桌面只读曲线 → 可编辑；移动永不做完整桌面编辑器。
 
-8. **ink 包归档（P2）**  
-   - 从默认依赖、引擎注册表、README 运行说明中移除 ink；vendor 可迁 `archive/` 或删，由单独 chore 决定。
+8. **ink 包归档（✅ 2026-12-14）**  
+   - `packages/brush-engine-ink` 与 `vendor/` 已删除，无需再归档。
 
 ## 5. 硬约束
 
@@ -158,8 +160,7 @@ Procreate / CSP / PS：只记用户期望的响应与预览，闭源实现不跟
 | `crates/hcp-brush/src/mypaint_stroke.rs` | 加载 `.myb`、直径/颜色/橡皮 |
 | `crates/hcp-brush/src/surface.rs` | 瓦片 → 图层 |
 | `crates/hcp-brush/brushes/` | 内嵌预设（今天几乎只有 `classic/pen.myb`） |
-| `apps/app-web/src/engine-registry.ts` | 引擎 id；须保证默认 `core`、ink 可退场 |
-| `apps/app-web/src/tools/tool-set.ts` | UI `BRUSH_PRESETS`（待与 core 对齐，去掉 ink 语义） |
-| `packages/brush-engine-ink/` + `vendor/` | **待退出权威**；改进过程中禁止加新依赖 |
+| `apps/app-web/src/engine-registry.ts` | 引擎 id（`core` / `stub`）；ink 已移除 |
+| `apps/app-web/src/tools/tool-set.ts` | UI `BRUSH_PRESETS`（`presetId` 指向 `.myb`，需继续与 core 对齐） |
 | `third_party/hokusai` | dab 实现（新架构笔画核心） |
 | `docs/architecture/portable-core.md` | 跨端切片与「Inkmesh 可以退出」 |

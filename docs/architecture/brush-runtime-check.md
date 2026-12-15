@@ -4,11 +4,13 @@
 
 自动检查：`npm run test:brush`（CI job `rust-brush`）。
 
+> 2026-12-15 更新：Web 侧笔刷 Session 已移入 Dedicated Worker（`engine/paint-worker.ts` + `engine/paint-bridge.ts`），主线程只发采样与贴帧；下表「本期明确不做」相应改写。
+
 ## 已自动覆盖
 
 | 项 | 结果 | 依据 |
 |---|---|---|
-| 五支预设笔迹不同 | PASS | `five_presets_leave_different_ink`（pen / pencil / marker / calligraphy / tilt） |
+| 五支预设笔迹不同 | PASS | `five_presets_leave_different_ink`（pen / pencil / marker / calligraphy / tilt）。**不含 `classic/speed`**，速度曲线目前无自动覆盖 |
 | 压力改变宽度 | PASS | `pressure_changes_stroke_width` |
 | 不透明度改变墨量 | PASS | `opacity_changes_ink_mass` |
 | 软/硬橡皮改硬度 | PASS | `soft_eraser_lowers_hardness` |
@@ -23,9 +25,10 @@
 
 | 项 | 结果 | 原因 |
 |---|---|---|
-| Dedicated Worker 持有 Session | N/A | 先前决定：没有测量证据之前，笔刷仍在主线程 wasm |
+| Dedicated Worker 持有 Session | ✅ 已做（2026-12-15） | `engine/paint-worker.ts` 持有 wasm Session，`paint-bridge.ts` 做单飞背压；主线程不再跑 `stroke_to` |
 | 与重构前 `main` 的像素金标对照 | N/A | 阶段 1 之前没有拍基线 |
 | libmypaint C 对照 | N/A | 计划写明不把 C 库链进 wasm / CI |
+| 速度笔（`classic/speed`）回归 | 待补 | 见上表脚注 |
 
 ## 还要在页面上点
 

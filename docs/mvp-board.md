@@ -1,6 +1,8 @@
 # Web 静图画板 + 图库 MVP — 跑法与验收
 
-对应方针阶段：**P0 → P1**（画板）与 **P2 / P2.5**（图库最小→完整）。当前 Web 画板/图库多为 **TS 过渡实现**；目标态须迁入**同一 Rust 核心（WASM）**，插件亦走该核心的 Pyawa 宿主（方针 D12）。本阶段不做动图、桌面壳、Pyawa 闭环；`.abccan` 已有 v1（图层 + 笔画）与自动保存草稿。
+对应方针阶段：**P0 → P1**（画板）与 **P2 / P2.5**（图库最小→完整）。当前 Web 画板/图库已迁到**同一 Rust 核心（WASM）**：文档、图库索引、`.hcpcan` 编解码都在 Rust；壳只负责界面与系统对话。插件（Pyawa 宿主）尚未接。本阶段不做动图、桌面壳、Pyawa 闭环。
+
+存盘口径（2026-12-14 起）：默认保存/导出是 **`.hcpcan`**（`manifest.json` + `ops.jsonl` + `document.hcpd`）；`.abccan` 只读旧文件、迁移后删除；`.psd` 仅导入导出互通。
 
 ## 启动
 
@@ -11,7 +13,7 @@ npm run dev
 
 打开 `http://127.0.0.1:5173/`。
 
-- 默认先进入 **图库页**（OPFS 库根）
+- 默认先进入 **图库页**（IndexedDB 库根；旧 OPFS 库在首次启动时一次性迁入）
 - 画板引擎默认 **core**（`hcp-brush` + hokusai）；Stub：`?engine=stub`（或顶栏下拉；会保留 `?doc=`）
 - 深链打开作品：`?doc=<documentId>`
 
@@ -24,7 +26,7 @@ Rust 骨架检查（可选）：`npm run check:rust` / `cargo check --workspace`
 ### 画板（P1）
 
 1. 空白画布可用鼠标绘制；有压感笔时 Pointer Events 压感透传。
-2. 工具轨：画笔组（圆头笔 / 铅笔 / 马克笔 / 毛笔 / 喷笔，按钮底部小三角展开）、橡皮、填充组（油漆桶 / 线性渐变）、吸管、直线、形状组（矩形 / 圆形）；调色盘（HSV/色轮/RGB/HSL、前景/背景、最近色、右键轮盘按组当前笔刷显示）。每支画笔对应一支引擎 `.myb` 预设（`presetId`），换笔即换引擎预设，不再有 UI 侧 shaping 假参数。
+2. 工具轨：画笔组（圆头笔 / 铅笔 / 马克笔 / 毛笔 / 速度笔 / 倾斜笔，按钮底部小三角展开）、橡皮（硬 / 软）、填充组（油漆桶 / 线性渐变）、吸管、直线、形状组（矩形 / 圆形）；调色盘（HSV/色轮/RGB/HSL、前景/背景、最近色、右键轮盘按组当前笔刷显示）。每支画笔对应一支引擎 `.myb` 预设（`presetId`），换笔即换引擎预设，不再有 UI 侧 shaping 假参数。标签会写明「吃压力 / 吃速度 / 吃倾斜」，与 `crates/hcp-brush/src/presets.rs` 的 `preset_eats()` 一致。喷笔 / 光晕暂缺对应 `.myb`，等预设文件落地后再上轨。
    - 前景/背景是一枚**叠放色块**（`color/color-pair-control.ts`，右栏与移动卡共用）：前块＝当前编辑槽，后块切角露出，右上小箭头交换；「模式」下拉与色块同排。
    - 粗细行左侧是**直径预览**（`ui/brush-size-preview.ts`，移植 inkmesh）：白纸条内空心圆随粗细缩放，橡皮转虚线；填充/渐变/吸管不显示该条。
    - 手机、平板，以及窄于等于 900px 的电脑窗口（`data-chrome="float"`）右栏隐藏，改用画布右下角的 Sketchbook 式浮窗：调色按钮（前景/背景分色块）默认折叠，点开弹出调色卡（前景/背景、取色模式、取色盘、粗细预览、最近色）；点画布或 Esc 收起。调色卡与图层抽屉都是半透明玻璃底（`backdrop-filter: blur(12px)`），高度不超过屏幕 55%。
@@ -54,11 +56,11 @@ Rust 骨架检查（可选）：`npm run check:rust` / `cargo check --workspace`
 
 ### 图库（P2.5 Web）
 
-1. 冷启动 → 图库页；浏览器 OPFS 中有 `library.json`。
+1. 冷启动 → 图库页；IndexedDB 中有 `library.json`。
 2. 新建文件夹（顶栏「新建文件夹」或文件夹条末尾「新建」）→ 应用内对话框输名 → `+` 新建画布先选尺寸（左侧分类、右侧方阵；自定义 / 动画等分类先留着）→ 绘制 → **保存** → 返回图库可见缩略图。
-3. 再打开同一项 → **图层与笔画栈都在**（`.abccan` **v1**：`document.json[.gz]` + 逐层 PNG），可继续逐层撤销；旧 v0 作品打开时提示「只恢复了合成图」。
+3. 再打开同一项 → **图层与笔画栈都在**（`.hcpcan`：`manifest.json` + `ops.jsonl` + `document.hcpd`，可继续逐层撤销）；旧 `.abccan` v0/v1 作品打开时提示并迁移。
 4. 不点保存直接关标签 / 刷新 → 重开同一项 → 出现「发现未保存的修改」→ 恢复后内容完整；选择丢弃则草稿删除。
-5. 多选 → 移入回收站 → 回收站可见 → 恢复（v1 的 `layers/` 随包整体搬迁，不丢失）；可永久删除 / 清空回收站。
+5. 多选 → 移入回收站 → 回收站可见 → 恢复（工程字节随键整体搬迁，不丢失）；可永久删除 / 清空回收站。
 6. 最近打开有记录 → **清除最近** → 列表空但文件仍在。
 7. 多选 → 移动到…（应用内文件夹列表；列表里可直接「新建文件夹…」再自动移入）；可「导入图片」另存入馆。
     - 长按文件夹胶囊（桌面右键亦可）→ 从该夹作品里选封面；封面缩略图显示在胶囊左侧，「移除封面」可清掉。封面作品被移出该夹 / 移入回收站 / 永久删除时，封面自动清空（`library.json` 的 `coverDocId` 随之删除）。跨夹取封面已内置但默认关闭：把 `packages/gallery/src/features.ts` 的 `ALLOW_CROSS_FOLDER_COVER` 改成 `true` 即可启用（列表变全库 + 文件夹小字；移动作品不再清封面，仅进回收站/永久删除才清）。
@@ -81,32 +83,33 @@ Rust 骨架检查（可选）：`npm run check:rust` / `cargo check --workspace`
 | `apps/app-web/src/ui/` | 自绘反馈层：toast、确认弹窗、行内编辑 |
 | `apps/app-web/src/vendor/ink-ui/ui-tokens.css` | 语义 token（唯一色值来源） |
 | `apps/app-web/src/tools/` | 工具轨分组 / 笔刷预设注册表 / flyout 控制器 / 选中持久化 |
-| `packages/gallery` | OPFS 库根、索引、`.abccan` v1 / v0、`.abcbru` 笔刷包 |
+| `packages/gallery` | IndexedDB 库根、索引、`.hcpcan` 读写（经 wasm）、`.abcbru` 笔刷包 |
 | `packages/brush-api` | 笔刷接口（含 export/import composite 与可选的 document snapshot） |
 | `packages/brush-engine-stub` | 调试用引擎实现（验证换引擎；无组/混合/蒙版） |
 | `crates/hcp-brush` + `third_party/hokusai` | **产品笔刷**：`.myb` 预设、纯 Rust，wasm/FFI 共用 |
-| `crates/hcp-gallery` / `hcp-file` | Rust 骨架（WASM 后置） |
+| `crates/hcp-gallery` / `hcp-file` | Rust 图库索引与格式编解码（`.hcpcan` / `.psd` / `.abcbru`），wasm 与 FFI 共用 |
 
-## `.abccan` 格式
+## `.hcpcan` 格式
 
-**v1（当前，`packages/gallery/src/abccan-v1.ts`）**
+**当前口径（`crates/hcp-file/src/hcpcan.rs`）**：一个 zip，三份内容。
 
 ```text
-{id}.abccan/
-  manifest.json        # format/version/width/height/title/background/engineHint/savedAt/documentFile
-  document.json[.gz]   # DocumentSnapshot：图层元数据 + 引擎私有 strokes
-  composite.png        # 合成图（导出与缩略图来源）
-  thumb.png            # 图库缩略图
-  layers/{id}.png      # 逐层预览（≤768px，仅供图库/降级预览）
+{id}.hcpcan
+  manifest.json     # format/version/documentId/canvas{width,height,background}/head/saved{rev,docSha256}
+  ops.jsonl         # 只追加的操作日志；每行 {rev,parent,kind,timelapse,payload}
+  document.hcpd     # 当前文档快照：HCPD v3 二进制（尺寸/纸色/图层 RGBA+蒙版 + 上限 16 步撤销栈）
 ```
 
-- `document.json` 超过 256 KB 时用浏览器原生 `CompressionStream("gzip")` 写 `.json.gz`；读端按 manifest 的 `documentFile` 选择，缺 `DecompressionStream` 的环境会报错而不是读半截。
-- 图层行除 `id/name/kind/parentId/visible/locked/opacity/order` 外，v1 增量带 `blend`（混合模式，缺省 `source-over`）与 `maskEnabled`（是否挂蒙版）；蒙版笔画本身是 `channel: "mask"` 的普通 strokes，靠重放恢复，不额外存蒙版 PNG。
-- 打开顺序：先读 v1，失败再回落 v0；v0 只有合成图，UI 会提示「只恢复了合成图」。
-- 引擎若没有 `exportSnapshot`，保存仍走 v0 合成图路径（第三方引擎可只实现 bitmap）。
-- **草稿**在独立目录 `drafts/{docId}/`（同样 v1 布局但无预览图），不写进作品包，避免坏写入污染已保存文件。
+- `document.hcpd` 由 `hcp-document` 的 `persist.rs` 编解码（魔数 `HCPD`）；PSD 导入导出也走这份快照来回转。保存写完整版（含撤销栈，受步数与 2MB 上限约束），自动保存草稿写 `encode_draft`（不带撤销栈）。
 
-**v0（兼容旧包）**：只有 `manifest.json` + `composite.png` + `thumb.png`。仍可读；打开后保存会自动升级成 v1。完整规格最终归 `hcp-file`。
+- `ops.jsonl` 只追加：撤销/重做只改 `manifest.head`，已有行永不变。延时摄影按 `head` 回溯撤销栈，不另存帧。
+- `kind` 目前是 `stroke` / `layer` / `checkpoint`；`checkpoint` 表示此刻 `document.hcpd` 有效，并记 `docSha256`。
+- 存盘入口在 `packages/gallery/src/library.ts`：默认保存写 `.hcpcan`，并把 `document.hcpd` 换成核心快照；缩略图与视图元数据用独立键，不塞进 zip。
+- **草稿**同样写 `.hcpcan`（只带 `document.hcpd`，无缩略图），放在独立键下，避免坏写入污染已保存文件。
+
+**旧 `.abccan`**：只读。打开时迁移成 `.hcpcan` 后删除原件（代码里标了 `RELEASE: remove abccan auto-purge`，正式发布前摘掉这段清理逻辑）。
+
+**`.psd`**：仅导入/导出互通；8 位 RGB，通道压缩 raw / RLE / ZIP，图层分开还原；不读 PSB、16 位、CMYK。
 
 ## 许可注意
 
@@ -114,4 +117,4 @@ Rust 骨架检查（可选）：`npm run check:rust` / `cargo check --workspace`
 
 ## 下一步
 
-桌面/移动库根；动图 P3；`.abccan` 由 Rust `hcp-file` 接管（Web 端格式作为迁移参照）。
+桌面/移动库根；动图 P3。`.hcpcan` 读写已在 `hcp-file`；下一步是把 `.abcbru` 升到 v2（带笔尖/纹理位图与 `.myb` 曲线），见文档仓格式规范。

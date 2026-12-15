@@ -7,6 +7,8 @@
 - **[开发方针](docs/开发方针.md)**
 - **[画板 MVP 验收](docs/mvp-board.md)**
 - **[跨平台代码复用](docs/architecture/portable-core.md)**
+- **[笔刷引擎改进提纲](docs/architecture/brush-engine-improve.md)**
+- **[笔刷运行时检查](docs/architecture/brush-runtime-check.md)**
 - **[插件 API 设计（草案）](docs/architecture/plugin-api.md)**
 - **[Web UI 设计语言](docs/web-ui-design-language.md)**
 - **[UI 路线图](docs/ui-roadmap.md)**
