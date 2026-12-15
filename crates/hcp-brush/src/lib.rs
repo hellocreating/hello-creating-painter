@@ -6,6 +6,7 @@
 
 mod fill;
 mod mypaint_stroke;
+mod presets;
 mod selection;
 mod session;
 mod shape;
@@ -15,6 +16,7 @@ mod view_cmd;
 pub use view_cmd::view_command;
 
 pub use fill::flood_fill;
+pub use presets::{load_preset, preset_eats};
 pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 pub use surface::DirtyRect;
@@ -86,6 +88,78 @@ mod tests {
             xtilt: 0.0,
             ytilt: 0.0,
         }
+    }
+
+    /// Ink mass of one horizontal stroke, so preset tests can compare shapes.
+    fn ink_of(preset: &str, alpha: u8, dtime: f64, xtilt: f32) -> u32 {
+        let mut session = Session::open(96, 48, [255, 255, 255]).unwrap();
+        assert!(session.set_brush(preset), "{preset}");
+        let id = session.active_id().to_string();
+        let mut sample = brush_sample(Phase::Begin, 0.15, 0.5, 6.0);
+        sample.diameter = 18.0;
+        sample.color[3] = alpha;
+        sample.dtime = 6.0;
+        sample.xtilt = xtilt;
+        assert!(session.stroke(sample));
+        let mut mv = sample;
+        mv.phase = Phase::Move;
+        mv.x = 0.85;
+        mv.dtime = dtime;
+        assert!(session.stroke(mv));
+        let mut end = mv;
+        end.phase = Phase::End;
+        assert!(session.stroke(end));
+        session
+            .layer_rgba(&id)
+            .unwrap()
+            .chunks(4)
+            .map(|px| px[3] as u32)
+            .sum()
+    }
+
+    /// Five presets on the same stroke must not collapse to one stamp.
+    #[test]
+    fn five_presets_leave_different_ink() {
+        let pen = ink_of("classic/pen", 255, 0.05, 0.0);
+        let pencil = ink_of("classic/pencil", 255, 0.05, 0.0);
+        let marker = ink_of("classic/marker", 255, 0.05, 0.0);
+        let calligraphy = ink_of("classic/calligraphy", 255, 0.05, 0.0);
+        let tilt = ink_of("classic/tilt", 255, 0.05, 0.9);
+        let values = [pen, pencil, marker, calligraphy, tilt];
+        assert!(values.iter().all(|ink| *ink > 0), "{values:?}");
+        let mut unique = values.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert!(
+            unique.len() >= 4,
+            "presets should not paint the same mask: {values:?}"
+        );
+    }
+
+    /// The opacity lane scales coverage; a low alpha leaves less ink.
+    #[test]
+    fn opacity_changes_ink_mass() {
+        let solid = ink_of("classic/pen", 255, 0.05, 0.0);
+        let thin = ink_of("classic/pen", 40, 0.05, 0.0);
+        assert!(thin < solid / 2, "solid {solid} thin {thin}");
+    }
+
+    /// Soft eraser lowers the hardness base the next dab will use.
+    #[test]
+    fn soft_eraser_lowers_hardness() {
+        let mut session = Session::open(32, 32, [255, 255, 255]).unwrap();
+        assert!(session.set_brush("classic/eraser-soft"));
+        let mut sample = brush_sample(Phase::Begin, 0.4, 0.5, 6.0);
+        sample.erase = true;
+        sample.tool = Tool::Eraser;
+        assert!(session.stroke(sample));
+        assert!((session.brush_hardness() - 0.2).abs() < 0.01);
+        assert!(session.set_brush("classic/eraser"));
+        sample.phase = Phase::Move;
+        sample.x = 0.7;
+        sample.dtime = 0.02;
+        assert!(session.stroke(sample));
+        assert!((session.brush_hardness() - 1.0).abs() < 0.01);
     }
 
     #[test]

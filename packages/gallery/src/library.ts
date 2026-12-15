@@ -23,6 +23,8 @@ import {
   draftKey,
   historyKey,
   legacyAbccanKey,
+  oplogHeadKey,
+  oplogKey,
   projectKey,
   thumbKey,
   type GalleryByteStore,
@@ -64,6 +66,39 @@ function newId(prefix: string): string {
 /** Stable id for a new document. Existing ids are left unchanged. */
 function newDocumentId(): string {
   return crypto.randomUUID();
+}
+
+/**
+ * Parses the append-only oplog. `head` is accepted so callers can pass the
+ * stored cursor; every line is returned so a later redo still has its payload.
+ */
+function parseOplog(bytes: Uint8Array, _head: number | null): HcpcanHistoryLine[] {
+  const text = new TextDecoder().decode(bytes);
+  const lines: HcpcanHistoryLine[] = [];
+  for (const raw of text.split("\n")) {
+    const rowText = raw.trim();
+    if (!rowText) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rowText);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object") continue;
+    const row = parsed as Record<string, unknown>;
+    const kind = row.kind;
+    if (kind !== "stroke" && kind !== "layer" && kind !== "checkpoint") continue;
+    const rev = typeof row.rev === "number" ? row.rev : Number(row.rev);
+    if (!Number.isFinite(rev)) continue;
+    lines.push({
+      rev,
+      parent: typeof row.parent === "number" ? row.parent : Number(row.parent) || 0,
+      kind,
+      timelapse: row.timelapse === true,
+      payload: row.payload && typeof row.payload === "object" ? (row.payload as object) : {},
+    });
+  }
+  return lines;
 }
 
 /** IndexedDB-backed gallery. Mutations go through `hcp-wasm`. */
@@ -381,6 +416,10 @@ export class GalleryLibrary {
    * Missing archives return an empty list; corrupt lines are skipped.
    */
   async readHistory(docId: string): Promise<HcpcanHistoryLine[]> {
+    const log = await this.store.read(oplogKey(docId));
+    if (log && log.bytes.length > 0) {
+      return parseOplog(log.bytes, await this.readOplogHead(docId));
+    }
     const key = historyKey(docId);
     const current = await this.store.read(key);
     if (!current) return [];
@@ -427,40 +466,56 @@ export class GalleryLibrary {
     return run;
   }
 
-  /** Appends every line onto one in-memory zip, then stores it once. */
+  /** Appends lines to the oplog file. The project zip is left for explicit save. */
   private async writeHistoryLines(
     docId: string,
     lines: { kind: "stroke" | "layer" | "checkpoint"; payload: object; timelapse: boolean }[],
   ): Promise<void> {
-    const key = historyKey(docId);
+    const key = oplogKey(docId);
     const current = await this.store.read(key);
-    let zipBase64 = current ? bytesToBase64(current.bytes) : "";
-    if (!zipBase64) {
-      const doc = this.getDocument(docId);
-      const created = parseHcpcan(hcpcan(JSON.stringify({
-        op: "create",
-        documentId: docId,
-        width: doc?.width ?? 0,
-        height: doc?.height ?? 0,
-        background: "#ffffff",
-      })));
-      zipBase64 = created.zipBase64;
-    }
-    for (const line of lines) {
-      const appended = parseHcpcan(hcpcan(JSON.stringify({
-        op: "append",
-        zipBase64,
+    const previous = current ? new TextDecoder().decode(current.bytes) : "";
+    const startRev = previous
+      ? previous.split("\n").filter((line) => line.trim()).length
+      : 0;
+    const encoded = lines.map((line, index) =>
+      JSON.stringify({
+        rev: startRev + index + 1,
+        parent: startRev + index,
         kind: line.kind,
         timelapse: line.timelapse,
         payload: line.payload,
-      })));
-      zipBase64 = appended.zipBase64;
-    }
-    await this.putBytes(key, base64ToBytes(zipBase64));
+      }),
+    );
+    const next = previous
+      ? `${previous.replace(/\n?$/, "\n")}${encoded.join("\n")}\n`
+      : `${encoded.join("\n")}\n`;
+    const bytes = new TextEncoder().encode(next);
+    await this.putBytes(key, bytes);
+    await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(startRev + lines.length)));
+  }
+
+  /** Reads the oplog head. Missing means “follow every stored line”. */
+  private async readOplogHead(docId: string): Promise<number | null> {
+    const stored = await this.store.read(oplogHeadKey(docId));
+    if (!stored) return null;
+    const text = new TextDecoder().decode(stored.bytes).trim();
+    const value = Number(text);
+    return Number.isFinite(value) ? value : null;
   }
 
   /** Moves `head` without changing lines already stored. */
   private async moveHistoryHead(docId: string, direction: -1 | 1): Promise<void> {
+    const log = await this.store.read(oplogKey(docId));
+    if (log && log.bytes.length > 0) {
+      const lines = parseOplog(log.bytes, null);
+      if (lines.length === 0) return;
+      const current = (await this.readOplogHead(docId)) ?? lines[lines.length - 1]!.rev;
+      const next = direction < 0
+        ? lines.filter((line) => line.rev < current).at(-1)?.rev ?? 0
+        : lines.find((line) => line.rev > current)?.rev ?? current;
+      await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(next)));
+      return;
+    }
     const key = historyKey(docId);
     const current = await this.store.read(key);
     if (!current) return;

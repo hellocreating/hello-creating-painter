@@ -19,6 +19,17 @@ const PERSIST_UNDO_BYTES: usize = 2 * 1024 * 1024;
 
 /// Encodes the live document into an `HCPD` v3 blob (layers, selection, rectangle undo).
 pub fn encode(doc: &Document) -> Vec<u8> {
+    encode_parts(doc, true)
+}
+
+/// Same as [`encode`], but the undo and redo stacks are omitted.
+/// Autosave uses this so a draft does not carry the stroke history.
+pub fn encode_draft(doc: &Document) -> Vec<u8> {
+    encode_parts(doc, false)
+}
+
+/// Shared encoder. `with_undo` writes the capped stacks; otherwise both counts are zero.
+fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.push(VERSION);
@@ -33,8 +44,13 @@ pub fn encode(doc: &Document) -> Vec<u8> {
         write_layer(&mut out, layer, doc.width, doc.height);
     }
     write_optional_mask(&mut out, doc.selection.as_deref(), doc.width, doc.height);
-    write_steps(&mut out, &doc.undo, doc.width, doc.height);
-    write_steps(&mut out, &doc.redo, doc.width, doc.height);
+    if with_undo {
+        write_steps(&mut out, &doc.undo, doc.width, doc.height);
+        write_steps(&mut out, &doc.redo, doc.width, doc.height);
+    } else {
+        write_u32(&mut out, 0);
+        write_u32(&mut out, 0);
+    }
     out
 }
 
@@ -608,5 +624,21 @@ mod tests {
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([10, 20, 30, 255]));
         assert_eq!(other.undo(), Some(UndoKind::Pixels));
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([0, 0, 0, 0]));
+    }
+
+    /// Autosave blobs keep the pixels and drop the undo stack.
+    #[test]
+    fn draft_export_omits_undo() {
+        let mut doc = Document::new(4, 4, [255, 255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 1, 1, [10, 20, 30, 255]);
+        assert!(doc.end_stroke());
+        let draft = doc.export_draft();
+        assert!(draft.len() < doc.export_state().len());
+        let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        other.import_state(&draft).unwrap();
+        assert_eq!(other.layer_pixel(&id, 1, 1), Some([10, 20, 30, 255]));
+        assert_eq!(other.undo(), None);
     }
 }

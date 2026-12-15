@@ -123,6 +123,10 @@ struct StrokeRuntime {
     surface: LayerTileSurface,
     /// Style last pushed into `brush`; `None` forces a re-apply.
     style: Option<BrushStyle>,
+    /// Opaque base from the loaded `.myb`, before the shell's alpha scales it.
+    opaque_base: f32,
+    /// When set, replaces the preset hardness (soft vs hard eraser).
+    hardness_override: Option<f32>,
     /// Union of every rectangle this stroke dirtied (for the undo rect).
     bounds: Option<DirtyRect>,
 }
@@ -130,13 +134,26 @@ struct StrokeRuntime {
 impl StrokeRuntime {
     /// Fresh runtime around the default `.myb` brush.
     fn new() -> Self {
+        let brush = load_default_brush();
+        let opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
         Self {
-            brush: load_default_brush(),
+            brush,
             brush_state: BrushState::default(),
             surface: LayerTileSurface::new(),
             style: None,
+            opaque_base,
+            hardness_override: None,
             bounds: None,
         }
+    }
+
+    /// Swaps in a freshly loaded preset and forgets dab state from the previous one.
+    fn install(&mut self, brush: Brush) {
+        self.opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
+        self.brush = brush;
+        self.brush_state = BrushState::default();
+        self.style = None;
+        self.hardness_override = None;
     }
 
     /// Applies the sample's brush settings when they differ from the last dab.
@@ -145,7 +162,13 @@ impl StrokeRuntime {
         if self.style == Some(style) {
             return;
         }
-        apply_stroke_style(&mut self.brush, style.diameter, style.color, style.hokusai_erase);
+        apply_stroke_style(
+            &mut self.brush,
+            style.diameter,
+            style.color,
+            self.opaque_base,
+            self.hardness_override,
+        );
         self.style = Some(style);
     }
 
@@ -234,6 +257,35 @@ pub struct Session {
 }
 
 impl Session {
+    /// Switches the live `.myb`. Eraser ids only change hardness so the same
+    /// tip can be hard or soft. Unknown ids leave the current brush in place.
+    pub fn set_brush(&mut self, preset_id: &str) -> bool {
+        match preset_id {
+            "classic/eraser" => {
+                self.stroke.hardness_override = Some(1.0);
+                self.stroke.style = None;
+                true
+            }
+            "classic/eraser-soft" => {
+                self.stroke.hardness_override = Some(0.2);
+                self.stroke.style = None;
+                true
+            }
+            other => {
+                let Some(brush) = crate::presets::load_preset(other) else {
+                    return false;
+                };
+                self.stroke.install(brush);
+                true
+            }
+        }
+    }
+
+    /// Hardness base currently on the brush, after any eraser override.
+    pub fn brush_hardness(&self) -> f32 {
+        self.stroke.brush.get(hokusai::BrushSetting::Hardness).base_value
+    }
+
     /// Opens a blank document. `paper` is opaque RGB; alpha is forced to 255.
     pub fn open(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
         Ok(Self {
@@ -877,6 +929,11 @@ impl Session {
     /// Serializes layers and capped undo/redo for document snapshots.
     pub fn export_state(&self) -> Vec<u8> {
         self.document.export_state()
+    }
+
+    /// Serializes the picture without undo, for autosave drafts.
+    pub fn export_draft(&self) -> Vec<u8> {
+        self.document.export_draft()
     }
 
     /// Restores a prior [`export_state`](Self::export_state) blob into this session.

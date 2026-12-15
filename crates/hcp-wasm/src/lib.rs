@@ -103,6 +103,19 @@ mod bind {
         }
     }
 
+    /// Loads a built-in `.myb` by id (`classic/pen`, `classic/tilt`, …).
+    /// Eraser ids only change hardness. Unknown ids leave the current brush.
+    #[wasm_bindgen]
+    pub fn core_set_brush(preset_id: &str) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_brush(preset_id)
+    }
+
     /// Feeds one pointer sample. `phase` is 0 begin, 1 move, 2 end, 3 cancel.
     /// `dtime` is seconds; `xtilt` / `ytilt` use libmypaint's -1..1 range.
     /// `red2..alpha2` is the gradient end color (ignored by other tools).
@@ -352,6 +365,15 @@ mod bind {
             return "{\"ok\":false,\"error\":\"bad_command\"}".to_string();
         };
         session.layer(command_json)
+    }
+
+    /// Exports layers and selection with empty undo stacks, for autosave.
+    #[wasm_bindgen]
+    pub fn core_document_export_draft() -> Vec<u8> {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.export_draft()))
+            .unwrap_or_default()
     }
 
     /// Exports layers plus capped undo/redo as an `HCPD` binary blob.

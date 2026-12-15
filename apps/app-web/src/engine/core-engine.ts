@@ -20,6 +20,7 @@ import { initGalleryCore } from "@hcp/gallery";
 import { clampMappedPressure } from "../canvas/pressure-settings";
 import {
   core_document_export,
+  core_document_export_draft,
   core_document_import,
   core_dirty_rects,
   core_frame,
@@ -29,6 +30,7 @@ import {
   core_load_rgba,
   core_open,
   core_paper_hex,
+  core_set_brush,
   core_picked,
   core_redo,
   core_selection_clear,
@@ -151,6 +153,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private moveCount = 0;
   /** Last queued sample, so a duplicate point costs no wasm work. */
   private lastQueued: { x: number; y: number; time: number } | null = null;
+  /** Preset id last accepted by `core_set_brush`, so a repeat selection is free. */
+  private appliedPreset = "";
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
@@ -191,9 +195,13 @@ class CoreBrushEngine implements WebBrushEngine {
     };
   }
 
-  /** Stores brush color, size, and tool for the next dab. */
+  /** Stores brush color, size, tool, and preset for the next dab. */
   setParams(params: Partial<BrushParams>): void {
+    const nextPreset = params.presetId;
     this.params = { ...this.params, ...params };
+    if (nextPreset && nextPreset !== this.appliedPreset) {
+      if (core_set_brush(nextPreset)) this.appliedPreset = nextPreset;
+    }
   }
 
   /** Current brush settings. */
@@ -626,7 +634,8 @@ class CoreBrushEngine implements WebBrushEngine {
       return entry;
     });
     await yieldToUi();
-    const bytes = core_document_export();
+    // Autosave (`previews: false`) skips the undo stack. A manual snapshot keeps it.
+    const bytes = withPreviews ? core_document_export() : core_document_export_draft();
     await yieldToUi();
     const strokes: unknown[] = [{ kind: "core-history-v1", data: bytesToBase64(bytes) } satisfies CoreHistoryStroke];
     return {

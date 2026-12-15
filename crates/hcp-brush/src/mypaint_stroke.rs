@@ -10,11 +10,9 @@
 use hokusai::color::rgb_to_hsv;
 use hokusai::{Brush, BrushSetting};
 
-const PEN_MYB: &str = include_str!("../brushes/classic/pen.myb");
-
-/// Parses the embedded classic/pen preset.
+/// Parses the embedded classic/pen preset. Other ids go through [`crate::presets::load_preset`].
 pub fn load_default_brush() -> Brush {
-    hokusai::myb::from_str(PEN_MYB).expect("embedded classic/pen.myb must parse")
+    crate::presets::load_preset("classic/pen").expect("embedded classic/pen.myb must parse")
 }
 
 /// Largest amount the preset's input curves can add to the radius, in log space.
@@ -38,13 +36,25 @@ fn max_radius_gain(brush: &Brush) -> f32 {
     gain
 }
 
-/// Applies the shell's diameter, straight RGB, and eraser flag to brush bases.
+/// Applies diameter, color, stroke opacity, and an optional hardness override.
+///
+/// `opaque_base` is the preset's own opaque base, captured when the brush was
+/// loaded. The shell's alpha scales that base, so the opacity slider changes
+/// coverage without wiping the preset's opaque curves. `hardness` replaces the
+/// hardness base only when the shell asked (soft eraser); `None` leaves the
+/// `.myb` value alone.
 ///
 /// `radius_logarithmic` is libmypaint's **natural** log of the radius
 /// (`expf(radius_logarithmic)` in mypaint-brush.c). The base is offset by the
 /// preset's largest curve gain, so `diameter` is the width at full input and
 /// lighter pressure narrows from it.
-pub fn apply_stroke_style(brush: &mut Brush, diameter: f32, color: [u8; 4], erase: bool) {
+pub fn apply_stroke_style(
+    brush: &mut Brush,
+    diameter: f32,
+    color: [u8; 4],
+    opaque_base: f32,
+    hardness: Option<f32>,
+) {
     let radius = (diameter.max(1.0) * 0.5).max(0.5);
     let gain = max_radius_gain(brush);
     brush.get_mut(BrushSetting::Radius).base_value = radius.ln() - gain;
@@ -56,7 +66,14 @@ pub fn apply_stroke_style(brush: &mut Brush, diameter: f32, color: [u8; 4], eras
     brush.get_mut(BrushSetting::ColorH).base_value = hsv.h;
     brush.get_mut(BrushSetting::ColorS).base_value = hsv.s;
     brush.get_mut(BrushSetting::ColorV).base_value = hsv.v;
-    brush.get_mut(BrushSetting::Eraser).base_value = if erase { 1.0 } else { 0.0 };
+    let alpha = color[3] as f32 / 255.0;
+    brush.get_mut(BrushSetting::Opaque).base_value = (opaque_base * alpha).clamp(0.0, 2.0);
+    if let Some(value) = hardness {
+        brush.get_mut(BrushSetting::Hardness).base_value = value.clamp(0.0, 1.0);
+    }
+    // Hokusai's eraser blends toward a transparent color and does nothing for
+    // an opaque tip. Erase is a surface mode, not this flag.
+    brush.get_mut(BrushSetting::Eraser).base_value = 0.0;
 }
 
 #[cfg(test)]
@@ -72,7 +89,8 @@ mod tests {
         assert!(gain > 0.0, "classic/pen widens with pressure");
 
         let mut styled = load_default_brush();
-        apply_stroke_style(&mut styled, 30.0, [0, 0, 0, 255], false);
+        let opaque = styled.get(BrushSetting::Opaque).base_value;
+        apply_stroke_style(&mut styled, 30.0, [0, 0, 0, 255], opaque, None);
         let base = styled.get(BrushSetting::Radius).base_value;
         let widest = (base + gain).exp();
         assert!(

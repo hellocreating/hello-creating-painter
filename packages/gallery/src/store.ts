@@ -46,6 +46,16 @@ export function historyKey(documentId: string): string {
   return projectKey(documentId);
 }
 
+/** Append-only operation log. Strokes land here instead of rewriting the project zip. */
+export function oplogKey(documentId: string): string {
+  return `doc/${documentId}/oplog`;
+}
+
+/** Integer head of {@link oplogKey}, ASCII decimal. Missing means the last line. */
+export function oplogHeadKey(documentId: string): string {
+  return `doc/${documentId}/oplog-head`;
+}
+
 /**
  * Legacy abccan bytes from before hcpcan became the default save format.
  * // RELEASE: remove abccan auto-purge before public launch

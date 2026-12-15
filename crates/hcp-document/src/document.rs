@@ -290,6 +290,11 @@ impl Document {
         crate::persist::encode(self)
     }
 
+    /// Serializes layers and selection without the undo stack. Autosave uses this.
+    pub fn export_draft(&self) -> Vec<u8> {
+        crate::persist::encode_draft(self)
+    }
+
     /// Restores a prior [`export_state`](Self::export_state) blob. Fails while a stroke is open.
     pub fn import_state(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
         crate::persist::decode(self, bytes)

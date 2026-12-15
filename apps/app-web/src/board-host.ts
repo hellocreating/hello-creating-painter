@@ -350,6 +350,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * preview PNG on the hot path — strip chrome can refresh on the next idle.
    */
   function layerViews(thumbs = true): LayerView[] {
+    const activeId = engine.activeLayerId();
+    const previous = new Map(bridge.ui.layers.map((layer) => [layer.id, layer.thumbnail]));
     return engine.listLayers().map((layer) => ({
       id: layer.id,
       name: layer.name,
@@ -360,8 +362,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       parentId: layer.parentId,
       blend: layer.blend,
       maskEnabled: layer.maskEnabled,
+      // Only the active layer is re-encoded. Other rows keep the last PNG so an
+      // idle pass does not toDataURL the whole stack.
       thumbnail:
-        !thumbs || layer.kind === "group" ? null : engine.layerThumbnail?.(layer.id, 96) ?? null,
+        layer.kind === "group"
+          ? null
+          : !thumbs
+            ? previous.get(layer.id) ?? null
+            : layer.id === activeId
+              ? engine.layerThumbnail?.(layer.id, 96) ?? previous.get(layer.id) ?? null
+              : previous.get(layer.id) ?? null,
     }));
   }
 

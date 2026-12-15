@@ -37,6 +37,22 @@ pub unsafe extern "C" fn hcp_core_open(width: u32, height: u32, red: u8, green: 
     }
 }
 
+/// Loads a built-in `.myb` by UTF-8 id. Unknown ids return bad input.
+///
+/// # Safety
+/// `ptr` must be readable for `len` bytes when non-null. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_set_brush(ptr: *const u8, len: usize) -> i32 {
+    let Some(id) = read_text(ptr, len) else {
+        return HCP_BAD_INPUT;
+    };
+    match with_session(|session| session.set_brush(&id)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_BAD_INPUT,
+        None => HCP_BAD_INPUT,
+    }
+}
+
 /// Feeds one sample through `Session::stroke` (hokusai for brush/eraser).
 /// `phase` is 0 begin, 1 move, 2 end, 3 cancel.
 /// `dtime` is seconds. `xtilt` and `ytilt` are the library's -1..1 range.

@@ -65,6 +65,7 @@ const PRESET_ICONS: Record<string, ToolIconMeta> = {
   "core.brush.pencil": { icon: "edit", svgHtml: SVG_PENCIL },
   "core.brush.marker": { icon: "border_color", svgHtml: SVG_HIGHLIGHTER },
   "core.brush.calligraphy": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.tilt": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
 };
 
 /**
@@ -74,10 +75,11 @@ const PRESET_ICONS: Record<string, ToolIconMeta> = {
  * the rail until the `.myb` files and `set_brush` land.
  */
 export const BRUSH_PRESETS: BrushPreset[] = [
-  { id: "core.brush.round", label: "圆头笔", tool: "brush", presetId: "classic/pen", icon: "edit" },
-  { id: "core.brush.pencil", label: "铅笔", tool: "brush", presetId: "classic/pencil", icon: "edit" },
-  { id: "core.brush.marker", label: "马克笔", tool: "brush", presetId: "classic/marker", icon: "border_color" },
-  { id: "core.brush.calligraphy", label: "毛笔", tool: "brush", presetId: "classic/calligraphy", icon: "brush" },
+  { id: "core.brush.round", label: "圆头笔 · 吃压力", tool: "brush", presetId: "classic/pen", icon: "edit" },
+  { id: "core.brush.pencil", label: "铅笔 · 吃压力", tool: "brush", presetId: "classic/pencil", icon: "edit" },
+  { id: "core.brush.marker", label: "马克笔 · 吃压力", tool: "brush", presetId: "classic/marker", icon: "border_color" },
+  { id: "core.brush.calligraphy", label: "毛笔 · 吃速度", tool: "brush", presetId: "classic/calligraphy", icon: "brush" },
+  { id: "core.brush.tilt", label: "倾斜笔 · 吃倾斜", tool: "brush", presetId: "classic/tilt", icon: "brush" },
 ];
 
 /** Converts a serializable preset into a rail entry, keeping UI-only glyph data. */
