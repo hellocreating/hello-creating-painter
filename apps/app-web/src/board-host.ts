@@ -126,6 +126,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Shows while strokes are being written into the active layer's mask. */
   const maskBadge = root.querySelector<HTMLElement>("[data-mask-badge]");
   const brushCursor = createBrushCursor(stage);
+  /** Marching ants + invert/clear chrome. Declared before the viewport so onChange can reach it. */
+  let selectionOverlay: SelectionOverlayHandle | null = null;
 
   // View math is in Rust. This shell only writes the CSS transform. The engine stays 1:1.
   const viewport = createCanvasViewport({
@@ -139,6 +141,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         zoomBadge.textContent = degrees === 0 ? `${percent}%` : `${percent}% · ${degrees}°`;
       }
       brushCursor.setScale(state.scale);
+      selectionOverlay?.followView();
     },
   });
 
@@ -151,8 +154,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let edgeSliders: EdgeSliderHandle | null = null;
   /** Stroke routing; assigned once the chrome exists (callbacks above may read it). */
   let canvasPointer: CanvasPointerHandle | null = null;
-  /** Marching ants + invert/clear chrome for the document selection. */
-  let selectionOverlay: SelectionOverlayHandle | null = null;
   /** Chrome hidden for canvas-first painting (also toggled by a four-finger tap). */
   let uiHidden = false;
   /** Coalesced size UI; must be initialized before any applyEntry → syncToolbar. */
@@ -324,8 +325,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     scheduleHistoryFlush();
     autosave.schedule();
     syncHistoryButtons();
-    // Selection ants can wait a frame; mask bytes are unchanged by a paint stroke.
-    requestAnimationFrame(() => selectionOverlay?.sync());
+    // A stroke does not change the mask. Only the buttons need the new view.
+    requestAnimationFrame(() => selectionOverlay?.followView());
   }
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
@@ -1261,7 +1262,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
 
   selectionOverlay = createSelectionOverlay({
-    stage,
+    surface,
     engine,
     getSize: () => ({ width: canvas.width, height: canvas.height }),
     isBusy: () => (canvasPointer?.isDrawing() ?? false) || (edgeSliders?.isDragging() ?? false),
