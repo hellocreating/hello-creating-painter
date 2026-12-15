@@ -1804,9 +1804,9 @@ html[data-chrome="float"] {
   align-content: start;
 }
 
-/* In select mode a drag across cards selects them, so the cards themselves do not pan. */
+/* Select mode: a vertical drag still pans the list. A sideways drag is 划选. */
 .gallery-doc-grid.is-selecting .gallery-doc-card {
-  touch-action: none;
+  touch-action: pan-y;
 }
 
 .gallery-doc-card {

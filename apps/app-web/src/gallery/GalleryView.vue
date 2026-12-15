@@ -162,16 +162,35 @@ const SELECT_DRAG_SLOP = 6;
 /** Distance from the scroller edge that keeps the list moving during a slide. */
 const SELECT_EDGE = 64;
 
+/** Pending until the first move picks 划选 or scrolling the list. */
+type SelectGesture = "pending" | "select" | "scroll";
+
 type SelectDrag = {
   pointerId: number;
   adding: boolean;
   moved: boolean;
+  gesture: SelectGesture;
+  startId: string;
+  originX: number;
+  originY: number;
   lastX: number;
   lastY: number;
 };
 
 let selectDrag: SelectDrag | null = null;
 let selectScrollRaf = 0;
+
+/** The one vertical scroller under the gallery top bar. */
+function galleryScroller(): HTMLElement | null {
+  const scroller = document.querySelector(".gallery-scroll");
+  return scroller instanceof HTMLElement ? scroller : null;
+}
+
+/** True when the gallery list has more content than the viewport. */
+function galleryCanScroll(): boolean {
+  const scroller = galleryScroller();
+  return !!scroller && scroller.scrollHeight > scroller.clientHeight + 1;
+}
 
 /** Document id of the card under a viewport point, if the pointer is on one. */
 function docIdAt(x: number, y: number): string | null {
@@ -200,15 +219,15 @@ function paintSelectDrag(x0: number, y0: number, x1: number, y1: number): void {
   }
 }
 
-/** Scrolls the gallery when the pointer sits on the top or bottom edge. */
+/** Scrolls the gallery when a 划选 pointer sits on the top or bottom edge. */
 function kickSelectScroll(): void {
   if (selectScrollRaf) return;
   const step = (): void => {
     selectScrollRaf = 0;
     const drag = selectDrag;
-    if (!drag?.moved) return;
-    const scroller = document.querySelector(".gallery-scroll");
-    if (!(scroller instanceof HTMLElement)) return;
+    if (drag?.gesture !== "select") return;
+    const scroller = galleryScroller();
+    if (!scroller) return;
     const rect = scroller.getBoundingClientRect();
     let delta = 0;
     if (drag.lastY < rect.top + SELECT_EDGE) delta = -18;
@@ -238,22 +257,44 @@ function endSelectDrag(swallowClick: boolean): void {
   }
 }
 
-/** Tracks the pointer and selects or clears each card it crosses. */
+/**
+ * Locks the gesture once it leaves the slop.
+ * A vertical move on a scrollable list scrolls. A sideways move, or one that
+ * reaches another card first, is 划选 and stays that way.
+ */
+function lockSelectGesture(drag: SelectDrag, x: number, y: number): void {
+  const dx = x - drag.originX;
+  const dy = y - drag.originY;
+  const under = docIdAt(x, y);
+  const stillOnStart = under === null || under === drag.startId;
+  const vertical = Math.abs(dy) > Math.abs(dx);
+  drag.gesture = galleryCanScroll() && vertical && stillOnStart ? "scroll" : "select";
+  drag.moved = true;
+  if (drag.gesture === "select") paintSelectDrag(drag.originX, drag.originY, x, y);
+}
+
+/** Tracks the pointer. Scroll gestures move the list; 划选 paints the cards it crosses. */
 function onSelectPointerMove(event: PointerEvent): void {
   const drag = selectDrag;
   if (!drag || event.pointerId !== drag.pointerId) return;
   const x = event.clientX;
   const y = event.clientY;
-  if (!drag.moved) {
-    if (Math.hypot(x - drag.lastX, y - drag.lastY) < SELECT_DRAG_SLOP) return;
-    drag.moved = true;
+  if (drag.gesture === "pending") {
+    if (Math.hypot(x - drag.originX, y - drag.originY) < SELECT_DRAG_SLOP) return;
+    lockSelectGesture(drag, x, y);
+    if (drag.gesture === "scroll" && event.pointerType === "mouse") {
+      const scroller = galleryScroller();
+      if (scroller) scroller.scrollTop += drag.originY - y;
+    }
+  } else if (drag.gesture === "select") {
     paintSelectDrag(drag.lastX, drag.lastY, x, y);
-  } else {
-    paintSelectDrag(drag.lastX, drag.lastY, x, y);
+  } else if (event.pointerType === "mouse") {
+    const scroller = galleryScroller();
+    if (scroller) scroller.scrollTop += drag.lastY - y;
   }
   drag.lastX = x;
   drag.lastY = y;
-  kickSelectScroll();
+  if (drag.gesture === "select") kickSelectScroll();
 }
 
 /** Ends the slide. The click that follows a drag must not flip the last card. */
@@ -262,7 +303,7 @@ function onSelectPointerUp(event: PointerEvent): void {
   endSelectDrag(true);
 }
 
-/** Starts a slide-select from one card. The card's own state decides add versus remove. */
+/** Starts a press on a card. The first real move chooses 划选 or list scrolling. */
 function onDocPointerDown(event: PointerEvent, doc: GalleryDocument): void {
   if (!selectMode.value || event.button !== 0) return;
   endSelectDrag(false);
@@ -270,6 +311,10 @@ function onDocPointerDown(event: PointerEvent, doc: GalleryDocument): void {
     pointerId: event.pointerId,
     adding: !selectedIds.value.includes(doc.id),
     moved: false,
+    gesture: "pending",
+    startId: doc.id,
+    originX: event.clientX,
+    originY: event.clientY,
     lastX: event.clientX,
     lastY: event.clientY,
   };
