@@ -68,18 +68,13 @@ export class PaintBridge {
   }
 
   /**
-   * Queues a stroke sample with backpressure: at most one worker stroke call
-   * in flight; further moves replace the queued move (path stays continuous).
+   * Queues a stroke sample behind the one in flight.
+   * Moves are appended, never replaced, so a fast stroke stays a curve.
    */
   enqueueStroke(request: Extract<WorkerRequest, { op: "stroke" }>): void {
     if (!this.strokeBusy) {
       this.strokeBusy = true;
       void this.runStroke(request);
-      return;
-    }
-    const last = this.strokeQueue[this.strokeQueue.length - 1];
-    if (request.phase === 1 && last && last.op === "stroke" && last.phase === 1) {
-      this.strokeQueue[this.strokeQueue.length - 1] = { ...request, id: 0 };
       return;
     }
     this.strokeQueue.push({ ...request, id: 0 });

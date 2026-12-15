@@ -12,6 +12,7 @@
     "build:mypaint": "bash third_party/hcp-mypaint/build.sh",
     "build:wasm": "cargo build -p hcp-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir packages/gallery/src/wasm --out-name hcp_wasm ${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/hcp_wasm.wasm",
     "check:rust": "cargo check --workspace",
+    "test:brush": "cargo test -p hcp-brush -p hcp-document -p hcp-file",
     "lint:web": "eslint apps/app-web/src",
     "check:cycles": "madge --circular --exclude '\\.vue$' apps/app-web/src/board-host.ts",
     "smoke:boot": "node scripts/smoke-boot.mjs"

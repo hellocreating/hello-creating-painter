@@ -46,6 +46,16 @@ export function historyKey(documentId: string): string {
   return projectKey(documentId);
 }
 
+/** Append-only operation log. Strokes land here instead of rewriting the project zip. */
+export function oplogKey(documentId: string): string {
+  return `doc/${documentId}/oplog`;
+}
+
+/** Integer head of {@link oplogKey}, ASCII decimal. Missing means the last line. */
+export function oplogHeadKey(documentId: string): string {
+  return `doc/${documentId}/oplog-head`;
+}
+
 /**
  * Legacy abccan bytes from before hcpcan became the default save format.
  * // RELEASE: remove abccan auto-purge before public launch
@@ -62,4 +72,14 @@ export function thumbKey(documentId: string): string {
 /** Autosave draft for one document. Not part of trash bookkeeping. */
 export function draftKey(documentId: string): string {
   return `draft/${documentId}`;
+}
+
+/** Pan, zoom, and rotation stored beside a project archive. */
+export function projectViewKey(documentId: string): string {
+  return `doc/${documentId}/view`;
+}
+
+/** Pan, zoom, and rotation stored beside an autosave draft. */
+export function draftViewKey(documentId: string): string {
+  return `draft/${documentId}/view`;
 }

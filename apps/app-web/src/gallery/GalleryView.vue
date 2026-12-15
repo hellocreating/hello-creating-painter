@@ -17,7 +17,7 @@ import { confirmAction } from "../ui/confirm";
 import { pickCover, type CoverItem } from "../ui/cover-dialog";
 import { notify } from "../ui/feedback";
 import { pickFolder } from "../ui/folder-dialog";
-import { CANVAS_CHOICE_OPEN_IMAGE, pickCanvasSize } from "../ui/canvas-size-dialog";
+import { CANVAS_CHOICE_OPEN_FILE, pickCanvasSize } from "../ui/canvas-size-dialog";
 import { askText } from "../ui/text-dialog";
 import { iconHtml } from "../icons";
 import SettingsDialog from "../ui/SettingsDialog.vue";
@@ -39,9 +39,17 @@ const covers = ref<Record<string, string>>({});
 const importInput = ref<HTMLInputElement | null>(null);
 /** Blocks the click that ends a long-press from also opening the folder. */
 let suppressFolderClick = false;
+/** Blocks the click that ends a slide-select from toggling the last card. */
+let suppressDocClick = false;
+/** Card where a shift-click range starts. */
+let selectionAnchorId: string | null = null;
 
 const inTrash = computed(() => currentFolderId.value === TRASH_FOLDER_ID);
-const selectionVisible = computed(() => selectMode.value && selectedIds.value.length > 0);
+const selectionVisible = computed(() => selectMode.value);
+const allVisibleSelected = computed(() => {
+  const ids = docs.value.map((doc) => doc.id);
+  return ids.length > 0 && ids.every((id) => selectedIds.value.includes(id));
+});
 
 /** Revokes every outstanding object URL. */
 function clearUrls(): void {
@@ -93,15 +101,50 @@ function openFolder(id: string): void {
   currentFolderId.value = id;
   selectMode.value = false;
   selectedIds.value = [];
+  selectionAnchorId = null;
   void refresh();
 }
 
+/** Adds or removes one document from the current selection. */
+function toggleDocSelected(id: string): void {
+  const index = selectedIds.value.indexOf(id);
+  if (index >= 0) selectedIds.value.splice(index, 1);
+  else selectedIds.value.push(id);
+}
+
+/** Selects every visible card between two ids, keeping cards outside that span. */
+function selectRange(fromId: string, toId: string): void {
+  const ids = docs.value.map((doc) => doc.id);
+  const from = ids.indexOf(fromId);
+  const to = ids.indexOf(toId);
+  if (from < 0 || to < 0) return;
+  const start = Math.min(from, to);
+  const end = Math.max(from, to);
+  const next = new Set(selectedIds.value);
+  for (const id of ids.slice(start, end + 1)) next.add(id);
+  selectedIds.value = [...next];
+}
+
+/** Selects every card in the open folder, or clears them when they are already all on. */
+function selectAllVisible(): void {
+  const ids = docs.value.map((doc) => doc.id);
+  selectedIds.value = allVisibleSelected.value ? [] : [...ids];
+  selectionAnchorId = ids[0] ?? null;
+}
+
 /** Click on a document card: select in select mode, open otherwise. */
-function openDocument(doc: GalleryDocument): void {
+function openDocument(doc: GalleryDocument, event?: MouseEvent): void {
+  if (suppressDocClick) {
+    suppressDocClick = false;
+    return;
+  }
   if (selectMode.value) {
-    const index = selectedIds.value.indexOf(doc.id);
-    if (index >= 0) selectedIds.value.splice(index, 1);
-    else selectedIds.value.push(doc.id);
+    if (event?.shiftKey && selectionAnchorId) {
+      selectRange(selectionAnchorId, doc.id);
+      return;
+    }
+    toggleDocSelected(doc.id);
+    selectionAnchorId = doc.id;
     return;
   }
   if (inTrash.value) return;
@@ -114,10 +157,178 @@ function openRecent(doc: GalleryDocument): void {
   emit("open-board", { kind: "open", docId: doc.id });
 }
 
+/** Movement before a press counts as a slide instead of a click. */
+const SELECT_DRAG_SLOP = 6;
+/** Distance from the scroller edge that keeps the list moving during a slide. */
+const SELECT_EDGE = 64;
+
+/** Pending until the first move picks 划选 or scrolling the list. */
+type SelectGesture = "pending" | "select" | "scroll";
+
+type SelectDrag = {
+  pointerId: number;
+  adding: boolean;
+  moved: boolean;
+  gesture: SelectGesture;
+  startId: string;
+  originX: number;
+  originY: number;
+  lastX: number;
+  lastY: number;
+};
+
+let selectDrag: SelectDrag | null = null;
+let selectScrollRaf = 0;
+
+/** The one vertical scroller under the gallery top bar. */
+function galleryScroller(): HTMLElement | null {
+  const scroller = document.querySelector(".gallery-scroll");
+  return scroller instanceof HTMLElement ? scroller : null;
+}
+
+/** True when the gallery list has more content than the viewport. */
+function galleryCanScroll(): boolean {
+  const scroller = galleryScroller();
+  return !!scroller && scroller.scrollHeight > scroller.clientHeight + 1;
+}
+
+/** Document id of the card under a viewport point, if the pointer is on one. */
+function docIdAt(x: number, y: number): string | null {
+  const stack = document.elementsFromPoint(x, y);
+  for (const node of stack) {
+    if (!(node instanceof Element)) continue;
+    const id = node.closest(".gallery-doc-card")?.getAttribute("data-doc-id");
+    if (id) return id;
+  }
+  return null;
+}
+
+/** Applies the slide's add-or-remove action to every card the segment crosses. */
+function paintSelectDrag(x0: number, y0: number, x1: number, y1: number): void {
+  const drag = selectDrag;
+  if (!drag) return;
+  const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10));
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const id = docIdAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+    if (!id) continue;
+    const index = selectedIds.value.indexOf(id);
+    if (drag.adding && index < 0) selectedIds.value.push(id);
+    if (!drag.adding && index >= 0) selectedIds.value.splice(index, 1);
+    selectionAnchorId = id;
+  }
+}
+
+/** Scrolls the gallery when a 划选 pointer sits on the top or bottom edge. */
+function kickSelectScroll(): void {
+  if (selectScrollRaf) return;
+  const step = (): void => {
+    selectScrollRaf = 0;
+    const drag = selectDrag;
+    if (drag?.gesture !== "select") return;
+    const scroller = galleryScroller();
+    if (!scroller) return;
+    const rect = scroller.getBoundingClientRect();
+    let delta = 0;
+    if (drag.lastY < rect.top + SELECT_EDGE) delta = -18;
+    else if (drag.lastY > rect.bottom - SELECT_EDGE) delta = 18;
+    if (!delta) return;
+    scroller.scrollTop += delta;
+    paintSelectDrag(drag.lastX, drag.lastY, drag.lastX, drag.lastY);
+    selectScrollRaf = requestAnimationFrame(step);
+  };
+  selectScrollRaf = requestAnimationFrame(step);
+}
+
+/** Drops slide-select listeners. A finished slide also swallows the trailing click. */
+function endSelectDrag(swallowClick: boolean): void {
+  window.removeEventListener("pointermove", onSelectPointerMove);
+  window.removeEventListener("pointerup", onSelectPointerUp);
+  window.removeEventListener("pointercancel", onSelectPointerUp);
+  if (selectScrollRaf) cancelAnimationFrame(selectScrollRaf);
+  selectScrollRaf = 0;
+  const moved = selectDrag?.moved ?? false;
+  selectDrag = null;
+  if (swallowClick && moved) {
+    suppressDocClick = true;
+    window.setTimeout(() => {
+      suppressDocClick = false;
+    }, 0);
+  }
+}
+
+/**
+ * Locks the gesture once it leaves the slop.
+ * A vertical move on a scrollable list scrolls. A sideways move, or one that
+ * reaches another card first, is 划选 and stays that way.
+ */
+function lockSelectGesture(drag: SelectDrag, x: number, y: number): void {
+  const dx = x - drag.originX;
+  const dy = y - drag.originY;
+  const under = docIdAt(x, y);
+  const stillOnStart = under === null || under === drag.startId;
+  const vertical = Math.abs(dy) > Math.abs(dx);
+  drag.gesture = galleryCanScroll() && vertical && stillOnStart ? "scroll" : "select";
+  drag.moved = true;
+  if (drag.gesture === "select") paintSelectDrag(drag.originX, drag.originY, x, y);
+}
+
+/** Tracks the pointer. Scroll gestures move the list; 划选 paints the cards it crosses. */
+function onSelectPointerMove(event: PointerEvent): void {
+  const drag = selectDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const x = event.clientX;
+  const y = event.clientY;
+  if (drag.gesture === "pending") {
+    if (Math.hypot(x - drag.originX, y - drag.originY) < SELECT_DRAG_SLOP) return;
+    lockSelectGesture(drag, x, y);
+    if (drag.gesture === "scroll" && event.pointerType === "mouse") {
+      const scroller = galleryScroller();
+      if (scroller) scroller.scrollTop += drag.originY - y;
+    }
+  } else if (drag.gesture === "select") {
+    paintSelectDrag(drag.lastX, drag.lastY, x, y);
+  } else if (event.pointerType === "mouse") {
+    const scroller = galleryScroller();
+    if (scroller) scroller.scrollTop += drag.lastY - y;
+  }
+  drag.lastX = x;
+  drag.lastY = y;
+  if (drag.gesture === "select") kickSelectScroll();
+}
+
+/** Ends the slide. The click that follows a drag must not flip the last card. */
+function onSelectPointerUp(event: PointerEvent): void {
+  if (!selectDrag || event.pointerId !== selectDrag.pointerId) return;
+  endSelectDrag(true);
+}
+
+/** Starts a press on a card. The first real move chooses 划选 or list scrolling. */
+function onDocPointerDown(event: PointerEvent, doc: GalleryDocument): void {
+  if (!selectMode.value || event.button !== 0) return;
+  endSelectDrag(false);
+  selectDrag = {
+    pointerId: event.pointerId,
+    adding: !selectedIds.value.includes(doc.id),
+    moved: false,
+    gesture: "pending",
+    startId: doc.id,
+    originX: event.clientX,
+    originY: event.clientY,
+    lastX: event.clientX,
+    lastY: event.clientY,
+  };
+  window.addEventListener("pointermove", onSelectPointerMove);
+  window.addEventListener("pointerup", onSelectPointerUp);
+  window.addEventListener("pointercancel", onSelectPointerUp);
+}
+
 /** Toggles multi-select mode. */
 function toggleSelectMode(): void {
   selectMode.value = !selectMode.value;
   selectedIds.value = [];
+  selectionAnchorId = null;
+  endSelectDrag(false);
 }
 
 /**
@@ -155,8 +366,8 @@ async function newDocumentFlow(): Promise<void> {
   const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
   const size = await pickCanvasSize();
   if (!size) return;
-  // 打开图片：走同一个文件选择器，导入结果成为新文档。
-  if (size.presetId === CANVAS_CHOICE_OPEN_IMAGE) {
+  // 打开文件：同一个选择器里可以是图片、.hcpcan 或 .psd。
+  if (size.presetId === CANVAS_CHOICE_OPEN_FILE) {
     importInput.value?.click();
     return;
   }
@@ -231,12 +442,45 @@ async function emptyTrashFlow(): Promise<void> {
   await refresh();
 }
 
-/** Imports a picked image file as a new document. */
+/** True when the picked file is a project archive rather than a flat picture. */
+function isProjectFile(file: File): boolean {
+  return /\.hcpcan$/i.test(file.name);
+}
+
+/** True when the picked file should be opened as a layered PSD. */
+function isPsdFile(file: File): boolean {
+  return /\.psd$/i.test(file.name);
+}
+
+/**
+ * Imports whatever the merged picker returned.
+ * A picture becomes a new gallery document. `.hcpcan` and `.psd` open with their layers.
+ */
 function onImportFile(): void {
   const file = importInput.value?.files?.[0];
   if (importInput.value) importInput.value.value = "";
   if (!file) return;
   const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
+  if (isPsdFile(file)) {
+    props.library
+      .importPsdAsDocument({ folderId, file })
+      .then(async (doc) => {
+        await refresh();
+        emit("open-board", { kind: "open", docId: doc.id });
+      })
+      .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
+    return;
+  }
+  if (isProjectFile(file)) {
+    props.library
+      .importHcpcanAsDocument({ folderId, file })
+      .then(async (doc) => {
+        await refresh();
+        emit("open-board", { kind: "open", docId: doc.id });
+      })
+      .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
+    return;
+  }
   props.library
     .importImageAsDocument({ folderId, file })
     .then(() => refresh())
@@ -370,6 +614,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelFolderPress();
+  endSelectDrag(false);
   clearUrls();
 });
 
@@ -388,7 +633,7 @@ defineExpose({ refresh });
         <button type="button" class="ws-btn" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
           <span class="ws-btn-icon" v-html="iconHtml('history')"></span><span>清除最近</span>
         </button>
-        <button v-show="inTrash" type="button" class="ws-btn" data-tooltip="清空回收站" aria-label="清空回收站" @click="emptyTrashFlow">
+        <button v-show="inTrash" type="button" class="ws-btn ws-btn-danger" data-tooltip="清空回收站" aria-label="清空回收站" @click="emptyTrashFlow">
           <span class="ws-btn-icon" v-html="iconHtml('delete_forever')"></span><span>清空回收站</span>
         </button>
         <button type="button" class="ws-btn" :class="{ 'is-active': selectMode }" data-tooltip="选择" aria-label="选择" @click="toggleSelectMode">
@@ -401,12 +646,13 @@ defineExpose({ refresh });
           ref="importInput"
           type="file"
           class="hidden"
-          accept="image/png,image/jpeg,image/webp"
+          accept=".hcpcan,.psd,image/vnd.adobe.photoshop,image/png,image/jpeg,image/webp"
           @change="onImportFile"
         />
       </div>
     </header>
 
+    <div class="gallery-scroll">
     <section class="gallery-recent-block">
       <div class="gallery-section-head">最近打开</div>
       <div class="gallery-recent-list">
@@ -451,7 +697,12 @@ defineExpose({ refresh });
         <span v-else class="gallery-folder-icon" v-html="iconHtml('folder')"></span>
         <span>{{ folder.name }}</span>
       </button>
-      <button type="button" class="gallery-folder-chip" @click="openFolder(TRASH_FOLDER_ID)">
+      <button
+        type="button"
+        class="gallery-folder-chip"
+        :class="{ 'is-active': inTrash }"
+        @click="openFolder(TRASH_FOLDER_ID)"
+      >
         <span class="gallery-folder-icon" v-html="iconHtml('delete')"></span>
         <span>回收站</span>
       </button>
@@ -460,15 +711,17 @@ defineExpose({ refresh });
       </button>
     </div>
 
-    <div class="gallery-doc-grid">
+    <div class="gallery-doc-grid" :class="{ 'is-selecting': selectMode }">
       <p v-if="!docs.length" class="gallery-empty">此文件夹为空。点「新建画布」开始。</p>
       <button
         v-for="doc in docs"
         :key="doc.id"
         type="button"
         class="gallery-doc-card"
+        :data-doc-id="doc.id"
         :class="{ 'is-selected': selectedIds.includes(doc.id) }"
-        @click="openDocument(doc)"
+        @pointerdown="onDocPointerDown($event, doc)"
+        @click="openDocument(doc, $event)"
       >
         <span v-if="selectMode" class="gallery-select-mark" aria-hidden="true">{{ selectedIds.includes(doc.id) ? "✓" : "" }}</span>
         <div class="gallery-thumb">
@@ -485,16 +738,20 @@ defineExpose({ refresh });
         </div>
       </button>
     </div>
+    </div>
 
     <div class="gallery-selection-bar" :class="{ hidden: !selectionVisible }">
       <span>已选 <strong>{{ selectedIds.length }}</strong></span>
-      <button v-if="!inTrash" type="button" class="ws-btn" @click="moveSelectedFlow">
+      <button v-if="docs.length" type="button" class="ws-btn" @click="selectAllVisible">
+        {{ allVisibleSelected ? "取消全选" : "全选" }}
+      </button>
+      <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="moveSelectedFlow">
         <span class="ws-btn-icon" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>
       </button>
-      <button v-if="!inTrash" type="button" class="ws-btn" @click="trashSelected">
+      <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="trashSelected">
         <span class="ws-btn-icon" v-html="iconHtml('delete')"></span><span>移入回收站</span>
       </button>
-      <template v-else>
+      <template v-else-if="selectedIds.length">
         <button type="button" class="ws-btn" @click="restoreSelected">
           <span class="ws-btn-icon" v-html="iconHtml('restore_from_trash')"></span><span>恢复</span>
         </button>

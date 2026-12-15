@@ -5,7 +5,6 @@
 
 import type {
   BrushCapabilities,
-  BrushDynamics,
   BrushParams,
   BrushTool,
   DocumentSnapshot,
@@ -19,17 +18,21 @@ import type {
 import { DEFAULT_BRUSH_PARAMS, isLayerBlendMode } from "@hcp/brush-api";
 import { initGalleryCore } from "@hcp/gallery";
 import { clampMappedPressure } from "../canvas/pressure-settings";
+import { enginePresetId } from "../tools/tool-set";
 import {
   core_document_export,
+  core_export_psd,
+  core_document_export_draft,
   core_document_import,
+  core_dirty_rects,
   core_frame,
   core_frame_rect,
-  core_last_dirty,
   core_layer,
   core_layer_rgba,
   core_load_rgba,
   core_open,
   core_paper_hex,
+  core_set_brush,
   core_picked,
   core_redo,
   core_selection_clear,
@@ -43,6 +46,9 @@ import {
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 import { PaintBridge } from "./paint-bridge";
+
+/** Move samples one batch can carry before it flushes mid-frame. */
+const MOVE_CAPACITY = 256;
 
 /** Engine-private stroke entry that carries the `HCPD` undo blob. */
 type CoreHistoryStroke = { kind: "core-history-v1"; data: string };
@@ -58,7 +64,8 @@ export type RecordedStroke = {
   tool: BrushTool;
   color: string;
   size: number;
-  dynamics: BrushDynamics;
+  /** Engine preset key active for this stroke (`.myb` name). */
+  presetId?: string;
   seed: number;
   layerId: string;
   samples: RecordedSample[];
@@ -82,22 +89,47 @@ type LayerRow = {
  */
 export async function createCoreBrushEngine(options: WebBrushEngineOptions): Promise<WebBrushEngine> {
   await initGalleryCore();
-  // Warm the paint worker so mobile builds prove Dedicated Worker + wasm load.
-  // Dab authority stays on the main Session this round; the worker hosts a
-  // parallel init for StrokeRuntime cutover (see portable-core StrokeRuntime).
+  // Paint Session lives in the worker so dab and composite stay off the UI thread.
+  // Gallery wasm (files, view math) stays on the main module and is a different instance.
+  let bridge: PaintBridge | null = null;
   try {
-    const bridge = await PaintBridge.create();
-    bridge.destroy();
+    bridge = await PaintBridge.create();
   } catch {
-    // Worker may fail without module workers; main-thread Session still paints.
+    bridge = null;
   }
   // Class body is hoisted for `new`; ESLint still flags the factory line — not a let TDZ risk.
   // eslint-disable-next-line @typescript-eslint/no-use-before-define -- see above
-  return new CoreBrushEngine(options);
+  const engine = new CoreBrushEngine(options, bridge);
+  if (bridge) {
+    try {
+      await engine.bootRemote();
+    } catch {
+      bridge.destroy();
+      engine.useMainThread();
+    }
+  }
+  return engine;
 }
+
+type LayerAnswer = { ok: boolean; active: string; layers: LayerRow[] };
+
+type Presented = { rects?: number[]; pixels?: Uint8Array; selection?: string };
 
 class CoreBrushEngine implements WebBrushEngine {
   readonly id = "core";
+  /** Shown in the status line: where dab work runs. */
+  runtimeNote = "主线程";
+
+  private remote: PaintBridge | null;
+  private chain: Promise<void> = Promise.resolve();
+  private layerCache: LayerAnswer = { ok: true, active: "", layers: [] };
+  private selectionCache: { active: boolean; x?: number; y?: number; width?: number; height?: number } = { active: false };
+  private maskCache: Uint8Array | null = null;
+  private thumbUrl: { id: string; url: string } | null = null;
+  private blitQueue: Presented[] = [];
+  private blitRaf = 0;
+  private paper: [number, number, number] = [255, 255, 255];
+  private undoLabel = "";
 
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -118,8 +150,13 @@ class CoreBrushEngine implements WebBrushEngine {
   private layerRecords: object[] = [];
   /** One upload per frame. Pointer events only queue the rectangle they dirtied. */
   private presentFrame: number | null = null;
-  private strokeDirty: DirtyRect | null = null;
-  private needsFullPresent = false;
+  /**
+   * Rectangles the core reported since the last present. The core hands back
+   * bands (one per dirty tile row), so a stroke presents exactly what it
+   * touched instead of a whole frame. Edits that can repaint anywhere (undo,
+   * layer ops) call `present()` directly instead of queueing rects.
+   */
+  private pendingRects: DirtyRect[] = [];
   /** Reused host buffers so thick strokes do not allocate a full frame every tick. */
   private frameScratch: Uint8ClampedArray | null = null;
   private frameImage: ImageData | null = null;
@@ -129,20 +166,29 @@ class CoreBrushEngine implements WebBrushEngine {
   private rectCapW = 0;
   private rectCapH = 0;
   private thumbCanvas: HTMLCanvasElement | null = null;
-  /** Move samples coalesced until the next present (one wasm batch per frame). */
-  private pendingMoves: Array<{
-    x: number;
-    y: number;
-    pressure: number;
-    xtilt: number;
-    ytilt: number;
-    dtime: number;
-  }> = [];
+  /**
+   * Move samples buffered for the next `core_stroke_batch`. These live in
+   * preallocated lanes and are appended, not replaced: a single pointer event
+   * carries many coalesced points, and keeping only the newest turned fast
+   * strokes into chords.
+   */
+  private moveCoords = new Float32Array(MOVE_CAPACITY * 7);
+  private movePhases = new Uint8Array(MOVE_CAPACITY);
+  private moveColors = new Uint8Array(MOVE_CAPACITY * 4);
+  private moveTools = new Uint8Array(MOVE_CAPACITY);
+  private moveFlags = new Uint8Array(MOVE_CAPACITY);
+  private moveCount = 0;
+  /** Last queued sample, so a duplicate point costs no wasm work. */
+  private lastQueued: { x: number; y: number; time: number } | null = null;
+  /** Preset id last accepted by `core_set_brush`, so a repeat selection is free. */
+  private appliedPreset = "";
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
    */
-  constructor(options: WebBrushEngineOptions) {
+  constructor(options: WebBrushEngineOptions, remote: PaintBridge | null = null) {
+    this.remote = remote;
+    this.runtimeNote = remote ? "后台" : "主线程";
     this.canvas = options.canvas;
     // Prefer GPU-friendly default alpha. willReadFrequently was dropped because
     // it forces a CPU surface and stalls mobile; alpha:false broke some tablet
@@ -152,13 +198,168 @@ class CoreBrushEngine implements WebBrushEngine {
     this.ctx = ctx;
     this.width = options.width || 1920;
     this.height = options.height || 1080;
-    const [red, green, blue] = parseHex(options.background || "#ffffff");
+    this.paper = parseHex(options.background || "#ffffff");
     this.canvas.width = this.width;
     this.canvas.height = this.height;
-    if (!core_open(this.width, this.height, red, green, blue)) {
+    if (!remote) {
+      if (!core_open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2])) {
+        throw new Error("无法打开 Rust 画布");
+      }
+      this.present();
+    }
+  }
+
+  /**
+   * Opens the worker document after the factory has a live bridge.
+   * Main-thread wasm is not given a second Session.
+   */
+  async bootRemote(): Promise<void> {
+    const opened = await this.post({
+      op: "open",
+      width: this.width,
+      height: this.height,
+      red: this.paper[0],
+      green: this.paper[1],
+      blue: this.paper[2],
+    });
+    if (!opened) throw new Error("无法打开 Rust 画布");
+    await this.refreshLayerCache();
+    await this.refreshUndoLabel();
+    await this.pullFrame();
+  }
+
+  /** Remembers the worker undo name so the toolbar does not read the empty main Session. */
+  private async refreshUndoLabel(): Promise<void> {
+    this.undoLabel = String((await this.post({ op: "undoLabel" })) ?? "");
+  }
+
+  /** Drops a failed worker and opens the document on the main-thread Session. */
+  useMainThread(): void {
+    this.remote = null;
+    this.runtimeNote = "主线程";
+    if (!core_open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2])) {
       throw new Error("无法打开 Rust 画布");
     }
     this.present();
+  }
+
+  /** Resolves when queued worker jobs, including the latest stroke, have landed. */
+  whenIdle(): Promise<void> {
+    return this.chain;
+  }
+
+  /** Runs `job` after earlier worker jobs. Main-thread mode runs it immediately. */
+  private enqueue<T>(job: () => Promise<T>): Promise<T> {
+    if (!this.remote) return job();
+    const run = this.chain.then(job, job);
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** One RPC. Callers that must stay ordered go through `enqueue`. */
+  private post(body: object): Promise<unknown> {
+    if (!this.remote) return Promise.reject(new Error("绘画后台没有启动"));
+    return this.remote.request(body as never);
+  }
+
+  /** Stores the worker's layer list for synchronous panel reads. */
+  private async refreshLayerCache(): Promise<void> {
+    const parsed = JSON.parse(String(await this.post({ op: "layer", command: JSON.stringify({ op: "list" }) }))) as {
+      ok?: boolean;
+      active?: string;
+      layers?: LayerRow[];
+    };
+    this.layerCache = { ok: Boolean(parsed.ok), active: parsed.active ?? "", layers: parsed.layers ?? [] };
+  }
+
+  /** Copies a full worker frame onto the canvas. */
+  private async pullFrame(): Promise<void> {
+    const frame = (await this.post({ op: "frame" })) as Uint8Array;
+    this.blitFull(frame);
+  }
+
+  /** Remembers selection info and, when one is active, its mask bytes. */
+  private async refreshSelection(): Promise<void> {
+    if (!this.remote) {
+      this.selectionCache = selectionInfo();
+      return;
+    }
+    const info = String((await this.post({ op: "selectionInfo" })) ?? "");
+    this.rememberSelection(info);
+    if (!this.selectionCache.active) {
+      this.maskCache = null;
+      return;
+    }
+    const mask = (await this.post({ op: "selectionMask" })) as Uint8Array;
+    this.maskCache = mask?.length ? new Uint8Array(mask) : null;
+  }
+
+  /** Parses a selection JSON payload into the cache the overlay reads. */
+  private rememberSelection(info: string): void {
+    try {
+      this.selectionCache = JSON.parse(info) as typeof this.selectionCache;
+    } catch {
+      this.selectionCache = { active: false };
+    }
+  }
+
+  /** Queues worker rectangles so one animation frame uploads all of them. */
+  private queueBlit(presented: Presented): void {
+    if (presented.selection) this.rememberSelection(presented.selection);
+    this.blitQueue.push(presented);
+    if (this.blitRaf) return;
+    this.blitRaf = requestAnimationFrame(() => {
+      this.blitRaf = 0;
+      const batch = this.blitQueue.splice(0);
+      for (const item of batch) this.blitPresented(item);
+    });
+  }
+
+  /** Writes one worker present onto the canvas. An empty rect list is a no-op. */
+  private blitPresented(presented: Presented): void {
+    const rects = presented.rects ?? [];
+    const pixels = presented.pixels;
+    if (!pixels || rects.length < 4) return;
+    let offset = 0;
+    for (let i = 0; i + 3 < rects.length; i += 4) {
+      const rect = {
+        x: rects[i]!,
+        y: rects[i + 1]!,
+        width: rects[i + 2]!,
+        height: rects[i + 3]!,
+      };
+      const area = rect.width * rect.height * 4;
+      if (area <= 0 || offset + area > pixels.length) break;
+      this.blitRect(rect, pixels.subarray(offset, offset + area));
+      offset += area;
+    }
+  }
+
+  /** Copies one RGBA rectangle into the canvas backing store. */
+  private blitRect(rect: DirtyRect, rgba: Uint8Array): void {
+    this.ensureRectPool(rect.width, rect.height);
+    const stride = this.rectCapW * 4;
+    const rowBytes = rect.width * 4;
+    const scratch = this.rectScratch!;
+    for (let y = 0; y < rect.height; y += 1) {
+      scratch.set(rgba.subarray(y * rowBytes, (y + 1) * rowBytes), y * stride);
+    }
+    this.ctx.putImageData(this.rectImage!, rect.x, rect.y, 0, 0, rect.width, rect.height);
+  }
+
+  /** Copies a full-document RGBA buffer into the canvas. */
+  private blitFull(frame: Uint8Array): void {
+    const need = this.width * this.height * 4;
+    if (frame.length !== need) return;
+    if (!this.frameImage || this.frameImage.width !== this.width || this.frameImage.height !== this.height) {
+      this.frameImage = new ImageData(this.width, this.height);
+      this.frameScratch = this.frameImage.data;
+    }
+    this.frameScratch!.set(frame);
+    this.ctx.putImageData(this.frameImage, 0, 0);
   }
 
   /** Round brush, eraser, fill, shapes, eyedropper, groups, masks, and blend. Gradient stays off. */
@@ -178,9 +379,22 @@ class CoreBrushEngine implements WebBrushEngine {
     };
   }
 
-  /** Stores brush color, size, and tool for the next dab. */
+  /** Stores brush color, size, tool, and preset for the next dab. */
   setParams(params: Partial<BrushParams>): void {
-    this.params = { ...this.params, ...params };
+    const resolved = enginePresetId(params.presetId);
+    this.params = {
+      ...this.params,
+      ...params,
+      ...(params.presetId ? { presetId: resolved ?? params.presetId } : {}),
+    };
+    if (resolved && resolved !== this.appliedPreset) {
+      if (this.remote) {
+        this.appliedPreset = resolved;
+        void this.enqueue(() => this.post({ op: "setBrush", presetId: resolved }));
+      } else if (core_set_brush(resolved)) {
+        this.appliedPreset = resolved;
+      }
+    }
   }
 
   /** Current brush settings. */
@@ -206,18 +420,22 @@ class CoreBrushEngine implements WebBrushEngine {
       };
     }
     if (this.params.tool === "eyedropper") {
-      const hex = core_picked();
-      if (hex) this.params = { ...this.params, color: hex };
+      if (this.remote) {
+        void this.enqueue(async () => {
+          const hex = String((await this.post({ op: "picked" })) ?? "");
+          if (hex) this.params = { ...this.params, color: hex };
+        });
+      } else {
+        const hex = core_picked();
+        if (hex) this.params = { ...this.params, color: hex };
+      }
       this.painting = false;
       return;
     }
     if (this.params.tool === "fill" || this.params.tool === "selectWand") {
       this.painting = false;
-      this.needsFullPresent = this.params.tool === "fill";
-    } else if (this.painting && !this.usingBrush && !this.strokeDirty && !isSelectTool(this.params.tool)) {
-      this.needsFullPresent = true;
     }
-    if (this.needsFullPresent || this.strokeDirty) this.schedulePresent();
+    this.schedulePresent();
   }
 
   /**
@@ -231,7 +449,6 @@ class CoreBrushEngine implements WebBrushEngine {
     else {
       this.flushBrushMoves();
       this.send(1, sample);
-      if (!this.strokeDirty && !isSelectTool(this.params.tool)) this.needsFullPresent = true;
     }
     this.schedulePresent();
   }
@@ -258,7 +475,6 @@ class CoreBrushEngine implements WebBrushEngine {
       } else {
         this.flushBrushMoves();
         this.send(2, last);
-        if (!this.strokeDirty && !isSelectTool(this.params.tool)) this.needsFullPresent = true;
         this.flushPresent();
       }
       this.painting = false;
@@ -270,10 +486,10 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Drops the open stroke without an undo step or a history line. */
   cancelStroke(): void {
     this.brushFrom = null;
-    this.pendingMoves = [];
+    this.moveCount = 0;
+    this.lastQueued = null;
     this.openSamples = null;
-    this.strokeDirty = null;
-    this.needsFullPresent = false;
+    this.pendingRects = [];
     this.cancelPresent();
     if (!this.painting) return;
     this.send(3, { x: 0, y: 0 });
@@ -296,11 +512,27 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Small preview of one paint layer for the layer strip.
-   * Nearest-neighbor sample of `core_layer_rgba`; callers must stay off the stroke path.
+   * Fetches one layer's pixels from the paint worker and caches a strip preview.
+   * The synchronous thumbnail read returns that cache.
    */
+  async previewLayer(id: string, maxSize = 96): Promise<string | null> {
+    if (!this.remote) return this.layerThumbnail(id, maxSize);
+    return this.enqueue(async () => {
+      const rgba = (await this.post({ op: "layerRgba", idKey: id })) as Uint8Array;
+      const url = this.thumbFromRgba(rgba, maxSize);
+      if (url) this.thumbUrl = { id, url };
+      return url;
+    });
+  }
+
+  /** Small preview of one paint layer. Off-main mode returns the last worker preview. */
   layerThumbnail(id: string, maxSize = 96): string | null {
-    const rgba = core_layer_rgba(id);
+    if (this.remote) return this.thumbUrl?.id === id ? this.thumbUrl.url : null;
+    return this.thumbFromRgba(core_layer_rgba(id), maxSize);
+  }
+
+  /** Builds a strip PNG from straight RGBA, or null when the buffer is the wrong size. */
+  private thumbFromRgba(rgba: Uint8Array, maxSize: number): string | null {
     const expected = this.width * this.height * 4;
     if (rgba.length !== expected || this.width === 0 || this.height === 0) return null;
     const scale = Math.min(1, maxSize / Math.max(this.width, this.height));
@@ -319,6 +551,11 @@ class CoreBrushEngine implements WebBrushEngine {
         out[dst + 3] = rgba[src + 3]!;
       }
     }
+    return this.finishThumb(out, tw, th);
+  }
+
+  /** Puts a thumbnail buffer on the scratch canvas and returns a PNG data URL. */
+  private finishThumb(out: Uint8ClampedArray, tw: number, th: number): string | null {
     if (!this.thumbCanvas) this.thumbCanvas = document.createElement("canvas");
     this.thumbCanvas.width = tw;
     this.thumbCanvas.height = th;
@@ -468,6 +705,10 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Restores the previous stroke or layer edit and redraws. */
   undo(): boolean {
+    if (this.remote) {
+      void this.runHistory(-1);
+      return true;
+    }
     const ok = core_undo();
     if (ok && this.presentHistory) this.present();
     return ok;
@@ -475,12 +716,17 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Name of the edit the next undo would reverse. */
   peekUndoLabel(): string | null {
+    if (this.remote) return this.undoLabel || null;
     const label = core_undo_label();
     return label || null;
   }
 
   /** Replays the last undone step and redraws. */
   redo(): boolean {
+    if (this.remote) {
+      void this.runHistory(1);
+      return true;
+    }
     const ok = core_redo();
     if (ok && this.presentHistory) this.present();
     return ok;
@@ -490,8 +736,17 @@ class CoreBrushEngine implements WebBrushEngine {
    * Applies a net undo/redo count with a single canvas present.
    * Negative `delta` undoes; positive redoes. Returns how many steps moved.
    */
-  runHistory(delta: number): number {
+  runHistory(delta: number): number | Promise<number> {
     if (!delta) return 0;
+    if (this.remote) {
+      return this.enqueue(async () => {
+        const moved = Number(await this.post({ op: "history", delta }));
+        if (moved) await this.pullFrame();
+        await this.refreshLayerCache();
+        await this.refreshUndoLabel();
+        return moved;
+      });
+    }
     this.presentHistory = false;
     let moved = 0;
     try {
@@ -509,12 +764,12 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** True when a document selection mask is active. */
   hasSelection(): boolean {
-    return selectionInfo().active;
+    return (this.remote ? this.selectionCache : selectionInfo()).active;
   }
 
   /** Axis-aligned selection bounds in document pixels. */
   selectionBounds(): { x: number; y: number; width: number; height: number } | null {
-    const info = selectionInfo();
+    const info = this.remote ? this.selectionCache : selectionInfo();
     if (!info.active || info.x == null || info.y == null || info.width == null || info.height == null) {
       return null;
     }
@@ -523,6 +778,7 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** A8 selection mask copy, or null when none. */
   selectionMask(): Uint8Array | null {
+    if (this.remote) return this.maskCache;
     const mask = core_selection_mask();
     if (!mask.length || mask.length !== this.width * this.height) return null;
     return new Uint8Array(mask);
@@ -530,11 +786,25 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Inverts the document selection. */
   invertSelection(): boolean {
+    if (this.remote) {
+      void this.enqueue(async () => {
+        await this.post({ op: "selectionInvert" });
+        await this.refreshSelection();
+      });
+      return true;
+    }
     return core_selection_invert();
   }
 
   /** Clears the document selection. */
   clearSelection(): boolean {
+    if (this.remote) {
+      void this.enqueue(async () => {
+        await this.post({ op: "selectionClear" });
+        await this.refreshSelection();
+      });
+      return true;
+    }
     return core_selection_clear();
   }
 
@@ -559,9 +829,24 @@ class CoreBrushEngine implements WebBrushEngine {
     this.present();
   }
 
-  /** Exports the composited frame as a PNG blob. */
-  exportComposite(): Promise<Blob> {
-    this.present();
+  /** Writes the open layer stack as a PSD. Empty output is a failed encode. */
+  exportPsd(): Promise<Uint8Array> {
+    if (this.remote) {
+      return this.enqueue(async () => {
+        const bytes = (await this.post({ op: "exportPsd" })) as Uint8Array;
+        if (!bytes?.length) throw new Error("导出 PSD 失败");
+        return bytes;
+      });
+    }
+    const bytes = core_export_psd();
+    if (!bytes.length) return Promise.reject(new Error("导出 PSD 失败"));
+    return Promise.resolve(bytes);
+  }
+
+  /** Exports the composited frame as a PNG blob. Waits until a worker frame is on the canvas. */
+  async exportComposite(): Promise<Blob> {
+    if (this.remote) await this.enqueue(() => this.pullFrame());
+    else this.flushPresent();
     return new Promise((resolve, reject) => {
       this.canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png");
     });
@@ -583,7 +868,16 @@ class CoreBrushEngine implements WebBrushEngine {
     ctx.drawImage(bitmap, 0, 0, this.width, this.height);
     bitmap.close();
     const pixels = ctx.getImageData(0, 0, this.width, this.height).data;
-    core_load_rgba(new Uint8Array(pixels));
+    const rgba = new Uint8Array(pixels);
+    if (this.remote) {
+      await this.enqueue(async () => {
+        await this.post({ op: "loadRgba", bytes: rgba });
+        await this.refreshLayerCache();
+        await this.pullFrame();
+      });
+      return;
+    }
+    core_load_rgba(rgba);
     this.present();
   }
 
@@ -592,9 +886,16 @@ class CoreBrushEngine implements WebBrushEngine {
    * History rides in `strokes` as `core-history-v1` so board-host needs no fork.
    */
   async exportSnapshot(opts?: { previews?: boolean }): Promise<DocumentSnapshot> {
+    if (this.remote) return this.enqueue(() => this.buildSnapshot(opts));
     this.flushPresent();
     // Yield so a pending S/O drag or pointer frame can run before the sync export.
     await yieldToUi();
+    return this.buildSnapshot(opts);
+  }
+
+  /** Builds a snapshot. Remote callers must already be inside `enqueue`. */
+  private async buildSnapshot(opts?: { previews?: boolean }): Promise<DocumentSnapshot> {
+    if (this.remote) await this.refreshLayerCache();
     const withPreviews = opts?.previews !== false;
     const rows = this.rows();
     const layers: LayerSnapshot[] = rows.map((layer, order) => {
@@ -611,21 +912,30 @@ class CoreBrushEngine implements WebBrushEngine {
         blend: isLayerBlendMode(layer.blend) ? layer.blend : "source-over",
         maskEnabled: Boolean(layer.maskEnabled),
       };
-      if (kind === "paint" && withPreviews) {
+      if (kind === "paint" && withPreviews && !this.remote) {
         const png = this.layerPngDataUrl(layer.id);
         if (png) entry.png = png;
       }
       return entry;
     });
     await yieldToUi();
-    const bytes = core_document_export();
+    // Autosave (`previews: false`) skips the undo stack. A manual snapshot keeps it.
+    const bytes = this.remote
+      ? ((await this.post({ op: withPreviews ? "documentExport" : "documentExportDraft" })) as Uint8Array)
+      : withPreviews
+        ? core_document_export()
+        : core_document_export_draft();
+    if (!bytes?.length) {
+      throw new Error(`文档导出是空的 (${this.remote ? "后台" : "主线程"} ${bytes?.constructor?.name ?? "none"} ${withPreviews})`);
+    }
     await yieldToUi();
     const strokes: unknown[] = [{ kind: "core-history-v1", data: bytesToBase64(bytes) } satisfies CoreHistoryStroke];
+    const paper = this.remote ? String((await this.post({ op: "paperHex" })) ?? "") : core_paper_hex();
     return {
       version: 1,
       width: this.width,
       height: this.height,
-      background: core_paper_hex() || "#ffffff",
+      background: paper || "#ffffff",
       activeLayerId: this.activeLayerId(),
       layers,
       strokes,
@@ -641,7 +951,16 @@ class CoreBrushEngine implements WebBrushEngine {
     this.cancelStroke();
     const history = (snap.strokes || []).find(isCoreHistoryStroke);
     if (history) {
-      if (!core_document_import(base64ToBytes(history.data))) {
+      const bytes = base64ToBytes(history.data);
+      if (this.remote) {
+        await this.enqueue(async () => {
+          if (!await this.post({ op: "documentImport", bytes })) throw new Error("无法恢复文档快照");
+          await this.refreshLayerCache();
+          await this.pullFrame();
+        });
+        return;
+      }
+      if (!core_document_import(bytes)) {
         throw new Error("无法恢复文档快照");
       }
       this.present();
@@ -649,6 +968,14 @@ class CoreBrushEngine implements WebBrushEngine {
     }
     const fallback = await flattenLayerPngs(snap, this.width, this.height);
     if (fallback) {
+      if (this.remote) {
+        await this.enqueue(async () => {
+          await this.post({ op: "loadRgba", bytes: fallback });
+          await this.refreshLayerCache();
+          await this.pullFrame();
+        });
+        return;
+      }
       core_load_rgba(fallback);
       this.present();
       return;
@@ -674,9 +1001,11 @@ class CoreBrushEngine implements WebBrushEngine {
   destroy(): void {
     this.painting = false;
     this.brushFrom = null;
-    this.strokeDirty = null;
-    this.needsFullPresent = false;
+    this.pendingRects = [];
     this.cancelPresent();
+    if (this.blitRaf) cancelAnimationFrame(this.blitRaf);
+    this.remote?.destroy();
+    this.remote = null;
   }
 
   /** Starts a history line for tools that change the picture. */
@@ -715,7 +1044,7 @@ class CoreBrushEngine implements WebBrushEngine {
       tool: this.params.tool,
       color: this.params.color,
       size: this.params.size,
-      dynamics: { ...(this.params.dynamics ?? {}) },
+      presetId: this.params.presetId,
       seed: this.strokeSeed,
       layerId: this.strokeLayerId,
       samples: this.openSamples,
@@ -751,62 +1080,84 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Queues a move sample and keeps only the latest when the frame is already
-   * backed up (StrokeRuntime backpressure on the UI thread).
+   * Appends one move sample to the batch lanes.
+   *
+   * Samples are appended, never replaced: `getCoalescedEvents` hands us every
+   * point the browser captured between frames, and dropping all but the last
+   * made a fast stroke a straight chord between frames.
    */
   private queueBrushMove(sample: PointerSample): void {
     const now = sample.time ?? performance.now();
-    const pressure = brushPressure(sample);
-    const xtilt = tiltUnit(sample.tiltX);
-    const ytilt = tiltUnit(sample.tiltY);
-    const dtime = Math.max(0, (now - (this.brushFrom?.time ?? this.lastMs)) / 1000);
-    // One queued move: newer pointer replaces an unsent move (no queue debt).
-    this.pendingMoves = [
-      { x: sample.x, y: sample.y, pressure, xtilt, ytilt, dtime: dtime || 0.0001 },
-    ];
+    const from = this.brushFrom?.time ?? this.lastMs;
+    if (this.lastQueued && this.lastQueued.x === sample.x && this.lastQueued.y === sample.y) {
+      return;
+    }
+    if (this.moveCount >= MOVE_CAPACITY) this.flushBrushMoves();
+    const i = this.moveCount;
+    const o = i * 7;
+    this.moveCoords[o] = sample.x;
+    this.moveCoords[o + 1] = sample.y;
+    this.moveCoords[o + 2] = brushPressure(sample);
+    this.moveCoords[o + 3] = this.params.size;
+    this.moveCoords[o + 4] = Math.max(0, (now - from) / 1000) || 0.0001;
+    this.moveCoords[o + 5] = tiltUnit(sample.tiltX);
+    this.moveCoords[o + 6] = tiltUnit(sample.tiltY);
+    this.movePhases[i] = 1;
+    const [red, green, blue, alpha] = this.rgba();
+    this.moveColors[i * 4] = red;
+    this.moveColors[i * 4 + 1] = green;
+    this.moveColors[i * 4 + 2] = blue;
+    this.moveColors[i * 4 + 3] = alpha;
+    this.moveTools[i] = toolCode(this.params.tool);
+    const erase = this.params.tool === "eraser";
+    this.moveFlags[i] = (erase ? 1 : 0) | (this.params.filled ? 2 : 0);
+    this.moveCount = i + 1;
+    this.lastQueued = { x: sample.x, y: sample.y, time: now };
     this.lastMs = now;
     this.brushFrom = {
       x: sample.x * this.width,
       y: sample.y * this.height,
-      pressure,
-      tiltX: xtilt,
-      tiltY: ytilt,
+      pressure: brushPressure(sample),
+      tiltX: tiltUnit(sample.tiltX),
+      tiltY: tiltUnit(sample.tiltY),
       time: now,
     };
   }
 
-  /** Sends coalesced moves as one `core_stroke_batch` before present or pen-up. */
+  /** Sends buffered moves as one `core_stroke_batch` before present or pen-up. */
   private flushBrushMoves(): void {
-    const moves = this.pendingMoves;
-    this.pendingMoves = [];
-    if (moves.length === 0) return;
-    const phases = new Uint8Array(moves.length);
-    const coords = new Float32Array(moves.length * 7);
-    const colors = new Uint8Array(moves.length * 4);
-    const tools = new Uint8Array(moves.length);
-    const flags = new Uint8Array(moves.length);
-    const [red, green, blue, alpha] = this.rgba();
-    const erase = this.params.tool === "eraser";
-    const tool = toolCode(this.params.tool);
-    for (let i = 0; i < moves.length; i += 1) {
-      const move = moves[i]!;
-      phases[i] = 1;
-      const o = i * 7;
-      coords[o] = move.x;
-      coords[o + 1] = move.y;
-      coords[o + 2] = move.pressure;
-      coords[o + 3] = this.params.size;
-      coords[o + 4] = move.dtime;
-      coords[o + 5] = move.xtilt;
-      coords[o + 6] = move.ytilt;
-      colors[i * 4] = red;
-      colors[i * 4 + 1] = green;
-      colors[i * 4 + 2] = blue;
-      colors[i * 4 + 3] = alpha;
-      tools[i] = tool;
-      flags[i] = (erase ? 1 : 0) | (this.params.filled ? 2 : 0);
+    const count = this.moveCount;
+    if (count === 0) return;
+    this.moveCount = 0;
+    this.lastQueued = null;
+    if (this.remote) {
+      // Copies so the lanes can be reused before the worker finishes the batch.
+      const phases = this.movePhases.slice(0, count);
+      const coords = this.moveCoords.slice(0, count * 7);
+      const colors = this.moveColors.slice(0, count * 4);
+      const tools = this.moveTools.slice(0, count);
+      const flags = this.moveFlags.slice(0, count);
+      void this.enqueue(async () => {
+        const presented = (await this.post({
+          op: "strokeBatch",
+          phases,
+          coords,
+          colors,
+          tools,
+          flags,
+        })) as Presented;
+        this.queueBlit(presented);
+      });
+      return;
     }
-    core_stroke_batch(phases, coords, colors, tools, flags);
+    // Subarrays cost a view, not a copy, so a batch never allocates per frame.
+    core_stroke_batch(
+      this.movePhases.subarray(0, count),
+      this.moveCoords.subarray(0, count * 7),
+      this.moveColors.subarray(0, count * 4),
+      this.moveTools.subarray(0, count),
+      this.moveFlags.subarray(0, count),
+    );
   }
 
   /** Uploads the queued rectangle on the next frame, once. */
@@ -832,20 +1183,18 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Flushes deferred brush tiles once per frame, then presents the dirty rect
-   * (or the full frame for shapes/fill).
+   * Flushes deferred brush tiles once per frame, then presents every rectangle
+   * the core reported. Fill and gradient commit a document-sized rect, so they
+   * still repaint fully — but because the core said so, not because the shell
+   * guesses from a dirty area.
    */
   private publish(): void {
     this.flushBrushMoves();
-    this.noteDirty();
-    const dirty = this.strokeDirty;
-    this.strokeDirty = null;
-    if (this.needsFullPresent) {
-      this.needsFullPresent = false;
-      this.present();
-      return;
-    }
-    if (dirty) this.presentRect(dirty);
+    if (this.remote) return;
+    this.collectDirty();
+    const rects = this.pendingRects;
+    this.pendingRects = [];
+    for (const rect of rects) this.presentRect(rect);
   }
 
   /** Sends one sample with default pressure/tilt/dtime for shapes and one-shots. */
@@ -875,6 +1224,38 @@ class CoreBrushEngine implements WebBrushEngine {
     dtime: number,
   ): boolean {
     const erase = this.params.tool === "eraser";
+    if (this.remote) {
+      const rgba = this.rgba();
+      const rgba2 = this.rgba2();
+      const tool = toolCode(this.params.tool);
+      const filled = this.params.filled;
+      const diameter = this.params.size;
+      const select = isSelectTool(this.params.tool);
+      void this.enqueue(async () => {
+        const presented = (await this.post({
+          op: "stroke",
+          phase,
+          x,
+          y,
+          pressure,
+          diameter,
+          rgba,
+          rgba2,
+          erase,
+          tool,
+          filled,
+          dtime,
+          xtilt,
+          ytilt,
+        })) as Presented;
+        this.queueBlit(presented);
+        if (phase === 2) {
+          await this.refreshUndoLabel();
+          if (select) await this.refreshSelection();
+        }
+      });
+      return true;
+    }
     return core_stroke(
       phase,
       x,
@@ -892,35 +1273,51 @@ class CoreBrushEngine implements WebBrushEngine {
     );
   }
 
-  /** Unions the core's latest dirty rectangle into the pending present. */
-  private noteDirty(): void {
-    const dirty = core_last_dirty();
-    if (dirty.length !== 4) return;
-    const clamped = clampDirty(
-      { x: dirty[0]!, y: dirty[1]!, width: dirty[2]!, height: dirty[3]! },
-      this.width,
-      this.height,
-    );
-    if (clamped) this.strokeDirty = unionDirty(this.strokeDirty, clamped);
+  /**
+   * Pulls every rectangle the core dirtied since the last present.
+   * `core_dirty_rects` flushes deferred tiles first, so this is also the point
+   * where a frame's dabs reach the layer.
+   */
+  private collectDirty(): void {
+    const flat = core_dirty_rects();
+    for (let i = 0; i + 3 < flat.length; i += 4) {
+      const clamped = clampDirty(
+        { x: flat[i]!, y: flat[i + 1]!, width: flat[i + 2]!, height: flat[i + 3]! },
+        this.width,
+        this.height,
+      );
+      if (clamped) this.pendingRects.push(clamped);
+    }
   }
 
-  /** Current brush color as straight RGBA. */
+  /** Current brush color as straight RGBA; `opacity` scales the alpha lane. */
   private rgba(): [number, number, number, number] {
     const [red, green, blue] = parseHex(this.params.color);
-    return [red, green, blue, 255];
+    return [red, green, blue, this.alphaByte()];
   }
 
-  /** Secondary color (gradient end) as straight RGBA. */
+  /** Secondary color (gradient end) as straight RGBA; shares the stroke alpha. */
   private rgba2(): [number, number, number, number] {
     const [red, green, blue] = parseHex(this.params.color2);
-    return [red, green, blue, 255];
+    return [red, green, blue, this.alphaByte()];
   }
 
-  /** Copies the Rust frame onto the host canvas. */
+  /** Stroke alpha as an 8-bit lane, clamped so a 0 opacity still paints nothing. */
+  private alphaByte(): number {
+    const raw = this.params.opacity;
+    if (raw == null) return 255;
+    return Math.max(0, Math.min(255, Math.round(raw * 255)));
+  }
+
+  /** Copies the whole Rust frame onto the host canvas. */
   private present(): void {
+    if (this.remote) {
+      void this.enqueue(() => this.pullFrame());
+      return;
+    }
     // Commit any deferred brush tiles before compositing the full frame.
-    this.noteDirty();
-    this.strokeDirty = null;
+    this.collectDirty();
+    this.pendingRects = [];
     const frame = core_frame();
     const need = this.width * this.height * 4;
     if (frame.length !== need) return;
@@ -934,23 +1331,16 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /**
    * Copies one composited rectangle onto the host canvas.
-   * Oversized dirty unions (thick strokes) fall back to a full present so we
-   * do not allocate a near-canvas ImageData on every frame.
+   *
+   * No size threshold and no fallback: the core already merged its dirty tiles
+   * into bands, so a thick stroke costs its bands and a full-canvas rect (paper
+   * swap, gradient commit) is a legitimate whole-frame present.
    */
   private presentRect(rect: DirtyRect): void {
     const area = rect.width * rect.height;
-    const full = this.width * this.height;
     if (area <= 0) return;
-    if (area > full * 0.35) {
-      this.present();
-      return;
-    }
-    // `publish` already flushed via `noteDirty`; composite the dirtied rectangle.
     const frame = core_frame_rect(rect.x, rect.y, rect.width, rect.height);
-    if (frame.length !== area * 4) {
-      this.present();
-      return;
-    }
+    if (frame.length !== area * 4) return;
     this.ensureRectPool(rect.width, rect.height);
     const stride = this.rectCapW * 4;
     const rowBytes = rect.width * 4;
@@ -977,12 +1367,43 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Asks the core to change the layer stack and remembers structural edits. */
   private command(body: { op: string; [key: string]: unknown }): { ok: boolean; active: string; layers: LayerRow[] } {
+    if (this.remote) {
+      void this.applyLayer(body);
+      return this.layerCache;
+    }
     const answer = this.stack(body);
     if (answer.ok && recordedLayerOp(body.op)) {
       const { op, ...rest } = body;
       this.layerRecords.push({ action: op, ...rest });
     }
     return answer;
+  }
+
+  /**
+   * Applies one layer command and waits for the worker when painting is off-main.
+   * The panel reads `listLayers` after this resolves.
+   */
+  applyLayer(body: { op: string; [key: string]: unknown }): Promise<LayerAnswer> {
+    if (!this.remote) return Promise.resolve(this.command(body));
+    return this.enqueue(async () => {
+      const parsed = JSON.parse(String(await this.post({ op: "layer", command: JSON.stringify(body) }))) as {
+        ok?: boolean;
+        active?: string;
+        layers?: LayerRow[];
+      };
+      const answer: LayerAnswer = {
+        ok: Boolean(parsed.ok),
+        active: parsed.active ?? "",
+        layers: parsed.layers ?? [],
+      };
+      this.layerCache = answer;
+      if (answer.ok && recordedLayerOp(body.op)) {
+        const { op, ...rest } = body;
+        this.layerRecords.push({ action: op, ...rest });
+        await this.refreshUndoLabel();
+      }
+      return answer;
+    });
   }
 
   /** Latest layer rows, bottom to top, plus the active id. */
@@ -992,6 +1413,7 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Reads the layer stack. `body` defaults to a list query. */
   private stack(body: object = { op: "list" }): { ok: boolean; active: string; layers: LayerRow[] } {
+    if (this.remote && (body as { op?: string }).op === "list") return this.layerCache;
     const parsed = JSON.parse(core_layer(JSON.stringify(body))) as {
       ok?: boolean;
       active?: string;

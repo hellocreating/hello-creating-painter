@@ -14,9 +14,9 @@ export type EdgeSliderOptions = {
   getSize: () => number;
   /** Writes the shared brush diameter. Dock sliders stay in sync through the host. */
   setSize: (size: number) => void;
-  /** Stroke opacity in 0..1. Missing dynamics mean fully opaque. */
+  /** Stroke opacity in 0..1. Missing value means fully opaque. */
   getOpacity: () => number;
-  /** Stores stroke opacity on the active brush dynamics. */
+  /** Stores stroke opacity on the active brush params. */
   setOpacity: (opacity: number) => void;
 };
 

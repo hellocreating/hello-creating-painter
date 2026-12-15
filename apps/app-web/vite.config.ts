@@ -21,7 +21,6 @@ export default defineConfig({
   resolve: {
     alias: {
       "@hcp/brush-api": path.resolve(__dirname, "../../packages/brush-api/src/index.ts"),
-      "@hcp/brush-engine-ink": path.resolve(__dirname, "../../packages/brush-engine-ink/src/index.ts"),
       "@hcp/brush-engine-stub": path.resolve(
         __dirname,
         "../../packages/brush-engine-stub/src/index.ts"

@@ -1638,9 +1638,46 @@ html[data-chrome="float"] {
   overflow-x: auto;
 }
 
+/* Empty-trash is a destructive action: red type and border, filled when held or focused. */
+.gallery-topbar-right .ws-btn.ws-btn-danger {
+  color: var(--ui-danger-strong);
+  border-color: var(--ui-danger-strong);
+  background: transparent;
+}
+
+.gallery-topbar-right .ws-btn.ws-btn-danger:hover,
+.gallery-topbar-right .ws-btn.ws-btn-danger:focus-visible,
+.gallery-topbar-right .ws-btn.ws-btn-danger:active {
+  color: #fff;
+  background: var(--ui-danger-strong);
+  border-color: var(--ui-danger-strong);
+  box-shadow: none;
+}
+
+/* 选择作品进行中：蓝底白字，悬停时不要退回灰底。 */
+.gallery-topbar-right .ws-btn.is-active,
+.gallery-topbar-right .ws-btn.is-active:hover,
+.gallery-topbar-right .ws-btn.is-active:focus-visible,
+.gallery-topbar-right .ws-btn.is-active:active {
+  color: var(--ui-on-accent);
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
+  box-shadow: none;
+}
+
+/* One vertical scroller under the top bar. The page itself is overflow:hidden,
+   and the recent/folder rows only scroll sideways. */
+.gallery-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
 .gallery-recent-block {
   padding: 10px 16px 4px;
-  flex-shrink: 0;
 }
 
 .gallery-section-head {
@@ -1653,6 +1690,7 @@ html[data-chrome="float"] {
   display: flex;
   gap: 10px;
   overflow-x: auto;
+  overflow-y: hidden;
   padding-bottom: 8px;
 }
 
@@ -1693,9 +1731,13 @@ html[data-chrome="float"] {
   display: flex;
   gap: 8px;
   overflow-x: auto;
+  overflow-y: hidden;
+  position: sticky;
+  top: 0;
+  z-index: 2;
   padding: 8px 16px;
   border-bottom: 1px solid var(--ui-line);
-  flex-shrink: 0;
+  background: var(--ui-bg);
 }
 
 .gallery-folder-chip {
@@ -1755,14 +1797,16 @@ html[data-chrome="float"] {
 }
 
 .gallery-doc-grid {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
   gap: 12px;
   padding: 16px;
   align-content: start;
+}
+
+/* Select mode: a vertical drag still pans the list. A sideways drag is 划选. */
+.gallery-doc-grid.is-selecting .gallery-doc-card {
+  touch-action: pan-y;
 }
 
 .gallery-doc-card {
@@ -2251,6 +2295,75 @@ html[data-chrome="float"] .gallery-selection-bar {
 .canvas-size-detail {
   color: var(--ui-muted);
   font-size: var(--ui-font-sm);
+}
+
+.canvas-size-custom {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.canvas-size-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.canvas-size-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-text);
+  font-size: var(--ui-font-sm);
+}
+
+.canvas-size-field input {
+  width: 6.5em;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: inherit;
+  font: inherit;
+}
+
+.canvas-size-unit,
+.canvas-size-custom > .canvas-size-detail {
+  color: var(--ui-muted);
+}
+
+.canvas-size-lock,
+.canvas-size-scale {
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.canvas-size-lock {
+  padding: 6px 10px;
+}
+
+.canvas-size-scales {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.canvas-size-scale {
+  min-width: 44px;
+  padding: 6px 8px;
+}
+
+.canvas-size-lock.is-on,
+.canvas-size-scale.is-on {
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
+  color: var(--ui-on-accent);
 }
 
 /* Narrow-window dialog layout is a float (phone/tablet) behavior only; dock
@@ -2841,22 +2954,69 @@ html[data-chrome="float"] {
 .selection-overlay {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   pointer-events: none;
   z-index: 4;
 }
 
+.selection-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.selection-shade span {
+  position: absolute;
+  background: rgba(0, 0, 0, 0.28);
+}
+
 .selection-overlay-canvas {
   position: absolute;
-  left: 0;
-  top: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
+}
+
+.selection-ants {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.selection-ants rect {
+  fill: none;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 4 4;
+  animation: selection-march 12s linear infinite;
+}
+
+.selection-ants .ants-dark { stroke: #111; }
+
+.selection-ants .ants-light { stroke: #fff; animation-name: selection-march-offset; }
+
+@keyframes selection-march {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -8; }
+}
+
+@keyframes selection-march-offset {
+  from { stroke-dashoffset: 4; }
+  to { stroke-dashoffset: -4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-ants rect { animation: none; }
 }
 
 .selection-actions-bar {
   position: absolute;
   display: flex;
   gap: 2px;
-  transform: translateX(-50%);
   padding: 2px;
   border-radius: 4px;
   background: #3d3d3d;

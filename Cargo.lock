@@ -134,6 +134,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "flate2",
+ "hcp-document",
  "serde",
  "serde_json",
  "sha2",

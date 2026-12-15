@@ -7,6 +7,8 @@ import init, {
   file_decode_abcbru,
   file_hcpcan,
   file_psd,
+  file_psd_last_error,
+  file_psd_to_hcpd,
   file_decode_v0,
   file_decode_v1,
   file_encode_abcbru,
@@ -21,11 +23,21 @@ import wasmUrl from "./wasm/hcp_wasm_bg.wasm?url";
 let starting: Promise<void> | null = null;
 let ready = false;
 
-/** Loads the wasm module once. Later calls wait for the same startup. */
+/**
+ * Loads the wasm module once. Later calls wait for the same startup.
+ * A failed instantiate is forgotten so the next call can try the file again.
+ */
 export function initGalleryCore(): Promise<void> {
-  starting ??= init(wasmUrl).then(() => {
-    ready = true;
-  });
+  if (ready) return Promise.resolve();
+  starting ??= init(wasmUrl).then(
+    () => {
+      ready = true;
+    },
+    (error: unknown) => {
+      starting = null;
+      throw error;
+    },
+  );
   return starting;
 }
 
@@ -98,4 +110,12 @@ export function hcpcan(requestJson: string): string {
 export function filePsd(requestJson: string): string {
   assertReady();
   return file_psd(requestJson);
+}
+
+/** Decodes a PSD into HCPD bytes. Layers stay separate. Throws on a file we cannot read. */
+export function psdToHcpd(bytes: Uint8Array): Uint8Array {
+  assertReady();
+  const out = file_psd_to_hcpd(bytes);
+  if (!out.length) throw new Error(file_psd_last_error() || "打不开这个 PSD");
+  return out;
 }

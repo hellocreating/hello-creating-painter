@@ -1,5 +1,7 @@
 //! Layer stack and the undo log. Pixel bytes are straight RGBA8, row-major.
 
+use std::sync::Arc;
+
 use crate::blend::{blend_pixel, BlendMode};
 
 /// In-memory undo depth. Each pixel step keeps a full-layer RGBA buffer; 64
@@ -23,6 +25,19 @@ fn clip_span(bounds: Option<(u32, u32, u32, u32)>, width: u32, height: u32) -> (
 pub enum LayerKind {
     Paint,
     Group,
+}
+
+/// One layer handed to [`Document::load_imported_layers`], bottom to top.
+pub struct ImportedLayer {
+    pub id: String,
+    pub name: String,
+    pub visible: bool,
+    pub opacity: f32,
+    pub kind: LayerKind,
+    pub parent_id: String,
+    pub blend: BlendMode,
+    pub pixels: Vec<u8>,
+    pub mask: Option<Vec<u8>>,
 }
 
 /// Read-only description of one layer, bottom to top in `layers()`.
@@ -63,14 +78,131 @@ pub(crate) struct Layer {
 
 pub(crate) struct StrokeBase {
     pub(crate) index: usize,
-    pub(crate) pixels: Vec<u8>,
-    pub(crate) mask: Option<Vec<u8>>,
+    /// Snapshot shared with the tile surface, which seeds its tiles from it.
+    /// Sharing keeps pen-down at one full-frame copy instead of two.
+    pub(crate) pixels: Arc<Vec<u8>>,
+    pub(crate) mask: Option<Arc<Vec<u8>>>,
+    /// Union of the rectangles this stroke wrote, so the undo step can save just
+    /// that region instead of the whole layer.
+    pub(crate) touched: Option<PixelRect>,
+}
+
+/// Half-open document rectangle in pixels, used by rectangle-level undo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PixelRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PixelRect {
+    /// Whole document.
+    pub(crate) fn full(width: u32, height: u32) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }
+    }
+
+    /// True when the rectangle covers no pixel.
+    pub(crate) fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+
+    /// Pixel count.
+    pub(crate) fn area(self) -> u64 {
+        u64::from(self.width) * u64::from(self.height)
+    }
+
+    /// Clips into a document; `None` when nothing remains.
+    pub(crate) fn clip(self, width: u32, height: u32) -> Option<Self> {
+        let x0 = self.x.min(width);
+        let y0 = self.y.min(height);
+        let x1 = self.x.saturating_add(self.width).min(width);
+        let y1 = self.y.saturating_add(self.height).min(height);
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        Some(Self {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
+    }
+}
+
+/// Copies one rectangle out of a row-major RGBA buffer.
+fn rect_to_vec(pixels: &[u8], doc_w: u32, rect: PixelRect) -> Vec<u8> {
+    let row_bytes = (rect.width as usize) * 4;
+    let mut out = Vec::with_capacity(row_bytes * rect.height as usize);
+    for row in 0..rect.height {
+        let start = (((rect.y + row) * doc_w + rect.x) as usize) * 4;
+        let end = start + row_bytes;
+        if end > pixels.len() {
+            out.resize(out.len() + row_bytes, 0);
+            continue;
+        }
+        out.extend_from_slice(&pixels[start..end]);
+    }
+    out
+}
+
+/// Swaps a rectangle between a layer buffer and a saved copy, in place.
+fn swap_rect(pixels: &mut [u8], doc_w: u32, rect: PixelRect, buf: &mut [u8]) {
+    let row_bytes = (rect.width as usize) * 4;
+    for row in 0..rect.height {
+        let dst = (((rect.y + row) * doc_w + rect.x) as usize) * 4;
+        let src = (row as usize) * row_bytes;
+        if dst + row_bytes > pixels.len() || src + row_bytes > buf.len() {
+            continue;
+        }
+        for i in 0..row_bytes {
+            core::mem::swap(&mut pixels[dst + i], &mut buf[src + i]);
+        }
+    }
+}
+
+/// Copies one A8 mask rectangle out of a row-major buffer.
+fn mask_rect_to_vec(mask: &[u8], doc_w: u32, rect: PixelRect) -> Vec<u8> {
+    let mut out = Vec::with_capacity((rect.width * rect.height) as usize);
+    for row in 0..rect.height {
+        let start = ((rect.y + row) * doc_w + rect.x) as usize;
+        let end = start + rect.width as usize;
+        if end > mask.len() {
+            out.resize(out.len() + rect.width as usize, 0);
+            continue;
+        }
+        out.extend_from_slice(&mask[start..end]);
+    }
+    out
+}
+
+/// Swaps an A8 mask rectangle with a saved copy, in place.
+fn swap_mask_rect(mask: &mut [u8], doc_w: u32, rect: PixelRect, buf: &mut [u8]) {
+    for row in 0..rect.height {
+        let dst = ((rect.y + row) * doc_w + rect.x) as usize;
+        let src = (row * rect.width) as usize;
+        if dst + rect.width as usize > mask.len() || src + rect.width as usize > buf.len() {
+            continue;
+        }
+        for i in 0..rect.width as usize {
+            core::mem::swap(&mut mask[dst + i], &mut buf[src + i]);
+        }
+    }
 }
 
 pub(crate) enum UndoStep {
+    /// Only the rectangle a stroke touched, not the whole layer.
     Pixels {
         index: usize,
+        rect: PixelRect,
+        /// Straight RGBA of `rect` before the edit (`rect.area() * 4` bytes).
         before: Vec<u8>,
+        /// Mask bytes of `rect` before the edit, when the layer has a mask.
         before_mask: Option<Vec<u8>>,
         /// Short name shown as “撤销 {label}”.
         label: String,
@@ -166,9 +298,19 @@ impl Document {
         Some(layer.pixels.clone())
     }
 
+    /// A8 mask of one layer. `None` when the layer has no mask.
+    pub fn layer_mask(&self, id: &str) -> Option<Vec<u8>> {
+        self.layers.iter().find(|layer| layer.id == id)?.mask.clone()
+    }
+
     /// Serializes layers plus capped undo/redo for snapshot round-trips.
     pub fn export_state(&self) -> Vec<u8> {
         crate::persist::encode(self)
+    }
+
+    /// Serializes layers and selection without the undo stack. Autosave uses this.
+    pub fn export_draft(&self) -> Vec<u8> {
+        crate::persist::encode_draft(self)
     }
 
     /// Restores a prior [`export_state`](Self::export_state) blob. Fails while a stroke is open.
@@ -395,10 +537,47 @@ impl Document {
         }
         self.live = Some(StrokeBase {
             index: self.active,
-            pixels: layer.pixels.clone(),
-            mask: layer.mask.clone(),
+            pixels: Arc::new(layer.pixels.clone()),
+            mask: layer.mask.clone().map(Arc::new),
+            touched: None,
         });
         true
+    }
+
+    /// Records that the open stroke wrote `rect`, growing its undo region.
+    ///
+    /// Callers pass the rectangle they just painted; the union becomes the
+    /// extent saved by `end_stroke`, so a small dab costs a small undo step.
+    pub fn note_touched(&mut self, x: u32, y: u32, width: u32, height: u32) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let piece = match (PixelRect { x, y, width, height }).clip(self.width, self.height) {
+            Some(rect) => rect,
+            None => return,
+        };
+        live.touched = Some(match live.touched {
+            Some(existing) => {
+                let x0 = existing.x.min(piece.x);
+                let y0 = existing.y.min(piece.y);
+                let x1 = (existing.x + existing.width).max(piece.x + piece.width);
+                let y1 = (existing.y + existing.height).max(piece.y + piece.height);
+                PixelRect {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                }
+            }
+            None => piece,
+        });
+    }
+
+    /// Extent the open stroke has written so far, when it recorded any.
+    pub fn stroke_touched(&self) -> Option<(u32, u32, u32, u32)> {
+        self.live.as_ref().and_then(|live| live.touched).map(|rect| {
+            (rect.x, rect.y, rect.width, rect.height)
+        })
     }
 
     /// Writes color into the open layer. Does nothing when no stroke is open.
@@ -471,6 +650,32 @@ impl Document {
     where
         F: FnOnce(&mut [u8], u32, u32),
     {
+        self.write_mask(true, bounds, paint)
+    }
+
+    /// Writes mask bytes without the selection restore pass, so the caller can
+    /// clip a known rectangle itself.
+    pub fn paint_mask_unclipped<F>(&mut self, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
+        self.write_mask(false, None, paint)
+    }
+
+    /// Restores the open stroke's mask outside the selection, limited to `bounds`.
+    pub fn clip_open_mask(&mut self, bounds: Option<(u32, u32, u32, u32)>) {
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        let index = live.index;
+        self.clip_layer_mask_to_selection(index, bounds);
+    }
+
+    /// Writes the open layer's mask buffer.
+    fn write_mask<F>(&mut self, clip: bool, bounds: Option<(u32, u32, u32, u32)>, paint: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32, u32),
+    {
         let Some(live) = &self.live else {
             return false;
         };
@@ -482,7 +687,9 @@ impl Document {
         let height = self.height;
         let mask = self.layers[index].mask.as_mut().expect("mask checked");
         paint(mask, width, height);
-        self.clip_layer_mask_to_selection(index, bounds);
+        if clip {
+            self.clip_layer_mask_to_selection(index, bounds);
+        }
         true
     }
 
@@ -502,10 +709,10 @@ impl Document {
             return;
         };
         let index = live.index;
-        self.layers[index].pixels.clone_from(&live.pixels);
-        match (&mut self.layers[index].mask, &live.mask) {
+        self.layers[index].pixels.clone_from(live.pixels.as_ref());
+        match (&mut self.layers[index].mask, live.mask.as_deref()) {
             (Some(dst), Some(src)) => dst.clone_from(src),
-            (dst, src) => *dst = src.clone(),
+            (dst, src) => *dst = src.map(|src| src.to_vec()),
         }
     }
 
@@ -514,20 +721,55 @@ impl Document {
         self.live.as_ref().map(|live| live.pixels.as_slice())
     }
 
+    /// Borrow of the open stroke's undo snapshot mask, when the layer has one.
+    pub fn stroke_base_mask(&self) -> Option<&[u8]> {
+        self.live
+            .as_ref()
+            .and_then(|live| live.mask.as_deref())
+            .map(|mask| mask.as_slice())
+    }
+
+    /// Shared borrow of the stroke base pixels, so tile seeding costs no copy.
+    pub fn stroke_base_pixels_shared(&self) -> Option<&Arc<Vec<u8>>> {
+        self.live.as_ref().map(|live| &live.pixels)
+    }
+
+    /// Shared borrow of the stroke base mask, when the layer has one.
+    pub fn stroke_base_mask_shared(&self) -> Option<&Arc<Vec<u8>>> {
+        self.live.as_ref().and_then(|live| live.mask.as_ref())
+    }
+
     /// Commits the open stroke when pixels or the mask changed.
+    ///
+    /// The undo step stores only the rectangle the stroke actually wrote, so a
+    /// short dab costs a small slice instead of a whole-layer copy.
     pub fn end_stroke(&mut self) -> bool {
         let Some(before) = self.live.take() else {
             return false;
         };
         let layer = &self.layers[before.index];
-        if layer.pixels == before.pixels && layer.mask == before.mask {
+        if layer.pixels == *before.pixels
+            && layer.mask.as_deref() == before.mask.as_deref().map(|mask| mask.as_slice())
+        {
             return false;
         }
+        // No recorded rectangle means a path skipped `note_touched`; fall back to
+        // the whole layer so a stroke can never become un-undoable.
+        let rect = before
+            .touched
+            .and_then(|rect| rect.clip(self.width, self.height))
+            .unwrap_or_else(|| PixelRect::full(self.width, self.height));
+        let before_pixels = rect_to_vec(before.pixels.as_slice(), self.width, rect);
+        let before_mask = before
+            .mask
+            .as_deref()
+            .map(|mask| mask_rect_to_vec(mask, self.width, rect));
         self.redo.clear();
         self.push_undo(UndoStep::Pixels {
             index: before.index,
-            before: before.pixels,
-            before_mask: before.mask,
+            rect,
+            before: before_pixels,
+            before_mask,
             label: "笔画".to_string(),
         });
         true
@@ -538,8 +780,11 @@ impl Document {
         let Some(before) = self.live.take() else {
             return;
         };
-        self.layers[before.index].pixels = before.pixels;
-        self.layers[before.index].mask = before.mask;
+        self.layers[before.index].pixels =
+            Arc::try_unwrap(before.pixels).unwrap_or_else(|shared| shared.as_ref().clone());
+        self.layers[before.index].mask = before
+            .mask
+            .map(|mask| Arc::try_unwrap(mask).unwrap_or_else(|shared| shared.as_ref().clone()));
     }
 
     /// Routes later dabs into the active layer's mask. Ignored when that layer has no mask.
@@ -721,6 +966,86 @@ impl Document {
         }
         self.active = self.index_of(&active_id).unwrap_or(0);
         true
+    }
+
+    /// Replaces the stack with imported layers and drops undo. Bottom to top.
+    /// Each `parent_id` must name a group in the same list, or be empty.
+    pub fn load_imported_layers(&mut self, layers: Vec<ImportedLayer>) -> Result<(), &'static str> {
+        if self.live.is_some() {
+            return Err("stroke open");
+        }
+        if layers.is_empty() || layers.len() > 512 {
+            return Err("bad layers");
+        }
+        let expected = (self.width * self.height * 4) as usize;
+        let mask_len = (self.width * self.height) as usize;
+        let mut seen = Vec::with_capacity(layers.len());
+        for layer in &layers {
+            if layer.id.is_empty() || seen.iter().any(|id| id == &layer.id) {
+                return Err("bad layers");
+            }
+            seen.push(layer.id.clone());
+            if layer.kind == LayerKind::Paint && layer.pixels.len() != expected {
+                return Err("bad layers");
+            }
+            if let Some(mask) = &layer.mask {
+                if mask.len() != mask_len {
+                    return Err("bad layers");
+                }
+            }
+        }
+        for layer in &layers {
+            if layer.parent_id.is_empty() {
+                continue;
+            }
+            let parent_is_group = layers
+                .iter()
+                .any(|row| row.id == layer.parent_id && row.kind == LayerKind::Group);
+            if !parent_is_group {
+                return Err("bad layers");
+            }
+        }
+        if !layers.iter().any(|layer| layer.kind == LayerKind::Paint) {
+            return Err("bad layers");
+        }
+        let mut next_id = 1u32;
+        let built: Vec<Layer> = layers
+            .into_iter()
+            .map(|layer| {
+                if let Some(n) = layer.id.strip_prefix('l').and_then(|text| text.parse::<u32>().ok()) {
+                    next_id = next_id.max(n.saturating_add(1));
+                }
+                Layer {
+                    id: layer.id,
+                    name: if layer.name.trim().is_empty() {
+                        "图层".to_string()
+                    } else {
+                        layer.name
+                    },
+                    visible: layer.visible,
+                    locked: false,
+                    opacity: layer.opacity.clamp(0.0, 1.0),
+                    kind: layer.kind,
+                    parent_id: layer.parent_id,
+                    blend: layer.blend,
+                    pixels: if layer.kind == LayerKind::Paint {
+                        layer.pixels
+                    } else {
+                        Vec::new()
+                    },
+                    mask: if layer.kind == LayerKind::Paint { layer.mask } else { None },
+                }
+            })
+            .collect();
+        self.active = built.iter().rposition(|layer| layer.kind == LayerKind::Paint).unwrap_or(0);
+        self.layers = built;
+        self.next_id = next_id;
+        self.undo.clear();
+        self.redo.clear();
+        self.selection = None;
+        self.mask_editing = false;
+        self.live = None;
+        Ok(())
     }
 
     /// Replaces the stack with one layer holding `bytes`. Used when a shell opens a flattened image.
@@ -1029,6 +1354,31 @@ impl Document {
         if label.is_empty() { None } else { Some(label) }
     }
 
+    /// Bytes the newest undo step holds. Diagnostics for the rectangle model:
+    /// a small dab must cost a small step, not a whole-layer copy.
+    pub fn undo_step_bytes(&self) -> usize {
+        match self.undo.last() {
+            Some(UndoStep::Pixels { before, before_mask, .. }) => {
+                before.len() + before_mask.as_ref().map_or(0, |mask| mask.len())
+            }
+            Some(UndoStep::Structure { layers, .. }) => {
+                layers.iter().map(|layer| layer.pixels.len() + layer.mask.as_ref().map_or(0, |m| m.len())).sum()
+            }
+            Some(UndoStep::Selection { before, .. }) => before.as_ref().map_or(0, |mask| mask.len()),
+            None => 0,
+        }
+    }
+
+    /// Region the newest undo step covers, when it is a rectangle step.
+    pub fn undo_step_rect(&self) -> Option<(u32, u32, u32, u32)> {
+        match self.undo.last() {
+            Some(UndoStep::Pixels { rect, .. }) => {
+                Some((rect.x, rect.y, rect.width, rect.height))
+            }
+            _ => None,
+        }
+    }
+
     fn push_undo(&mut self, step: UndoStep) {
         self.undo.push(step);
         if self.undo.len() > MAX_UNDO {
@@ -1137,16 +1487,26 @@ impl Document {
         let inverse = match step {
             UndoStep::Pixels {
                 index,
+                rect,
                 before,
                 before_mask,
                 label,
             } => {
-                let current = std::mem::replace(&mut self.layers[index].pixels, before);
-                let current_mask = std::mem::replace(&mut self.layers[index].mask, before_mask);
+                let width = self.width;
+                let layer = &mut self.layers[index];
+                // Swap the stored rectangle back into the layer in place, so
+                // undo touches one region instead of replacing the layer buffer.
+                let mut saved_pixels = before;
+                swap_rect(&mut layer.pixels, width, rect, &mut saved_pixels);
+                let mut saved_mask = before_mask;
+                if let (Some(mask), Some(saved)) = (layer.mask.as_mut(), saved_mask.as_mut()) {
+                    swap_mask_rect(mask, width, rect, saved);
+                }
                 UndoStep::Pixels {
                     index,
-                    before: current,
-                    before_mask: current_mask,
+                    rect,
+                    before: saved_pixels,
+                    before_mask: saved_mask,
                     label,
                 }
             }

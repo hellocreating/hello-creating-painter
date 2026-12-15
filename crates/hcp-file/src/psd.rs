@@ -1,10 +1,14 @@
-//! Photoshop `.psd` subset for **import / export only**.
+//! Photoshop `.psd` interchange. Default save stays `.hcpcan`.
 //!
-//! Default save/export for HCP is `.hcpcan`. This module writes 8-bit RGB+A
-//! layered PSD that HCP can read back. It does not implement full PS blending.
+//! Reads and writes 8-bit RGB documents: raw, PackBits (RLE), and ZIP channel
+//! data, including per-layer bounds. 16-bit, CMYK, and PSB are rejected.
+//! Blend modes are stored, not recomputed, on import.
+
+use std::io::Read;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use flate2::read::{DeflateDecoder, ZlibDecoder};
 use serde_json::{json, Value};
 
 const MAX_EDGE: u32 = 30_000;
@@ -115,14 +119,8 @@ pub fn encode_psd(doc: &PsdDoc) -> Result<Vec<u8>, String> {
     push_be_u32(&mut out, layer_info.len() as u32);
     out.extend_from_slice(&layer_info);
 
-    // Merged image data (raw, compression 0)
-    let merged = merge_preview(doc);
-    push_be_u16(&mut out, 0);
-    for channel in 0..4 {
-        for i in 0..pixel_count {
-            out.push(merged[i * 4 + channel]);
-        }
-    }
+    // Merged image: RLE when every row fits a u16 count, otherwise raw.
+    write_merged_image(&mut out, &merge_preview(doc), doc.width as usize, doc.height as usize);
 
     if out.len() > MAX_BYTES {
         return Err("too_large".to_string());
@@ -130,7 +128,7 @@ pub fn encode_psd(doc: &PsdDoc) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Decodes an HCP-written PSD subset back into a [`PsdDoc`].
+/// Decodes an 8-bit RGB PSD into layers. A file with no layer records becomes one paint layer.
 pub fn decode_psd(bytes: &[u8]) -> Result<PsdDoc, String> {
     if bytes.len() < 26 {
         return Err("truncated".to_string());
@@ -153,20 +151,33 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDoc, String> {
     if width == 0 || height == 0 || width > MAX_EDGE || height > MAX_EDGE {
         return Err("bad_size".to_string());
     }
-    let mut offset = 26;
-    let color_len = read_be_u32(bytes, offset)? as usize;
-    offset += 4 + color_len;
-    let res_len = read_be_u32(bytes, offset)? as usize;
-    offset += 4;
-    let meta = parse_hcp_resource(&bytes[offset..offset + res_len])?;
-    offset += res_len;
-    let layer_len = read_be_u32(bytes, offset)? as usize;
-    offset += 4;
-    let layer_end = offset + layer_len;
-    let (layers, _) = parse_layer_info(&bytes[offset..layer_end], width, height)?;
-    offset = layer_end;
-    // Skip merged image (optional for round-trip of layers)
-    let _ = (channels, offset);
+    let mut offset = 26usize;
+    let (color_start, color_end) = section_span(bytes, offset)?;
+    offset = color_end;
+    let _ = color_start;
+    let (res_start, res_end) = section_span(bytes, offset)?;
+    let meta = parse_hcp_resource(&bytes[res_start..res_end])?;
+    offset = res_end;
+    let (layer_start, layer_end) = section_span(bytes, offset)?;
+    let (mut layers, _) = if layer_end - layer_start >= 4 {
+        parse_layer_info(&bytes[layer_start..layer_end], width, height)?
+    } else {
+        (Vec::new(), 0)
+    };
+    if layers.is_empty() {
+        let merged = read_merged(&bytes[layer_end..], channels, width, height)?;
+        layers.push(PsdLayer {
+            id: "l0".into(),
+            name: "图层 1".into(),
+            visible: true,
+            opacity: 255,
+            blend: "source-over".into(),
+            kind: PsdLayerKind::Paint,
+            parent_id: String::new(),
+            rgba: Some(merged),
+            mask: None,
+        });
+    }
 
     Ok(PsdDoc {
         width,
@@ -177,6 +188,17 @@ pub fn decode_psd(bytes: &[u8]) -> Result<PsdDoc, String> {
         head: meta.head,
         layers,
     })
+}
+
+/// Reads a big-endian length and the slice that follows it.
+fn section_span(bytes: &[u8], offset: usize) -> Result<(usize, usize), String> {
+    let len = read_be_u32(bytes, offset)? as usize;
+    let start = offset.checked_add(4).ok_or_else(|| "truncated".to_string())?;
+    let end = start.checked_add(len).ok_or_else(|| "truncated".to_string())?;
+    if end > bytes.len() {
+        return Err("truncated".to_string());
+    }
+    Ok((start, end))
 }
 
 fn encode_from_json(value: &Value) -> Result<Value, String> {
@@ -376,11 +398,17 @@ fn parse_hcp_resource(bytes: &[u8]) -> Result<HcpMeta, String> {
 
 fn build_layer_info(doc: &PsdDoc) -> Result<Vec<u8>, String> {
     let records = expand_psd_records(doc)?;
+    let mut encoded = Vec::with_capacity(records.len());
+    for record in &records {
+        encoded.push(encode_record_channels(record, doc.width, doc.height)?);
+    }
     let mut layer_records = Vec::new();
     let mut channel_data = Vec::new();
-    for record in &records {
-        write_layer_record(&mut layer_records, record, doc.width, doc.height)?;
-        write_channel_image_data(&mut channel_data, record, doc.width, doc.height)?;
+    for (record, channels) in records.iter().zip(encoded.iter()) {
+        write_layer_record(&mut layer_records, record, doc.width, doc.height, channels)?;
+        for (_, blob) in channels {
+            channel_data.extend_from_slice(blob);
+        }
     }
 
     let mut info = Vec::new();
@@ -395,6 +423,9 @@ fn build_layer_info(doc: &PsdDoc) -> Result<Vec<u8>, String> {
     section.extend_from_slice(&info);
     // Global layer mask info length 0
     push_be_u32(&mut section, 0);
+    if section.len() % 2 == 1 {
+        section.push(0);
+    }
     Ok(section)
 }
 
@@ -416,23 +447,34 @@ enum FlatKind {
     GroupClose,
 }
 
-/// Emits Photoshop top-first records, expanding groups into open/close dividers.
+/// Emits records bottom-first, the order Photoshop stores in the file.
 fn expand_psd_records(doc: &PsdDoc) -> Result<Vec<FlatRecord>, String> {
     let mut out = Vec::new();
-    // Walk top-to-bottom (reverse of HCP bottom-to-top).
     emit_children(doc, "", &mut out)?;
     Ok(out)
 }
 
+/// Writes a group's bounding divider, then its children, then the named folder.
 fn emit_children(doc: &PsdDoc, parent: &str, out: &mut Vec<FlatRecord>) -> Result<(), String> {
     let children: Vec<&PsdLayer> = doc
         .layers
         .iter()
         .filter(|layer| layer.parent_id == parent)
         .collect();
-    for layer in children.into_iter().rev() {
+    for layer in children {
         match layer.kind {
             PsdLayerKind::Group => {
+                out.push(FlatRecord {
+                    name: "</Layer group>".to_string(),
+                    visible: true,
+                    opacity: 255,
+                    blend: *b"norm",
+                    kind: FlatKind::GroupClose,
+                    rgba: None,
+                    mask: None,
+                    id: String::new(),
+                });
+                emit_children(doc, &layer.id, out)?;
                 out.push(FlatRecord {
                     name: layer.name.clone(),
                     visible: layer.visible,
@@ -442,17 +484,6 @@ fn emit_children(doc: &PsdDoc, parent: &str, out: &mut Vec<FlatRecord>) -> Resul
                     rgba: None,
                     mask: None,
                     id: layer.id.clone(),
-                });
-                emit_children(doc, &layer.id, out)?;
-                out.push(FlatRecord {
-                    name: "</Layer group>".to_string(),
-                    visible: true,
-                    opacity: 255,
-                    blend: *b"norm",
-                    kind: FlatKind::GroupClose,
-                    rgba: None,
-                    mask: None,
-                    id: format!("{}-close", layer.id),
                 });
             }
             PsdLayerKind::Paint => {
@@ -472,105 +503,90 @@ fn emit_children(doc: &PsdDoc, parent: &str, out: &mut Vec<FlatRecord>) -> Resul
     Ok(())
 }
 
-fn write_layer_record(out: &mut Vec<u8>, record: &FlatRecord, width: u32, height: u32) -> Result<(), String> {
-    // Bounds: entire canvas
+/// Writes one layer record. Paint layers cover the canvas; groups have empty bounds.
+fn write_layer_record(
+    out: &mut Vec<u8>,
+    record: &FlatRecord,
+    width: u32,
+    height: u32,
+    channels: &[(i16, Vec<u8>)],
+) -> Result<(), String> {
+    let paint = matches!(record.kind, FlatKind::Paint);
     push_be_u32(out, 0);
     push_be_u32(out, 0);
-    push_be_u32(out, height);
-    push_be_u32(out, width);
-
-    let has_mask = record.mask.is_some();
-    let channel_count: u16 = if matches!(record.kind, FlatKind::Paint) {
-        if has_mask {
-            5
-        } else {
-            4
-        }
-    } else {
-        4
-    };
-    push_be_u16(out, channel_count);
-
-    let channel_bytes = (width as usize) * (height as usize);
-    let channel_ids: Vec<i16> = if has_mask {
-        vec![-1, 0, 1, 2, -2]
-    } else {
-        vec![-1, 0, 1, 2]
-    };
-    for id in channel_ids {
-        push_be_i16(out, id);
-        // compression(2) + raw bytes
-        push_be_u32(out, (2 + channel_bytes) as u32);
+    push_be_u32(out, if paint { height } else { 0 });
+    push_be_u32(out, if paint { width } else { 0 });
+    push_be_u16(out, channels.len() as u16);
+    for (id, blob) in channels {
+        push_be_i16(out, *id);
+        push_be_u32(out, blob.len() as u32);
     }
 
     out.extend_from_slice(b"8BIM");
     out.extend_from_slice(&record.blend);
     out.push(record.opacity);
     out.push(0); // clipping
-    let mut flags = 0u8;
+    let mut flags = 0x08u8;
     if !record.visible {
         flags |= 0x02;
+    }
+    if !paint {
+        flags |= 0x10;
     }
     out.push(flags);
     out.push(0); // filler
 
     let mut extra = Vec::new();
-    // Layer mask data
-    if let Some(mask) = &record.mask {
-        let _ = mask;
+    if paint && record.mask.is_some() {
         push_be_u32(&mut extra, 20);
         push_be_u32(&mut extra, 0);
         push_be_u32(&mut extra, 0);
         push_be_u32(&mut extra, height);
         push_be_u32(&mut extra, width);
-        extra.push(255); // default color
-        extra.push(0); // flags
-        push_be_u16(&mut extra, 0); // padding
+        extra.push(255);
+        extra.push(0);
+        push_be_u16(&mut extra, 0);
     } else {
         push_be_u32(&mut extra, 0);
     }
-    // Blending ranges
     push_be_u32(&mut extra, 0);
-    // Name (Pascal, padded to 4)
     write_pascal_name(&mut extra, &record.name);
-    // Additional layer info
+    write_luni(&mut extra, &record.name);
     match record.kind {
         FlatKind::GroupOpen => write_lsct(&mut extra, 1),
         FlatKind::GroupClose => write_lsct(&mut extra, 3),
         FlatKind::Paint => {}
     }
-    // Store HCP layer id in 'luni' is Unicode name — skip; use 'TySh' no.
-    // Private 'hcpI' key for id round-trip
-    write_hcp_id(&mut extra, &record.id);
-
+    if !record.id.is_empty() {
+        write_hcp_id(&mut extra, &record.id);
+    }
+    if extra.len() % 2 == 1 {
+        extra.push(0);
+    }
     push_be_u32(out, extra.len() as u32);
     out.extend_from_slice(&extra);
     Ok(())
 }
 
-fn write_channel_image_data(
-    out: &mut Vec<u8>,
-    record: &FlatRecord,
-    width: u32,
-    height: u32,
-) -> Result<(), String> {
+/// Packs A, R, G, B and an optional mask. Groups store an empty compression word only.
+fn encode_record_channels(record: &FlatRecord, width: u32, height: u32) -> Result<Vec<(i16, Vec<u8>)>, String> {
+    if !matches!(record.kind, FlatKind::Paint) {
+        return Ok(vec![(-1, vec![0, 0]), (0, vec![0, 0]), (1, vec![0, 0]), (2, vec![0, 0])]);
+    }
     let pixel_count = (width as usize) * (height as usize);
-    let rgba = match &record.rgba {
-        Some(bytes) => bytes.clone(),
-        None => vec![0u8; pixel_count * 4],
-    };
-    // Order: A, R, G, B then optional mask
-    for channel in [3usize, 0, 1, 2] {
-        push_be_u16(out, 0); // raw
+    let rgba = record.rgba.as_ref().ok_or_else(|| "missing_rgba".to_string())?;
+    let mut channels = Vec::new();
+    for (id, index) in [(-1i16, 3usize), (0, 0), (1, 1), (2, 2)] {
+        let mut plane = vec![0u8; pixel_count];
         for i in 0..pixel_count {
-            out.push(rgba[i * 4 + channel]);
+            plane[i] = rgba[i * 4 + index];
         }
+        channels.push((id, encode_channel(&plane, width as usize, height as usize)));
     }
     if let Some(mask) = &record.mask {
-        push_be_u16(out, 0);
-        out.extend_from_slice(mask);
+        channels.push((-2, encode_channel(mask, width as usize, height as usize)));
     }
-    Ok(())
+    Ok(channels)
 }
 
 fn write_lsct(out: &mut Vec<u8>, section_type: u32) {
@@ -578,6 +594,24 @@ fn write_lsct(out: &mut Vec<u8>, section_type: u32) {
     out.extend_from_slice(b"lsct");
     push_be_u32(out, 4);
     push_be_u32(out, section_type);
+}
+
+/// Unicode layer name (`luni`) so Photoshop shows characters outside Mac Roman.
+fn write_luni(out: &mut Vec<u8>, name: &str) {
+    let mut units: Vec<u16> = name.encode_utf16().collect();
+    units.push(0);
+    let mut data = Vec::new();
+    push_be_u32(&mut data, units.len() as u32);
+    for unit in units {
+        data.extend_from_slice(&unit.to_be_bytes());
+    }
+    out.extend_from_slice(b"8BIM");
+    out.extend_from_slice(b"luni");
+    push_be_u32(out, data.len() as u32);
+    out.extend_from_slice(&data);
+    if data.len() % 2 == 1 {
+        out.push(0);
+    }
 }
 
 fn write_hcp_id(out: &mut Vec<u8>, id: &str) {
@@ -613,7 +647,7 @@ fn parse_layer_info(bytes: &[u8], width: u32, height: u32) -> Result<(Vec<PsdLay
     }
     let info = &bytes[4..4 + info_len];
     if info.len() < 2 {
-        return Err("truncated_layers".to_string());
+        return Ok((Vec::new(), 4 + info_len));
     }
     let count_raw = read_be_i16(info, 0)?;
     let count = count_raw.unsigned_abs() as usize;
@@ -638,6 +672,10 @@ struct ParsedRecord {
     blend: String,
     section: Option<u32>,
     id: String,
+    top: i32,
+    left: i32,
+    bottom: i32,
+    right: i32,
     channel_lens: Vec<(i16, u32)>,
     rgba: Option<Vec<u8>>,
     mask: Option<Vec<u8>>,
@@ -652,9 +690,17 @@ fn parse_one_record(
     if offset + 16 > bytes.len() {
         return Err("truncated_record".to_string());
     }
-    let mut cur = offset + 16; // skip bounds
+    let top = read_be_i32(bytes, offset)?;
+    let left = read_be_i32(bytes, offset + 4)?;
+    let bottom = read_be_i32(bytes, offset + 8)?;
+    let right = read_be_i32(bytes, offset + 12)?;
+    let mut cur = offset + 16;
     let channel_count = read_be_u16(bytes, cur)? as usize;
     cur += 2;
+    // Photoshop allows at most 56 channels. A larger count is a truncated or hostile record.
+    if channel_count > 64 {
+        return Err("bad_channel".to_string());
+    }
     let mut channel_lens = Vec::with_capacity(channel_count);
     for _ in 0..channel_count {
         let id = read_be_i16(bytes, cur)?;
@@ -690,6 +736,10 @@ fn parse_one_record(
             blend,
             section,
             id,
+            top,
+            left,
+            bottom,
+            right,
             channel_lens,
             rgba: None,
             mask: None,
@@ -717,7 +767,7 @@ fn parse_extra(extra: &[u8]) -> Result<(String, Option<u32>, String), String> {
     if cur + name_len > extra.len() {
         return Err("bad_name".to_string());
     }
-    let name = String::from_utf8_lossy(&extra[cur..cur + name_len]).to_string();
+    let mut name = String::from_utf8_lossy(&extra[cur..cur + name_len]).to_string();
     let total = 1 + name_len;
     let pad = (4 - (total % 4)) % 4;
     cur += name_len + pad;
@@ -735,16 +785,44 @@ fn parse_extra(extra: &[u8]) -> Result<(String, Option<u32>, String), String> {
         if data_end > extra.len() {
             break;
         }
-        if key == b"lsct" && data_len >= 4 {
+        if (key == b"lsct" || key == b"lsdk") && data_len >= 4 {
             section = Some(read_be_u32(extra, data_at)?);
         } else if key == b"hcpI" {
-            id = String::from_utf8_lossy(&extra[data_at..data_end]).to_string();
+            id = String::from_utf8_lossy(&extra[data_at..data_end])
+                .trim_end_matches('\0')
+                .to_string();
+        } else if key == b"luni" {
+            if let Some(unicode) = read_luni(&extra[data_at..data_end]) {
+                if !unicode.is_empty() {
+                    name = unicode;
+                }
+            }
+        } else if key == b"lyid" && data_len >= 4 && id.is_empty() {
+            id = format!("ly{}", read_be_u32(extra, data_at)?);
         }
         cur = data_end + (data_len % 2);
     }
     Ok((name, section, id))
 }
 
+/// Reads a `luni` payload: character count, then UTF-16BE, including the trailing null.
+fn read_luni(data: &[u8]) -> Option<String> {
+    if data.len() < 4 {
+        return None;
+    }
+    let count = read_be_u32(data, 0).ok()? as usize;
+    let end = 4usize.checked_add(count.checked_mul(2)?)?;
+    if end > data.len() {
+        return None;
+    }
+    let units: Vec<u16> = data[4..end]
+        .chunks_exact(2)
+        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+        .collect();
+    Some(String::from_utf16_lossy(&units).trim_end_matches('\0').to_string())
+}
+
+/// Reads each channel and places it on a full-canvas buffer using the layer bounds.
 fn read_channel_pixels(
     bytes: &[u8],
     mut offset: usize,
@@ -752,79 +830,148 @@ fn read_channel_pixels(
     width: u32,
     height: u32,
 ) -> Result<usize, String> {
-    let pixel_count = (width as usize) * (height as usize);
+    let plane_w = record.right.saturating_sub(record.left).max(0) as usize;
+    let plane_h = record.bottom.saturating_sub(record.top).max(0) as usize;
+    let area = (plane_w as u64).saturating_mul(plane_h as u64);
+    if area > (MAX_EDGE as u64) * (MAX_EDGE as u64) {
+        return Err("too_large".to_string());
+    }
+    let canvas = (width as usize) * (height as usize);
     let mut planes: Vec<(i16, Vec<u8>)> = Vec::new();
     for &(id, len) in &record.channel_lens {
-        if offset + len as usize > bytes.len() {
+        let len = len as usize;
+        let end = offset.checked_add(len).ok_or_else(|| "truncated_channels".to_string())?;
+        if end > bytes.len() {
             return Err("truncated_channels".to_string());
         }
-        if len < 2 {
-            return Err("bad_channel".to_string());
-        }
-        let compression = read_be_u16(bytes, offset)?;
-        let data = &bytes[offset + 2..offset + len as usize];
-        let plane = match compression {
-            0 => {
-                if data.len() != pixel_count {
-                    return Err("bad_channel_size".to_string());
-                }
-                data.to_vec()
-            }
-            _ => return Err("unsupported_compression".to_string()),
+        let plane = if plane_w == 0 || plane_h == 0 || len < 2 {
+            Vec::new()
+        } else {
+            let compression = read_be_u16(bytes, offset)?;
+            decode_plane(compression, &bytes[offset + 2..end], plane_w, plane_h)?
         };
         planes.push((id, plane));
-        offset += len as usize;
+        offset = end;
     }
-    let mut rgba = vec![0u8; pixel_count * 4];
+    if record.section.is_some() {
+        return Ok(offset);
+    }
+    let mut rgba = vec![0u8; canvas * 4];
+    let mut had_alpha = false;
     let mut mask = None;
     for (id, plane) in planes {
-        match id {
+        let offset_byte = match id {
             -1 => {
-                for i in 0..pixel_count {
-                    rgba[i * 4 + 3] = plane[i];
-                }
+                had_alpha = true;
+                3
             }
-            0 => {
-                for i in 0..pixel_count {
-                    rgba[i * 4] = plane[i];
-                }
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            -2 => {
+                mask = Some(scatter_mask(&plane, width, height, record, plane_w, plane_h));
+                continue;
             }
-            1 => {
-                for i in 0..pixel_count {
-                    rgba[i * 4 + 1] = plane[i];
-                }
-            }
-            2 => {
-                for i in 0..pixel_count {
-                    rgba[i * 4 + 2] = plane[i];
-                }
-            }
-            -2 => mask = Some(plane),
-            _ => {}
-        }
+            _ => continue,
+        };
+        scatter_plane(&mut rgba, width, height, &plane, record, plane_w, plane_h, offset_byte);
     }
-    if record.section.is_none() {
-        record.rgba = Some(rgba);
-        record.mask = mask;
+    if !had_alpha && plane_w > 0 && plane_h > 0 {
+        let solid = vec![255u8; plane_w * plane_h];
+        scatter_plane(&mut rgba, width, height, &solid, record, plane_w, plane_h, 3);
     }
+    record.rgba = Some(rgba);
+    record.mask = mask;
     Ok(offset)
 }
 
+/// Copies one channel of a layer rectangle onto the full canvas. Pixels outside the canvas are dropped.
+fn scatter_plane(
+    rgba: &mut [u8],
+    doc_w: u32,
+    doc_h: u32,
+    plane: &[u8],
+    record: &ParsedRecord,
+    plane_w: usize,
+    plane_h: usize,
+    channel: usize,
+) {
+    let doc_w = doc_w as i32;
+    let doc_h = doc_h as i32;
+    for y in 0..plane_h {
+        let dy = record.top + y as i32;
+        if dy < 0 || dy >= doc_h {
+            continue;
+        }
+        for x in 0..plane_w {
+            let dx = record.left + x as i32;
+            if dx < 0 || dx >= doc_w {
+                continue;
+            }
+            let src = y * plane_w + x;
+            if src >= plane.len() {
+                continue;
+            }
+            let dst = ((dy as usize) * (doc_w as usize) + (dx as usize)) * 4 + channel;
+            if dst < rgba.len() {
+                rgba[dst] = plane[src];
+            }
+        }
+    }
+}
+
+/// Places a layer mask onto a full-canvas A8 buffer. Missing samples stay hidden (0).
+fn scatter_mask(plane: &[u8], doc_w: u32, doc_h: u32, record: &ParsedRecord, plane_w: usize, plane_h: usize) -> Vec<u8> {
+    let mut mask = vec![0u8; (doc_w as usize) * (doc_h as usize)];
+    let doc_w = doc_w as i32;
+    let doc_h = doc_h as i32;
+    for y in 0..plane_h {
+        let dy = record.top + y as i32;
+        if dy < 0 || dy >= doc_h {
+            continue;
+        }
+        for x in 0..plane_w {
+            let dx = record.left + x as i32;
+            if dx < 0 || dx >= doc_w {
+                continue;
+            }
+            let src = y * plane_w + x;
+            if src >= plane.len() {
+                continue;
+            }
+            mask[(dy as usize) * (doc_w as usize) + (dx as usize)] = plane[src];
+        }
+    }
+    mask
+}
+
+/// File order is bottom-first. A type-3 divider opens a group; type 1 or 2 names and closes it.
+/// An unclosed divider is dropped so those layers stay at the root instead of failing import.
 fn collapse_records(records: Vec<ParsedRecord>) -> Vec<PsdLayer> {
-    // PSD is top-first; rebuild bottom-to-top with parent links from group open/close.
     let mut stack: Vec<String> = vec![String::new()];
-    let mut layers_top_first = Vec::new();
+    let mut layers: Vec<PsdLayer> = Vec::new();
+    let mut open_groups = 0u32;
     for record in records {
         match record.section {
+            Some(3) => {
+                // Leading NUL cannot appear in a stored layer id, so this cannot collide with one.
+                let placeholder = format!("\u{0}group-{open_groups}");
+                open_groups += 1;
+                stack.push(placeholder);
+            }
             Some(1) | Some(2) => {
-                let id = if record.id.is_empty() {
-                    format!("g{}", layers_top_first.len())
-                } else {
-                    record.id.clone()
-                };
+                let id = take_layer_id(&layers, record.id, "g");
+                if stack.len() > 1 {
+                    let placeholder = stack.pop().unwrap_or_default();
+                    for layer in &mut layers {
+                        if layer.parent_id == placeholder {
+                            layer.parent_id = id.clone();
+                        }
+                    }
+                }
                 let parent = stack.last().cloned().unwrap_or_default();
-                layers_top_first.push(PsdLayer {
-                    id: id.clone(),
+                layers.push(PsdLayer {
+                    id,
                     name: record.name,
                     visible: record.visible,
                     opacity: record.opacity,
@@ -834,19 +981,11 @@ fn collapse_records(records: Vec<ParsedRecord>) -> Vec<PsdLayer> {
                     rgba: None,
                     mask: None,
                 });
-                stack.push(id);
-            }
-            Some(3) => {
-                stack.pop();
             }
             _ => {
-                let id = if record.id.is_empty() {
-                    format!("l{}", layers_top_first.len())
-                } else {
-                    record.id
-                };
+                let id = take_layer_id(&layers, record.id, "l");
                 let parent = stack.last().cloned().unwrap_or_default();
-                layers_top_first.push(PsdLayer {
+                layers.push(PsdLayer {
                     id,
                     name: record.name,
                     visible: record.visible,
@@ -860,8 +999,25 @@ fn collapse_records(records: Vec<ParsedRecord>) -> Vec<PsdLayer> {
             }
         }
     }
-    layers_top_first.reverse();
-    layers_top_first
+    for layer in &mut layers {
+        if layer.parent_id.starts_with('\u{0}') {
+            layer.parent_id.clear();
+        }
+    }
+    layers
+}
+
+/// Picks a layer id that is unique in `layers`. Empty or repeated file ids get a suffix.
+fn take_layer_id(layers: &[PsdLayer], preferred: String, prefix: &str) -> String {
+    let mut id = if preferred.is_empty() {
+        format!("{prefix}{}", layers.len())
+    } else {
+        preferred
+    };
+    while layers.iter().any(|layer| layer.id == id) {
+        id = format!("{id}-{}", layers.len());
+    }
+    id
 }
 
 fn merge_preview(doc: &PsdDoc) -> Vec<u8> {
@@ -1010,12 +1166,292 @@ fn read_be_i16(bytes: &[u8], at: usize) -> Result<i16, String> {
         .ok_or_else(|| "truncated".to_string())
 }
 
+fn read_be_i32(bytes: &[u8], at: usize) -> Result<i32, String> {
+    bytes
+        .get(at..at + 4)
+        .and_then(|slice| slice.try_into().ok())
+        .map(i32::from_be_bytes)
+        .ok_or_else(|| "truncated".to_string())
+}
+
 fn read_be_u32(bytes: &[u8], at: usize) -> Result<u32, String> {
     bytes
         .get(at..at + 4)
         .and_then(|slice| slice.try_into().ok())
         .map(u32::from_be_bytes)
         .ok_or_else(|| "truncated".to_string())
+}
+
+/// Writes one channel as RLE, or raw when a row cannot fit in a u16 count.
+fn encode_channel(plane: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    if let Some(packed) = try_pack_plane(plane, width, height) {
+        push_be_u16(&mut out, 1);
+        out.extend(packed);
+        return out;
+    }
+    push_be_u16(&mut out, 0);
+    out.extend_from_slice(plane);
+    out
+}
+
+/// PackBits the plane, prefixed by per-row byte counts. `None` when a row exceeds u16.
+fn try_pack_plane(plane: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 {
+        return Some(Vec::new());
+    }
+    let mut counts = Vec::with_capacity(height * 2);
+    let mut rows = Vec::new();
+    for y in 0..height {
+        let start = y * width;
+        let packed = packbits(&plane[start..start + width]);
+        let count = u16::try_from(packed.len()).ok()?;
+        counts.extend_from_slice(&count.to_be_bytes());
+        rows.extend(packed);
+    }
+    counts.extend(rows);
+    Some(counts)
+}
+
+/// Writes the composited image. RLE when every row fits a u16 count, otherwise raw planes.
+fn write_merged_image(out: &mut Vec<u8>, merged: &[u8], width: usize, height: usize) {
+    if let Some(packed) = try_pack_merged(merged, width, height) {
+        push_be_u16(out, 1);
+        out.extend(packed);
+        return;
+    }
+    push_be_u16(out, 0);
+    let pixels = width.saturating_mul(height);
+    for channel in 0..4 {
+        for i in 0..pixels {
+            let at = i * 4 + channel;
+            out.push(merged.get(at).copied().unwrap_or(0));
+        }
+    }
+}
+
+/// PackBits the merged image as four planes. `None` when any row exceeds a u16 byte count.
+fn try_pack_merged(merged: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 {
+        return Some(Vec::new());
+    }
+    let mut counts = Vec::new();
+    let mut rows = Vec::new();
+    for channel in 0..4 {
+        for y in 0..height {
+            let mut row = vec![0u8; width];
+            for x in 0..width {
+                let at = (y * width + x) * 4 + channel;
+                row[x] = *merged.get(at)?;
+            }
+            let packed = packbits(&row);
+            let count = u16::try_from(packed.len()).ok()?;
+            counts.extend_from_slice(&count.to_be_bytes());
+            rows.extend(packed);
+        }
+    }
+    counts.extend(rows);
+    Some(counts)
+}
+
+/// PackBits one scanline. Repeats and literals are at most 128 bytes.
+fn packbits(row: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < row.len() {
+        let mut run = 1;
+        while i + run < row.len() && row[i + run] == row[i] && run < 128 {
+            run += 1;
+        }
+        if run >= 2 {
+            out.push((1 - run as i16) as u8);
+            out.push(row[i]);
+            i += run;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < row.len() && i - start < 128 {
+            if i + 2 < row.len() && row[i] == row[i + 1] && row[i] == row[i + 2] {
+                break;
+            }
+            i += 1;
+        }
+        let literal = &row[start..i];
+        out.push((literal.len() - 1) as u8);
+        out.extend_from_slice(literal);
+    }
+    out
+}
+
+/// Decodes one channel plane. Compression 0 raw, 1 RLE, 2 ZIP, 3 ZIP with prediction.
+fn decode_plane(compression: u16, data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
+    let expected = width.checked_mul(height).ok_or_else(|| "too_large".to_string())?;
+    if expected == 0 {
+        return Ok(Vec::new());
+    }
+    match compression {
+        0 => {
+            if data.len() < expected {
+                return Err("bad_channel_size".to_string());
+            }
+            Ok(data[..expected].to_vec())
+        }
+        1 => decode_rle(data, width, height),
+        2 => inflate_exact(data, expected),
+        3 => {
+            let mut raw = inflate_exact(data, expected)?;
+            unpredict(&mut raw, width);
+            Ok(raw)
+        }
+        _ => Err("unsupported_compression".to_string()),
+    }
+}
+
+/// Unpacks Photoshop RLE: a u16 byte count per row, then PackBits rows.
+fn decode_rle(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
+    let table = height.checked_mul(2).ok_or_else(|| "too_large".to_string())?;
+    if data.len() < table {
+        return Err("bad_rle".to_string());
+    }
+    let mut out = Vec::with_capacity(width * height);
+    let mut cursor = table;
+    for row in 0..height {
+        let count = u16::from_be_bytes([data[row * 2], data[row * 2 + 1]]) as usize;
+        let end = cursor + count;
+        if end > data.len() {
+            return Err("bad_rle".to_string());
+        }
+        out.extend(unpack_rle_row(&data[cursor..end], width)?);
+        cursor = end;
+    }
+    Ok(out)
+}
+
+/// Unpacks one PackBits row to exactly `width` bytes.
+fn unpack_rle_row(src: &[u8], width: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(width);
+    let mut i = 0;
+    while out.len() < width {
+        if i >= src.len() {
+            return Err("bad_rle".to_string());
+        }
+        let n = src[i] as i8;
+        i += 1;
+        if n >= 0 {
+            let count = n as usize + 1;
+            if i + count > src.len() {
+                return Err("bad_rle".to_string());
+            }
+            out.extend_from_slice(&src[i..i + count]);
+            i += count;
+        } else if n != -128 {
+            let count = (-n as usize) + 1;
+            if i >= src.len() {
+                return Err("bad_rle".to_string());
+            }
+            out.extend(std::iter::repeat(src[i]).take(count));
+            i += 1;
+        }
+    }
+    if out.len() != width {
+        return Err("bad_rle".to_string());
+    }
+    Ok(out)
+}
+
+/// Inflates a ZIP channel. Tries the zlib wrapper Photoshop writes, then raw deflate.
+/// Stops one byte past the expected plane so a tiny payload cannot expand without bound.
+fn inflate_exact(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+    let zlib = ZlibDecoder::new(data);
+    if let Ok(out) = read_capped(zlib, expected) {
+        return Ok(out);
+    }
+    let raw = DeflateDecoder::new(data);
+    read_capped(raw, expected)
+}
+
+/// Reads at most `expected + 1` bytes and accepts only an exact plane.
+fn read_capped(reader: impl Read, expected: usize) -> Result<Vec<u8>, String> {
+    let mut limited = reader.take((expected as u64).saturating_add(1));
+    let mut out = Vec::new();
+    Read::read_to_end(&mut limited, &mut out).map_err(|_| "bad_zip".to_string())?;
+    if out.len() != expected {
+        return Err("bad_zip".to_string());
+    }
+    Ok(out)
+}
+
+/// Undoes ZIP prediction: each byte is a delta from the byte to its left.
+fn unpredict(plane: &mut [u8], width: usize) {
+    if width == 0 {
+        return;
+    }
+    for row in plane.chunks_mut(width) {
+        for i in 1..row.len() {
+            row[i] = row[i].wrapping_add(row[i - 1]);
+        }
+    }
+}
+
+/// Reads the composited image at the end of a PSD into one straight RGBA buffer.
+fn read_merged(bytes: &[u8], channels: u16, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    if channels < 3 || bytes.len() < 2 {
+        return Err("truncated".to_string());
+    }
+    let compression = read_be_u16(bytes, 0)?;
+    let w = width as usize;
+    let h = height as usize;
+    let ch = channels as usize;
+    let expected = w.checked_mul(h).and_then(|n| n.checked_mul(ch)).ok_or_else(|| "too_large".to_string())?;
+    let raw = match compression {
+        0 => {
+            if bytes.len() < 2 + expected {
+                return Err("truncated".to_string());
+            }
+            bytes[2..2 + expected].to_vec()
+        }
+        1 => {
+            let mut image = Vec::with_capacity(expected);
+            let table = h * ch * 2;
+            if bytes.len() < 2 + table {
+                return Err("bad_rle".to_string());
+            }
+            let data = &bytes[2..];
+            let mut cursor = table;
+            for row in 0..(ch * h) {
+                let count = u16::from_be_bytes([data[row * 2], data[row * 2 + 1]]) as usize;
+                let end = cursor + count;
+                if end > data.len() {
+                    return Err("bad_rle".to_string());
+                }
+                image.extend(unpack_rle_row(&data[cursor..end], w)?);
+                cursor = end;
+            }
+            image
+        }
+        2 => inflate_exact(&bytes[2..], expected)?,
+        3 => {
+            let mut raw = inflate_exact(&bytes[2..], expected)?;
+            for plane in raw.chunks_mut(w * h) {
+                unpredict(plane, w);
+            }
+            raw
+        }
+        _ => return Err("unsupported_compression".to_string()),
+    };
+    if raw.len() != expected {
+        return Err("bad_channel_size".to_string());
+    }
+    let n = w * h;
+    let mut rgba = vec![0u8; n * 4];
+    for i in 0..n {
+        rgba[i * 4] = raw[i];
+        rgba[i * 4 + 1] = raw[n + i];
+        rgba[i * 4 + 2] = raw[n * 2 + i];
+        rgba[i * 4 + 3] = if ch >= 4 { raw[n * 3 + i] } else { 255 };
+    }
+    Ok(rgba)
 }
 
 #[cfg(test)]
@@ -1064,7 +1500,7 @@ mod tests {
                 },
                 PsdLayer {
                     id: "b".into(),
-                    name: "Ink".into(),
+                    name: "墨水".into(),
                     visible: true,
                     opacity: 128,
                     blend: "multiply".into(),
@@ -1083,6 +1519,7 @@ mod tests {
         assert_eq!(back.head, 7);
         assert_eq!(back.layers.len(), 3);
         let ink = back.layers.iter().find(|layer| layer.id == "b").expect("ink");
+        assert_eq!(ink.name, "墨水");
         assert_eq!(ink.parent_id, "g");
         assert_eq!(ink.blend, "multiply");
         assert_eq!(ink.opacity, 128);
@@ -1125,5 +1562,110 @@ mod tests {
         assert_eq!(decoded["ok"], true);
         assert_eq!(decoded["documentId"], "d");
         assert_eq!(decoded["layers"][0]["name"], "L");
+    }
+
+    #[test]
+    fn zip_channel_and_partial_bounds_round_trip() {
+        use std::io::Write;
+        let plane = [9u8, 8, 7, 6];
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(&plane).unwrap();
+        let zipped = enc.finish().unwrap();
+        assert_eq!(decode_plane(2, &zipped, 2, 2).unwrap(), plane);
+
+        let mut rgba = vec![0u8; 2 * 2 * 4];
+        let record = ParsedRecord {
+            name: String::new(),
+            visible: true,
+            opacity: 255,
+            blend: String::new(),
+            section: None,
+            id: String::new(),
+            top: 0,
+            left: 1,
+            bottom: 1,
+            right: 2,
+            channel_lens: Vec::new(),
+            rgba: None,
+            mask: None,
+        };
+        scatter_plane(&mut rgba, 2, 2, &[9], &record, 1, 1, 0);
+        assert_eq!(rgba[4], 9);
+        assert_eq!(rgba[0], 0);
+    }
+
+    #[test]
+    fn flat_rgb_psd_becomes_one_layer() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"8BPS");
+        bytes.extend_from_slice(&1u16.to_be_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+        bytes.extend_from_slice(&3u16.to_be_bytes());
+        bytes.extend_from_slice(&1u32.to_be_bytes());
+        bytes.extend_from_slice(&2u32.to_be_bytes());
+        bytes.extend_from_slice(&8u16.to_be_bytes());
+        bytes.extend_from_slice(&3u16.to_be_bytes());
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&0u16.to_be_bytes());
+        bytes.extend_from_slice(&[10, 20, 1, 2, 3, 4]);
+        let doc = decode_psd(&bytes).expect("flat");
+        assert_eq!(doc.layers.len(), 1);
+        let rgba = doc.layers[0].rgba.as_ref().unwrap();
+        assert_eq!(&rgba[0..4], &[10, 1, 3, 255]);
+        assert_eq!(&rgba[4..8], &[20, 2, 4, 255]);
+    }
+
+    fn blank_record(section: Option<u32>, id: &str) -> ParsedRecord {
+        ParsedRecord {
+            name: id.to_string(),
+            visible: true,
+            opacity: 255,
+            blend: "source-over".into(),
+            section,
+            id: id.to_string(),
+            top: 0,
+            left: 0,
+            bottom: 0,
+            right: 0,
+            channel_lens: Vec::new(),
+            rgba: None,
+            mask: None,
+        }
+    }
+
+    #[test]
+    fn unclosed_group_divider_keeps_layers_at_the_root() {
+        let layers = collapse_records(vec![
+            blank_record(Some(3), ""),
+            blank_record(None, "ink"),
+        ]);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].id, "ink");
+        assert_eq!(layers[0].parent_id, "");
+    }
+
+    #[test]
+    fn repeated_layer_ids_are_split() {
+        let layers = collapse_records(vec![blank_record(None, "ink"), blank_record(None, "ink")]);
+        assert_eq!(layers[0].id, "ink");
+        assert_ne!(layers[1].id, layers[0].id);
+    }
+
+    #[test]
+    fn merged_image_falls_back_to_raw_when_a_row_exceeds_u16() {
+        let width = 70_000usize;
+        let mut merged = vec![0u8; width * 4];
+        for x in 0..width {
+            merged[x * 4] = (x % 251) as u8;
+            merged[x * 4 + 3] = 255;
+        }
+        let mut bytes = Vec::new();
+        write_merged_image(&mut bytes, &merged, width, 1);
+        assert_eq!(u16::from_be_bytes([bytes[0], bytes[1]]), 0);
+        let back = read_merged(&bytes, 4, width as u32, 1).expect("raw merged");
+        assert_eq!(back[0], merged[0]);
+        assert_eq!(back[(width - 1) * 4], merged[(width - 1) * 4]);
     }
 }

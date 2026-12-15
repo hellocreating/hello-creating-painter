@@ -57,6 +57,19 @@ jobs:
       - name: Circular dependencies (madge)
         run: npm run check:cycles
 
+  rust-brush:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Brush, document, and file tests
+        run: cargo test -p hcp-brush -p hcp-document -p hcp-file
+
   smoke-boot:
     runs-on: ubuntu-latest
     needs: lint-cycles

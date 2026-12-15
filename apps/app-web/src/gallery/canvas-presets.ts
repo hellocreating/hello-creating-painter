@@ -4,8 +4,7 @@
  * Pixel presets follow 画世界 Pro's new-canvas grid. Paper sizes are stored and
  * shown in pixels at 300 dpi, the same print resolution Krita uses for A4
  * (2480×3508).
- * Categories without `presets` are reserved slots (自定义 / 动画 / …) so a
- * later panel can take that id without reshaping the picker.
+ * 动画 has no presets yet and stays a reserved row. 自定义 is a form in the dialog.
  */
 
 export type CanvasPreset = {
@@ -46,13 +45,14 @@ export const CANVAS_SIZE_CATEGORIES: CanvasSizeCategory[] = [
   {
     id: "ratio",
     label: "比例",
+    // Wider frames first (width / height), so 16:9 leads and 9:16 is last.
     presets: [
-      { id: "9-16", label: "9:16", detail: pxDetail(1640, 2915), width: 1640, height: 2915 },
-      { id: "3-4", label: "3:4", detail: pxDetail(1640, 2186), width: 1640, height: 2186 },
-      { id: "1-1", label: "1:1", detail: pxDetail(1640, 1640), width: 1640, height: 1640 },
       { id: "16-9", label: "16:9", detail: pxDetail(1640, 922), width: 1640, height: 922 },
-      { id: "4-3", label: "4:3", detail: pxDetail(1640, 1230), width: 1640, height: 1230 },
       { id: "screen", label: "屏幕", detail: pxDetail(2360, 1640), width: 2360, height: 1640 },
+      { id: "4-3", label: "4:3", detail: pxDetail(1640, 1230), width: 1640, height: 1230 },
+      { id: "1-1", label: "1:1", detail: pxDetail(1640, 1640), width: 1640, height: 1640 },
+      { id: "3-4", label: "3:4", detail: pxDetail(1640, 2186), width: 1640, height: 2186 },
+      { id: "9-16", label: "9:16", detail: pxDetail(1640, 2915), width: 1640, height: 2915 },
     ],
   },
   {
@@ -65,18 +65,10 @@ export const CANVAS_SIZE_CATEGORIES: CanvasSizeCategory[] = [
       paper("postcard", "明信片", 100, 148),
     ],
   },
-  {
-    id: "surface",
-    label: "纸感",
-    presets: [
-      { id: "watercolor", label: "水彩", detail: pxDetail(2360, 1640), width: 2360, height: 1640 },
-      { id: "ink-wash", label: "水墨", detail: pxDetail(2360, 1640), width: 2360, height: 1640 },
-    ],
-  },
   { id: "custom", label: "自定义" },
   { id: "animation", label: "动画" },
-  { id: "open-image", label: "打开图片" },
-  { id: "template", label: "模板" },
+  // Action row: one picker for a picture, a .hcpcan, or a layered .psd.
+  { id: "open-file", label: "打开文件" },
 ];
 
 /** First selectable preset, used when the picker opens. */

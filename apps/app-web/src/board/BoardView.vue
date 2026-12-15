@@ -69,7 +69,6 @@ defineExpose({ rootEl });
             <span>引擎</span>
             <select id="engineSelect" v-model="engineChoice" class="engine-select" aria-label="笔刷引擎">
               <option value="core">core</option>
-              <option value="ink">ink</option>
               <option value="stub">stub</option>
             </select>
           </label>
@@ -127,6 +126,9 @@ defineExpose({ rootEl });
               <div id="topbarMoreMenu" class="topbar-more-menu">
                 <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
                   <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
+                </button>
+                <button type="button" id="exportBtn" class="ws-btn" data-tooltip="选择格式并下载当前作品" aria-label="导出">
+                  <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出</span>
                 </button>
                 <button type="button" id="timelapseExportBtn" class="ws-btn" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
                   <span class="ws-btn-icon" v-html="iconHtml('movie')"></span><span>延时摄影</span>

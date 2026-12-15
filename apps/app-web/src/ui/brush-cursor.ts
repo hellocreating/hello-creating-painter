@@ -18,8 +18,6 @@ import { shellScale } from "../shell-scale";
 const SIZED_TOOLS: ReadonlySet<BrushTool> = new Set<BrushTool>([
   "brush",
   "eraser",
-  "glow",
-  "spray",
 ]);
 
 /** Base ring box; visual diameter = BASE * scaleFactor. */

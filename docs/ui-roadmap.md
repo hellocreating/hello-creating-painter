@@ -2,7 +2,7 @@
 
 > 目标：把 HCP 的界面从「沿用 inkmesh 的可用壳」提升到「有明确设计语言、桌面与移动各自顺手」的产品级 UI。
 > 依据：外部优秀工具软件的公开评价 + 本仓现状。研究结论见本文件 §7。
-> 状态：2026-12-08 起草；2026-12-13 补充桌面与移动的局部差异（§0.5）。P0 / P1 已落地，P2-1 起待做。
+> 状态：2026-12-08 起草；2026-12-13 补充桌面与移动的局部差异（§0.5）；2026-12-15 按代码核对现状（token、浅色主题已落地）。P0 / P1 已落地，P2-1 起待做。
 
 ---
 
@@ -48,8 +48,10 @@ UI 是否真的变好，只看四条，不看「像不像某某软件」：
 
 | 项 | 现状 | 位置 |
 |---|---|---|
-| 设计 token | 只有 inkmesh 那套 `--ws-bg/panel/line/text/muted/accent/viewport/left-w/right-w` | `apps/app-web/src/vendor/ink-ui/collab-workspace.css` |
-| 圆角策略 | 几乎全 `border-radius: 0`，少量 `50%`（圆形按钮） | `styles.css`、`collab-workspace.css` |
+| 设计 token | ✅ `--ui-*` 语义 token（唯一色值来源），`--ws-*` 只是兼容别名 | `apps/app-web/src/vendor/ink-ui/ui-tokens.css` |
+| 深浅主题 | ✅ 深色 / 浅色两套 token；`<html data-theme>` 由 `platform.ts` 写入。默认深色，可选 follow system；浅色需手动切 | `ui-tokens.css`、`src/platform.ts` |
+| 平台映射 | ✅ `data-platform`（ios / android / harmony / desktop）只覆盖观感 token | `ui-tokens.css`、`src/platform.ts` |
+| 圆角策略 | 画布控件直角，图库卡片 6px（按设计语言 §2.4 分档） | `styles.css`、`collab-workspace.css` |
 | 阴影策略 | 混用：`0 4px 12px / .35`、`0 3px 10px / .45`、`0 1px 4px / .55`、`inset 1px 1px 0 rgb(255 255 255 / .1)` | 两处 CSS 各写一套 |
 | 图标 | Material Symbols Outlined，字体按 `icon_names` 子集加载 | `apps/app-web/index.html`、`src/icons.ts` |
 | 桌面布局 | 左工具轨 + 中画布 + 右 dock（调色 / 粗细 / 图层） | `board-host.ts` |
@@ -57,9 +59,8 @@ UI 是否真的变好，只看四条，不看「像不像某某软件」：
 | 移动浮窗 | 调色 sheet + 图层抽屉，`onOpenChange` 互斥 | `color/mobile-palette.ts`、`layers/layer-drawer.ts` |
 | 调色面板 | 叠放前景/背景色块（切角）+ 模式下拉同排 + 取色面 + 最近色条；粗细行左侧有直径预览环 | `color/color-pair-control.ts`、`ui/brush-size-preview.ts`、`board-host.ts` |
 | 手势 | `canvas/touch-gestures.ts`（2026-12-09）：两指捏合 / 拖动 / 扭转 + 2/3/4 指点按，捕获相先于笔刷 | `apps/app-web/src/canvas/touch-gestures.ts` |
-| 深浅主题 | 仅深色；底色中性灰 + 单一蓝 accent（符合 `dark-ui-grayscale`） | — |
 
-**结论：当前不缺面板，缺的是 token 收敛、上下文化、移动端热区与手势语法。**
+**结论（2026-12-15 更新）：token 收敛与深浅主题已落地；剩余的是上下文化（P2）、移动端热区与动效。**
 
 ---
 
@@ -71,7 +72,7 @@ UI 是否真的变好，只看四条，不看「像不像某某软件」：
 | **P1** | 移动端画布优先 | 拇指热区重排 + 手势表 + 全屏模式 + 浮窗视觉 | ✅ 2026-12-09 |
 | **P2** | 桌面端上下文化 | 右栏上下文属性 + 命令面板 + 径向工具盘 | 3–5 天 |
 | **P3** | 动图工作区骨架 | 底部紧凑时间轴 + 洋葱皮开关条 | 随 P3 动图一起 |
-| **P4** | 主题与个性化 | 明色主题 / accent 可选 / 面板密度 | 视需要 |
+| **P4** | 主题与个性化 | 明色主题（✅ 已完成）/ accent 可选 / 面板密度 | accent 与密度视需要 |
 
 P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业感」的门槛。
 
@@ -151,7 +152,7 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 
 ## 4. P1 — 移动端：画布优先 ✅（2026-12-09）
 
-> 已落地：`#mobileCornerLeft`（左下撤销 / 重做，让开工具轨）、顶栏同断点隐藏那两颗、`canvas/touch-gestures.ts`（两指撤销 / 三指重做 / 四指隐 UI，捏合拖动扭转沿用，短捏合回到适配）、`data-ui-hidden` 全屏与「显示界面」角标、两张移动 sheet 的玻璃底（`--ui-panel-glass` / `--ui-glass-blur`）、画布长按临时吸管。
+> 已落地：`#mobileCornerLeft`（左下撤销 / 重做，让开工具轨）、顶栏同断点隐藏那两颗、`canvas/touch-gestures.ts`（两指撤销 / 三指重做 / 四指隐 UI，捏合拖动扭转沿用，松手保留缩放）、`data-ui-hidden` 全屏与「显示界面」角标、两张移动 sheet 的玻璃底（`--ui-panel-glass` / `--ui-glass-blur`）、画布长按临时吸管。
 
 ### P1-1 拇指热区重排（最高优先）
 
@@ -225,16 +226,17 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 - 键盘：`0` 适配、`1` 100%、`+/-` 以舞台中心缩放。
 - 触控双指：捏合缩放 + 拖动平移 + 扭转旋转（累计超 3° 才启用，避免平移抖动把画布转歪）；第二指落下会取消第一指进行中的笔画。
 - 缩放徽标显示百分比（旋转时追加角度），双击徽标回到适配；笔刷环双色描边、橡皮虚线，触摸 / 填充类 / 视图工具 / 平移中隐藏。
-- 视图（绝对 scale、pan、rotation）随作品与草稿保存，打开时 `viewport.restore`；手势结束才记脏，窗口缩放不改已保存的绝对 scale。短于 280ms 且两指间距明显变化的捏合回到适配；两指平移保留视图。与两指点按互斥。
+- 视图（绝对 scale、pan、rotation）随作品与草稿保存，打开时 `viewport.restore`；手势结束才记脏，窗口缩放不改已保存的绝对 scale。两指捏合、平移、扭转在松手后都保留；回到适配用缩放徽标双击或键盘 `0`。与两指点按互斥。
 - 可绘工具在画布上长按约 **1.5s** 临时吸管（放大镜 / 十字准心 / 新旧色环），松手吸色并回到原工具；移动超过约 8px 才起笔，短点仍落点。工具轨选中吸管时无需长按。
 
 - 缩放工具拖框：松手后 `viewport.fitRect` 把矩形适配进舞台，保留旋转。
 
 **边界**：放大只是 CSS 上采样，不提高背存储分辨率（已确认接受）；保存 / 导出仍为完整文档尺寸。
+### P2-0.5 不丢稿：工程保存 + 自动保存 ✅（2026-12-09 完成，2026-12-15 改口径）
 
-### P2-0.5 不丢稿：`.abccan` v1 + 自动保存 ✅（2026-12-09 完成）
+实现：`packages/gallery/src/library.ts`（存盘入口）、`crates/hcp-file/src/hcpcan.rs`（`.hcpcan` zip：`manifest.json` + `ops.jsonl` + `document.hcpd`）、`packages/gallery/src/abcbru.ts`（笔刷包）、`apps/app-web/src/canvas/autosave.ts`（草稿）、`brush-api` 的 `DocumentSnapshot` + 引擎 `exportSnapshot/importSnapshot`。
 
-实现：`packages/gallery/src/abccan-v1.ts`（manifest + `document.json[.gz]` + `composite/thumb` + `layers/{id}.png`）、`packages/gallery/src/abcbru.ts`（笔刷包）、`apps/app-web/src/canvas/autosave.ts`（草稿）、`brush-api` 的 `DocumentSnapshot` + 引擎 `exportSnapshot/importSnapshot`。
+> 口径变更：默认工程从 `.abccan`（manifest + `document.json[.gz]` + 逐层 PNG）改为 **`.hcpcan`**；`.abccan` 只读并迁移后删除。旧的 `abccan-v1.ts` 已不在仓库。
 
 - 保存 = 图层元数据 + 引擎私有 `strokes` 一并落盘；重开逐层、逐笔恢复，撤销仍按笔画生效。
 - 自动保存 1.5 s 防抖、单飞写入、`visibilitychange(hidden)` / `pagehide` 立即冲刷；草稿写 `drafts/{docId}/`，不进作品包。
@@ -373,7 +375,7 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 - 不做第二套图标库（不混 MDI / Lucide）。
 - 不做自由拖拽面板（Resolve 的刚性 + 折叠已够）。
 - 不做「深蓝暗色主题」；底保持中性灰 + 单一 accent。
-- 明色主题的 token 已在规范 §2.1 定稿。顶栏可手动切到浅色（`hcp-theme`），默认仍是深色，不跟随系统。accent 可选与面板密度仍未做。
+- 明色主题已落地（token 见规范 §2.1）：顶栏可手动切换（`hcp-theme`），默认深色，也可选 follow system。accent 可选与面板密度仍未做。
 - 不为了「像 Procreate」砍掉桌面端的参数密度——两端口径分开定。
 - 不在 P0/P1 阶段改笔刷引擎或文档内核。
 

@@ -4,7 +4,7 @@
 
 import type { BrushEngineId, DocumentSnapshot, DocumentView } from "@hcp/brush-api";
 import type { GalleryLibrary } from "@hcp/gallery";
-import { abcbruBlob, createAbcbruPackage, readAbcbruFile } from "@hcp/gallery";
+import { abcbruBlob, base64ToBytes, createAbcbruPackage, hcpcan, readAbcbruFile } from "@hcp/gallery";
 import {
   ColorPairState,
   RecentColors,
@@ -33,6 +33,7 @@ import {
 import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
 import { shellScale } from "./shell-scale";
 import type { BoardBridge } from "./board/board-ui";
+import { openExportFormatDialog, type ExportFormat } from "./board/export-dialog";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { createBrushCursor } from "./ui/brush-cursor";
 import { createBrushSizePreview } from "./ui/brush-size-preview";
@@ -49,7 +50,7 @@ import {
   runTimelapseExport,
 } from "./timelapse";
 import { isStatusDebugEnabled } from "./util/debug";
-import { saveBlobAs } from "./util/download";
+import { saveBlobAs, type SaveFileKind } from "./util/download";
 
 /**
  * Single-letter tool shortcuts (lowercase key → rail entry). Photoshop/Krita
@@ -125,6 +126,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Shows while strokes are being written into the active layer's mask. */
   const maskBadge = root.querySelector<HTMLElement>("[data-mask-badge]");
   const brushCursor = createBrushCursor(stage);
+  /** Marching ants + invert/clear chrome. Declared before the viewport so onChange can reach it. */
+  let selectionOverlay: SelectionOverlayHandle | null = null;
 
   // View math is in Rust. This shell only writes the CSS transform. The engine stays 1:1.
   const viewport = createCanvasViewport({
@@ -138,6 +141,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         zoomBadge.textContent = degrees === 0 ? `${percent}%` : `${percent}% · ${degrees}°`;
       }
       brushCursor.setScale(state.scale);
+      selectionOverlay?.followView();
     },
   });
 
@@ -150,8 +154,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let edgeSliders: EdgeSliderHandle | null = null;
   /** Stroke routing; assigned once the chrome exists (callbacks above may read it). */
   let canvasPointer: CanvasPointerHandle | null = null;
-  /** Marching ants + invert/clear chrome for the document selection. */
-  let selectionOverlay: SelectionOverlayHandle | null = null;
   /** Chrome hidden for canvas-first painting (also toggled by a four-finger tap). */
   let uiHidden = false;
   /** Coalesced size UI; must be initialized before any applyEntry → syncToolbar. */
@@ -308,16 +310,23 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     };
     const stroke = history.takeStrokeRecord?.() ?? null;
     const layers = history.takeLayerRecords?.() ?? [];
-    const presetId = activeEntryId;
-    if (stroke) pendingHistory.push({ kind: "stroke", payload: { ...stroke, presetId }, timelapse: true });
+    if (stroke) {
+      const recorded = stroke as { presetId?: string };
+      const presetId = findEntry(activeEntryId)?.presetId || recorded.presetId;
+      pendingHistory.push({
+        kind: "stroke",
+        payload: { ...stroke, ...(presetId ? { presetId } : {}) },
+        timelapse: true,
+      });
+    }
     for (const record of layers) {
       pendingHistory.push({ kind: "layer", payload: record, timelapse: true });
     }
     scheduleHistoryFlush();
     autosave.schedule();
     syncHistoryButtons();
-    // Selection ants can wait a frame; mask bytes are unchanged by a paint stroke.
-    requestAnimationFrame(() => selectionOverlay?.sync());
+    // A stroke does not change the mask. Only the buttons need the new view.
+    requestAnimationFrame(() => selectionOverlay?.followView());
   }
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
@@ -350,6 +359,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * preview PNG on the hot path — strip chrome can refresh on the next idle.
    */
   function layerViews(thumbs = true): LayerView[] {
+    const activeId = engine.activeLayerId();
+    const previous = new Map(bridge.ui.layers.map((layer) => [layer.id, layer.thumbnail]));
     return engine.listLayers().map((layer) => ({
       id: layer.id,
       name: layer.name,
@@ -360,8 +371,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       parentId: layer.parentId,
       blend: layer.blend,
       maskEnabled: layer.maskEnabled,
+      // Only the active layer is re-encoded. Other rows keep the last PNG so an
+      // idle pass does not toDataURL the whole stack.
       thumbnail:
-        !thumbs || layer.kind === "group" ? null : engine.layerThumbnail?.(layer.id, 96) ?? null,
+        layer.kind === "group"
+          ? null
+          : !thumbs
+            ? previous.get(layer.id) ?? null
+            : layer.id === activeId
+              ? engine.layerThumbnail?.(layer.id, 96) ?? previous.get(layer.id) ?? null
+              : previous.get(layer.id) ?? null,
     }));
   }
 
@@ -421,7 +440,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         scheduleLayerThumbs();
         return;
       }
-      renderLayers({ thumbs: true });
+      const preview = (engine as { previewLayer?: (id: string, max: number) => Promise<string | null> }).previewLayer;
+      void (async () => {
+        if (preview) {
+          const id = engine.activeLayerId();
+          if (id) await preview.call(engine, id, 96);
+        }
+        renderLayers({ thumbs: true });
+      })();
     };
     const requestIdle = (window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -489,6 +515,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     for (const strip of bridge.apis.layerStrips) strip.closeDetail();
   }
 
+  /**
+   * Runs `follow` after the paint worker has applied queued layer and stroke jobs.
+   * Main-thread mode resolves on the next microtask, after synchronous records exist.
+   */
+  function afterEngine(follow: () => void): void {
+    const idle = (engine as { whenIdle?: () => Promise<void> }).whenIdle?.();
+    if (idle && typeof idle.then === "function") void idle.then(follow);
+    else follow();
+  }
+
   /** Runs a layer command against the active layer. */
   function runLayerAction(action: LayerAction): void {
     const active = engine.activeLayerId();
@@ -512,8 +548,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         }).then((ok) => {
           if (!ok) return;
           engine.clearLayer(active);
-          noteEdit();
-          renderLayers();
+          afterEngine(() => {
+            noteEdit();
+            renderLayers();
+          });
         });
         return;
       case "delete":
@@ -525,61 +563,89 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         }).then((ok) => {
           if (!ok) return;
           engine.deleteLayer(active);
-          noteEdit();
-          renderLayers();
+          afterEngine(() => {
+            noteEdit();
+            renderLayers();
+          });
         });
         return;
     }
     // add / move / merge all changed the stack.
-    noteEdit();
-    renderLayers();
+    afterEngine(() => {
+      noteEdit();
+      renderLayers();
+    });
   }
 
   /** Layer intents shared by the dock strip and the mobile drawer strip. */
   bridge.actions.layers = {
     select: (id, keepOpen) => {
       engine.setActiveLayer(id);
-      renderLayers();
-      // Preview taps keep a transient mobile drawer open for the second tap
-      // that reveals the layer menu; row taps close it as before.
-      if (!keepOpen) bridge.apis.layerDrawer?.notifySelection();
+      afterEngine(() => {
+        renderLayers();
+        // Preview taps keep a transient mobile drawer open for the second tap
+        // that reveals the layer menu; row taps close it as before.
+        if (!keepOpen) bridge.apis.layerDrawer?.notifySelection();
+      });
     },
     toggleVisible: (id) => {
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       engine.setLayerVisible(id, !layer.visible);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     toggleLock: (id) => {
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       engine.setLayerLocked(id, !layer.locked);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     rename: (id, name) => {
       engine.renameLayer(id, name);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     opacityCommit: (id, percent) => {
       engine.setLayerOpacity(id, percent / 100);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     createGroup: () => {
       engine.createGroup?.();
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     wrapInGroup: (id) => {
       // Wrap means: new group on top, the layer becomes its only child.
-      const groupId = engine.createGroup?.();
-      if (groupId) engine.setLayerParent?.(id, groupId);
-      engine.setActiveLayer(id);
-      noteEdit();
-      renderLayers();
+      const layered = engine as typeof engine & {
+        applyLayer?: (body: { op: string; [key: string]: unknown }) => Promise<{ ok: boolean; active: string }>;
+      };
+      void (async () => {
+        if (layered.applyLayer) {
+          const created = await layered.applyLayer({ op: "group", name: "" });
+          if (created.ok && created.active) engine.setLayerParent?.(id, created.active);
+        } else {
+          const groupId = engine.createGroup?.();
+          if (groupId) engine.setLayerParent?.(id, groupId);
+        }
+        engine.setActiveLayer(id);
+        afterEngine(() => {
+          noteEdit();
+          renderLayers();
+        });
+      })();
     },
     unparent: (id) => {
       const layer = engine.listLayers().find((item) => item.id === id);
@@ -590,13 +656,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       } else {
         engine.setLayerParent?.(id, "");
       }
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     blend: (id, mode) => {
       engine.setLayerBlend?.(id, mode);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     toggleMask: (id) => {
       const layer = engine.listLayers().find((item) => item.id === id);
@@ -607,16 +677,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       if (!enabled && engine.activeLayerId() === id && isMaskEditing()) {
         engine.setMaskEditing?.(false);
       }
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     toggleMaskEditing: (id) => {
       engine.setActiveLayer(id);
       const next = !isMaskEditing();
       engine.setMaskEditing?.(next);
       if (next) ensureMaskCapableTool();
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     action: runLayerAction,
     // Drag-and-drop needs absolute placement; engines without `insertLayer`
@@ -629,8 +703,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
               : engine.insertLayer?.(ids[0] || "", parentId, index);
           if (!ok) return;
           engine.setActiveLayer(ids[ids.length - 1] || ids[0] || "");
-          noteEdit();
-          renderLayers();
+          afterEngine(() => {
+            noteEdit();
+            renderLayers();
+          });
         }
       : undefined,
   };
@@ -825,7 +901,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       engine.setParams({
         tool: entry.tool,
         filled: entry.filled != null ? entry.filled : engine.getParams().filled,
-        dynamics: entry.dynamics,
+        presetId: entry.presetId,
       });
       // Fill and gradient have no mask semantics; picking them leaves mask mode
       // instead of silently painting the layer while the badge says otherwise.
@@ -895,12 +971,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   edgeSliders = createEdgeSliders({
     getSize: () => engine.getParams().size,
     setSize: (size) => applySize(String(size)),
-    getOpacity: () => engine.getParams().dynamics?.opacity ?? 1,
+    getOpacity: () => engine.getParams().opacity ?? 1,
     setOpacity: (opacity) => {
-      const current = engine.getParams().dynamics?.opacity ?? 1;
+      const current = engine.getParams().opacity ?? 1;
       if (Math.round(current * 100) === Math.round(opacity * 100)) return;
-      const dynamics = engine.getParams().dynamics ?? {};
-      engine.setParams({ dynamics: { ...dynamics, opacity } });
+      engine.setParams({ opacity });
     },
   });
 
@@ -955,7 +1030,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const entry = findEntry(activeEntryId);
       const group = findGroupByEntry(activeEntryId);
       const toolLabel = [group?.label, entry?.label].filter(Boolean).join(" · ") || params.tool;
-      setStatus(`引擎 ${engine.id} · ${toolLabel} · 压感 ${caps.pressure ? "开" : "关"}`);
+      const where = (engine as { runtimeNote?: string }).runtimeNote;
+      setStatus(`引擎 ${engine.id}${where ? ` · ${where}` : ""} · ${toolLabel} · 压感 ${caps.pressure ? "开" : "关"}`);
     }
   }
 
@@ -993,16 +1069,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /** Applies the queued undo/redo burst, then schedules non-visual chrome work. */
-  function flushHistoryBurst(): void {
+  async function flushHistoryBurst(): Promise<void> {
     historyBurstQueued = false;
     const delta = historyBurst;
     historyBurst = 0;
     if (!delta) return;
 
-    const runner = engine as { runHistory?: (steps: number) => number };
+    const runner = engine as { runHistory?: (steps: number) => number | Promise<number> };
     let moved = 0;
     if (typeof runner.runHistory === "function") {
-      moved = runner.runHistory(delta);
+      const result = runner.runHistory(delta);
+      moved = typeof result === "number" ? result : await result;
     } else if (delta < 0) {
       while (moved > delta && engine.undo()) moved -= 1;
     } else {
@@ -1134,6 +1211,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       canvasPointer?.cancel();
       brushCursor.setVisible(false);
       closeLayerDetails();
+      viewport.beginGesture();
     },
     /** One pinch step: drag by the midpoint, zoom and rotate around it. */
     onPinch(change): void {
@@ -1154,13 +1232,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       else if (fingers === 3) performRedo();
       else setUiHidden(!uiHidden);
     },
-    /** A short moving pinch discards its zoom and refits the canvas. */
-    onQuickPinch(): void {
-      fit();
-      noteView();
-    },
-    /** A finished slow pinch should land in the next draft. */
+    /** A finished pinch keeps its zoom and lands in the next draft. */
     onGestureEnd(info): void {
+      viewport.endGesture();
       if (info.changed) noteView();
     },
   });
@@ -1177,12 +1251,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
     noteView,
     syncToolbar: syncToolbarFromEngine,
-    commitEdit: () => noteEdit(),
+    commitEdit: () => {
+      noteEdit();
+      afterEngine(() => {
+        syncHistoryButtons();
+        selectionOverlay?.sync();
+      });
+    },
     hideCursor: () => brushCursor.setVisible(false),
   });
 
   selectionOverlay = createSelectionOverlay({
-    stage,
+    surface,
     engine,
     getSize: () => ({ width: canvas.width, height: canvas.height }),
     isBusy: () => (canvasPointer?.isDrawing() ?? false) || (edgeSliders?.isDragging() ?? false),
@@ -1193,6 +1273,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   selectionOverlay.sync();
 
+  /** Wheel settles into one draft write instead of a save per tick. */
+  let wheelSettle = 0;
+
+  /** Records the view once the wheel has been still for a moment. */
+  function settleWheel(): void {
+    if (wheelSettle) window.clearTimeout(wheelSettle);
+    wheelSettle = window.setTimeout(() => {
+      wheelSettle = 0;
+      viewport.endGesture();
+      noteView();
+    }, 160);
+  }
+
   /** Wheel: ctrl/trackpad pinch zooms, shift or horizontal delta pans. */
   function onWheel(event: WheelEvent): void {
     if (bridge.apis.popup?.isOpen()) return;
@@ -1201,14 +1294,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
     const deltaX = event.deltaX * unit;
     const deltaY = event.deltaY * unit;
+    viewport.beginGesture();
     if (event.shiftKey || Math.abs(deltaX) > Math.abs(deltaY)) {
       // Wheel deltas are client (visual) px; panBy wants stage px.
       viewport.panBy(-(event.shiftKey && deltaX === 0 ? deltaY : deltaX) / shellScale(), 0);
-      noteView();
+      settleWheel();
       return;
     }
     viewport.zoomBy(Math.exp(-deltaY * 0.0015), { clientX: event.clientX, clientY: event.clientY });
-    noteView();
+    settleWheel();
   }
 
   /** Keeps the ring on the pointer and hides it on touch or view tools. */
@@ -1242,8 +1336,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // The badge doubles as a way out of mask mode without reopening the menu.
   maskBadge?.addEventListener("click", () => {
     engine.setMaskEditing?.(false);
-    noteEdit();
-    renderLayers();
+    afterEngine(() => {
+      noteEdit();
+      renderLayers();
+    });
   });
 
   /**
@@ -1332,7 +1428,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           id: entry.id,
           label: entry.label,
           tool: entry.tool,
-          dynamics: entry.dynamics ?? {},
+          presetId: entry.presetId,
           icon: entry.icon,
         },
       ];
@@ -1370,6 +1466,102 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       notify(`导入失败：${err instanceof Error ? err.message : String(err)}`, "error");
     });
   });
+
+  /** File name stem from the document title, safe for a save dialog. */
+  function exportStem(): string {
+    return docTitle.replace(/[\\/:*?"<>|]/g, " ").trim() || "未命名";
+  }
+
+  /**
+   * Turns the composited PNG into a JPEG on a white sheet.
+   * JPEG has no alpha, so paper shows through any transparent pixels.
+   */
+  async function compositeAsJpeg(png: Blob): Promise<Blob> {
+    const bitmap = await createImageBitmap(png);
+    const scratch = document.createElement("canvas");
+    scratch.width = bitmap.width;
+    scratch.height = bitmap.height;
+    const ctx = scratch.getContext("2d");
+    if (!ctx) {
+      bitmap.close();
+      throw new Error("无法导出 JPG");
+    }
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, scratch.width, scratch.height);
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => scratch.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) throw new Error("无法导出 JPG");
+    return blob;
+  }
+
+  /**
+   * Packs the current snapshot into an `.hcpcan` zip the gallery can open again.
+   */
+  async function exportHcpcanBlob(): Promise<Blob> {
+    if (!engine.exportSnapshot) throw new Error("当前引擎不能导出工程");
+    const snapshot = await engine.exportSnapshot({ previews: false });
+    const history = (snapshot.strokes || []).find((item) => {
+      if (!item || typeof item !== "object") return false;
+      const entry = item as { kind?: unknown; data?: unknown };
+      return entry.kind === "core-history-v1" && typeof entry.data === "string" && entry.data.length > 0;
+    }) as { data: string } | undefined;
+    if (!history) throw new Error("当前画面还不能写成工程文件");
+    const parsed = JSON.parse(
+      hcpcan(
+        JSON.stringify({
+          op: "create",
+          documentId,
+          width: snapshot.width,
+          height: snapshot.height,
+          background: snapshot.background,
+          documentBase64: history.data,
+        }),
+      ),
+    ) as { ok?: boolean; zipBase64?: string; error?: string };
+    if (!parsed.ok || !parsed.zipBase64) throw new Error(parsed.error || "无法导出 HCPCAN");
+    return new Blob([base64ToBytes(parsed.zipBase64) as BlobPart], { type: "application/octet-stream" });
+  }
+
+  /**
+   * Downloads the open painting in the format the user picked.
+   * The gallery copy is left as it is.
+   */
+  async function exportDocumentFile(format: ExportFormat): Promise<void> {
+    const stem = exportStem();
+    const kinds: Record<ExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
+      png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
+      jpg: { fileName: `${stem}.jpg`, kind: { description: "JPEG", mime: "image/jpeg", extension: ".jpg" }, label: "JPG" },
+      hcpcan: {
+        fileName: `${stem}.hcpcan`,
+        kind: { description: "HCP 工程", mime: "application/octet-stream", extension: ".hcpcan" },
+        label: "HCPCAN",
+      },
+      psd: {
+        fileName: `${stem}.psd`,
+        kind: { description: "Photoshop PSD", mime: "image/vnd.adobe.photoshop", extension: ".psd" },
+        label: "PSD",
+      },
+    };
+    const spec = kinds[format];
+    let blob: Blob;
+    if (format === "png") {
+      blob = await engine.exportComposite();
+    } else if (format === "jpg") {
+      blob = await compositeAsJpeg(await engine.exportComposite());
+    } else if (format === "hcpcan") {
+      blob = await exportHcpcanBlob();
+    } else {
+      if (!engine.exportPsd) {
+        notify("当前引擎不能导出 PSD", "info");
+        return;
+      }
+      const bytes = await engine.exportPsd();
+      blob = new Blob([bytes as BlobPart], { type: spec.kind.mime });
+    }
+    const saved = await saveBlobAs(blob, spec.fileName, spec.kind);
+    if (saved) notify(`已导出 ${spec.label}`, "success");
+  }
 
   /**
    * Reads `.hcpcan` history, opens the export dialog, encodes a video, and saves it.
@@ -1570,6 +1762,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     topbarMore?.classList.remove("is-open");
     topbarMoreBtn?.setAttribute("aria-expanded", "false");
   });
+  root.querySelector("#exportBtn")?.addEventListener("click", () => {
+    topbarMore?.classList.remove("is-open");
+    topbarMoreBtn?.setAttribute("aria-expanded", "false");
+    void openExportFormatDialog()
+      .then((format) => (format ? exportDocumentFile(format) : undefined))
+      .catch((err) => {
+        notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      });
+  });
   root.querySelector("#timelapseExportBtn")?.addEventListener("click", () => {
     topbarMore?.classList.remove("is-open");
     topbarMoreBtn?.setAttribute("aria-expanded", "false");
@@ -1632,8 +1833,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   });
 
+  /**
+   * Engine switch: only `core` and `stub` exist now, and the choice lives in the
+   * URL so a reload picks it up. `stub` is a deliberate debugging fallback.
+   */
   engineSelect?.addEventListener("change", () => {
-    const next = engineSelect.value === "ink" || engineSelect.value === "stub" ? engineSelect.value : "core";
+    const next = engineSelect.value === "stub" ? "stub" : "core";
     const url = new URL(window.location.href);
     url.searchParams.set("engine", next);
     url.searchParams.set("doc", documentId);
@@ -1680,11 +1885,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       event.preventDefault();
       // Say why when nothing merged: a group directly below blocks the merge,
       // and silently doing nothing reads like a broken shortcut.
-      if (!engine.mergeLayerDown(engine.activeLayerId())) {
+      const merged = engine.mergeLayerDown(engine.activeLayerId());
+      const remote = (engine as { runtimeNote?: string }).runtimeNote === "后台";
+      if (!merged && !remote) {
         notify("下方没有可合并的图层（组不能作为合并目标）", "info");
       } else {
-        noteEdit();
-        renderLayers();
+        afterEngine(() => {
+          noteEdit();
+          renderLayers();
+        });
       }
       return;
     }

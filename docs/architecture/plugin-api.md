@@ -50,7 +50,7 @@
 | A2 | v0 只提供 `hcp.net.fetch`（HTTP/HTTPS + 域名白名单），**不注册 Pyawa 原始 `net` 域** | 安全边界 |
 | A3 | v0 工具插件只能通过宿主笔刷/矢量图元作画，**不能读像素** | 性能与安全 |
 | A4 | 面板 UI 使用 HCP 自有的声明式控件树，不使用 HTML | 三端一致、XSS |
-| A5 | 插件文档数据统一放在 `.abccan` 的 `plugin_data[plugin_id]` 中，宿主原样保留 | 往返兼容 |
+| A5 | 插件文档数据统一放在 `.hcpcan` 的 `plugin_data[plugin_id]` 中（manifest 或独立成员），宿主原样保留 | 往返兼容 |
 | A6 | 长时间任务统一用 `hcp.tasks.map()` 的宿主驱动模型，插件不拥有线程/事件循环 | 响应性与取消 |
 | A7 | 笔刷引擎替换**不属于** Pyawa 插件 API；未来如需，走受信任的原生/WASM 模块通道 | 与方针 §5 的边界 |
 
@@ -64,7 +64,7 @@
 |----|------|--------------|
 | G1 | 三端同一套插件 | 同一个 `.hcp-plugin` 包在原生测试宿主与 Web/WASM 宿主跑出相同结果 |
 | G2 | 默认安全 | 未授权的文件/网络/图库调用失败；插件无法注入 UI 脚本；沙箱越界测试通过 |
-| G3 | 文档一致 | 插件修改可撤销/重做；异常时事务回滚；`.abccan` 往返不丢插件数据 |
+| G3 | 文档一致 | 插件修改可撤销/重做；异常时事务回滚；`.hcpcan` 往返不丢插件数据 |
 | G4 | 可演进 | 扩展点 ID 与载荷有版本；废弃有窗口；IDL 与 `.pyi` 由同一来源生成 |
 | G5 | 可测试 | 提供宿主无关的契约测试与假宿主；权限矩阵、预算、取消均可自动化 |
 | G6 | 对 Python 作者自然 | 常规 Python 写法可完成面板、命令、批量导出、笔刷预设四类插件 |
@@ -74,6 +74,7 @@
 
 - 不做任意原生代码/动态库加载。插件是 Pyawa 脚本，不是 `cdylib`。
 - 不做 JS/TS 插件，也不向页面暴露 `window.hcp`。Web 只是同一 WASM 宿主的壳。
+- **暂不做 Lua（或其它第二脚本运行时）**；与方针 D4 一致。清单 `entry` 只认 Pyawa。
 - 不做任意 HTML/CSS/iframe、DOM 访问、原生窗口句柄。
 - 不默认开放文件系统、网络、进程、终端、剪贴板。
 - 不实现协作房间/信令；`hcp.collab.provider` 只保留 ID 与形状。
@@ -149,7 +150,7 @@ Pyawa 的边界规则要求「跨 ABI 只传裸数据与不透明句柄」，Pyt
 
 | 名称 | 消费者 | 机制 | 状态 |
 |------|--------|------|------|
-| **笔刷引擎契约** | 笔刷实现者（ink / stub / 未来 hokusai） | TS `BrushEngine` / Rust `BrushEngine` trait，由宿主工厂创建 | 已有；属于内部/集成边界 |
+| **笔刷引擎契约** | 笔刷实现者（core / stub） | TS `BrushEngine` / Rust `BrushEngine` trait，由宿主工厂创建 | 已有；属于内部/集成边界 |
 | **插件 API** | Pyawa 插件作者 | `hcp.*` 宿主函数 + 扩展点注册 + 权限代理 | 本文；P5 实现 |
 
 **硬规则：** 插件不能实现 `BrushEngine`，也不能拿到引擎实例。插件想扩展笔刷，v0 只允许**数据型笔刷预设**（`.abcbru`）；真正的引擎替换走未来的受信任模块通道（A7）。
@@ -429,7 +430,7 @@ task.on_done(lambda results: hcp.ui.notify(f"导出完成：{len(results)} 个")
 | UI 欺骗 | 插件画一个「输入密码」的假界面 | 禁止 HTML/CSS；面板带插件名；系统级确认框由壳渲染 |
 | 供应链 | 包被替换、升级塞新权限 | 本地期显示未验证；未来签名 + 哈希；权限 diff 重审 |
 | 沙箱逃逸 | 通过 `ctypes` / `proc` / 原始 socket 逃逸 | Pyawa 能力层默认封闭；不注册危险域；禁止原生扩展 |
-| 文档损坏 | 插件写坏 `.abccan` | 插件只能经命令/导出 API；保存由核心 `hcp-file` 权威执行；事务异常回滚 |
+| 文档损坏 | 插件写坏 `.hcpcan` | 插件只能经命令/导出 API；保存由核心 `hcp-file` 权威执行；事务异常回滚 |
 
 ---
 
@@ -591,19 +592,14 @@ hcp.formats.register_exporter(
 ```json
 {
   "format": "abcbru",
-  "version": 0,
+  "version": 1,
   "presets": [
     {
       "id": "org.example.brush.stamp",
       "label": "Stamp",
       "tool": "brush",
-      "dynamics": {
-        "thinning": 0.2,
-        "smoothing": 0.4,
-        "opacity": 1,
-        "flow": 0.8,
-        "spacing": 0.18
-      }
+      "presetId": "classic/pen",
+      "icon": "star"
     }
   ]
 }
@@ -781,7 +777,7 @@ hcp.storage.delete("last_folder")
 hcp.storage.keys()
 ```
 
-- 每个插件独立命名空间；Web 落 OPFS，原生落应用数据目录。
+- 每个插件独立命名空间；Web 落 IndexedDB，原生落应用数据目录。
 - 值必须是 JSON 兼容类型；单键建议 ≤64 KB，总配额建议 ≤5 MB（待定）。
 - 存储版本由插件自己管理；宿主不迁移。
 
@@ -903,8 +899,8 @@ def on_panel_event(panel_id, event):
 | 维度 | 桌面 / 移动（原生） | Web（WASM） |
 |------|----------------------|-------------|
 | Pyawa 运行时 | 核心内嵌 | 核心编译为 WASM，跑在 Web Worker（建议） |
-| 插件文件 | 应用数据目录 / 用户选择 | OPFS / 文件选择器 |
-| `hcp.fs` | 操作系统能力根 | OPFS + File System Access（能力允许时） |
+| 插件文件 | 应用数据目录 / 用户选择 | IndexedDB / 文件选择器 |
+| `hcp.fs` | 操作系统能力根 | IndexedDB + File System Access（能力允许时） |
 | `hcp.net` | 宿主 HTTP 客户端 | `fetch`，受 CORS/同源限制 |
 | UI | 原生控件 | DOM 渲染器 |
 | 对话框 | 系统/原生 | HTML 对话框 |
@@ -917,7 +913,7 @@ def on_panel_event(panel_id, event):
 
 1. **同一插件包**，不按端拆 API；插件必须在 `activate` 里检查 `hcp.app.capabilities`，缺能力时用 `Unsupported` 降级。
 2. **Web 不得把 Pyawa 跑在主线程**；建议独立 Worker，宿主通过消息传递同步/异步调用。面板更新通过同一 Worker 回传。
-3. **Web 文件权限**：OPFS 是虚拟根；用户授权目录时按作用域映射；刷新后句柄可能失效，插件必须处理 `PermissionDenied`/重新选择。
+3. **Web 文件权限**：IndexedDB 是虚拟根；用户授权目录时按作用域映射；刷新后句柄可能失效，插件必须处理 `PermissionDenied`/重新选择。
 4. **Web 网络**：即使清单允许，CORS 仍可能失败；插件应把 `hcp.net.fetch` 的错误原样展示，不要假设桌面能通 Web 一定能通。
 5. **Web 内存**：大文档 + 插件同时存在时，宿主应限制插件堆内存并优先保证绘画；配额超限抛 `QuotaExceeded`。
 6. **一致性测试**：同一示例插件在原生测试宿主与 Web 宿主上跑同一脚本，输出/文档结果必须一致（允许平台能力差异，但必须显式返回 `Unsupported`）。
@@ -978,7 +974,7 @@ def on_panel_event(panel_id, event):
 
 ### 12.2 文档完整性
 
-- 插件不能直接写 `.abccan` 字节；保存由 `hcp-file` 权威执行。
+- 插件不能直接写 `.hcpcan` 字节；保存由 `hcp-file` 权威执行。
 - 插件的写入进入命令缓冲；提交前由核心校验（图层存在、锁定、选区、文档状态）。
 - 事务异常默认回滚；不允许插件关闭自动保存/崩溃恢复。
 - 导入器构建文档必须走 `hcp.doc.create`，不能绕过文档模型。
@@ -1005,8 +1001,9 @@ def on_panel_event(panel_id, event):
 | 现有 | 现在是什么 | 与插件 API 的关系 |
 |------|------------|-------------------|
 | `packages/brush-api` | TS 笔刷引擎契约 | **不是**插件 API；未来由 Rust `hcp-brush-api` 接替 |
-| `packages/brush-engine-ink` / `stub` | 引擎实现 | 插件不能 import；未来由核心调度 |
-| `packages/gallery` | Web OPFS 图库过渡实现 | 插件通过 `hcp.gallery` 访问，未来换 `hcp-gallery` |
+| `packages/brush-engine-stub` | 调试用引擎实现 | 插件不能 import；产品只走 `core` |
+| `crates/hcp-brush` + `third_party/hokusai` | **唯一笔刷实现**（`.myb` 预设，纯 Rust，wasm/FFI 共用） | 插件只能提供数据型预设，不能替换实现 |
+| `packages/gallery` | Web 图库壳（IndexedDB 字节存储 + wasm 调用） | 插件通过 `hcp.gallery` 访问；索引权威在 `hcp-gallery` |
 | `apps/app-web` | Web 壳 + TS 过渡画板 | 未来只做渲染/平台适配；不放插件运行时 |
 | `crates/hcp-*` | Rust 骨架 | `hcp-plugin-host` 将依赖这些域 |
 
@@ -1018,8 +1015,8 @@ crates/
   hcp-plugin-host/      # Pyawa 嵌入、生命周期、能力代理、调度、审计
   hcp-document/         # 文档/图层/命令/撤销
   hcp-brush-api/        # 笔刷契约（非插件）
-  hcp-brush-ink/        # 默认笔刷
-  hcp-file/             # .abccan/.abcbru 权威读写
+  hcp-brush/            # 默认（且唯一）笔刷：hokusai + .myb
+  hcp-file/             # .hcpcan/.abcbru 权威读写
   hcp-gallery/          # 图库索引
   hcp-animation/        # 动画（P3 后）
   hcp-collab-api/       # 协作接口（无默认实现）
@@ -1192,21 +1189,14 @@ def safe_name(title):
 ```json
 {
   "format": "abcbru",
-  "version": 0,
+  "version": 1,
   "presets": [
     {
       "id": "org.hcp.examples.stamp-brush.stamp",
       "label": "Stamp",
       "tool": "brush",
-      "icon": "star",
-      "dynamics": {
-        "thinning": 0.1,
-        "smoothing": 0.3,
-        "opacity": 1,
-        "flow": 0.85,
-        "spacing": 0.2,
-        "randomJitter": 0.05
-      }
+      "presetId": "classic/pen",
+      "icon": "star"
     }
   ]
 }
@@ -1224,7 +1214,7 @@ def safe_name(title):
 | **P5.1 宿主骨架** | `hcp-plugin-host` 加载本地包；Pyawa 实例；清单校验；日志/通知 | 原生测试宿主能激活 Hello 插件；无权限调用被拒绝 |
 | **P5.2 文档与面板** | `hcp.doc` / 图层 / 笔刷 / 颜色只读+写；事务；撤销；声明式面板 | 面板可改图层属性并撤销；异常回滚；句柄失效测试通过 |
 | **P5.3 任务与格式** | `hcp.tasks`、事件、图库只读、导入/导出流 | 批量导出示例可取消/进度；导入器可创建文档；权限矩阵通过 |
-| **P5.4 Web 对等** | WASM 宿主 + Worker；OPFS/文件选择；同一包跑通 | 原生与 Web 同一示例结果一致；权限拒绝一致；无主线程阻塞 |
+| **P5.4 Web 对等** | WASM 宿主 + Worker；IndexedDB/文件选择；同一包跑通 | 原生与 Web 同一示例结果一致；权限拒绝一致；无主线程阻塞 |
 | **P5.5 资源与文档** | `.abcbru` 贡献；SDK 文档；三个官方示例 | 三个示例安装即用；API 文档与桩齐全；CI 契约测试绿 |
 
 ### 15.2 验收清单（P5 出口）
@@ -1235,7 +1225,7 @@ def safe_name(title):
 - [ ] 面板控件树在三端可渲染；无 HTML/CSS/JS 注入路径；主题跟随宿主 token。
 - [ ] 工具插件不能读写像素；锁定图层/选区规则由宿主强制执行。
 - [ ] 长任务可取消；超预算回调按中断处理；插件崩溃不带走宿主。
-- [ ] `.abccan` 往返保留 `plugin_data`；插件升级新增权限会重新授权。
+- [ ] `.hcpcan` 往返保留 `plugin_data`；插件升级新增权限会重新授权。
 - [ ] 三个官方示例（面板/批量导出/笔刷包）在原生与 Web 均通过。
 - [ ] IDL 与 `.pyi` 一致；扩展点/权限 ID 无重复；契约测试在 CI 中运行。
 
@@ -1262,6 +1252,7 @@ def safe_name(title):
 | Q8 | 协作提供者形状 | 只读事件 / 完整冲突策略 | 保留 ID，暂不定实现 |
 | Q9 | Pyawa 许可证 | 核对上游 LICENSE 后再分发 | 发布前必须澄清（方针 §8.2） |
 | Q10 | 预算具体数值 | 本文建议值 / 按实测调 | 先按 §5.3，P5.2 用真实插件压测后定稿 |
+| Q11 | 是否同时支持 Lua | Pyawa 唯一 / Lua+Pyawa 双运行时 | **已决（2026-12-15）：暂不需要 Lua**；P5 仅 Pyawa。再议须改方针 D4 |
 
 ---
 

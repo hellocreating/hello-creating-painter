@@ -4,11 +4,16 @@
  */
 
 import init, {
+  core_dirty_rects,
   core_document_export,
+  core_document_export_draft,
   core_document_import,
+  core_export_psd,
   core_frame,
   core_frame_rect,
   core_last_dirty,
+  core_selection_info,
+  core_set_brush,
   core_layer,
   core_layer_rgba,
   core_load_rgba,
@@ -17,7 +22,6 @@ import init, {
   core_picked,
   core_redo,
   core_selection_clear,
-  core_selection_info,
   core_selection_invert,
   core_selection_mask,
   core_stroke,
@@ -74,11 +78,37 @@ export type WorkerRequest =
   | { id: number; op: "selectionMask" }
   | { id: number; op: "selectionInvert" }
   | { id: number; op: "selectionClear" }
-  | { id: number; op: "view"; state: string; command: string };
+  | { id: number; op: "view"; state: string; command: string }
+  | { id: number; op: "setBrush"; presetId: string }
+  | { id: number; op: "history"; delta: number }
+  | { id: number; op: "exportPsd" }
+  | { id: number; op: "documentExportDraft" };
 
 export type WorkerResponse =
   | { id: number; ok: true; result?: unknown; transfer?: ArrayBuffer[] }
   | { id: number; ok: false; error: string };
+
+/**
+ * Flushes tiles and composites each dirty band.
+ * One buffer so the main thread can blit every rectangle from a single transfer.
+ */
+function presentDirty(): { rects: number[]; pixels: Uint8Array; selection: string } {
+  const rects = Array.from(core_dirty_rects());
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (let i = 0; i + 3 < rects.length; i += 4) {
+    const part = new Uint8Array(core_frame_rect(rects[i]!, rects[i + 1]!, rects[i + 2]!, rects[i + 3]!));
+    parts.push(part);
+    total += part.length;
+  }
+  const pixels = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    pixels.set(part, at);
+    at += part.length;
+  }
+  return { rects, pixels, selection: core_selection_info() };
+}
 
 /** Handles one RPC from the paint bridge. */
 async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
@@ -91,38 +121,64 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_open(msg.width, msg.height, msg.red, msg.green, msg.blue) };
       case "stroke": {
         const color2 = msg.rgba2 ?? msg.rgba;
+        const painted = core_stroke(
+          msg.phase,
+          msg.x,
+          msg.y,
+          msg.pressure,
+          msg.diameter,
+          msg.rgba[0],
+          msg.rgba[1],
+          msg.rgba[2],
+          msg.rgba[3],
+          color2[0],
+          color2[1],
+          color2[2],
+          color2[3],
+          msg.erase,
+          msg.tool,
+          msg.filled,
+          msg.dtime,
+          msg.xtilt,
+          msg.ytilt,
+        );
+        const presented = presentDirty();
         return {
           id: msg.id,
           ok: true,
-          result: core_stroke(
-            msg.phase,
-            msg.x,
-            msg.y,
-            msg.pressure,
-            msg.diameter,
-            msg.rgba[0],
-            msg.rgba[1],
-            msg.rgba[2],
-            msg.rgba[3],
-            color2[0],
-            color2[1],
-            color2[2],
-            color2[3],
-            msg.erase,
-            msg.tool,
-            msg.filled,
-            msg.dtime,
-            msg.xtilt,
-            msg.ytilt,
-          ),
+          result: { painted, ...presented },
+          transfer: [presented.pixels.buffer],
         };
       }
-      case "strokeBatch":
+      case "strokeBatch": {
+        const painted = core_stroke_batch(msg.phases, msg.coords, msg.colors, msg.tools, msg.flags);
+        const presented = presentDirty();
         return {
           id: msg.id,
           ok: true,
-          result: core_stroke_batch(msg.phases, msg.coords, msg.colors, msg.tools, msg.flags),
+          result: { painted, ...presented },
+          transfer: [presented.pixels.buffer],
         };
+      }
+      case "setBrush":
+        return { id: msg.id, ok: true, result: core_set_brush(msg.presetId) };
+      case "history": {
+        let moved = 0;
+        if (msg.delta < 0) {
+          while (moved > msg.delta && core_undo()) moved -= 1;
+        } else if (msg.delta > 0) {
+          while (moved < msg.delta && core_redo()) moved += 1;
+        }
+        return { id: msg.id, ok: true, result: moved };
+      }
+      case "exportPsd": {
+        const copy = Uint8Array.from(core_export_psd());
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
+      case "documentExportDraft": {
+        const copy = Uint8Array.from(core_document_export_draft());
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
       case "lastDirty": {
         const dirty = core_last_dirty();
         return { id: msg.id, ok: true, result: dirty };

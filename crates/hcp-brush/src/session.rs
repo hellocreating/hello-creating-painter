@@ -2,6 +2,10 @@
 //!
 //! `hcp-wasm` and `hcp-ffi` both call these methods. Brush and eraser dabs come
 //! from hokusai into the open layer. Fill and shapes stay in this crate.
+//!
+//! Layering rule: hokusai is touched from `apply_brush_sample` only. Everything
+//! above it here — when brush settings are applied, when atomics open, what a
+//! dirty rect is, what a shape preview costs — is this crate's job.
 
 use hcp_document::{Document, LayerView};
 use hokusai::{Brush, BrushState, TiledSurface};
@@ -10,7 +14,7 @@ use serde_json::{json, Value};
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand};
 use crate::surface::{DirtyRect, LayerTileSurface};
-use crate::{dab, flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
+use crate::{flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 
 /// Which edge of a pointer gesture this sample is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +64,10 @@ impl Tool {
         }
     }
 
+    /// True for drag-preview tools that need a stroke base to repaint from.
+    fn is_shape(self) -> bool {
+        matches!(self, Self::Line | Self::Rect | Self::Ellipse | Self::Gradient)
+    }
 }
 
 /// One normalized pointer sample plus the brush settings for that dab.
@@ -83,6 +91,133 @@ pub struct Sample {
     pub ytilt: f32,
 }
 
+/// Brush settings as the shell last sent them. Re-applying these to the hokusai
+/// brush reads 60+ settings, so it happens only when one of them changes.
+///
+/// `hokusai_erase` is deliberately never the user's eraser flag: hokusai blends
+/// toward a transparent brush color, which is a no-op for an opaque eraser. Our
+/// eraser and mask strokes instead read dab coverage off the tile alpha, so they
+/// paint normally and the flush decides what to do with that coverage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BrushStyle {
+    diameter: f32,
+    color: [u8; 4],
+    hokusai_erase: bool,
+}
+
+impl BrushStyle {
+    /// Style of the first sample of a stroke.
+    fn of(sample: &Sample) -> Self {
+        Self {
+            diameter: sample.diameter,
+            color: sample.color,
+            hokusai_erase: false,
+        }
+    }
+}
+
+/// The stroke currently being dragged.
+struct StrokeRuntime {
+    brush: Brush,
+    brush_state: BrushState,
+    surface: LayerTileSurface,
+    /// Style last pushed into `brush`; `None` forces a re-apply.
+    style: Option<BrushStyle>,
+    /// Opaque base from the loaded `.myb`, before the shell's alpha scales it.
+    opaque_base: f32,
+    /// When set, replaces the preset hardness (soft vs hard eraser).
+    hardness_override: Option<f32>,
+    /// Union of every rectangle this stroke dirtied (for the undo rect).
+    bounds: Option<DirtyRect>,
+}
+
+impl StrokeRuntime {
+    /// Fresh runtime around the default `.myb` brush.
+    fn new() -> Self {
+        let brush = load_default_brush();
+        let opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
+        Self {
+            brush,
+            brush_state: BrushState::default(),
+            surface: LayerTileSurface::new(),
+            style: None,
+            opaque_base,
+            hardness_override: None,
+            bounds: None,
+        }
+    }
+
+    /// Swaps in a freshly loaded preset and forgets dab state from the previous one.
+    fn install(&mut self, brush: Brush) {
+        self.opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
+        self.brush = brush;
+        self.brush_state = BrushState::default();
+        self.style = None;
+        self.hardness_override = None;
+    }
+
+    /// Applies the sample's brush settings when they differ from the last dab.
+    fn sync_style(&mut self, sample: &Sample) {
+        let style = BrushStyle::of(sample);
+        if self.style == Some(style) {
+            return;
+        }
+        apply_stroke_style(
+            &mut self.brush,
+            style.diameter,
+            style.color,
+            self.opaque_base,
+            self.hardness_override,
+        );
+        self.style = Some(style);
+    }
+
+    /// Runs hokusai for one sample with the atomic batch already open.
+    fn dab(&mut self, doc_width: u32, doc_height: u32, sample: &Sample, is_begin: bool) {
+        self.sync_style(sample);
+        let x = sample.x.clamp(0.0, 1.0) * doc_width as f32;
+        let y = sample.y.clamp(0.0, 1.0) * doc_height as f32;
+        let pressure = if sample.pressure > 0.0 {
+            sample.pressure.min(1.0)
+        } else {
+            0.5
+        };
+        let dtime = if is_begin {
+            sample.dtime.max(5.001)
+        } else if sample.dtime <= 0.0 {
+            0.0001
+        } else {
+            sample.dtime
+        };
+        self.brush.stroke_to(
+            &mut self.brush_state,
+            &mut self.surface,
+            x,
+            y,
+            pressure,
+            sample.xtilt,
+            sample.ytilt,
+            dtime,
+        );
+    }
+
+    /// Notes dirty tiles touched since the last flush into the stroke bounds.
+    fn absorb_dirty(&mut self) {
+        if let Some(piece) = self.surface.dirty_bounds() {
+            self.bounds = Some(match self.bounds {
+                Some(existing) => existing.union(piece),
+                None => piece,
+            });
+        }
+    }
+}
+
+/// Rectangle of the stroke base saved before a shape preview repaints.
+struct ShapeBase {
+    rect: DirtyRect,
+    pixels: Vec<u8>,
+}
+
 struct ShapeDrag {
     tool: Tool,
     start_x: f32,
@@ -92,6 +227,11 @@ struct ShapeDrag {
     color2: [u8; 4],
     erase: bool,
     filled: bool,
+    /// Previous preview rectangle plus the pixels it covered, so a move can
+    /// undo exactly that rectangle instead of the whole layer.
+    previous: Option<ShapeBase>,
+    /// Union of every rectangle the drag painted (the undo hint).
+    bounds: Option<DirtyRect>,
 }
 
 /// In-progress selection gesture (rect corner or lasso polyline).
@@ -109,14 +249,43 @@ pub struct Session {
     shape: Option<ShapeDrag>,
     select: Option<SelectDrag>,
     picked: Option<[u8; 4]>,
-    brush: Brush,
-    brush_state: BrushState,
-    surface: LayerTileSurface,
-    stroke_dirty: Option<DirtyRect>,
+    stroke: StrokeRuntime,
+    /// True while the open document stroke runs through hokusai dabs.
     painting_brush: bool,
+    /// Rectangles produced since the host last asked. Cleared by `take_dirty_rects`.
+    reports: Vec<DirtyRect>,
 }
 
 impl Session {
+    /// Switches the live `.myb`. Eraser ids only change hardness so the same
+    /// tip can be hard or soft. Unknown ids leave the current brush in place.
+    pub fn set_brush(&mut self, preset_id: &str) -> bool {
+        match preset_id {
+            "classic/eraser" => {
+                self.stroke.hardness_override = Some(1.0);
+                self.stroke.style = None;
+                true
+            }
+            "classic/eraser-soft" => {
+                self.stroke.hardness_override = Some(0.2);
+                self.stroke.style = None;
+                true
+            }
+            other => {
+                let Some(brush) = crate::presets::load_preset(other) else {
+                    return false;
+                };
+                self.stroke.install(brush);
+                true
+            }
+        }
+    }
+
+    /// Hardness base currently on the brush, after any eraser override.
+    pub fn brush_hardness(&self) -> f32 {
+        self.stroke.brush.get(hokusai::BrushSetting::Hardness).base_value
+    }
+
     /// Opens a blank document. `paper` is opaque RGB; alpha is forced to 255.
     pub fn open(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
         Ok(Self {
@@ -125,21 +294,34 @@ impl Session {
             shape: None,
             select: None,
             picked: None,
-            brush: load_default_brush(),
-            brush_state: BrushState::default(),
-            surface: LayerTileSurface::new(),
-            stroke_dirty: None,
+            stroke: StrokeRuntime::new(),
             painting_brush: false,
+            reports: Vec::new(),
         })
     }
 
-    /// Flushes deferred brush tiles into the layer, then returns and clears the dirty rect.
-    pub fn take_dirty_rect(&mut self) -> Option<DirtyRect> {
+    /// Flushes deferred brush tiles, then returns every rectangle dirtied since
+    /// the previous call. The list is short: one band per dirty tile row.
+    pub fn take_dirty_rects(&mut self) -> Vec<DirtyRect> {
         self.flush_pending_brush();
-        self.stroke_dirty.take()
+        self.report_stroke_bounds();
+        std::mem::take(&mut self.reports)
     }
 
-    /// Feeds several samples in order. Brush dab spacing and tile flush are batched inside.
+    /// Union of everything dirtied since the previous call, when the host only
+    /// wants one rectangle. Kept for the C ABI and simple callers.
+    pub fn take_dirty_rect(&mut self) -> Option<DirtyRect> {
+        let mut union: Option<DirtyRect> = None;
+        for rect in self.take_dirty_rects() {
+            union = Some(match union {
+                Some(existing) => existing.union(rect),
+                None => rect,
+            });
+        }
+        union
+    }
+
+    /// Feeds several samples in order. Brush dab spacing stays inside hokusai.
     pub fn stroke_many(&mut self, samples: &[Sample]) -> bool {
         if samples.is_empty() {
             return false;
@@ -158,22 +340,51 @@ impl Session {
             Phase::Move => self.move_to(sample),
             Phase::End => self.finish(sample),
             Phase::Cancel => {
-                self.last = None;
-                self.shape = None;
-                self.select = None;
-                self.painting_brush = false;
-                self.stroke_dirty = None;
-                self.surface.clear();
-                self.brush_state.reset();
-                self.document.cancel_stroke();
+                self.reset_gesture();
                 true
             }
         }
     }
 
+    /// Diagnostic: how many live references share the stroke-base pixel buffer.
+    ///
+    /// Pen-down should make exactly one copy of the layer, shared between the
+    /// document's undo snapshot and the tile surface. Two strong references means
+    /// the buffer is shared; a fresh layer copy would not be visible here.
+    #[cfg(test)]
+    pub fn stroke_base_sharing(&self) -> usize {
+        let Some(base) = self.document.stroke_base_pixels_shared() else {
+            return 0;
+        };
+        std::sync::Arc::strong_count(base)
+    }
+
+    /// Test-only: pending dirty tile count on the open surface.
+    #[cfg(test)]
+    pub fn dirty_count(&self) -> usize {
+        self.stroke.surface.dirty_tile_count()
+    }
+
     /// Color sampled by the last eyedropper gesture, if it hit the frame.
     pub fn picked_color(&self) -> Option<[u8; 4]> {
         self.picked
+    }
+
+    /// Drops every in-progress gesture and restores the document.
+    fn reset_gesture(&mut self) {
+        if self.shape.is_some() {
+            self.restore_shape_base();
+        }
+        self.last = None;
+        self.shape = None;
+        self.select = None;
+        self.painting_brush = false;
+        self.reports.clear();
+        self.stroke.surface.clear();
+        self.stroke.brush_state.reset();
+        self.stroke.style = None;
+        self.stroke.bounds = None;
+        self.document.cancel_stroke();
     }
 
     fn begin(&mut self, sample: Sample) -> bool {
@@ -210,14 +421,15 @@ impl Session {
                 }
                 flood_fill(&mut self.document, sample.x, sample.y, sample.color);
                 self.document.end_stroke();
+                self.push_report(full_rect(&self.document));
                 true
             }
-            Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Gradient => {
+            tool if tool.is_shape() => {
                 if !self.document.begin_stroke() {
                     return false;
                 }
                 self.shape = Some(ShapeDrag {
-                    tool: sample.tool,
+                    tool,
                     start_x: sample.x,
                     start_y: sample.y,
                     diameter: sample.diameter,
@@ -225,42 +437,57 @@ impl Session {
                     color2: sample.color2,
                     erase: sample.erase,
                     filled: sample.filled,
+                    previous: None,
+                    bounds: None,
                 });
                 self.draw_shape(sample.x, sample.y);
                 true
             }
-            Tool::Brush | Tool::Eraser => {
-                // One undo step covers the whole stroke; dabs write via hokusai.
-                if !self.document.begin_stroke() {
-                    return false;
-                }
-                if self.document.writes_mask() {
-                    self.painting_brush = false;
-                    self.last = Some((sample.x, sample.y));
-                    return dab(
-                        &mut self.document,
-                        sample.x,
-                        sample.y,
-                        sample.pressure,
-                        sample.diameter,
-                        sample.color,
-                        sample.erase || matches!(sample.tool, Tool::Eraser),
-                    );
-                }
-                self.painting_brush = true;
-                self.stroke_dirty = None;
-                self.brush_state.reset();
-                self.seed_surface_from_layer();
-                self.apply_brush_sample(sample, true);
-                self.last = Some((sample.x, sample.y));
-                true
-            }
+            _ => self.begin_brush(sample),
         }
+    }
+
+    /// Starts a brush stroke, in the layer color buffer or in its mask.
+    fn begin_brush(&mut self, sample: Sample) -> bool {
+        if !self.document.begin_stroke() {
+            return false;
+        }
+        let (width, height) = self.size();
+        self.stroke.surface.clear();
+        self.stroke.bounds = None;
+        self.stroke.style = None;
+        self.stroke.brush_state.reset();
+        let erasing = sample.erase || matches!(sample.tool, Tool::Eraser);
+        if self.document.writes_mask() {
+            // Mask strokes ride the same dab pipeline as color strokes, so a
+            // soft brush yields a soft mask edge instead of a hard disk.
+            let Some(mask) = self.document.stroke_base_mask_shared().cloned() else {
+                self.document.cancel_stroke();
+                return false;
+            };
+            // Painting the badge hides paint; the eraser brings it back.
+            self.stroke.surface.begin_mask_stroke(mask, erasing, width, height);
+            self.painting_brush = false;
+        } else if erasing {
+            self.stroke.surface.begin_erase_stroke(width, height);
+            self.painting_brush = false;
+        } else {
+            let Some(pixels) = self.document.stroke_base_pixels_shared().cloned() else {
+                self.document.cancel_stroke();
+                return false;
+            };
+            self.stroke.surface.begin_color_stroke(pixels, width, height);
+            self.painting_brush = true;
+        }
+        self.stroke.surface.begin_atomic();
+        self.stroke.dab(width, height, &sample, true);
+        self.stroke.surface.end_atomic();
+        self.last = Some((sample.x, sample.y));
+        true
     }
 
     fn move_to(&mut self, sample: Sample) -> bool {
         if self.shape.is_some() {
-            self.document.restore_stroke_base();
             self.draw_shape(sample.x, sample.y);
             return true;
         }
@@ -268,12 +495,9 @@ impl Session {
             let (px, py) = self.to_px(sample.x, sample.y);
             if let Some(select) = self.select.as_mut() {
                 if matches!(select.tool, Tool::SelectLasso) {
-                    if let Some(last) = select.points.last() {
-                        if (last.0 - px).hypot(last.1 - py) >= 1.0 {
-                            select.points.push((px, py));
-                        }
-                    } else {
-                        select.points.push((px, py));
+                    match select.points.last() {
+                        Some(last) if (last.0 - px).hypot(last.1 - py) < 1.0 => {}
+                        _ => select.points.push((px, py)),
                     }
                 }
             }
@@ -283,28 +507,28 @@ impl Session {
         if self.last.is_none() {
             return false;
         }
-        if self.painting_brush {
-            self.apply_brush_sample(sample, false);
-        } else if self.document.writes_mask() {
-            dab(
-                &mut self.document,
-                sample.x,
-                sample.y,
-                sample.pressure,
-                sample.diameter,
-                sample.color,
-                sample.erase || matches!(sample.tool, Tool::Eraser),
-            );
+        if self.stroke.surface.dirty_tile_count() > 0 || self.painting_brush || self.surface_open() {
+            let (width, height) = self.size();
+            self.stroke.surface.begin_atomic();
+            self.stroke.dab(width, height, &sample, false);
+            self.stroke.surface.end_atomic();
         }
         self.last = Some((sample.x, sample.y));
         true
     }
 
+    /// True while an open surface (mask or eraser) waits for more samples.
+    fn surface_open(&self) -> bool {
+        self.last.is_some()
+            && matches!(
+                self.stroke.surface.target(),
+                crate::surface::SurfaceTarget::Mask | crate::surface::SurfaceTarget::Erase
+            )
+    }
+
     fn finish(&mut self, sample: Sample) -> bool {
         if self.shape.is_some() {
-            self.document.restore_stroke_base();
-            self.draw_shape(sample.x, sample.y);
-            self.shape = None;
+            self.finish_shape(sample);
             return self.document.end_stroke();
         }
         if let Some(mut select) = self.select.take() {
@@ -313,10 +537,9 @@ impl Session {
             let mask = match select.tool {
                 Tool::SelectRect => mask_from_rect(width, height, select.start_x, select.start_y, px, py),
                 Tool::SelectLasso => {
-                    if let Some(last) = select.points.last() {
-                        if (last.0 - px).hypot(last.1 - py) >= 0.5 {
-                            select.points.push((px, py));
-                        }
+                    match select.points.last() {
+                        Some(last) if (last.0 - px).hypot(last.1 - py) < 0.5 => {}
+                        _ => select.points.push((px, py)),
                     }
                     mask_from_lasso(width, height, &select.points)
                 }
@@ -329,193 +552,226 @@ impl Session {
         if !open {
             return false;
         }
-        if self.painting_brush {
-            self.apply_brush_sample(sample, false);
+        if self.painting_brush || self.stroke.surface.target() != crate::surface::SurfaceTarget::Color {
+            let (width, height) = self.size();
+            self.stroke.surface.begin_atomic();
+            self.stroke.dab(width, height, &sample, false);
+            self.stroke.surface.end_atomic();
             self.finish_brush_stroke();
-        } else if self.document.writes_mask() {
-            dab(
-                &mut self.document,
-                sample.x,
-                sample.y,
-                sample.pressure,
-                sample.diameter,
-                sample.color,
-                sample.erase || matches!(sample.tool, Tool::Eraser),
-            );
         }
         self.painting_brush = false;
-        self.document.end_stroke()
-    }
-
-    /// Seeds the tile surface from the stroke-base snapshot already taken by
-    /// `begin_stroke`. Avoids a second full-layer `to_vec` via `paint` before
-    /// `surface.begin_stroke` copies into its own base buffer (2 copies total).
-    fn seed_surface_from_layer(&mut self) {
-        let width = self.document.width();
-        let height = self.document.height();
-        let Some(pixels) = self.document.stroke_base_pixels() else {
-            return;
-        };
-        self.surface.begin_stroke(pixels, width, height);
-    }
-
-    /// Runs one hokusai `stroke_to`. Dab spacing along the segment is inside
-    /// hokusai; tile→layer conversion waits for `take_dirty_rect` / finish.
-    fn apply_brush_sample(&mut self, sample: Sample, is_begin: bool) {
-        let erase = sample.erase || matches!(sample.tool, Tool::Eraser);
-        apply_stroke_style(&mut self.brush, sample.diameter, sample.color, erase);
-        let (width, height) = (self.document.width(), self.document.height());
-        let x = sample.x.clamp(0.0, 1.0) * width as f32;
-        let y = sample.y.clamp(0.0, 1.0) * height as f32;
-        let pressure = if sample.pressure > 0.0 {
-            sample.pressure.min(1.0)
-        } else {
-            0.5
-        };
-        let dtime = if is_begin {
-            sample.dtime.max(5.001)
-        } else if sample.dtime <= 0.0 {
-            0.0001
-        } else {
-            sample.dtime
-        };
-        self.surface.begin_atomic();
-        self.brush.stroke_to(
-            &mut self.brush_state,
-            &mut self.surface,
-            x,
-            y,
-            pressure,
-            sample.xtilt,
-            sample.ytilt,
-            dtime,
-        );
-        let _ = self.surface.end_atomic();
-        if let Some(piece) = self.surface.dirty_aabb() {
-            self.stroke_dirty = Some(match self.stroke_dirty {
-                Some(existing) => existing.union(piece),
-                None => piece,
-            });
-        }
+        // The gesture finished even when the last sample changed no pixel (a
+        // pen-up exactly on the previous point), so report success and let the
+        // document decide whether it adds an undo step.
+        self.document.end_stroke();
+        true
     }
 
     /// Flushes deferred tiles, then finishes slow_tracking lag on pen-up.
     fn finish_brush_stroke(&mut self) {
         self.flush_pending_brush();
-        self.surface.begin_atomic();
-        self.brush
-            .finish_stroke(&mut self.brush_state, &mut self.surface);
-        let _ = self.surface.end_atomic();
+        self.stroke.surface.begin_atomic();
+        self.stroke
+            .brush
+            .finish_stroke(&mut self.stroke.brush_state, &mut self.stroke.surface);
+        self.stroke.surface.end_atomic();
         self.flush_surface();
-        self.surface.clear();
-        self.brush_state.reset();
+        self.stroke.surface.clear();
+        self.stroke.brush_state.reset();
+        self.stroke.style = None;
     }
 
     /// Writes any dirty tiles into the open layer (once per present / pen-up).
     fn flush_pending_brush(&mut self) {
-        if self.surface.in_atomic() {
-            let _ = self.surface.end_atomic();
+        if self.stroke.surface.in_atomic() {
+            let _ = self.stroke.surface.end_atomic();
         }
-        if self.surface.dirty_tile_count() > 0 {
+        if self.stroke.surface.dirty_tile_count() > 0 {
             self.flush_surface();
         }
     }
 
-    /// Writes dirty tiles into the open layer and unions the dirty rectangle.
+    /// Writes dirty tiles into the open layer (or mask) and reports rectangles.
     fn flush_surface(&mut self) {
-        let mut rect = None;
-        self.document.paint_unclipped(|pixels, width, height| {
-            rect = self.surface.flush_dirty_into(pixels, width, height);
-        });
-        if let Some(piece) = rect {
-            self.document
-                .clip_open_color(Some((piece.x, piece.y, piece.width, piece.height)));
+        let rects: Vec<DirtyRect> = match self.stroke.surface.target() {
+            crate::surface::SurfaceTarget::Color => {
+                let mut painted = Vec::new();
+                self.document.paint_unclipped(|pixels, w, _h| {
+                    painted = self.stroke.surface.flush_color_into(pixels, w);
+                });
+                // Selection restore walks each painted band, never the layer.
+                for rect in &painted {
+                    self.document
+                        .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                }
+                painted
+            }
+            crate::surface::SurfaceTarget::Mask => {
+                let mut painted = Vec::new();
+                self.document.paint_mask_unclipped(|mask, w, _h| {
+                    painted = self.stroke.surface.flush_mask_into(mask, w);
+                });
+                for rect in &painted {
+                    self.document
+                        .clip_open_mask(Some((rect.x, rect.y, rect.width, rect.height)));
+                }
+                painted
+            }
+            crate::surface::SurfaceTarget::Erase => {
+                let mut painted = Vec::new();
+                self.document.paint_unclipped(|pixels, w, _h| {
+                    painted = self.stroke.surface.flush_erase_into(pixels, w);
+                });
+                for rect in &painted {
+                    self.document
+                        .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                }
+                painted
+            }
+        };
+        for rect in rects {
+            self.push_report(rect);
         }
-        if let Some(piece) = rect {
-            self.stroke_dirty = Some(match self.stroke_dirty {
-                Some(existing) => existing.union(piece),
-                None => piece,
-            });
+        self.stroke.absorb_dirty();
+    }
+
+    /// Records one changed rectangle: tells the document so its undo step stays
+    /// rectangle-sized, then queues it for the next present.
+    fn push_report(&mut self, rect: DirtyRect) {
+        if rect.is_empty() {
+            return;
+        }
+        self.document
+            .note_touched(rect.x, rect.y, rect.width, rect.height);
+        if let Some(last) = self.reports.last_mut() {
+            // Same tile row band: extend instead of queueing a second upload.
+            if last.y == rect.y && last.height == rect.height {
+                let x0 = last.x.min(rect.x);
+                let x1 = (last.x + last.width).max(rect.x + rect.width);
+                last.x = x0;
+                last.width = x1 - x0;
+                return;
+            }
+        }
+        self.reports.push(rect);
+    }
+
+    /// Reports the stroke union once the host asks for rectangles.
+    fn report_stroke_bounds(&mut self) {
+        if let Some(bounds) = self.stroke.bounds.take() {
+            self.push_report(bounds);
         }
     }
 
+    /// Paints a shape preview. Only the previous preview rectangle is restored,
+    /// so a drag costs the bounding box, not the whole layer.
     fn draw_shape(&mut self, x: f32, y: f32) {
         let Some(shape) = self.shape.as_ref() else {
             return;
         };
-        let shape = ShapeDrag {
-            tool: shape.tool,
-            start_x: shape.start_x,
-            start_y: shape.start_y,
-            diameter: shape.diameter,
-            color: shape.color,
-            color2: shape.color2,
-            erase: shape.erase,
-            filled: shape.filled,
-        };
         let (x1, y1) = self.to_px(shape.start_x, shape.start_y);
         let (x2, y2) = self.to_px(x, y);
-        let (bounds, paint_bounds) = if matches!(shape.tool, Tool::Gradient) {
-            let full = DirtyRect {
-                x: 0,
-                y: 0,
-                width: self.document.width(),
-                height: self.document.height(),
-            };
-            (full, None)
+        let (doc_w, doc_h) = self.size();
+        let tool = shape.tool;
+        let diameter = shape.diameter;
+        let color = shape.color;
+        let erase = shape.erase;
+        let filled = shape.filled;
+
+        self.restore_shape_base();
+
+        // Gradient fills the whole document by definition; preview only the axis
+        // line while dragging and paint the full ramp on pen-up.
+        let bounds = if matches!(tool, Tool::Gradient) {
+            shape_dirty_rect(x1, y1, x2, y2, 2.0, doc_w, doc_h)
         } else {
-            let piece = Self::shape_dirty_rect(
-                x1,
-                y1,
-                x2,
-                y2,
-                shape.diameter,
-                self.document.width(),
-                self.document.height(),
-            );
-            (piece, Some((piece.x, piece.y, piece.width, piece.height)))
+            shape_dirty_rect(x1, y1, x2, y2, diameter, doc_w, doc_h)
         };
-        self.stroke_dirty = Some(bounds);
-        self.document.paint_bounded(paint_bounds, |pixels, width, height| match shape.tool {
-            Tool::Line => paint_line(pixels, width, height, x1, y1, x2, y2, shape.diameter, shape.color, shape.erase),
-            Tool::Rect => paint_rect(
-                pixels,
-                width,
-                height,
-                x1,
-                y1,
-                x2,
-                y2,
-                shape.diameter,
-                shape.color,
-                shape.filled,
-                shape.erase,
-            ),
-            Tool::Ellipse => paint_ellipse(
-                pixels,
-                width,
-                height,
-                x1,
-                y1,
-                x2,
-                y2,
-                shape.diameter,
-                shape.color,
-                shape.filled,
-                shape.erase,
-            ),
-            Tool::Gradient => {
-                paint_linear_gradient(pixels, width, height, x1, y1, x2, y2, shape.color, shape.color2)
-            }
-            _ => {}
+        if bounds.is_empty() {
+            return;
+        }
+        let saved = self.save_shape_base(bounds);
+        self.document.paint_bounded(
+            Some((bounds.x, bounds.y, bounds.width, bounds.height)),
+            |pixels, width, height| match tool {
+                // Gradient preview is the axis line; the ramp lands on pen-up.
+                Tool::Gradient => {
+                    paint_line(pixels, width, height, x1, y1, x2, y2, 2.0, color, false)
+                }
+                Tool::Line => {
+                    paint_line(pixels, width, height, x1, y1, x2, y2, diameter, color, erase)
+                }
+                Tool::Rect => paint_rect(
+                    pixels, width, height, x1, y1, x2, y2, diameter, color, filled, erase,
+                ),
+                Tool::Ellipse => paint_ellipse(
+                    pixels, width, height, x1, y1, x2, y2, diameter, color, filled, erase,
+                ),
+                _ => {}
+            },
+        );
+        if let Some(shape) = self.shape.as_mut() {
+            shape.previous = Some(saved);
+            shape.bounds = Some(match shape.bounds {
+                Some(existing) => existing.union(bounds),
+                None => bounds,
+            });
+        }
+        self.push_report(bounds);
+    }
+
+    /// Commits the final shape. Gradients repaint the full ramp here because the
+    /// drag only previewed the axis line; every other shape already left its
+    /// last preview in the layer.
+    fn finish_shape(&mut self, sample: Sample) {
+        let Some(shape) = self.shape.as_ref() else {
+            return;
+        };
+        if !matches!(shape.tool, Tool::Gradient) {
+            self.shape = None;
+            return;
+        }
+        let (x1, y1) = self.to_px(shape.start_x, shape.start_y);
+        let (x2, y2) = self.to_px(sample.x, sample.y);
+        let color = shape.color;
+        let color2 = shape.color2;
+        self.restore_shape_base();
+        let bounds = full_rect(&self.document);
+        self.document.paint_bounded(
+            Some((bounds.x, bounds.y, bounds.width, bounds.height)),
+            |pixels, width, height| {
+                paint_linear_gradient(pixels, width, height, x1, y1, x2, y2, color, color2)
+            },
+        );
+        self.push_report(bounds);
+        self.shape = None;
+    }
+
+    /// Copies the pixels a shape preview is about to overwrite.
+    fn save_shape_base(&mut self, rect: DirtyRect) -> ShapeBase {
+        let mut pixels = Vec::new();
+        self.document.paint_unclipped(|layer, width, _height| {
+            pixels = copy_rect_out(layer, width, rect);
         });
+        ShapeBase { rect, pixels }
+    }
+
+    /// Puts the saved preview rectangle back before the next preview frame.
+    fn restore_shape_base(&mut self) {
+        let base = self.shape.as_mut().and_then(|shape| shape.previous.take());
+        let Some(base) = base else {
+            return;
+        };
+        self.document.paint_unclipped(|layer, width, _height| {
+            copy_rect_in(layer, width, base.rect, &base.pixels);
+        });
+        self.push_report(base.rect);
     }
 
     /// Samples one document pixel via a 1×1 composite instead of blending the
     /// whole frame (eyedropper / long-press pick on mobile).
     fn sample_color(&self, x: f32, y: f32) -> Option<[u8; 4]> {
-        let width = self.document.width();
-        let height = self.document.height();
+        let (width, height) = self.size();
         if width == 0 || height == 0 {
             return None;
         }
@@ -528,26 +784,18 @@ impl Session {
         Some([bytes[0], bytes[1], bytes[2], bytes[3]])
     }
 
-    /// Document rectangle covered by a shape stroke, including half the stroke width.
-fn shape_dirty_rect(x1: f32, y1: f32, x2: f32, y2: f32, diameter: f32, width: u32, height: u32) -> DirtyRect {
-    let pad = (diameter.max(1.0) * 0.5).ceil() + 1.0;
-    let min_x = (x1.min(x2) - pad).floor().max(0.0) as u32;
-    let min_y = (y1.min(y2) - pad).floor().max(0.0) as u32;
-    let max_x = ((x1.max(x2) + pad).ceil() as u32).saturating_add(1).min(width);
-    let max_y = ((y1.max(y2) + pad).ceil() as u32).saturating_add(1).min(height);
-    DirtyRect {
-        x: min_x.min(max_x),
-        y: min_y.min(max_y),
-        width: max_x.saturating_sub(min_x),
-        height: max_y.saturating_sub(min_y),
-    }
-}
-
-fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
+    /// Normalized pointer coordinates → document pixels.
+    fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
         (
             x.clamp(0.0, 1.0) * self.document.width() as f32,
             y.clamp(0.0, 1.0) * self.document.height() as f32,
         )
+    }
+
+    /// Test-only: region and byte size of the newest undo step.
+    #[cfg(test)]
+    pub fn undo_step_stats(&self) -> (Option<(u32, u32, u32, u32)>, usize) {
+        (self.document.undo_step_rect(), self.document.undo_step_bytes())
     }
 
     /// Name of the edit the next undo would reverse.
@@ -557,11 +805,13 @@ fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
 
     /// Undoes the last stroke or layer edit.
     pub fn undo(&mut self) -> bool {
+        self.reset_gesture();
         self.document.undo().is_some()
     }
 
     /// Redoes the last undone step.
     pub fn redo(&mut self) -> bool {
+        self.reset_gesture();
         self.document.redo().is_some()
     }
 
@@ -681,6 +931,11 @@ fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
         self.document.export_state()
     }
 
+    /// Serializes the picture without undo, for autosave drafts.
+    pub fn export_draft(&self) -> Vec<u8> {
+        self.document.export_draft()
+    }
+
     /// Restores a prior [`export_state`](Self::export_state) blob into this session.
     pub fn import_state(&mut self, bytes: &[u8]) -> bool {
         self.last = None;
@@ -714,7 +969,8 @@ fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
         if !self.document.begin_stroke() {
             return None;
         }
-        let copied = self.copy_open_layer();
+        let mut copied = None;
+        self.document.paint(|pixels, _, _| copied = Some(pixels.to_vec()));
         self.document.cancel_stroke();
         copied
     }
@@ -742,6 +998,60 @@ fn to_px(&self, x: f32, y: f32) -> (f32, f32) {
         let mut copied = None;
         let ok = self.document.paint(|pixels, _, _| copied = Some(pixels.to_vec()));
         if ok { copied } else { None }
+    }
+}
+
+/// Document rectangle covered by a shape stroke, including half the stroke width.
+fn shape_dirty_rect(x1: f32, y1: f32, x2: f32, y2: f32, diameter: f32, width: u32, height: u32) -> DirtyRect {
+    let pad = (diameter.max(1.0) * 0.5).ceil() + 1.0;
+    let min_x = (x1.min(x2) - pad).floor().max(0.0) as u32;
+    let min_y = (y1.min(y2) - pad).floor().max(0.0) as u32;
+    let max_x = ((x1.max(x2) + pad).ceil() as u32).saturating_add(1).min(width);
+    let max_y = ((y1.max(y2) + pad).ceil() as u32).saturating_add(1).min(height);
+    DirtyRect {
+        x: min_x.min(max_x),
+        y: min_y.min(max_y),
+        width: max_x.saturating_sub(min_x),
+        height: max_y.saturating_sub(min_y),
+    }
+}
+
+/// Whole-document rectangle.
+fn full_rect(document: &Document) -> DirtyRect {
+    DirtyRect {
+        x: 0,
+        y: 0,
+        width: document.width(),
+        height: document.height(),
+    }
+}
+
+/// Copies one rectangle of straight RGBA out of a layer buffer.
+fn copy_rect_out(pixels: &[u8], doc_w: u32, rect: DirtyRect) -> Vec<u8> {
+    let mut out = Vec::with_capacity((rect.width as usize) * (rect.height as usize) * 4);
+    for row in 0..rect.height {
+        let y = rect.y + row;
+        let start = ((y * doc_w + rect.x) * 4) as usize;
+        let end = start + (rect.width as usize) * 4;
+        if end > pixels.len() {
+            break;
+        }
+        out.extend_from_slice(&pixels[start..end]);
+    }
+    out
+}
+
+/// Writes one rectangle of straight RGBA back into a layer buffer.
+fn copy_rect_in(pixels: &mut [u8], doc_w: u32, rect: DirtyRect, rgba: &[u8]) {
+    let row_bytes = (rect.width as usize) * 4;
+    for row in 0..rect.height {
+        let y = rect.y + row;
+        let src = (row as usize) * row_bytes;
+        let dst = ((y * doc_w + rect.x) * 4) as usize;
+        if src + row_bytes > rgba.len() || dst + row_bytes > pixels.len() {
+            break;
+        }
+        pixels[dst..dst + row_bytes].copy_from_slice(&rgba[src..src + row_bytes]);
     }
 }
 

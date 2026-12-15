@@ -1,15 +1,16 @@
 //! `.abcbru` v1: a readable JSON list of brush presets.
 //!
-//! Unknown dynamics keys are dropped. The pretty text is what the shell writes
-//! to disk; this module does not open files.
+//! A preset is `{ id, label, tool, presetId }`. `presetId` names the engine-side
+//! `.myb` preset, so this format carries no UI shaping knobs. Legacy `dynamics`
+//! objects from older packages are dropped on read instead of being preserved,
+//! because no engine consumes them any more. The pretty text is what the shell
+//! writes to disk; this module does not open files.
 
 use serde_json::{Map, Number, Value};
 
 const TOOLS: &[&str] = &[
     "brush",
     "eraser",
-    "glow",
-    "spray",
     "fill",
     "gradient",
     "line",
@@ -55,7 +56,8 @@ fn sanitize_all(presets: &[Value]) -> Result<Vec<Value>, String> {
     Ok(presets)
 }
 
-/// Keeps one preset when id, label and tool are usable. Bad dynamics are dropped.
+/// Keeps one preset when id, label and tool are usable.
+/// `presetId` is optional; legacy `dynamics` from older packages is dropped.
 fn sanitize_preset(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
     let id = record.get("id").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty())?;
@@ -68,7 +70,14 @@ fn sanitize_preset(value: &Value) -> Option<Value> {
     preset.insert("id".to_string(), Value::String(id.to_string()));
     preset.insert("label".to_string(), Value::String(label.to_string()));
     preset.insert("tool".to_string(), Value::String(tool.to_string()));
-    preset.insert("dynamics".to_string(), sanitize_dynamics(record.get("dynamics")));
+    if let Some(preset_id) = record
+        .get("presetId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|preset_id| !preset_id.is_empty() && preset_id.len() <= 64)
+    {
+        preset.insert("presetId".to_string(), Value::String(preset_id.to_string()));
+    }
     if let Some(icon) = record.get("icon").and_then(Value::as_str).filter(|icon| !icon.is_empty()) {
         preset.insert("icon".to_string(), Value::String(icon.to_string()));
     }
@@ -76,39 +85,4 @@ fn sanitize_preset(value: &Value) -> Option<Value> {
         preset.insert("previewPath".to_string(), Value::String(path.to_string()));
     }
     Some(Value::Object(preset))
-}
-
-/// Copies only the numeric and boolean dynamics the ink engine understands.
-fn sanitize_dynamics(value: Option<&Value>) -> Value {
-    let mut out = Map::new();
-    let Some(record) = value.and_then(Value::as_object) else {
-        return Value::Object(out);
-    };
-    copy_unit(&mut out, record, "thinning", 0.0, 1.0);
-    copy_unit(&mut out, record, "smoothing", 0.0, 1.0);
-    copy_unit(&mut out, record, "streamline", 0.0, 1.0);
-    copy_unit(&mut out, record, "opacity", 0.0, 1.0);
-    copy_unit(&mut out, record, "flow", 0.0, 1.0);
-    copy_unit(&mut out, record, "spacing", 0.01, 4.0);
-    copy_unit(&mut out, record, "randomJitter", 0.0, 2.0);
-    if let Some(flag) = record.get("taperStart").and_then(Value::as_bool) {
-        out.insert("taperStart".to_string(), Value::Bool(flag));
-    }
-    if let Some(flag) = record.get("taperEnd").and_then(Value::as_bool) {
-        out.insert("taperEnd".to_string(), Value::Bool(flag));
-    }
-    Value::Object(out)
-}
-
-fn copy_unit(out: &mut Map<String, Value>, record: &Map<String, Value>, key: &str, min: f64, max: f64) {
-    let Some(number) = record.get(key).and_then(Value::as_f64) else {
-        return;
-    };
-    if !number.is_finite() {
-        return;
-    }
-    let clamped = number.clamp(min, max);
-    if let Some(stored) = Number::from_f64(clamped) {
-        out.insert(key.to_string(), Value::Number(stored));
-    }
 }

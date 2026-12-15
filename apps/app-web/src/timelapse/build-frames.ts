@@ -27,7 +27,8 @@ type StrokePayload = {
   size?: number;
   layerId?: string;
   samples?: { x: number; y: number; pressure?: number }[];
-  dynamics?: Record<string, unknown>;
+  /** Engine preset key used by the stroke; older logs only carry `dynamics`. */
+  presetId?: string;
 };
 
 type LayerPayload = {
@@ -44,8 +45,6 @@ type LayerPayload = {
 const PAINT_TOOLS = new Set<string>([
   "brush",
   "eraser",
-  "glow",
-  "spray",
   "fill",
   "line",
   "rect",
@@ -121,7 +120,7 @@ function replayStroke(
     tool,
     color: typeof payload.color === "string" ? payload.color : "#111827",
     size: typeof payload.size === "number" && payload.size > 0 ? payload.size : 8,
-    dynamics: payload.dynamics as never,
+    presetId: typeof payload.presetId === "string" ? payload.presetId : undefined,
   });
   if (payload.layerId) {
     try {

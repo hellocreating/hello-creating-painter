@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * One brush stroke preview: a white sine stroke whose width follows the
- * brush's thinning, painted on mount (and whenever the entry changes).
+ * One brush stroke preview: a white sine stroke whose width and alpha follow the
+ * engine preset behind the entry, painted on mount (and whenever the entry changes).
  */
 import { onMounted, ref, watch } from "vue";
 import type { ToolEntry } from "./tool-set";
@@ -9,6 +9,16 @@ import type { ToolEntry } from "./tool-set";
 const props = defineProps<{ entry: ToolEntry }>();
 
 const canvasEl = ref<HTMLCanvasElement | null>(null);
+
+/** Preview appearance per engine preset; unknown presets read as the round pen. */
+const PRESET_LOOK: Record<string, { base: number; alpha: number; taper: number }> = {
+  "classic/pen": { base: 5, alpha: 1, taper: 0.35 },
+  "classic/pencil": { base: 3.2, alpha: 0.8, taper: 0.75 },
+  "classic/marker": { base: 8.5, alpha: 0.9, taper: 0.08 },
+  "classic/calligraphy": { base: 6.5, alpha: 1, taper: 0.9 },
+  "classic/eraser": { base: 5.5, alpha: 0.9, taper: 0.2 },
+  "classic/eraser-soft": { base: 6.5, alpha: 0.5, taper: 0.4 },
+};
 
 /** Draws the preview stroke into the canvas at device pixel ratio. */
 function paint(): void {
@@ -26,40 +36,22 @@ function paint(): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
   const entry = props.entry;
-  const thinning = entry.dynamics?.thinning ?? 0.35;
-  const opacity = entry.dynamics?.opacity ?? 1;
-  const base = entry.tool === "spray" ? 2.2 : entry.tool === "glow" ? 7 : 4.5;
+  const look = PRESET_LOOK[entry.presetId ?? ""] ?? PRESET_LOOK["classic/pen"]!;
   const ink = getComputedStyle(document.body).color;
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.globalAlpha = entry.tool === "glow" ? Math.min(opacity, 0.72) : opacity;
+  ctx.globalAlpha = look.alpha;
   const steps = 42;
-  if (entry.tool === "spray") {
-    for (let i = 0; i <= steps; i += 1) {
-      const t = i / steps;
-      const x = 18 + t * (width - 36);
-      const y = height / 2 + Math.sin(t * Math.PI * 2) * 12;
-      const radius = base + (1 - thinning) * 5 * Math.sin(t * Math.PI);
-      ctx.globalAlpha = 0.22;
-      ctx.beginPath();
-      ctx.arc(x, y, radius + 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 0.8;
-      ctx.beginPath();
-      ctx.arc(x, y, Math.max(0.8, radius * 0.35), 0, Math.PI * 2);
-      ctx.fill();
-    }
-    return;
-  }
   ctx.beginPath();
   for (let i = 0; i <= steps; i += 1) {
     const t = i / steps;
     const x = 18 + t * (width - 36);
     const y = height / 2 + Math.sin(t * Math.PI * 2) * 12;
+    // Pressure envelope: peaks mid-stroke, so taper reads like a real stroke.
     const pressure = 0.25 + 0.75 * Math.sin(t * Math.PI);
-    ctx.lineWidth = Math.max(1.2, base * (1 - thinning * (1 - pressure)) * 2.4);
+    ctx.lineWidth = Math.max(1.2, look.base * (1 - look.taper * (1 - pressure)) * 1.6);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }

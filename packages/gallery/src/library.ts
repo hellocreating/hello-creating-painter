@@ -12,6 +12,7 @@ import {
   encodePackageV1,
   hcpcan,
   initGalleryCore,
+  psdToHcpd,
   loadGallery,
   queryGallery,
 } from "./core";
@@ -21,9 +22,13 @@ import { openHcpStore } from "./idb-store";
 import { migrateOpfsOnce } from "./migrate-opfs";
 import {
   draftKey,
+  draftViewKey,
   historyKey,
   legacyAbccanKey,
+  oplogHeadKey,
+  oplogKey,
   projectKey,
+  projectViewKey,
   thumbKey,
   type GalleryByteStore,
 } from "./store";
@@ -64,6 +69,73 @@ function newId(prefix: string): string {
 /** Stable id for a new document. Existing ids are left unchanged. */
 function newDocumentId(): string {
   return crypto.randomUUID();
+}
+
+/** Parses every line of the append-only oplog. Redo branches stay in the file. */
+function parseOplog(bytes: Uint8Array): HcpcanHistoryLine[] {
+  const text = new TextDecoder().decode(bytes);
+  const lines: HcpcanHistoryLine[] = [];
+  for (const raw of text.split("\n")) {
+    const rowText = raw.trim();
+    if (!rowText) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rowText);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object") continue;
+    const row = parsed as Record<string, unknown>;
+    const kind = row.kind;
+    if (kind !== "stroke" && kind !== "layer" && kind !== "checkpoint") continue;
+    const rev = typeof row.rev === "number" ? row.rev : Number(row.rev);
+    if (!Number.isFinite(rev)) continue;
+    lines.push({
+      rev,
+      parent: typeof row.parent === "number" ? row.parent : Number(row.parent) || 0,
+      kind,
+      timelapse: row.timelapse === true,
+      payload: row.payload && typeof row.payload === "object" ? (row.payload as object) : {},
+    });
+  }
+  return lines;
+}
+
+/** Parent rev of `head`, or 0 when the head is the start of the log. */
+function parentOf(lines: HcpcanHistoryLine[], head: number): number {
+  if (head === 0) return 0;
+  return lines.find((line) => line.rev === head)?.parent ?? 0;
+}
+
+/** Newest line that continues from `head`. That is the redo target. */
+function latestChild(lines: HcpcanHistoryLine[], head: number): number {
+  let best = head;
+  for (const line of lines) {
+    if (line.parent === head && line.rev > best) best = line.rev;
+  }
+  return best;
+}
+
+/**
+ * Lines on the path from the root to `head`. Undone branches stay stored
+ * but drop out of replay until redo moves the head back onto them.
+ */
+function chainFromHead(lines: HcpcanHistoryLine[], head: number | null): HcpcanHistoryLine[] {
+  const resolved = head ?? lines.at(-1)?.rev ?? 0;
+  if (resolved === 0) return [];
+  const byRev = new Map(lines.map((line) => [line.rev, line]));
+  const stack: HcpcanHistoryLine[] = [];
+  const seen = new Set<number>();
+  let cursor = resolved;
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const line = byRev.get(cursor);
+    if (!line) break;
+    stack.push(line);
+    cursor = line.parent;
+  }
+  stack.reverse();
+  return stack;
 }
 
 /** IndexedDB-backed gallery. Mutations go through `hcp-wasm`. */
@@ -269,6 +341,7 @@ export class GalleryLibrary {
       options.background,
       hcpd,
     );
+    await this.writeView(projectViewKey(doc.id), options.document.view);
     const stored = base64ToBytes(zipBase64);
     const docSha = await sha256Hex(stored);
     await this.appendHistory(doc.id, "checkpoint", { docSha256: docSha }, false);
@@ -307,7 +380,10 @@ export class GalleryLibrary {
     const doc = this.getDocument(docId);
     if (!doc) return null;
     const hcp = await this.loadHcpcanAsPackage(projectKey(doc.id), doc.id);
-    if (hcp) return { kind: "v1", pack: hcp };
+    if (hcp) {
+      await this.attachView(hcp, projectViewKey(doc.id));
+      return { kind: "v1", pack: hcp };
+    }
 
     // RELEASE: remove abccan auto-purge before public launch
     const legacy = await this.loadBundleAt(legacyAbccanKey(doc.id));
@@ -338,11 +414,13 @@ export class GalleryLibrary {
       ),
     );
     await this.putBytes(draftKey(docId), base64ToBytes(created.zipBase64));
+    await this.writeView(draftViewKey(docId), options.document.view);
   }
 
   /** Reads the draft left by an interrupted session, if any. */
   async readDraft(docId: string): Promise<AbccanPackageV1 | null> {
     const pack = await this.loadHcpcanAsPackage(draftKey(docId), docId);
+    if (pack) await this.attachView(pack, draftViewKey(docId));
     return pack;
   }
 
@@ -381,6 +459,11 @@ export class GalleryLibrary {
    * Missing archives return an empty list; corrupt lines are skipped.
    */
   async readHistory(docId: string): Promise<HcpcanHistoryLine[]> {
+    const log = await this.store.read(oplogKey(docId));
+    if (log && log.bytes.length > 0) {
+      const lines = parseOplog(log.bytes);
+      return chainFromHead(lines, await this.readOplogHead(docId));
+    }
     const key = historyKey(docId);
     const current = await this.store.read(key);
     if (!current) return [];
@@ -427,40 +510,56 @@ export class GalleryLibrary {
     return run;
   }
 
-  /** Appends every line onto one in-memory zip, then stores it once. */
+  /** Appends lines to the oplog file. The project zip is left for explicit save. */
   private async writeHistoryLines(
     docId: string,
     lines: { kind: "stroke" | "layer" | "checkpoint"; payload: object; timelapse: boolean }[],
   ): Promise<void> {
-    const key = historyKey(docId);
+    const key = oplogKey(docId);
     const current = await this.store.read(key);
-    let zipBase64 = current ? bytesToBase64(current.bytes) : "";
-    if (!zipBase64) {
-      const doc = this.getDocument(docId);
-      const created = parseHcpcan(hcpcan(JSON.stringify({
-        op: "create",
-        documentId: docId,
-        width: doc?.width ?? 0,
-        height: doc?.height ?? 0,
-        background: "#ffffff",
-      })));
-      zipBase64 = created.zipBase64;
-    }
-    for (const line of lines) {
-      const appended = parseHcpcan(hcpcan(JSON.stringify({
-        op: "append",
-        zipBase64,
+    const existing = current ? parseOplog(current.bytes) : [];
+    let parent = (await this.readOplogHead(docId)) ?? existing.at(-1)?.rev ?? 0;
+    let rev = existing.reduce((max, line) => Math.max(max, line.rev), 0);
+    const encoded = lines.map((line) => {
+      rev += 1;
+      const row = JSON.stringify({
+        rev,
+        parent,
         kind: line.kind,
         timelapse: line.timelapse,
         payload: line.payload,
-      })));
-      zipBase64 = appended.zipBase64;
-    }
-    await this.putBytes(key, base64ToBytes(zipBase64));
+      });
+      parent = rev;
+      return row;
+    });
+    const previous = current ? new TextDecoder().decode(current.bytes) : "";
+    const next = previous
+      ? `${previous.replace(/\n?$/, "\n")}${encoded.join("\n")}\n`
+      : `${encoded.join("\n")}\n`;
+    await this.putBytes(key, new TextEncoder().encode(next));
+    await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(rev)));
+  }
+
+  /** Reads the oplog head. Missing means “follow every stored line”. */
+  private async readOplogHead(docId: string): Promise<number | null> {
+    const stored = await this.store.read(oplogHeadKey(docId));
+    if (!stored) return null;
+    const text = new TextDecoder().decode(stored.bytes).trim();
+    const value = Number(text);
+    return Number.isFinite(value) ? value : null;
   }
 
   /** Moves `head` without changing lines already stored. */
   private async moveHistoryHead(docId: string, direction: -1 | 1): Promise<void> {
+    const log = await this.store.read(oplogKey(docId));
+    if (log && log.bytes.length > 0) {
+      const lines = parseOplog(log.bytes);
+      if (lines.length === 0) return;
+      const current = (await this.readOplogHead(docId)) ?? lines[lines.length - 1]!.rev;
+      const next = direction < 0 ? parentOf(lines, current) : latestChild(lines, current);
+      await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(next)));
+      return;
+    }
     const key = historyKey(docId);
     const current = await this.store.read(key);
     if (!current) return;
@@ -472,9 +571,40 @@ export class GalleryLibrary {
     await this.putBytes(key, base64ToBytes(stepped.zipBase64));
   }
 
+  /**
+   * Stores pan, zoom, and rotation next to an archive.
+   * The `.hcpcan` zip only keeps pixels, so the view has its own key.
+   */
+  private async writeView(key: string, view: AbccanDocumentV1["view"]): Promise<void> {
+    if (!view || !Number.isFinite(view.scale)) {
+      await this.store.delete(key);
+      return;
+    }
+    const payload = JSON.stringify({
+      scale: view.scale,
+      panX: Number.isFinite(view.panX) ? view.panX : 0,
+      panY: Number.isFinite(view.panY) ? view.panY : 0,
+      rotation: Number.isFinite(view.rotation) ? view.rotation : 0,
+    });
+    await this.putBytes(key, new TextEncoder().encode(payload));
+  }
+
+  /** Puts a stored view onto a loaded package when the sidecar is valid. */
+  private async attachView(pack: AbccanPackageV1, key: string): Promise<void> {
+    const stored = await this.store.read(key);
+    if (!stored) return;
+    try {
+      const view = JSON.parse(new TextDecoder().decode(stored.bytes)) as AbccanDocumentV1["view"];
+      if (view && Number.isFinite(view.scale)) pack.document.view = view;
+    } catch {
+      // A bad sidecar leaves the package at its fitted view.
+    }
+  }
+
   /** Drops a draft after a successful save or an explicit discard. */
   async clearDraft(docId: string): Promise<void> {
     await this.store.delete(draftKey(docId));
+    await this.store.delete(draftViewKey(docId));
   }
 
   /** Object URL for the stored thumbnail (revoke when done). */
@@ -576,6 +706,99 @@ export class GalleryLibrary {
     });
   }
 
+  /**
+   * Copies an external `.hcpcan` into a new library document.
+   * Layer pixels stay inside `document.hcpd`, so opening the board restores
+   * the layer stack instead of a flattened image.
+   */
+  async importHcpcanAsDocument(options: {
+    folderId: string;
+    file: File;
+    title?: string;
+  }): Promise<GalleryDocument> {
+    const name = options.file.name;
+    if (!/\.hcpcan$/i.test(name)) {
+      throw new Error("请选择 .hcpcan 工程");
+    }
+    const bytes = new Uint8Array(await options.file.arrayBuffer());
+    if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+      throw new Error("这个文件不是 .hcpcan 工程");
+    }
+    let read: { ok?: boolean; error?: string; manifest?: string; documentBase64?: string };
+    try {
+      read = JSON.parse(
+        hcpcan(JSON.stringify({ op: "read", zipBase64: bytesToBase64(bytes) })),
+      ) as typeof read;
+    } catch (error) {
+      throw new Error(`打不开这个 .hcpcan：${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!read.ok || !read.manifest) throw new Error(read.error || "打不开这个 .hcpcan");
+    if (!read.documentBase64) throw new Error("这个工程里没有图层数据");
+    let manifest: { canvas?: { width?: number; height?: number } };
+    try {
+      manifest = JSON.parse(read.manifest) as typeof manifest;
+    } catch {
+      throw new Error("工程清单损坏");
+    }
+    const fromHeader = hcpdPixelSize(read.documentBase64);
+    const width = manifest.canvas?.width || fromHeader?.width || 0;
+    const height = manifest.canvas?.height || fromHeader?.height || 0;
+    if (width < 1 || height < 1) throw new Error("工程尺寸无效");
+    const doc = await this.createDocument({
+      folderId: options.folderId,
+      title: options.title?.trim() || name.replace(/\.hcpcan$/i, "") || "导入工程",
+      width,
+      height,
+    });
+    await this.putBytes(projectKey(doc.id), bytes);
+    return doc;
+  }
+
+  /**
+   * Opens a PSD as a new gallery document. Each Photoshop layer becomes its own
+   * layer inside `document.hcpd`; the board then restores that stack.
+   */
+  async importPsdAsDocument(options: {
+    folderId: string;
+    file: File;
+    title?: string;
+  }): Promise<GalleryDocument> {
+    const name = options.file.name;
+    const bytes = new Uint8Array(await options.file.arrayBuffer());
+    if (bytes.length < 4 || bytes[0] !== 0x38 || bytes[1] !== 0x42 || bytes[2] !== 0x50 || bytes[3] !== 0x53) {
+      throw new Error("这个文件不是 PSD");
+    }
+    let hcpd: Uint8Array;
+    try {
+      hcpd = psdToHcpd(bytes);
+    } catch (error) {
+      throw new Error(psdOpenError(error));
+    }
+    const size = hcpdPixelSize(bytesToBase64(hcpd));
+    if (!size) throw new Error("这个 PSD 里没有可用的图层");
+    const doc = await this.createDocument({
+      folderId: options.folderId,
+      title: options.title?.trim() || name.replace(/\.psd$/i, "") || "导入 PSD",
+      width: size.width,
+      height: size.height,
+    });
+    const created = JSON.parse(
+      hcpcan(JSON.stringify({
+        op: "create",
+        documentId: doc.id,
+        width: size.width,
+        height: size.height,
+        background: "#ffffff",
+        documentBase64: bytesToBase64(hcpd),
+      })),
+    ) as { ok?: boolean; error?: string; zipBase64?: string };
+    if (!created.ok || !created.zipBase64) {
+      throw new Error(created.error || "写不进工程文件");
+    }
+    await this.putBytes(projectKey(doc.id), base64ToBytes(created.zipBase64));
+    return doc;
+  }
+
   /** Asks Rust a read-only question about the current index. */
   private query(command: object): object {
     const raw = queryGallery(JSON.stringify(this.index), JSON.stringify(command), ALLOW_CROSS_FOLDER_COVER);
@@ -617,6 +840,8 @@ export class GalleryLibrary {
     await this.store.delete(legacyAbccanKey(documentId));
     await this.store.delete(thumbKey(documentId));
     await this.store.delete(draftKey(documentId));
+    await this.store.delete(draftViewKey(documentId));
+    await this.store.delete(projectViewKey(documentId));
   }
 
   /** Persists the index JSON and bumps its revision. */
@@ -902,6 +1127,34 @@ export class GalleryLibrary {
     }
     await this.store.delete(legacyAbccanKey(docId));
   }
+}
+
+/** Turns a PSD decoder failure into a sentence the gallery can show. */
+function psdOpenError(error: unknown): string {
+  const code = error instanceof Error ? error.message : String(error);
+  if (code.includes("unsupported_mode")) return "只支持 8 位 RGB 的 PSD";
+  if (code.includes("bad_version")) return "不支持 PSB 大文档，请另存为 PSD";
+  if (code.includes("bad_size") || code.includes("尺寸")) return "PSD 的边长需要在 1 到 8192 之间";
+  if (code.includes("unsupported_compression") || code.includes("bad_zip") || code.includes("bad_rle")) {
+    return "这个 PSD 的压缩方式打不开";
+  }
+  if (code.includes("bad_magic")) return "这个文件不是 PSD";
+  return "打不开这个 PSD";
+}
+
+/**
+ * Reads width and height from an HCPD blob when the zip manifest omitted them.
+ * Layout is magic, version byte, then two little-endian u32s.
+ */
+function hcpdPixelSize(documentBase64: string): { width: number; height: number } | null {
+  const bytes = base64ToBytes(documentBase64);
+  if (bytes.length < 13) return null;
+  if (bytes[0] !== 0x48 || bytes[1] !== 0x43 || bytes[2] !== 0x50 || bytes[3] !== 0x44) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const width = view.getUint32(5, true);
+  const height = view.getUint32(9, true);
+  if (width < 1 || height < 1) return null;
+  return { width, height };
 }
 
 /** Pulls HCPD base64 out of a snapshot's `core-history-v1` stroke entry. */

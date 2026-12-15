@@ -37,6 +37,22 @@ pub unsafe extern "C" fn hcp_core_open(width: u32, height: u32, red: u8, green: 
     }
 }
 
+/// Loads a built-in `.myb` by UTF-8 id. Unknown ids return bad input.
+///
+/// # Safety
+/// `ptr` must be readable for `len` bytes when non-null. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_set_brush(ptr: *const u8, len: usize) -> i32 {
+    let Some(id) = read_text(ptr, len) else {
+        return HCP_BAD_INPUT;
+    };
+    match with_session(|session| session.set_brush(&id)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_BAD_INPUT,
+        None => HCP_BAD_INPUT,
+    }
+}
+
 /// Feeds one sample through `Session::stroke` (hokusai for brush/eraser).
 /// `phase` is 0 begin, 1 move, 2 end, 3 cancel.
 /// `dtime` is seconds. `xtilt` and `ytilt` are the library's -1..1 range.
@@ -181,6 +197,32 @@ pub unsafe extern "C" fn hcp_core_last_dirty(out_ptr: *mut u8, out_len: usize, n
             }
             None => Vec::new(),
         }
+    }) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
+/// Writes every dirty rectangle as packed little-endian u32 quads
+/// (x, y, width, height per rectangle). Lets a native shell present bands
+/// instead of whole frames.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_dirty_rects(out_ptr: *mut u8, out_len: usize, needed: *mut usize) -> i32 {
+    let Some(bytes) = with_session(|session| {
+        let mut raw = Vec::new();
+        for rect in session.take_dirty_rects() {
+            if rect.is_empty() {
+                continue;
+            }
+            raw.extend_from_slice(&rect.x.to_le_bytes());
+            raw.extend_from_slice(&rect.y.to_le_bytes());
+            raw.extend_from_slice(&rect.width.to_le_bytes());
+            raw.extend_from_slice(&rect.height.to_le_bytes());
+        }
+        raw
     }) else {
         return HCP_BAD_INPUT;
     };

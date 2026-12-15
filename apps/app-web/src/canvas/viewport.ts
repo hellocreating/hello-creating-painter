@@ -87,6 +87,13 @@ export type CanvasViewportHandle = {
   destroy(): void;
   /** Clears the cached stage client rect (chrome show/hide, float rail). */
   invalidateLayout(): void;
+  /**
+   * Starts a pan / pinch / wheel gesture: reads layout once and drops the
+   * surface clip so rotation stays on the compositor.
+   */
+  beginGesture(): void;
+  /** Flushes the pending view step and restores the paper's rounded clip. */
+  endGesture(): void;
 };
 
 const DEFAULT_MIN_SCALE = 0.02;
@@ -121,6 +128,12 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
   let stageBox: DOMRect | null = null;
   let pendingNotify: CanvasViewState | null = null;
   let notifyRaf = 0;
+  /** Layout snapshot for the open gesture. Null means "read the DOM now". */
+  let gestureMetrics: Record<string, number> | null = null;
+  let gesturing = false;
+  /** One wasm view step per frame. Deltas inside the frame are combined. */
+  let pendingView: Record<string, number | string> | null = null;
+  let viewRaf = 0;
 
   /** Drops the cached stage rect (resize / chrome layout). */
   function invalidateStageBox(): void {
@@ -148,11 +161,83 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     };
   }
 
-  /** Asks Rust for the next view. The command carries the latest measurements. */
+  /**
+   * Asks Rust for the next view. An open gesture reuses the snapshot from
+   * `beginGesture` so a transform write is not followed by a layout read.
+   */
   function ask(command: Record<string, number | string>): RustView {
-    const parsed = JSON.parse(view_command(JSON.stringify(view), JSON.stringify({ ...metrics(), ...command }))) as RustView;
+    const measured = gestureMetrics ?? metrics();
+    const parsed = JSON.parse(view_command(JSON.stringify(view), JSON.stringify({ ...measured, ...command }))) as RustView;
     if (!parsed.ok) throw new Error("视图计算失败");
     return parsed;
+  }
+
+  /** Applies the combined step for this frame, if one is waiting. */
+  function flushViewNow(): void {
+    if (viewRaf) {
+      cancelAnimationFrame(viewRaf);
+      viewRaf = 0;
+    }
+    const command = pendingView;
+    pendingView = null;
+    if (!command) return;
+    adopt(ask(command));
+  }
+
+  /** Keeps at most one view command in flight for the current frame. */
+  function scheduleView(): void {
+    if (viewRaf) return;
+    viewRaf = requestAnimationFrame(() => {
+      viewRaf = 0;
+      flushViewNow();
+    });
+  }
+
+  /**
+   * Merges a gesture step into the frame's single command.
+   * Pinch scale multiplies, pan and rotation add, and the latest anchor wins.
+   */
+  function queueView(command: Record<string, number | string>): void {
+    beginGesture();
+    const op = String(command.op);
+    if (pendingView && pendingView.op !== op) flushViewNow();
+    if (!pendingView) {
+      pendingView = { ...command };
+    } else if (op === "pinch") {
+      pendingView.dx = Number(pendingView.dx) + Number(command.dx);
+      pendingView.dy = Number(pendingView.dy) + Number(command.dy);
+      pendingView.factor = Number(pendingView.factor) * Number(command.factor);
+      pendingView.rotation = Number(pendingView.rotation) + Number(command.rotation);
+      pendingView.anchorX = command.anchorX;
+      pendingView.anchorY = command.anchorY;
+    } else if (op === "panBy") {
+      pendingView.dx = Number(pendingView.dx) + Number(command.dx);
+      pendingView.dy = Number(pendingView.dy) + Number(command.dy);
+    } else if (op === "zoomBy") {
+      pendingView.factor = Number(pendingView.factor) * Number(command.factor);
+      pendingView.anchorX = command.anchorX;
+      pendingView.anchorY = command.anchorY;
+    } else {
+      pendingView = { ...command };
+    }
+    scheduleView();
+  }
+
+  /** Reads layout once and lifts the clip that forces a CPU resample while rotating. */
+  function beginGesture(): void {
+    if (gesturing) return;
+    gesturing = true;
+    invalidateStageBox();
+    gestureMetrics = metrics();
+    surface.classList.add("is-view-gesturing");
+  }
+
+  /** Writes the last step with the cached sizes, then lets the paper clip return. */
+  function endGesture(): void {
+    flushViewNow();
+    gesturing = false;
+    gestureMetrics = null;
+    surface.classList.remove("is-view-gesturing");
   }
 
   /** Stores the Rust view and writes it as a CSS transform. */
@@ -206,6 +291,7 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     },
 
     fit(): void {
+      endGesture();
       invalidateStageBox();
       adopt(ask({ op: "fit" }));
     },
@@ -224,6 +310,10 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     zoomBy(factor: number, anchor?: { clientX: number; clientY: number }): void {
       const point = anchor ?? stageCenter();
       const from = fromCenter(point.clientX, point.clientY);
+      if (gesturing) {
+        queueView({ op: "zoomBy", factor, anchorX: from.x, anchorY: from.y });
+        return;
+      }
       adopt(ask({ op: "zoomBy", factor, anchorX: from.x, anchorY: from.y }));
     },
 
@@ -234,7 +324,7 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     },
 
     panBy(dx: number, dy: number): void {
-      adopt(ask({ op: "panBy", dx, dy }));
+      queueView({ op: "panBy", dx, dy });
     },
 
     setRotation(radians: number): void {
@@ -243,17 +333,15 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
 
     pinchBy(change): void {
       const from = fromCenter(change.clientX, change.clientY);
-      adopt(
-        ask({
-          op: "pinch",
-          dx: change.dx,
-          dy: change.dy,
-          factor: change.scale,
-          rotation: change.rotation,
-          anchorX: from.x,
-          anchorY: from.y,
-        }),
-      );
+      queueView({
+        op: "pinch",
+        dx: change.dx,
+        dy: change.dy,
+        factor: change.scale,
+        rotation: change.rotation,
+        anchorX: from.x,
+        anchorY: from.y,
+      });
     },
 
     /** Applies a saved view after the surface has a real fit size. */
@@ -295,10 +383,16 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
       window.visualViewport?.removeEventListener("resize", invalidateStageBox);
       window.visualViewport?.removeEventListener("scroll", invalidateStageBox);
       if (notifyRaf) cancelAnimationFrame(notifyRaf);
+      if (viewRaf) cancelAnimationFrame(viewRaf);
+      surface.classList.remove("is-view-gesturing");
       surface.style.transform = "";
     },
 
     /** Drops the cached stage rect after chrome layout changes. */
     invalidateLayout: invalidateStageBox,
+
+    beginGesture,
+
+    endGesture,
   };
 }

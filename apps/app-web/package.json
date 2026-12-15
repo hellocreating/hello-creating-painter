@@ -13,7 +13,6 @@
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
     "@hcp/brush-api": "0.1.0",
-    "@hcp/brush-engine-ink": "0.1.0",
     "@hcp/brush-engine-stub": "0.1.0",
     "@hcp/gallery": "0.1.0",
     "element-plus": "^2.14.9",
