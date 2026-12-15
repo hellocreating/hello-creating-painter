@@ -258,19 +258,21 @@ function endSelectDrag(swallowClick: boolean): void {
 }
 
 /**
- * Locks the gesture once it leaves the slop.
+ * Locks the gesture once it leaves the slop and returns the choice.
  * A vertical move on a scrollable list scrolls. A sideways move, or one that
  * reaches another card first, is 划选 and stays that way.
  */
-function lockSelectGesture(drag: SelectDrag, x: number, y: number): void {
+function lockSelectGesture(drag: SelectDrag, x: number, y: number): "select" | "scroll" {
   const dx = x - drag.originX;
   const dy = y - drag.originY;
   const under = docIdAt(x, y);
   const stillOnStart = under === null || under === drag.startId;
   const vertical = Math.abs(dy) > Math.abs(dx);
-  drag.gesture = galleryCanScroll() && vertical && stillOnStart ? "scroll" : "select";
+  const gesture = galleryCanScroll() && vertical && stillOnStart ? "scroll" : "select";
+  drag.gesture = gesture;
   drag.moved = true;
-  if (drag.gesture === "select") paintSelectDrag(drag.originX, drag.originY, x, y);
+  if (gesture === "select") paintSelectDrag(drag.originX, drag.originY, x, y);
+  return gesture;
 }
 
 /** Tracks the pointer. Scroll gestures move the list; 划选 paints the cards it crosses. */
@@ -281,8 +283,8 @@ function onSelectPointerMove(event: PointerEvent): void {
   const y = event.clientY;
   if (drag.gesture === "pending") {
     if (Math.hypot(x - drag.originX, y - drag.originY) < SELECT_DRAG_SLOP) return;
-    lockSelectGesture(drag, x, y);
-    if (drag.gesture === "scroll" && event.pointerType === "mouse") {
+    const gesture = lockSelectGesture(drag, x, y);
+    if (gesture === "scroll" && event.pointerType === "mouse") {
       const scroller = galleryScroller();
       if (scroller) scroller.scrollTop += drag.originY - y;
     }

@@ -110,6 +110,11 @@ function presentDirty(): { rects: number[]; pixels: Uint8Array; selection: strin
   return { rects, pixels, selection: core_selection_info() };
 }
 
+/** The present buffer is a fresh ArrayBuffer. The DOM lib types it as ArrayBufferLike. */
+function ownedBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer as ArrayBuffer;
+}
+
 /** Handles one RPC from the paint bridge. */
 async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
   try {
@@ -147,7 +152,7 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
           id: msg.id,
           ok: true,
           result: { painted, ...presented },
-          transfer: [presented.pixels.buffer],
+          transfer: [ownedBuffer(presented.pixels)],
         };
       }
       case "strokeBatch": {
@@ -157,7 +162,7 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
           id: msg.id,
           ok: true,
           result: { painted, ...presented },
-          transfer: [presented.pixels.buffer],
+          transfer: [ownedBuffer(presented.pixels)],
         };
       }
       case "setBrush":

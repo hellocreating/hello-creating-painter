@@ -561,7 +561,8 @@ class CoreBrushEngine implements WebBrushEngine {
     this.thumbCanvas.height = th;
     const ctx = this.thumbCanvas.getContext("2d");
     if (!ctx) return null;
-    ctx.putImageData(new ImageData(out, tw, th), 0, 0);
+    // `new Uint8ClampedArray` owns an ArrayBuffer. The DOM lib types it as ArrayBufferLike.
+    ctx.putImageData(new ImageData(out as Uint8ClampedArray<ArrayBuffer>, tw, th), 0, 0);
     return this.thumbCanvas.toDataURL("image/png");
   }
 
