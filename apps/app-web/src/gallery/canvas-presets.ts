@@ -65,14 +65,6 @@ export const CANVAS_SIZE_CATEGORIES: CanvasSizeCategory[] = [
       paper("postcard", "明信片", 100, 148),
     ],
   },
-  {
-    id: "surface",
-    label: "纸感",
-    presets: [
-      { id: "watercolor", label: "水彩", detail: pxDetail(2360, 1640), width: 2360, height: 1640 },
-      { id: "ink-wash", label: "水墨", detail: pxDetail(2360, 1640), width: 2360, height: 1640 },
-    ],
-  },
   { id: "custom", label: "自定义" },
   { id: "animation", label: "动画" },
   { id: "open-image", label: "打开图片" },
