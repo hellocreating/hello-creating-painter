@@ -3524,7 +3524,7 @@ html[data-chrome="float"] .topbar-more-menu {
   top: calc(100% + 6px);
 }
 
-/* Icon-only #backGalleryBtn must keep its glyph; only hide text labels. */
+/* Icon-only #saveBtn: hide the label; keep the glyph. */
 html[data-chrome="float"] #saveBtn > span:not(.ws-btn-icon) {
   display: none;
 }
@@ -3534,8 +3534,10 @@ html[data-chrome="float"] .gallery-topbar-right .ws-btn > span:not(.ws-btn-icon)
   display: none;
 }
 
-/* Icon-only gallery chrome: square hit target, Lucide centred (Material used
- * vertical-align:-3px which looked crooked once the label was hidden). */
+/* Icon-only topbar chrome: square hit target, Lucide centred. The shared
+ * .ws-btn-icon margin-right / vertical-align:-3px looked crooked once the
+ * label was hidden (board save + gallery actions). */
+html[data-chrome="float"] #saveBtn,
 html[data-chrome="float"] .gallery-topbar-right .ws-btn {
   width: 44px;
   height: 44px;
@@ -3543,6 +3545,7 @@ html[data-chrome="float"] .gallery-topbar-right .ws-btn {
   justify-content: center;
 }
 
+html[data-chrome="float"] #saveBtn .ws-btn-icon,
 html[data-chrome="float"] .gallery-topbar-right .ws-btn .ws-btn-icon {
   display: inline-flex;
   align-items: center;
@@ -3553,6 +3556,7 @@ html[data-chrome="float"] .gallery-topbar-right .ws-btn .ws-btn-icon {
   font-size: 0;
 }
 
+html[data-chrome="float"] #saveBtn .ws-btn-icon .tool-lucide-icon svg,
 html[data-chrome="float"] .gallery-topbar-right .ws-btn .ws-btn-icon .tool-lucide-icon svg {
   width: 22px;
   height: 22px;
