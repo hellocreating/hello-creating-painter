@@ -469,7 +469,12 @@ defineExpose({ refresh });
         <span v-else class="gallery-folder-icon" v-html="iconHtml('folder')"></span>
         <span>{{ folder.name }}</span>
       </button>
-      <button type="button" class="gallery-folder-chip" @click="openFolder(TRASH_FOLDER_ID)">
+      <button
+        type="button"
+        class="gallery-folder-chip"
+        :class="{ 'is-active': inTrash }"
+        @click="openFolder(TRASH_FOLDER_ID)"
+      >
         <span class="gallery-folder-icon" v-html="iconHtml('delete')"></span>
         <span>回收站</span>
       </button>
