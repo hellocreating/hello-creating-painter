@@ -332,6 +332,8 @@ export interface WebBrushEngine extends BrushEngine {
   exportComposite(opts?: { maxWidth?: number }): Promise<Blob>;
   /** Replaces the document with a flattened bitmap (v0 open); strokes/layers are not restored. */
   importComposite(blob: Blob): Promise<void>;
+  /** Writes the open layer stack as a PSD. Absent when the engine has no document. */
+  exportPsd?(): Promise<Uint8Array>;
 }
 
 /** Factory signature used by the web shell to swap engines. */

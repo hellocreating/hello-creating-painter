@@ -21,6 +21,7 @@ import { clampMappedPressure } from "../canvas/pressure-settings";
 import { enginePresetId } from "../tools/tool-set";
 import {
   core_document_export,
+  core_export_psd,
   core_document_export_draft,
   core_document_import,
   core_dirty_rects,
@@ -578,6 +579,13 @@ class CoreBrushEngine implements WebBrushEngine {
       this.canvas.style.height = `${parsed.layoutH}px`;
     }
     this.present();
+  }
+
+  /** Writes the open layer stack as a PSD. Empty output is a failed encode. */
+  exportPsd(): Promise<Uint8Array> {
+    const bytes = core_export_psd();
+    if (!bytes.length) return Promise.reject(new Error("导出 PSD 失败"));
+    return Promise.resolve(bytes);
   }
 
   /** Exports the composited frame as a PNG blob. */

@@ -11,7 +11,7 @@ mod persist;
 mod view;
 
 pub use blend::BlendMode;
-pub use document::{Composite, Document, LayerKind, LayerView, UndoKind};
+pub use document::{Composite, Document, ImportedLayer, LayerKind, LayerView, UndoKind};
 pub use persist::PERSIST_UNDO_CAP;
 pub use view::{contain_layout, CanvasView, ViewFrame, ViewMetrics};
 

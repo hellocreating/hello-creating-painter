@@ -11,6 +11,7 @@ mod envelope;
 mod gzip;
 mod hcpcan;
 mod psd;
+mod psd_bridge;
 
 pub use abccan::{
     decode_v0, decode_v1, encode_v0, encode_v1, file_map, DecodedV0, DecodedV1, EncodedPackage,
@@ -24,6 +25,7 @@ pub use envelope::{
 pub use gzip::GZIP_THRESHOLD;
 pub use hcpcan::hcpcan_json;
 pub use psd::{decode_psd, encode_psd, psd_json, PsdDoc, PsdLayer, PsdLayerKind};
+pub use psd_bridge::{hcpd_to_psd, psd_to_hcpd};
 
 #[cfg(test)]
 mod tests {

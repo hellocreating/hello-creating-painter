@@ -127,6 +127,9 @@ defineExpose({ rootEl });
                 <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
                   <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
+                <button type="button" id="psdExportBtn" class="ws-btn" data-tooltip="把图层导出为 Photoshop 可读的 PSD" aria-label="导出 PSD">
+                  <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出 PSD</span>
+                </button>
                 <button type="button" id="timelapseExportBtn" class="ws-btn" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
                   <span class="ws-btn-icon" v-html="iconHtml('movie')"></span><span>延时摄影</span>
                 </button>

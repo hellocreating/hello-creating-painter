@@ -321,7 +321,7 @@ async function newDocumentFlow(): Promise<void> {
   const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
   const size = await pickCanvasSize();
   if (!size) return;
-  // 打开文件：同一个选择器里可以是图片，也可以是 .hcpcan。
+  // 打开文件：同一个选择器里可以是图片、.hcpcan 或 .psd。
   if (size.presetId === CANVAS_CHOICE_OPEN_FILE) {
     importInput.value?.click();
     return;
@@ -402,15 +402,30 @@ function isProjectFile(file: File): boolean {
   return /\.hcpcan$/i.test(file.name);
 }
 
+/** True when the picked file should be opened as a layered PSD. */
+function isPsdFile(file: File): boolean {
+  return /\.psd$/i.test(file.name);
+}
+
 /**
  * Imports whatever the merged picker returned.
- * A picture becomes a new gallery document. A `.hcpcan` opens with its layers.
+ * A picture becomes a new gallery document. `.hcpcan` and `.psd` open with their layers.
  */
 function onImportFile(): void {
   const file = importInput.value?.files?.[0];
   if (importInput.value) importInput.value.value = "";
   if (!file) return;
   const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
+  if (isPsdFile(file)) {
+    props.library
+      .importPsdAsDocument({ folderId, file })
+      .then(async (doc) => {
+        await refresh();
+        emit("open-board", { kind: "open", docId: doc.id });
+      })
+      .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
+    return;
+  }
   if (isProjectFile(file)) {
     props.library
       .importHcpcanAsDocument({ folderId, file })
@@ -586,7 +601,7 @@ defineExpose({ refresh });
           ref="importInput"
           type="file"
           class="hidden"
-          accept=".hcpcan,image/png,image/jpeg,image/webp"
+          accept=".hcpcan,.psd,image/vnd.adobe.photoshop,image/png,image/jpeg,image/webp"
           @change="onImportFile"
         />
       </div>

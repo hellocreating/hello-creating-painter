@@ -27,6 +27,19 @@ pub enum LayerKind {
     Group,
 }
 
+/// One layer handed to [`Document::load_imported_layers`], bottom to top.
+pub struct ImportedLayer {
+    pub id: String,
+    pub name: String,
+    pub visible: bool,
+    pub opacity: f32,
+    pub kind: LayerKind,
+    pub parent_id: String,
+    pub blend: BlendMode,
+    pub pixels: Vec<u8>,
+    pub mask: Option<Vec<u8>>,
+}
+
 /// Read-only description of one layer, bottom to top in `layers()`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerView {
@@ -283,6 +296,11 @@ impl Document {
             return None;
         }
         Some(layer.pixels.clone())
+    }
+
+    /// A8 mask of one layer. `None` when the layer has no mask.
+    pub fn layer_mask(&self, id: &str) -> Option<Vec<u8>> {
+        self.layers.iter().find(|layer| layer.id == id)?.mask.clone()
     }
 
     /// Serializes layers plus capped undo/redo for snapshot round-trips.
@@ -948,6 +966,86 @@ impl Document {
         }
         self.active = self.index_of(&active_id).unwrap_or(0);
         true
+    }
+
+    /// Replaces the stack with imported layers and drops undo. Bottom to top.
+    /// Each `parent_id` must name a group in the same list, or be empty.
+    pub fn load_imported_layers(&mut self, layers: Vec<ImportedLayer>) -> Result<(), &'static str> {
+        if self.live.is_some() {
+            return Err("stroke open");
+        }
+        if layers.is_empty() || layers.len() > 512 {
+            return Err("bad layers");
+        }
+        let expected = (self.width * self.height * 4) as usize;
+        let mask_len = (self.width * self.height) as usize;
+        let mut seen = Vec::with_capacity(layers.len());
+        for layer in &layers {
+            if layer.id.is_empty() || seen.iter().any(|id| id == &layer.id) {
+                return Err("bad layers");
+            }
+            seen.push(layer.id.clone());
+            if layer.kind == LayerKind::Paint && layer.pixels.len() != expected {
+                return Err("bad layers");
+            }
+            if let Some(mask) = &layer.mask {
+                if mask.len() != mask_len {
+                    return Err("bad layers");
+                }
+            }
+        }
+        for layer in &layers {
+            if layer.parent_id.is_empty() {
+                continue;
+            }
+            let parent_is_group = layers
+                .iter()
+                .any(|row| row.id == layer.parent_id && row.kind == LayerKind::Group);
+            if !parent_is_group {
+                return Err("bad layers");
+            }
+        }
+        if !layers.iter().any(|layer| layer.kind == LayerKind::Paint) {
+            return Err("bad layers");
+        }
+        let mut next_id = 1u32;
+        let built: Vec<Layer> = layers
+            .into_iter()
+            .map(|layer| {
+                if let Some(n) = layer.id.strip_prefix('l').and_then(|text| text.parse::<u32>().ok()) {
+                    next_id = next_id.max(n.saturating_add(1));
+                }
+                Layer {
+                    id: layer.id,
+                    name: if layer.name.trim().is_empty() {
+                        "图层".to_string()
+                    } else {
+                        layer.name
+                    },
+                    visible: layer.visible,
+                    locked: false,
+                    opacity: layer.opacity.clamp(0.0, 1.0),
+                    kind: layer.kind,
+                    parent_id: layer.parent_id,
+                    blend: layer.blend,
+                    pixels: if layer.kind == LayerKind::Paint {
+                        layer.pixels
+                    } else {
+                        Vec::new()
+                    },
+                    mask: if layer.kind == LayerKind::Paint { layer.mask } else { None },
+                }
+            })
+            .collect();
+        self.active = built.iter().rposition(|layer| layer.kind == LayerKind::Paint).unwrap_or(0);
+        self.layers = built;
+        self.next_id = next_id;
+        self.undo.clear();
+        self.redo.clear();
+        self.selection = None;
+        self.mask_editing = false;
+        self.live = None;
+        Ok(())
     }
 
     /// Replaces the stack with one layer holding `bytes`. Used when a shell opens a flattened image.

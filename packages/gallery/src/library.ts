@@ -12,6 +12,7 @@ import {
   encodePackageV1,
   hcpcan,
   initGalleryCore,
+  psdToHcpd,
   loadGallery,
   queryGallery,
 } from "./core";
@@ -669,7 +670,7 @@ export class GalleryLibrary {
   /**
    * Copies an external `.hcpcan` into a new library document.
    * Layer pixels stay inside `document.hcpd`, so opening the board restores
-   * the layer stack instead of a flattened image. PSD is not accepted here.
+   * the layer stack instead of a flattened image.
    */
   async importHcpcanAsDocument(options: {
     folderId: string;
@@ -677,9 +678,6 @@ export class GalleryLibrary {
     title?: string;
   }): Promise<GalleryDocument> {
     const name = options.file.name;
-    if (/\.psd$/i.test(name)) {
-      throw new Error("PSD 还不能打开。分层导入以后再接，先用 .hcpcan。");
-    }
     if (!/\.hcpcan$/i.test(name)) {
       throw new Error("请选择 .hcpcan 工程");
     }
@@ -714,6 +712,51 @@ export class GalleryLibrary {
       height,
     });
     await this.putBytes(projectKey(doc.id), bytes);
+    return doc;
+  }
+
+  /**
+   * Opens a PSD as a new gallery document. Each Photoshop layer becomes its own
+   * layer inside `document.hcpd`; the board then restores that stack.
+   */
+  async importPsdAsDocument(options: {
+    folderId: string;
+    file: File;
+    title?: string;
+  }): Promise<GalleryDocument> {
+    const name = options.file.name;
+    const bytes = new Uint8Array(await options.file.arrayBuffer());
+    if (bytes.length < 4 || bytes[0] !== 0x38 || bytes[1] !== 0x42 || bytes[2] !== 0x50 || bytes[3] !== 0x53) {
+      throw new Error("这个文件不是 PSD");
+    }
+    let hcpd: Uint8Array;
+    try {
+      hcpd = psdToHcpd(bytes);
+    } catch (error) {
+      throw new Error(psdOpenError(error));
+    }
+    const size = hcpdPixelSize(bytesToBase64(hcpd));
+    if (!size) throw new Error("这个 PSD 里没有可用的图层");
+    const doc = await this.createDocument({
+      folderId: options.folderId,
+      title: options.title?.trim() || name.replace(/\.psd$/i, "") || "导入 PSD",
+      width: size.width,
+      height: size.height,
+    });
+    const created = JSON.parse(
+      hcpcan(JSON.stringify({
+        op: "create",
+        documentId: doc.id,
+        width: size.width,
+        height: size.height,
+        background: "#ffffff",
+        documentBase64: bytesToBase64(hcpd),
+      })),
+    ) as { ok?: boolean; error?: string; zipBase64?: string };
+    if (!created.ok || !created.zipBase64) {
+      throw new Error(created.error || "写不进工程文件");
+    }
+    await this.putBytes(projectKey(doc.id), base64ToBytes(created.zipBase64));
     return doc;
   }
 
@@ -1043,6 +1086,19 @@ export class GalleryLibrary {
     }
     await this.store.delete(legacyAbccanKey(docId));
   }
+}
+
+/** Turns a PSD decoder failure into a sentence the gallery can show. */
+function psdOpenError(error: unknown): string {
+  const code = error instanceof Error ? error.message : String(error);
+  if (code.includes("unsupported_mode")) return "只支持 8 位 RGB 的 PSD";
+  if (code.includes("bad_version")) return "不支持 PSB 大文档，请另存为 PSD";
+  if (code.includes("bad_size") || code.includes("尺寸")) return "PSD 的边长需要在 1 到 8192 之间";
+  if (code.includes("unsupported_compression") || code.includes("bad_zip") || code.includes("bad_rle")) {
+    return "这个 PSD 的压缩方式打不开";
+  }
+  if (code.includes("bad_magic")) return "这个文件不是 PSD";
+  return "打不开这个 PSD";
 }
 
 /**

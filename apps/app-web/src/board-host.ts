@@ -1388,6 +1388,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
 
   /**
+   * Downloads the open layer stack as a PSD. The gallery copy stays `.hcpcan`.
+   */
+  async function exportPsdFile(): Promise<void> {
+    if (!engine.exportPsd) {
+      notify("当前引擎不能导出 PSD", "info");
+      return;
+    }
+    const bytes = await engine.exportPsd();
+    const safe = docTitle.replace(/[\\/:*?"<>|]/g, " ").trim() || "未命名";
+    const saved = await saveBlobAs(new Blob([bytes as BlobPart], { type: "image/vnd.adobe.photoshop" }), `${safe}.psd`);
+    if (saved) notify("已导出 PSD", "success");
+  }
+
+  /**
    * Reads `.hcpcan` history, opens the export dialog, encodes a video, and saves it.
    * Shows a Chinese tip when there are no replayable strokes.
    */
@@ -1585,6 +1599,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#settingsBtn")?.addEventListener("click", () => {
     topbarMore?.classList.remove("is-open");
     topbarMoreBtn?.setAttribute("aria-expanded", "false");
+  });
+  root.querySelector("#psdExportBtn")?.addEventListener("click", () => {
+    topbarMore?.classList.remove("is-open");
+    topbarMoreBtn?.setAttribute("aria-expanded", "false");
+    void exportPsdFile().catch((err) => {
+      notify(`导出 PSD 失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    });
   });
   root.querySelector("#timelapseExportBtn")?.addEventListener("click", () => {
     topbarMore?.classList.remove("is-open");

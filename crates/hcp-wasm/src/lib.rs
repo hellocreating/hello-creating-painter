@@ -73,10 +73,51 @@ mod bind {
         hcp_file::psd_json(request_json)
     }
 
+    /// Decodes a PSD into an HCPD blob so each layer stays separate.
+    /// An empty return means failure; [`file_psd_last_error`] has the reason.
+    /// Errors stay in a string instead of `Result`, so the glue has no externref
+    /// import that the bundler would drop and fail wasm startup.
+    #[wasm_bindgen]
+    pub fn file_psd_to_hcpd(bytes: &[u8]) -> Vec<u8> {
+        match hcp_file::psd_to_hcpd(bytes) {
+            Ok(bytes) => {
+                if let Ok(mut slot) = PSD_ERROR.lock() {
+                    slot.clear();
+                }
+                bytes
+            }
+            Err(err) => {
+                if let Ok(mut slot) = PSD_ERROR.lock() {
+                    *slot = err;
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// Reason for the last failed [`file_psd_to_hcpd`], or empty after a success.
+    #[wasm_bindgen]
+    pub fn file_psd_last_error() -> String {
+        PSD_ERROR.lock().map(|slot| slot.clone()).unwrap_or_default()
+    }
+
+    /// Writes the open document as a PSD. Empty when no document is open.
+    #[wasm_bindgen]
+    pub fn core_export_psd() -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        hcp_file::hcpd_to_psd(&session.export_draft()).unwrap_or_default()
+    }
+
     use hcp_brush::{Phase, Sample, Session};
     use std::sync::Mutex;
 
     static CORE: Mutex<Option<Session>> = Mutex::new(None);
+    static PSD_ERROR: Mutex<String> = Mutex::new(String::new());
 
     fn phase_of(phase: u32) -> Option<Phase> {
         match phase {
