@@ -2,13 +2,86 @@
  * New-canvas size picker.
  *
  * Left column is the category list (Krita's new-image dialog). The right side
- * is a grid of size cards (画世界 Pro), not a vertical list. Categories
- * without presets stay in the list as disabled rows so 自定义 / 动画 can be
- * filled in later without moving the others.
+ * is a grid of size cards (画世界 Pro), not a vertical list. 动画 stays a
+ * disabled row. 自定义 edits pixels, with a remembered size, a ratio lock,
+ * and a scale.
  */
 
 import { CANVAS_SIZE_CATEGORIES, type CanvasPreset } from "../gallery/canvas-presets";
 import { openDialog } from "./dialog";
+
+const CUSTOM_SIZE_KEY = "hcp.canvas-size-custom";
+const SIZE_MIN = 1;
+const SIZE_MAX = 8192;
+const SCALE_STEPS = [0.25, 0.5, 1, 1.5, 2, 3, 4] as const;
+
+type CustomMemory = {
+  baseWidth: number;
+  baseHeight: number;
+  scale: number;
+  lock: boolean;
+};
+
+/** Keeps a pixel size inside the document limit. */
+function clampSize(value: number): number {
+  if (!Number.isFinite(value)) return SIZE_MIN;
+  return Math.min(SIZE_MAX, Math.max(SIZE_MIN, Math.round(value)));
+}
+
+/** Label for a scale step, e.g. 0.5 → "1/2", 2 → "2×". */
+function scaleLabel(scale: number): string {
+  if (scale === 0.25) return "1/4";
+  if (scale === 0.5) return "1/2";
+  if (scale === 1.5) return "1.5×";
+  return `${scale}×`;
+}
+
+/** True when a category can be opened. 自定义 has a form instead of cards. */
+function categoryReady(category: { id: string; presets?: CanvasPreset[] }): boolean {
+  return category.id === "custom" || Boolean(category.presets?.length);
+}
+
+/** Pixel size of a base at a scale, shrunk so neither side passes the limit. */
+function pixelsAtScale(baseWidth: number, baseHeight: number, scale: number): { width: number; height: number } {
+  const fit = Math.min(scale, SIZE_MAX / baseWidth, SIZE_MAX / baseHeight);
+  const used = fit > 0 ? fit : scale;
+  return {
+    width: clampSize(baseWidth * used),
+    height: clampSize(baseHeight * used),
+  };
+}
+
+/** Last custom size, or the first preset when nothing has been stored. */
+function loadCustomMemory(): CustomMemory {
+  const fallback = CANVAS_SIZE_CATEGORIES.find((category) => category.presets?.length)?.presets?.[0];
+  const base: CustomMemory = {
+    baseWidth: fallback?.width ?? 1640,
+    baseHeight: fallback?.height ?? 922,
+    scale: 1,
+    lock: false,
+  };
+  try {
+    const raw = localStorage.getItem(CUSTOM_SIZE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as Partial<CustomMemory>;
+    const scale = SCALE_STEPS.find((step) => step === parsed.scale) ?? 1;
+    const baseWidth = clampSize(Number(parsed.baseWidth));
+    const baseHeight = clampSize(Number(parsed.baseHeight));
+    if (!Number.isFinite(Number(parsed.baseWidth)) || !Number.isFinite(Number(parsed.baseHeight))) return base;
+    return { baseWidth, baseHeight, scale, lock: Boolean(parsed.lock) };
+  } catch {
+    return base;
+  }
+}
+
+/** Stores the custom form so the next new canvas starts from it. */
+function saveCustomMemory(memory: CustomMemory): void {
+  try {
+    localStorage.setItem(CUSTOM_SIZE_KEY, JSON.stringify(memory));
+  } catch {
+    // Private mode can reject the write; the open dialog still uses the values.
+  }
+}
 
 export type CanvasSizeChoice = {
   presetId: string;
@@ -45,11 +118,163 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
   let categoryId = firstReady?.id ?? "";
   let selected: CanvasPreset | null = firstReady?.presets?.[0] ?? null;
   let chosen: CanvasSizeChoice | null = null;
+  let memory = loadCustomMemory();
+  /** A preset clicked in this dialog should fill 自定义 once, at 1×. */
+  let presetPicked = false;
+  let seededFromPreset = false;
   /** Wired after `openDialog`; grid builders run before the handle exists. */
   let confirmDialog: (value: string) => void = () => {};
 
+  /** Writes the custom form so the next open, or a later preset click, can reuse it. */
+  function rememberCustom(): void {
+    saveCustomMemory(memory);
+  }
+
+  /** Copies a preset into the custom base at 1×, keeping the ratio lock. */
+  function adoptPreset(preset: CanvasPreset): void {
+    memory = { ...memory, baseWidth: preset.width, baseHeight: preset.height, scale: 1 };
+    rememberCustom();
+  }
+
+  /** Current custom pixels after the scale step. */
+  function customPixels(): { width: number; height: number } {
+    return pixelsAtScale(memory.baseWidth, memory.baseHeight, memory.scale);
+  }
+
+  /** Paints either the size cards or the custom width/height form. */
+  function renderPanel(): void {
+    if (categoryId === "custom") renderCustom();
+    else renderGrid();
+  }
+
+  /** Builds the custom size form: pixels, ratio lock, and a scale choice. */
+  function renderCustom(): void {
+    panel.className = "canvas-size-custom";
+    panel.removeAttribute("role");
+    panel.removeAttribute("aria-label");
+    panel.replaceChildren();
+    const pixels = customPixels();
+
+    const fields = document.createElement("div");
+    fields.className = "canvas-size-fields";
+
+    const widthInput = numberField("宽度", "width", pixels.width, (next) => {
+      const height = memory.lock
+        ? clampSize(next * (memory.baseHeight / memory.baseWidth))
+        : pixelsAtScale(memory.baseWidth, memory.baseHeight, memory.scale).height;
+      memory = {
+        ...memory,
+        baseWidth: next / memory.scale,
+        baseHeight: height / memory.scale,
+      };
+      rememberCustom();
+      refreshCustomReadout();
+    });
+    const heightInput = numberField("高度", "height", pixels.height, (next) => {
+      const width = memory.lock
+        ? clampSize(next * (memory.baseWidth / memory.baseHeight))
+        : pixelsAtScale(memory.baseWidth, memory.baseHeight, memory.scale).width;
+      memory = {
+        ...memory,
+        baseWidth: width / memory.scale,
+        baseHeight: next / memory.scale,
+      };
+      rememberCustom();
+      refreshCustomReadout();
+    });
+    fields.append(widthInput, heightInput);
+
+    const lock = document.createElement("button");
+    lock.type = "button";
+    lock.className = memory.lock ? "canvas-size-lock is-on" : "canvas-size-lock";
+    lock.setAttribute("aria-pressed", memory.lock ? "true" : "false");
+    lock.textContent = memory.lock ? "已锁定比例" : "锁定比例";
+    lock.addEventListener("click", () => {
+      memory = { ...memory, lock: !memory.lock };
+      rememberCustom();
+      renderCustom();
+    });
+
+    const scales = document.createElement("div");
+    scales.className = "canvas-size-scales";
+    scales.setAttribute("role", "group");
+    scales.setAttribute("aria-label", "倍数");
+    for (const step of SCALE_STEPS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = step === memory.scale ? "canvas-size-scale is-on" : "canvas-size-scale";
+      button.setAttribute("aria-pressed", step === memory.scale ? "true" : "false");
+      button.textContent = scaleLabel(step);
+      button.addEventListener("click", () => {
+        memory = { ...memory, scale: step };
+        rememberCustom();
+        renderCustom();
+      });
+      scales.append(button);
+    }
+
+    const hint = document.createElement("p");
+    hint.className = "canvas-size-detail";
+    const shown = customPixels();
+    hint.textContent = `${shown.width}×${shown.height} px`;
+
+    panel.append(fields, lock, scales, hint);
+  }
+
+  /** Updates the pixel readout and the field that was not being edited. */
+  function refreshCustomReadout(): void {
+    const shown = customPixels();
+    const hint = panel.querySelector(".canvas-size-detail");
+    if (hint) hint.textContent = `${shown.width}×${shown.height} px`;
+    for (const input of panel.querySelectorAll<HTMLInputElement>(".canvas-size-field input")) {
+      if (input === document.activeElement) continue;
+      input.value = input.dataset.side === "height" ? String(shown.height) : String(shown.width);
+    }
+  }
+
+  /**
+   * One labeled pixel field. Commits on change and blur so a half-typed
+   * number is not rewritten while the caret is still in the box.
+   */
+  function numberField(
+    labelText: string,
+    side: "width" | "height",
+    value: number,
+    commit: (next: number) => void,
+  ): HTMLLabelElement {
+    const label = document.createElement("label");
+    label.className = "canvas-size-field";
+    const caption = document.createElement("span");
+    caption.textContent = labelText;
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = String(SIZE_MIN);
+    input.max = String(SIZE_MAX);
+    input.step = "1";
+    input.inputMode = "numeric";
+    input.value = String(value);
+    input.dataset.side = side;
+    input.setAttribute("aria-label", labelText);
+    const apply = (): void => {
+      const next = clampSize(Number(input.value));
+      if (next === value && input.value === String(value)) return;
+      input.value = String(next);
+      commit(next);
+    };
+    input.addEventListener("change", apply);
+    input.addEventListener("blur", apply);
+    const unit = document.createElement("span");
+    unit.className = "canvas-size-unit";
+    unit.textContent = "px";
+    label.append(caption, input, unit);
+    return label;
+  }
+
   /** Paints the card grid for the active category and marks the current size. */
   function renderGrid(): void {
+    panel.className = "canvas-size-grid";
+    panel.setAttribute("role", "radiogroup");
+    panel.setAttribute("aria-label", "画布尺寸");
     panel.replaceChildren();
     const category = CANVAS_SIZE_CATEGORIES.find((item) => item.id === categoryId);
     const presets = category?.presets ?? [];
@@ -83,6 +308,8 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       card.append(aspect, name, detail);
       card.addEventListener("click", () => {
         selected = preset;
+        presetPicked = true;
+        seededFromPreset = false;
         renderGrid();
       });
       card.addEventListener("dblclick", () => {
@@ -116,7 +343,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     button.className = "canvas-size-nav-btn";
     button.setAttribute("role", "tab");
     button.dataset.categoryId = category.id;
-    const ready = Boolean(category.presets?.length);
+    const ready = categoryReady(category);
     button.setAttribute("aria-selected", category.id === categoryId ? "true" : "false");
     button.disabled = !ready;
     if (!ready) {
@@ -140,16 +367,20 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       if (!ready) return;
       categoryId = category.id;
       const stillHere = category.presets?.some((preset) => preset.id === selected?.id);
+      if (category.id === "custom" && presetPicked && selected && !seededFromPreset) {
+        memory = { ...memory, baseWidth: selected.width, baseHeight: selected.height, scale: 1 };
+        seededFromPreset = true;
+      }
       if (!stillHere) selected = category.presets?.[0] ?? null;
       for (const tab of nav.querySelectorAll<HTMLButtonElement>(".canvas-size-nav-btn")) {
         tab.setAttribute("aria-selected", tab.dataset.categoryId === categoryId ? "true" : "false");
       }
-      renderGrid();
+      renderPanel();
     });
     nav.append(button);
   }
 
-  renderGrid();
+  renderPanel();
 
   const handle = openDialog({
     title: "新建画布",
@@ -163,7 +394,14 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       if (value !== "accept") return true;
       // 动作行已放好哨兵值，不要被默认选中预设覆盖。
       if (chosen?.presetId === CANVAS_CHOICE_OPEN_FILE) return true;
+      if (categoryId === "custom") {
+        const size = customPixels();
+        chosen = { presetId: "custom", width: size.width, height: size.height };
+        rememberCustom();
+        return size.width >= SIZE_MIN && size.height >= SIZE_MIN;
+      }
       if (!selected) return false;
+      adoptPreset(selected);
       chosen = { presetId: selected.id, width: selected.width, height: selected.height };
       return true;
     },
@@ -171,6 +409,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       if (event.key !== "Enter") return false;
       const target = event.target as HTMLElement | null;
       if (target?.closest(".canvas-size-nav, [data-dialog-value='cancel']")) return false;
+      if (target instanceof HTMLInputElement) target.blur();
       event.preventDefault();
       handle.trigger("accept");
       return true;

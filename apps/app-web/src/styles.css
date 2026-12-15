@@ -2297,6 +2297,75 @@ html[data-chrome="float"] .gallery-selection-bar {
   font-size: var(--ui-font-sm);
 }
 
+.canvas-size-custom {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.canvas-size-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.canvas-size-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-text);
+  font-size: var(--ui-font-sm);
+}
+
+.canvas-size-field input {
+  width: 6.5em;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: inherit;
+  font: inherit;
+}
+
+.canvas-size-unit,
+.canvas-size-custom > .canvas-size-detail {
+  color: var(--ui-muted);
+}
+
+.canvas-size-lock,
+.canvas-size-scale {
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.canvas-size-lock {
+  padding: 6px 10px;
+}
+
+.canvas-size-scales {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.canvas-size-scale {
+  min-width: 44px;
+  padding: 6px 8px;
+}
+
+.canvas-size-lock.is-on,
+.canvas-size-scale.is-on {
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
 /* Narrow-window dialog layout is a float (phone/tablet) behavior only; dock
    chrome scales the shell instead of reflowing (see the body scale rule). */
 @media (max-width: 640px) {

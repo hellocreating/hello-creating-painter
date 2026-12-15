@@ -4,8 +4,7 @@
  * Pixel presets follow 画世界 Pro's new-canvas grid. Paper sizes are stored and
  * shown in pixels at 300 dpi, the same print resolution Krita uses for A4
  * (2480×3508).
- * Categories without `presets` are reserved slots (自定义 / 动画 / …) so a
- * later panel can take that id without reshaping the picker.
+ * 动画 has no presets yet and stays a reserved row. 自定义 is a form in the dialog.
  */
 
 export type CanvasPreset = {
