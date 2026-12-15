@@ -22,11 +22,13 @@ import { openHcpStore } from "./idb-store";
 import { migrateOpfsOnce } from "./migrate-opfs";
 import {
   draftKey,
+  draftViewKey,
   historyKey,
   legacyAbccanKey,
   oplogHeadKey,
   oplogKey,
   projectKey,
+  projectViewKey,
   thumbKey,
   type GalleryByteStore,
 } from "./store";
@@ -339,6 +341,7 @@ export class GalleryLibrary {
       options.background,
       hcpd,
     );
+    await this.writeView(projectViewKey(doc.id), options.document.view);
     const stored = base64ToBytes(zipBase64);
     const docSha = await sha256Hex(stored);
     await this.appendHistory(doc.id, "checkpoint", { docSha256: docSha }, false);
@@ -377,7 +380,10 @@ export class GalleryLibrary {
     const doc = this.getDocument(docId);
     if (!doc) return null;
     const hcp = await this.loadHcpcanAsPackage(projectKey(doc.id), doc.id);
-    if (hcp) return { kind: "v1", pack: hcp };
+    if (hcp) {
+      await this.attachView(hcp, projectViewKey(doc.id));
+      return { kind: "v1", pack: hcp };
+    }
 
     // RELEASE: remove abccan auto-purge before public launch
     const legacy = await this.loadBundleAt(legacyAbccanKey(doc.id));
@@ -408,11 +414,13 @@ export class GalleryLibrary {
       ),
     );
     await this.putBytes(draftKey(docId), base64ToBytes(created.zipBase64));
+    await this.writeView(draftViewKey(docId), options.document.view);
   }
 
   /** Reads the draft left by an interrupted session, if any. */
   async readDraft(docId: string): Promise<AbccanPackageV1 | null> {
     const pack = await this.loadHcpcanAsPackage(draftKey(docId), docId);
+    if (pack) await this.attachView(pack, draftViewKey(docId));
     return pack;
   }
 
@@ -563,9 +571,40 @@ export class GalleryLibrary {
     await this.putBytes(key, base64ToBytes(stepped.zipBase64));
   }
 
+  /**
+   * Stores pan, zoom, and rotation next to an archive.
+   * The `.hcpcan` zip only keeps pixels, so the view has its own key.
+   */
+  private async writeView(key: string, view: AbccanDocumentV1["view"]): Promise<void> {
+    if (!view || !Number.isFinite(view.scale)) {
+      await this.store.delete(key);
+      return;
+    }
+    const payload = JSON.stringify({
+      scale: view.scale,
+      panX: Number.isFinite(view.panX) ? view.panX : 0,
+      panY: Number.isFinite(view.panY) ? view.panY : 0,
+      rotation: Number.isFinite(view.rotation) ? view.rotation : 0,
+    });
+    await this.putBytes(key, new TextEncoder().encode(payload));
+  }
+
+  /** Puts a stored view onto a loaded package when the sidecar is valid. */
+  private async attachView(pack: AbccanPackageV1, key: string): Promise<void> {
+    const stored = await this.store.read(key);
+    if (!stored) return;
+    try {
+      const view = JSON.parse(new TextDecoder().decode(stored.bytes)) as AbccanDocumentV1["view"];
+      if (view && Number.isFinite(view.scale)) pack.document.view = view;
+    } catch {
+      // A bad sidecar leaves the package at its fitted view.
+    }
+  }
+
   /** Drops a draft after a successful save or an explicit discard. */
   async clearDraft(docId: string): Promise<void> {
     await this.store.delete(draftKey(docId));
+    await this.store.delete(draftViewKey(docId));
   }
 
   /** Object URL for the stored thumbnail (revoke when done). */
@@ -801,6 +840,8 @@ export class GalleryLibrary {
     await this.store.delete(legacyAbccanKey(documentId));
     await this.store.delete(thumbKey(documentId));
     await this.store.delete(draftKey(documentId));
+    await this.store.delete(draftViewKey(documentId));
+    await this.store.delete(projectViewKey(documentId));
   }
 
   /** Persists the index JSON and bumps its revision. */

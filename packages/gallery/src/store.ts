@@ -73,3 +73,13 @@ export function thumbKey(documentId: string): string {
 export function draftKey(documentId: string): string {
   return `draft/${documentId}`;
 }
+
+/** Pan, zoom, and rotation stored beside a project archive. */
+export function projectViewKey(documentId: string): string {
+  return `doc/${documentId}/view`;
+}
+
+/** Pan, zoom, and rotation stored beside an autosave draft. */
+export function draftViewKey(documentId: string): string {
+  return `draft/${documentId}/view`;
+}

@@ -438,7 +438,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         scheduleLayerThumbs();
         return;
       }
-      renderLayers({ thumbs: true });
+      const preview = (engine as { previewLayer?: (id: string, max: number) => Promise<string | null> }).previewLayer;
+      void (async () => {
+        if (preview) {
+          const id = engine.activeLayerId();
+          if (id) await preview.call(engine, id, 96);
+        }
+        renderLayers({ thumbs: true });
+      })();
     };
     const requestIdle = (window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -506,6 +513,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     for (const strip of bridge.apis.layerStrips) strip.closeDetail();
   }
 
+  /**
+   * Runs `follow` after the paint worker has applied queued layer and stroke jobs.
+   * Main-thread mode resolves on the next microtask, after synchronous records exist.
+   */
+  function afterEngine(follow: () => void): void {
+    const idle = (engine as { whenIdle?: () => Promise<void> }).whenIdle?.();
+    if (idle && typeof idle.then === "function") void idle.then(follow);
+    else follow();
+  }
+
   /** Runs a layer command against the active layer. */
   function runLayerAction(action: LayerAction): void {
     const active = engine.activeLayerId();
@@ -529,8 +546,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         }).then((ok) => {
           if (!ok) return;
           engine.clearLayer(active);
-          noteEdit();
-          renderLayers();
+          afterEngine(() => {
+            noteEdit();
+            renderLayers();
+          });
         });
         return;
       case "delete":
@@ -542,61 +561,89 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         }).then((ok) => {
           if (!ok) return;
           engine.deleteLayer(active);
-          noteEdit();
-          renderLayers();
+          afterEngine(() => {
+            noteEdit();
+            renderLayers();
+          });
         });
         return;
     }
     // add / move / merge all changed the stack.
-    noteEdit();
-    renderLayers();
+    afterEngine(() => {
+      noteEdit();
+      renderLayers();
+    });
   }
 
   /** Layer intents shared by the dock strip and the mobile drawer strip. */
   bridge.actions.layers = {
     select: (id, keepOpen) => {
       engine.setActiveLayer(id);
-      renderLayers();
-      // Preview taps keep a transient mobile drawer open for the second tap
-      // that reveals the layer menu; row taps close it as before.
-      if (!keepOpen) bridge.apis.layerDrawer?.notifySelection();
+      afterEngine(() => {
+        renderLayers();
+        // Preview taps keep a transient mobile drawer open for the second tap
+        // that reveals the layer menu; row taps close it as before.
+        if (!keepOpen) bridge.apis.layerDrawer?.notifySelection();
+      });
     },
     toggleVisible: (id) => {
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       engine.setLayerVisible(id, !layer.visible);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     toggleLock: (id) => {
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       engine.setLayerLocked(id, !layer.locked);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     rename: (id, name) => {
       engine.renameLayer(id, name);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     opacityCommit: (id, percent) => {
       engine.setLayerOpacity(id, percent / 100);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     createGroup: () => {
       engine.createGroup?.();
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     wrapInGroup: (id) => {
       // Wrap means: new group on top, the layer becomes its only child.
-      const groupId = engine.createGroup?.();
-      if (groupId) engine.setLayerParent?.(id, groupId);
-      engine.setActiveLayer(id);
-      noteEdit();
-      renderLayers();
+      const layered = engine as typeof engine & {
+        applyLayer?: (body: { op: string; [key: string]: unknown }) => Promise<{ ok: boolean; active: string }>;
+      };
+      void (async () => {
+        if (layered.applyLayer) {
+          const created = await layered.applyLayer({ op: "group", name: "" });
+          if (created.ok && created.active) engine.setLayerParent?.(id, created.active);
+        } else {
+          const groupId = engine.createGroup?.();
+          if (groupId) engine.setLayerParent?.(id, groupId);
+        }
+        engine.setActiveLayer(id);
+        afterEngine(() => {
+          noteEdit();
+          renderLayers();
+        });
+      })();
     },
     unparent: (id) => {
       const layer = engine.listLayers().find((item) => item.id === id);
@@ -607,13 +654,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       } else {
         engine.setLayerParent?.(id, "");
       }
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     blend: (id, mode) => {
       engine.setLayerBlend?.(id, mode);
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     toggleMask: (id) => {
       const layer = engine.listLayers().find((item) => item.id === id);
@@ -624,16 +675,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       if (!enabled && engine.activeLayerId() === id && isMaskEditing()) {
         engine.setMaskEditing?.(false);
       }
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     toggleMaskEditing: (id) => {
       engine.setActiveLayer(id);
       const next = !isMaskEditing();
       engine.setMaskEditing?.(next);
       if (next) ensureMaskCapableTool();
-      noteEdit();
-      renderLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
     },
     action: runLayerAction,
     // Drag-and-drop needs absolute placement; engines without `insertLayer`
@@ -646,8 +701,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
               : engine.insertLayer?.(ids[0] || "", parentId, index);
           if (!ok) return;
           engine.setActiveLayer(ids[ids.length - 1] || ids[0] || "");
-          noteEdit();
-          renderLayers();
+          afterEngine(() => {
+            noteEdit();
+            renderLayers();
+          });
         }
       : undefined,
   };
@@ -971,7 +1028,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const entry = findEntry(activeEntryId);
       const group = findGroupByEntry(activeEntryId);
       const toolLabel = [group?.label, entry?.label].filter(Boolean).join(" · ") || params.tool;
-      setStatus(`引擎 ${engine.id} · ${toolLabel} · 压感 ${caps.pressure ? "开" : "关"}`);
+      const where = (engine as { runtimeNote?: string }).runtimeNote;
+      setStatus(`引擎 ${engine.id}${where ? ` · ${where}` : ""} · ${toolLabel} · 压感 ${caps.pressure ? "开" : "关"}`);
     }
   }
 
@@ -1009,16 +1067,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /** Applies the queued undo/redo burst, then schedules non-visual chrome work. */
-  function flushHistoryBurst(): void {
+  async function flushHistoryBurst(): Promise<void> {
     historyBurstQueued = false;
     const delta = historyBurst;
     historyBurst = 0;
     if (!delta) return;
 
-    const runner = engine as { runHistory?: (steps: number) => number };
+    const runner = engine as { runHistory?: (steps: number) => number | Promise<number> };
     let moved = 0;
     if (typeof runner.runHistory === "function") {
-      moved = runner.runHistory(delta);
+      const result = runner.runHistory(delta);
+      moved = typeof result === "number" ? result : await result;
     } else if (delta < 0) {
       while (moved > delta && engine.undo()) moved -= 1;
     } else {
@@ -1150,6 +1209,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       canvasPointer?.cancel();
       brushCursor.setVisible(false);
       closeLayerDetails();
+      viewport.beginGesture();
     },
     /** One pinch step: drag by the midpoint, zoom and rotate around it. */
     onPinch(change): void {
@@ -1177,6 +1237,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
     /** A finished slow pinch should land in the next draft. */
     onGestureEnd(info): void {
+      viewport.endGesture();
       if (info.changed) noteView();
     },
   });
@@ -1193,7 +1254,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
     noteView,
     syncToolbar: syncToolbarFromEngine,
-    commitEdit: () => noteEdit(),
+    commitEdit: () => {
+      noteEdit();
+      afterEngine(() => {
+        syncHistoryButtons();
+        selectionOverlay?.sync();
+      });
+    },
     hideCursor: () => brushCursor.setVisible(false),
   });
 
@@ -1209,6 +1276,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   selectionOverlay.sync();
 
+  /** Wheel settles into one draft write instead of a save per tick. */
+  let wheelSettle = 0;
+
+  /** Records the view once the wheel has been still for a moment. */
+  function settleWheel(): void {
+    if (wheelSettle) window.clearTimeout(wheelSettle);
+    wheelSettle = window.setTimeout(() => {
+      wheelSettle = 0;
+      viewport.endGesture();
+      noteView();
+    }, 160);
+  }
+
   /** Wheel: ctrl/trackpad pinch zooms, shift or horizontal delta pans. */
   function onWheel(event: WheelEvent): void {
     if (bridge.apis.popup?.isOpen()) return;
@@ -1217,14 +1297,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
     const deltaX = event.deltaX * unit;
     const deltaY = event.deltaY * unit;
+    viewport.beginGesture();
     if (event.shiftKey || Math.abs(deltaX) > Math.abs(deltaY)) {
       // Wheel deltas are client (visual) px; panBy wants stage px.
       viewport.panBy(-(event.shiftKey && deltaX === 0 ? deltaY : deltaX) / shellScale(), 0);
-      noteView();
+      settleWheel();
       return;
     }
     viewport.zoomBy(Math.exp(-deltaY * 0.0015), { clientX: event.clientX, clientY: event.clientY });
-    noteView();
+    settleWheel();
   }
 
   /** Keeps the ring on the pointer and hides it on touch or view tools. */
@@ -1258,8 +1339,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // The badge doubles as a way out of mask mode without reopening the menu.
   maskBadge?.addEventListener("click", () => {
     engine.setMaskEditing?.(false);
-    noteEdit();
-    renderLayers();
+    afterEngine(() => {
+      noteEdit();
+      renderLayers();
+    });
   });
 
   /**
@@ -1721,11 +1804,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       event.preventDefault();
       // Say why when nothing merged: a group directly below blocks the merge,
       // and silently doing nothing reads like a broken shortcut.
-      if (!engine.mergeLayerDown(engine.activeLayerId())) {
+      const merged = engine.mergeLayerDown(engine.activeLayerId());
+      const remote = (engine as { runtimeNote?: string }).runtimeNote === "后台";
+      if (!merged && !remote) {
         notify("下方没有可合并的图层（组不能作为合并目标）", "info");
       } else {
-        noteEdit();
-        renderLayers();
+        afterEngine(() => {
+          noteEdit();
+          renderLayers();
+        });
       }
       return;
     }

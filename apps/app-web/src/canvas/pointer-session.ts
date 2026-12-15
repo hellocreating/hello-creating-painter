@@ -277,6 +277,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       lastPanX = event.clientX;
       lastPanY = event.clientY;
       stage.classList.add("is-panning");
+      viewport.beginGesture();
       deps.hideCursor();
       capturePointer(event.pointerId);
       return;
@@ -438,6 +439,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (panPointerId === event.pointerId) {
       panPointerId = null;
       stage.classList.remove("is-panning");
+      viewport.endGesture();
       deps.noteView();
       return;
     }

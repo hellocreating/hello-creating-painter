@@ -183,8 +183,11 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     } else {
       return;
     }
-    sync();
-    onChanged();
+    const idle = (engine as { whenIdle?: () => Promise<void> }).whenIdle?.();
+    void Promise.resolve(idle).then(() => {
+      sync();
+      onChanged();
+    });
   });
 
   /** Rebuilds mask state from the engine and shows or hides the overlay. */

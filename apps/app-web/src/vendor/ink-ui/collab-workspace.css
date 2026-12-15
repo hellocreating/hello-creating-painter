@@ -721,6 +721,15 @@ body.is-dock-split-dragging * {
   overflow: hidden;
   background: var(--ui-paper) !important;
 }
+/* While panning or rotating, a rounded clip makes the browser resample the
+   canvas bitmap. The clip returns when the gesture ends. */
+.workspace.drawing-board .canvas-stage-surface.is-view-gesturing,
+#dockCenter .canvas-stage-surface.is-view-gesturing,
+.workspace.drawing-board .canvas-stage-surface.is-view-gesturing #drawCanvas,
+#dockCenter .canvas-stage-surface.is-view-gesturing #drawCanvas {
+  overflow: visible !important;
+  border-radius: 0 !important;
+}
 .canvas-zoom-badge {
   position: absolute; top: 8px; left: 8px; z-index: 30; padding: 3px 8px;
   font-family: ui-monospace, monospace; font-size: var(--ui-font-sm); font-weight: 700;
