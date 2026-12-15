@@ -1654,6 +1654,17 @@ html[data-chrome="float"] {
   box-shadow: none;
 }
 
+/* 选择作品进行中：蓝底白字，悬停时不要退回灰底。 */
+.gallery-topbar-right .ws-btn.is-active,
+.gallery-topbar-right .ws-btn.is-active:hover,
+.gallery-topbar-right .ws-btn.is-active:focus-visible,
+.gallery-topbar-right .ws-btn.is-active:active {
+  color: var(--ui-on-accent);
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
+  box-shadow: none;
+}
+
 /* One vertical scroller under the top bar. The page itself is overflow:hidden,
    and the recent/folder rows only scroll sideways. */
 .gallery-scroll {
