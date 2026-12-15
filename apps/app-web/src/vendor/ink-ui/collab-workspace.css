@@ -721,8 +721,9 @@ body.is-dock-split-dragging * {
   overflow: hidden;
   background: var(--ui-paper) !important;
 }
-/* While panning or rotating, a rounded clip makes the browser resample the
-   canvas bitmap. The clip returns when the gesture ends. */
+/* A rounded clip on a CSS-scaled canvas makes the browser resample the
+   bitmap. The class stays up through the gesture and while the paper is
+   still zoomed or rotated, so that resample is not charged to the next stroke. */
 .workspace.drawing-board .canvas-stage-surface.is-view-gesturing,
 #dockCenter .canvas-stage-surface.is-view-gesturing,
 .workspace.drawing-board .canvas-stage-surface.is-view-gesturing #drawCanvas,

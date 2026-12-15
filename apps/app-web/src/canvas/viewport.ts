@@ -223,21 +223,38 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     scheduleView();
   }
 
+  /**
+   * True while a rounded clip would resample the CSS-scaled canvas.
+   * Putting that clip back at gesture end made the next stroke pay for the
+   * resample, so a zoomed or rotated paper stays unclipped until it is fitted.
+   */
+  function viewNeedsUnclipped(): boolean {
+    if (gesturing) return true;
+    if (Math.abs(view.rotation) > 1e-4) return true;
+    if (lastFitScale <= 0) return false;
+    return Math.abs(view.scale / lastFitScale - 1) > 0.01;
+  }
+
+  /** Drops the rounded clip while a gesture, zoom, or rotation would resample it. */
+  function syncClip(): void {
+    surface.classList.toggle("is-view-gesturing", viewNeedsUnclipped());
+  }
+
   /** Reads layout once and lifts the clip that forces a CPU resample while rotating. */
   function beginGesture(): void {
     if (gesturing) return;
     gesturing = true;
     invalidateStageBox();
     gestureMetrics = metrics();
-    surface.classList.add("is-view-gesturing");
+    syncClip();
   }
 
-  /** Writes the last step with the cached sizes, then lets the paper clip return. */
+  /** Writes the last step with the cached sizes, then keeps the clip off if still zoomed. */
   function endGesture(): void {
     flushViewNow();
     gesturing = false;
     gestureMetrics = null;
-    surface.classList.remove("is-view-gesturing");
+    syncClip();
   }
 
   /** Stores the Rust view and writes it as a CSS transform. */
@@ -250,6 +267,7 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     surface.style.transform =
       `translate3d(${view.panX}px, ${view.panY}px, 0) ` +
       `rotate(${view.rotation}rad) scale(${next.ratio})`;
+    syncClip();
     // Coalesce chrome updates (zoom badge / brush ring) to one frame.
     pendingNotify = { ...view };
     if (!notifyRaf) {
