@@ -19,11 +19,14 @@ export type CanvasSizeChoice = {
 /** Sentinel presetId resolved when the user picks 打开图片 instead of a size. */
 export const CANVAS_CHOICE_OPEN_IMAGE = "open-image";
 
+/** Sentinel presetId resolved when the user picks 打开文件 instead of a size. */
+export const CANVAS_CHOICE_OPEN_FILE = "open-file";
+
 /**
  * Opens the picker. Resolves with the chosen pixel size, or `null` when
- * dismissed. Enter on a card confirms the current selection. The 打开图片
- * nav row is an action, not a category: it resolves immediately with the
- * CANVAS_CHOICE_OPEN_IMAGE sentinel so the caller can open a file picker.
+ * dismissed. Enter on a card confirms the current selection. 打开图片 and
+ * 打开文件 are action rows, not size grids: each resolves immediately with
+ * its sentinel so the caller can open a file picker.
  */
 export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
   const root = document.createElement("div");
@@ -95,19 +98,20 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
 
   let reservedMarked = false;
   for (const category of CANVAS_SIZE_CATEGORIES) {
-    // 打开图片是动作行：点击即出文件选择，不切换分类。
-    if (category.id === CANVAS_CHOICE_OPEN_IMAGE) {
-      const openImageBtn = document.createElement("button");
-      openImageBtn.type = "button";
-      openImageBtn.className = "canvas-size-nav-btn";
-      openImageBtn.setAttribute("role", "tab");
-      openImageBtn.setAttribute("aria-selected", "false");
-      openImageBtn.textContent = category.label;
-      openImageBtn.addEventListener("click", () => {
-        chosen = { presetId: CANVAS_CHOICE_OPEN_IMAGE, width: 0, height: 0 };
+    // 打开图片 / 打开文件是动作行：点击即出文件选择，不切换分类。
+    if (category.id === CANVAS_CHOICE_OPEN_IMAGE || category.id === CANVAS_CHOICE_OPEN_FILE) {
+      const actionBtn = document.createElement("button");
+      actionBtn.type = "button";
+      actionBtn.className = "canvas-size-nav-btn";
+      actionBtn.setAttribute("role", "tab");
+      actionBtn.setAttribute("aria-selected", "false");
+      actionBtn.textContent = category.label;
+      const presetId = category.id;
+      actionBtn.addEventListener("click", () => {
+        chosen = { presetId, width: 0, height: 0 };
         confirmDialog("accept");
       });
-      nav.append(openImageBtn);
+      nav.append(actionBtn);
       continue;
     }
     const button = document.createElement("button");
@@ -160,8 +164,13 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     ],
     onAction: (value) => {
       if (value !== "accept") return true;
-      // 打开图片动作行已放好哨兵值，不要被默认选中预设覆盖。
-      if (chosen?.presetId === CANVAS_CHOICE_OPEN_IMAGE) return true;
+      // 动作行已放好哨兵值，不要被默认选中预设覆盖。
+      if (
+        chosen?.presetId === CANVAS_CHOICE_OPEN_IMAGE ||
+        chosen?.presetId === CANVAS_CHOICE_OPEN_FILE
+      ) {
+        return true;
+      }
       if (!selected) return false;
       chosen = { presetId: selected.id, width: selected.width, height: selected.height };
       return true;

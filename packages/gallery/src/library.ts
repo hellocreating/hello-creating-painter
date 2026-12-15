@@ -666,6 +666,57 @@ export class GalleryLibrary {
     });
   }
 
+  /**
+   * Copies an external `.hcpcan` into a new library document.
+   * Layer pixels stay inside `document.hcpd`, so opening the board restores
+   * the layer stack instead of a flattened image. PSD is not accepted here.
+   */
+  async importHcpcanAsDocument(options: {
+    folderId: string;
+    file: File;
+    title?: string;
+  }): Promise<GalleryDocument> {
+    const name = options.file.name;
+    if (/\.psd$/i.test(name)) {
+      throw new Error("PSD 还不能打开。分层导入以后再接，先用 .hcpcan。");
+    }
+    if (!/\.hcpcan$/i.test(name)) {
+      throw new Error("请选择 .hcpcan 工程");
+    }
+    const bytes = new Uint8Array(await options.file.arrayBuffer());
+    if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+      throw new Error("这个文件不是 .hcpcan 工程");
+    }
+    let read: { ok?: boolean; error?: string; manifest?: string; documentBase64?: string };
+    try {
+      read = JSON.parse(
+        hcpcan(JSON.stringify({ op: "read", zipBase64: bytesToBase64(bytes) })),
+      ) as typeof read;
+    } catch (error) {
+      throw new Error(`打不开这个 .hcpcan：${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!read.ok || !read.manifest) throw new Error(read.error || "打不开这个 .hcpcan");
+    if (!read.documentBase64) throw new Error("这个工程里没有图层数据");
+    let manifest: { canvas?: { width?: number; height?: number } };
+    try {
+      manifest = JSON.parse(read.manifest) as typeof manifest;
+    } catch {
+      throw new Error("工程清单损坏");
+    }
+    const fromHeader = hcpdPixelSize(read.documentBase64);
+    const width = manifest.canvas?.width || fromHeader?.width || 0;
+    const height = manifest.canvas?.height || fromHeader?.height || 0;
+    if (width < 1 || height < 1) throw new Error("工程尺寸无效");
+    const doc = await this.createDocument({
+      folderId: options.folderId,
+      title: options.title?.trim() || name.replace(/\.hcpcan$/i, "") || "导入工程",
+      width,
+      height,
+    });
+    await this.putBytes(projectKey(doc.id), bytes);
+    return doc;
+  }
+
   /** Asks Rust a read-only question about the current index. */
   private query(command: object): object {
     const raw = queryGallery(JSON.stringify(this.index), JSON.stringify(command), ALLOW_CROSS_FOLDER_COVER);
@@ -992,6 +1043,21 @@ export class GalleryLibrary {
     }
     await this.store.delete(legacyAbccanKey(docId));
   }
+}
+
+/**
+ * Reads width and height from an HCPD blob when the zip manifest omitted them.
+ * Layout is magic, version byte, then two little-endian u32s.
+ */
+function hcpdPixelSize(documentBase64: string): { width: number; height: number } | null {
+  const bytes = base64ToBytes(documentBase64);
+  if (bytes.length < 13) return null;
+  if (bytes[0] !== 0x48 || bytes[1] !== 0x43 || bytes[2] !== 0x50 || bytes[3] !== 0x44) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const width = view.getUint32(5, true);
+  const height = view.getUint32(9, true);
+  if (width < 1 || height < 1) return null;
+  return { width, height };
 }
 
 /** Pulls HCPD base64 out of a snapshot's `core-history-v1` stroke entry. */
