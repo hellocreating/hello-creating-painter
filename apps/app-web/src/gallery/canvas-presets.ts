@@ -68,7 +68,6 @@ export const CANVAS_SIZE_CATEGORIES: CanvasSizeCategory[] = [
   { id: "custom", label: "自定义" },
   { id: "animation", label: "动画" },
   { id: "open-image", label: "打开图片" },
-  { id: "template", label: "模板" },
 ];
 
 /** First selectable preset, used when the picker opens. */
