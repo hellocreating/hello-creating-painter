@@ -67,8 +67,7 @@ export const CANVAS_SIZE_CATEGORIES: CanvasSizeCategory[] = [
   },
   { id: "custom", label: "自定义" },
   { id: "animation", label: "动画" },
-  { id: "open-image", label: "打开图片" },
-  // Action row: opens a project file. PSD layered import is not wired yet.
+  // Action row: one picker for a picture or a .hcpcan. PSD is not wired yet.
   { id: "open-file", label: "打开文件" },
 ];
 

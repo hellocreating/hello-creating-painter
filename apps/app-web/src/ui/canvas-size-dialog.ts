@@ -16,17 +16,14 @@ export type CanvasSizeChoice = {
   height: number;
 };
 
-/** Sentinel presetId resolved when the user picks 打开图片 instead of a size. */
-export const CANVAS_CHOICE_OPEN_IMAGE = "open-image";
-
 /** Sentinel presetId resolved when the user picks 打开文件 instead of a size. */
 export const CANVAS_CHOICE_OPEN_FILE = "open-file";
 
 /**
  * Opens the picker. Resolves with the chosen pixel size, or `null` when
- * dismissed. Enter on a card confirms the current selection. 打开图片 and
- * 打开文件 are action rows, not size grids: each resolves immediately with
- * its sentinel so the caller can open a file picker.
+ * dismissed. Enter on a card confirms the current selection. 打开文件 is an
+ * action row, not a size grid: it resolves immediately so the caller can
+ * open one picker for a picture or a project file.
  */
 export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
   const root = document.createElement("div");
@@ -98,8 +95,8 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
 
   let reservedMarked = false;
   for (const category of CANVAS_SIZE_CATEGORIES) {
-    // 打开图片 / 打开文件是动作行：点击即出文件选择，不切换分类。
-    if (category.id === CANVAS_CHOICE_OPEN_IMAGE || category.id === CANVAS_CHOICE_OPEN_FILE) {
+    // 打开文件是动作行：点击即出文件选择，不切换分类。
+    if (category.id === CANVAS_CHOICE_OPEN_FILE) {
       const actionBtn = document.createElement("button");
       actionBtn.type = "button";
       actionBtn.className = "canvas-size-nav-btn";
@@ -165,12 +162,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     onAction: (value) => {
       if (value !== "accept") return true;
       // 动作行已放好哨兵值，不要被默认选中预设覆盖。
-      if (
-        chosen?.presetId === CANVAS_CHOICE_OPEN_IMAGE ||
-        chosen?.presetId === CANVAS_CHOICE_OPEN_FILE
-      ) {
-        return true;
-      }
+      if (chosen?.presetId === CANVAS_CHOICE_OPEN_FILE) return true;
       if (!selected) return false;
       chosen = { presetId: selected.id, width: selected.width, height: selected.height };
       return true;

@@ -17,11 +17,7 @@ import { confirmAction } from "../ui/confirm";
 import { pickCover, type CoverItem } from "../ui/cover-dialog";
 import { notify } from "../ui/feedback";
 import { pickFolder } from "../ui/folder-dialog";
-import {
-  CANVAS_CHOICE_OPEN_FILE,
-  CANVAS_CHOICE_OPEN_IMAGE,
-  pickCanvasSize,
-} from "../ui/canvas-size-dialog";
+import { CANVAS_CHOICE_OPEN_FILE, pickCanvasSize } from "../ui/canvas-size-dialog";
 import { askText } from "../ui/text-dialog";
 import { iconHtml } from "../icons";
 import SettingsDialog from "../ui/SettingsDialog.vue";
@@ -41,7 +37,6 @@ const thumbs = ref<Record<string, string>>({});
 /** Folder cover object URLs by folder id. */
 const covers = ref<Record<string, string>>({});
 const importInput = ref<HTMLInputElement | null>(null);
-const projectInput = ref<HTMLInputElement | null>(null);
 /** Blocks the click that ends a long-press from also opening the folder. */
 let suppressFolderClick = false;
 
@@ -160,14 +155,9 @@ async function newDocumentFlow(): Promise<void> {
   const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
   const size = await pickCanvasSize();
   if (!size) return;
-  // 打开图片：导入一张位图，成为新文档。
-  if (size.presetId === CANVAS_CHOICE_OPEN_IMAGE) {
-    importInput.value?.click();
-    return;
-  }
-  // 打开文件：导入 .hcpcan，打开后按工程里的图层还原。
+  // 打开文件：同一个选择器里可以是图片，也可以是 .hcpcan。
   if (size.presetId === CANVAS_CHOICE_OPEN_FILE) {
-    projectInput.value?.click();
+    importInput.value?.click();
     return;
   }
   emit("open-board", { kind: "new", folderId, width: size.width, height: size.height });
@@ -241,27 +231,30 @@ async function emptyTrashFlow(): Promise<void> {
   await refresh();
 }
 
-/** Imports a picked `.hcpcan` and opens it so its layers come back as layers. */
-function onImportProject(): void {
-  const file = projectInput.value?.files?.[0];
-  if (projectInput.value) projectInput.value.value = "";
-  if (!file) return;
-  const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
-  props.library
-    .importHcpcanAsDocument({ folderId, file })
-    .then(async (doc) => {
-      await refresh();
-      emit("open-board", { kind: "open", docId: doc.id });
-    })
-    .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
+/** True when the picked file is a project archive rather than a flat picture. */
+function isProjectFile(file: File): boolean {
+  return /\.hcpcan$/i.test(file.name);
 }
 
-/** Imports a picked image file as a new document. */
+/**
+ * Imports whatever the merged picker returned.
+ * A picture becomes a new gallery document. A `.hcpcan` opens with its layers.
+ */
 function onImportFile(): void {
   const file = importInput.value?.files?.[0];
   if (importInput.value) importInput.value.value = "";
   if (!file) return;
   const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
+  if (isProjectFile(file)) {
+    props.library
+      .importHcpcanAsDocument({ folderId, file })
+      .then(async (doc) => {
+        await refresh();
+        emit("open-board", { kind: "open", docId: doc.id });
+      })
+      .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
+    return;
+  }
   props.library
     .importImageAsDocument({ folderId, file })
     .then(() => refresh())
@@ -426,15 +419,8 @@ defineExpose({ refresh });
           ref="importInput"
           type="file"
           class="hidden"
-          accept="image/png,image/jpeg,image/webp"
+          accept=".hcpcan,image/png,image/jpeg,image/webp"
           @change="onImportFile"
-        />
-        <input
-          ref="projectInput"
-          type="file"
-          class="hidden"
-          accept=".hcpcan,application/zip"
-          @change="onImportProject"
         />
       </div>
     </header>
