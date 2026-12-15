@@ -137,6 +137,19 @@ impl CanvasView {
         self.set_scale(metrics, self.scale * factor, anchor)
     }
 
+    /// Adds a clockwise twist around `anchor` (offset from the stage centre).
+    /// The document point under that offset stays there, so a two-finger twist
+    /// turns about the midpoint instead of the paper's centre.
+    pub fn rotate_by(self, metrics: ViewMetrics, delta: f32, anchor: (f32, f32)) -> Self {
+        if !delta.is_finite() || delta == 0.0 {
+            return self;
+        }
+        let (nx, ny) = self.screen_to_document(metrics, anchor.0, anchor.1);
+        let mut next = self;
+        next.rotation = normalize_angle(self.rotation + delta);
+        next.anchor(nx, ny, anchor, metrics).clamp_pan(metrics)
+    }
+
     /// Moves the view by a stage-pixel delta and keeps a margin on screen.
     pub fn pan_by(self, metrics: ViewMetrics, dx: f32, dy: f32) -> Self {
         if !dx.is_finite() || !dy.is_finite() {
@@ -280,6 +293,19 @@ mod tests {
         assert!((after.0 - before.0).abs() < 1.0e-4);
         assert!((after.1 - before.1).abs() < 1.0e-4);
         assert!((next.pan_x - -50.0).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn rotate_keeps_the_anchor_on_the_same_document_point() {
+        let metrics = metrics();
+        let view = CanvasView::default().set_scale(metrics, 3.0, (40.0, -20.0));
+        let anchor = (40.0, -20.0);
+        let before = view.screen_to_document(metrics, anchor.0, anchor.1);
+        let next = view.rotate_by(metrics, std::f32::consts::FRAC_PI_2, anchor);
+        let after = next.screen_to_document(metrics, anchor.0, anchor.1);
+        assert!((next.rotation - std::f32::consts::FRAC_PI_2).abs() < 1.0e-4);
+        assert!((after.0 - before.0).abs() < 1.0e-4);
+        assert!((after.1 - before.1).abs() < 1.0e-4);
     }
 
     #[test]

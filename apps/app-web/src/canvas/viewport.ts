@@ -195,7 +195,8 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
 
   /**
    * Merges a gesture step into the frame's single command.
-   * Pinch scale multiplies, pan and rotation add, and the latest anchor wins.
+   * Pinch scale multiplies, pan and rotation add, and the latest finger
+   * midpoint wins. Rust turns and zooms around that midpoint.
    */
   function queueView(command: Record<string, number | string>): void {
     beginGesture();

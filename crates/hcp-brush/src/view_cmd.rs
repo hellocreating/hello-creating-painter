@@ -30,7 +30,7 @@ pub fn view_command(state_json: &str, command_json: &str) -> String {
         "setScale" => view = view.set_scale(metrics, num(&command, "scale"), (num(&command, "anchorX"), num(&command, "anchorY"))),
         "zoomBy" => view = view.zoom_by(metrics, num(&command, "factor"), (num(&command, "anchorX"), num(&command, "anchorY"))),
         "panBy" => view = view.pan_by(metrics, num(&command, "dx"), num(&command, "dy")),
-        // One gesture step: pan + zoom + twist without three JSON/wasm round-trips.
+        // One gesture step: pan, then zoom and twist about the finger midpoint.
         "pinch" => {
             view = view.pan_by(metrics, num(&command, "dx"), num(&command, "dy"));
             view = view.zoom_by(
@@ -40,7 +40,11 @@ pub fn view_command(state_json: &str, command_json: &str) -> String {
             );
             let delta = num(&command, "rotation");
             if delta != 0.0 {
-                view = view.set_rotation(view.rotation + delta);
+                view = view.rotate_by(
+                    metrics,
+                    delta,
+                    (num(&command, "anchorX"), num(&command, "anchorY")),
+                );
             }
         }
         "rotate" => view = view.set_rotation(num(&command, "radians")),
@@ -123,4 +127,57 @@ fn layout_box(metrics: &ViewMetrics) -> String {
 
 fn fail(error: &str) -> String {
     json!({ "ok": false, "error": error }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One view command with a fixed stage, plus the fields a step needs.
+    fn command(op: &str, extra: Value) -> String {
+        let mut body = json!({
+            "op": op,
+            "stageW": 200, "stageH": 200,
+            "surfaceW": 100, "surfaceH": 100,
+            "docW": 100, "docH": 100
+        });
+        let map = body.as_object_mut().unwrap();
+        for (key, value) in extra.as_object().unwrap() {
+            map.insert(key.clone(), value.clone());
+        }
+        body.to_string()
+    }
+
+    #[test]
+    fn pinch_twist_stays_on_the_finger_midpoint_after_zoom() {
+        let fitted = view_command(
+            r#"{"scale":1,"panX":0,"panY":0,"rotation":0}"#,
+            &command("fit", json!({})),
+        );
+        let zoomed = view_command(&fitted, &command("zoomBy", json!({ "factor": 2, "anchorX": 40, "anchorY": -10 })));
+        let twisted = view_command(
+            &zoomed,
+            &command("pinch", json!({
+                "dx": 0, "dy": 0, "factor": 1, "rotation": 0.6,
+                "anchorX": 40, "anchorY": -10
+            })),
+        );
+        let before = serde_json::from_str::<Value>(&view_command(
+            &zoomed,
+            &command("screen", json!({ "dx": 40, "dy": -10 })),
+        ))
+        .unwrap();
+        let after = serde_json::from_str::<Value>(&view_command(
+            &twisted,
+            &command("screen", json!({ "dx": 40, "dy": -10 })),
+        ))
+        .unwrap();
+        let zoomed_view = serde_json::from_str::<Value>(&zoomed).unwrap();
+        let twisted_view = serde_json::from_str::<Value>(&twisted).unwrap();
+        let pan_dx = (twisted_view["panX"].as_f64().unwrap() - zoomed_view["panX"].as_f64().unwrap()).abs();
+        let pan_dy = (twisted_view["panY"].as_f64().unwrap() - zoomed_view["panY"].as_f64().unwrap()).abs();
+        assert!(pan_dx > 0.5 || pan_dy > 0.5, "twist about an off-centre midpoint must move the pan");
+        assert!((before["x"].as_f64().unwrap() - after["x"].as_f64().unwrap()).abs() < 1.0e-4);
+        assert!((before["y"].as_f64().unwrap() - after["y"].as_f64().unwrap()).abs() < 1.0e-4);
+    }
 }
