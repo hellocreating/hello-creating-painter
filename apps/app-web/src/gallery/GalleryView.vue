@@ -39,9 +39,17 @@ const covers = ref<Record<string, string>>({});
 const importInput = ref<HTMLInputElement | null>(null);
 /** Blocks the click that ends a long-press from also opening the folder. */
 let suppressFolderClick = false;
+/** Blocks the click that ends a slide-select from toggling the last card. */
+let suppressDocClick = false;
+/** Card where a shift-click range starts. */
+let selectionAnchorId: string | null = null;
 
 const inTrash = computed(() => currentFolderId.value === TRASH_FOLDER_ID);
-const selectionVisible = computed(() => selectMode.value && selectedIds.value.length > 0);
+const selectionVisible = computed(() => selectMode.value);
+const allVisibleSelected = computed(() => {
+  const ids = docs.value.map((doc) => doc.id);
+  return ids.length > 0 && ids.every((id) => selectedIds.value.includes(id));
+});
 
 /** Revokes every outstanding object URL. */
 function clearUrls(): void {
@@ -93,15 +101,50 @@ function openFolder(id: string): void {
   currentFolderId.value = id;
   selectMode.value = false;
   selectedIds.value = [];
+  selectionAnchorId = null;
   void refresh();
 }
 
+/** Adds or removes one document from the current selection. */
+function toggleDocSelected(id: string): void {
+  const index = selectedIds.value.indexOf(id);
+  if (index >= 0) selectedIds.value.splice(index, 1);
+  else selectedIds.value.push(id);
+}
+
+/** Selects every visible card between two ids, keeping cards outside that span. */
+function selectRange(fromId: string, toId: string): void {
+  const ids = docs.value.map((doc) => doc.id);
+  const from = ids.indexOf(fromId);
+  const to = ids.indexOf(toId);
+  if (from < 0 || to < 0) return;
+  const start = Math.min(from, to);
+  const end = Math.max(from, to);
+  const next = new Set(selectedIds.value);
+  for (const id of ids.slice(start, end + 1)) next.add(id);
+  selectedIds.value = [...next];
+}
+
+/** Selects every card in the open folder, or clears them when they are already all on. */
+function selectAllVisible(): void {
+  const ids = docs.value.map((doc) => doc.id);
+  selectedIds.value = allVisibleSelected.value ? [] : [...ids];
+  selectionAnchorId = ids[0] ?? null;
+}
+
 /** Click on a document card: select in select mode, open otherwise. */
-function openDocument(doc: GalleryDocument): void {
+function openDocument(doc: GalleryDocument, event?: MouseEvent): void {
+  if (suppressDocClick) {
+    suppressDocClick = false;
+    return;
+  }
   if (selectMode.value) {
-    const index = selectedIds.value.indexOf(doc.id);
-    if (index >= 0) selectedIds.value.splice(index, 1);
-    else selectedIds.value.push(doc.id);
+    if (event?.shiftKey && selectionAnchorId) {
+      selectRange(selectionAnchorId, doc.id);
+      return;
+    }
+    toggleDocSelected(doc.id);
+    selectionAnchorId = doc.id;
     return;
   }
   if (inTrash.value) return;
@@ -114,10 +157,133 @@ function openRecent(doc: GalleryDocument): void {
   emit("open-board", { kind: "open", docId: doc.id });
 }
 
+/** Movement before a press counts as a slide instead of a click. */
+const SELECT_DRAG_SLOP = 6;
+/** Distance from the scroller edge that keeps the list moving during a slide. */
+const SELECT_EDGE = 64;
+
+type SelectDrag = {
+  pointerId: number;
+  adding: boolean;
+  moved: boolean;
+  lastX: number;
+  lastY: number;
+};
+
+let selectDrag: SelectDrag | null = null;
+let selectScrollRaf = 0;
+
+/** Document id of the card under a viewport point, if the pointer is on one. */
+function docIdAt(x: number, y: number): string | null {
+  const stack = document.elementsFromPoint(x, y);
+  for (const node of stack) {
+    if (!(node instanceof Element)) continue;
+    const id = node.closest(".gallery-doc-card")?.getAttribute("data-doc-id");
+    if (id) return id;
+  }
+  return null;
+}
+
+/** Applies the slide's add-or-remove action to every card the segment crosses. */
+function paintSelectDrag(x0: number, y0: number, x1: number, y1: number): void {
+  const drag = selectDrag;
+  if (!drag) return;
+  const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10));
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const id = docIdAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+    if (!id) continue;
+    const index = selectedIds.value.indexOf(id);
+    if (drag.adding && index < 0) selectedIds.value.push(id);
+    if (!drag.adding && index >= 0) selectedIds.value.splice(index, 1);
+    selectionAnchorId = id;
+  }
+}
+
+/** Scrolls the gallery when the pointer sits on the top or bottom edge. */
+function kickSelectScroll(): void {
+  if (selectScrollRaf) return;
+  const step = (): void => {
+    selectScrollRaf = 0;
+    const drag = selectDrag;
+    if (!drag?.moved) return;
+    const scroller = document.querySelector(".gallery-scroll");
+    if (!(scroller instanceof HTMLElement)) return;
+    const rect = scroller.getBoundingClientRect();
+    let delta = 0;
+    if (drag.lastY < rect.top + SELECT_EDGE) delta = -18;
+    else if (drag.lastY > rect.bottom - SELECT_EDGE) delta = 18;
+    if (!delta) return;
+    scroller.scrollTop += delta;
+    paintSelectDrag(drag.lastX, drag.lastY, drag.lastX, drag.lastY);
+    selectScrollRaf = requestAnimationFrame(step);
+  };
+  selectScrollRaf = requestAnimationFrame(step);
+}
+
+/** Drops slide-select listeners. A finished slide also swallows the trailing click. */
+function endSelectDrag(swallowClick: boolean): void {
+  window.removeEventListener("pointermove", onSelectPointerMove);
+  window.removeEventListener("pointerup", onSelectPointerUp);
+  window.removeEventListener("pointercancel", onSelectPointerUp);
+  if (selectScrollRaf) cancelAnimationFrame(selectScrollRaf);
+  selectScrollRaf = 0;
+  const moved = selectDrag?.moved ?? false;
+  selectDrag = null;
+  if (swallowClick && moved) {
+    suppressDocClick = true;
+    window.setTimeout(() => {
+      suppressDocClick = false;
+    }, 0);
+  }
+}
+
+/** Tracks the pointer and selects or clears each card it crosses. */
+function onSelectPointerMove(event: PointerEvent): void {
+  const drag = selectDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const x = event.clientX;
+  const y = event.clientY;
+  if (!drag.moved) {
+    if (Math.hypot(x - drag.lastX, y - drag.lastY) < SELECT_DRAG_SLOP) return;
+    drag.moved = true;
+    paintSelectDrag(drag.lastX, drag.lastY, x, y);
+  } else {
+    paintSelectDrag(drag.lastX, drag.lastY, x, y);
+  }
+  drag.lastX = x;
+  drag.lastY = y;
+  kickSelectScroll();
+}
+
+/** Ends the slide. The click that follows a drag must not flip the last card. */
+function onSelectPointerUp(event: PointerEvent): void {
+  if (!selectDrag || event.pointerId !== selectDrag.pointerId) return;
+  endSelectDrag(true);
+}
+
+/** Starts a slide-select from one card. The card's own state decides add versus remove. */
+function onDocPointerDown(event: PointerEvent, doc: GalleryDocument): void {
+  if (!selectMode.value || event.button !== 0) return;
+  endSelectDrag(false);
+  selectDrag = {
+    pointerId: event.pointerId,
+    adding: !selectedIds.value.includes(doc.id),
+    moved: false,
+    lastX: event.clientX,
+    lastY: event.clientY,
+  };
+  window.addEventListener("pointermove", onSelectPointerMove);
+  window.addEventListener("pointerup", onSelectPointerUp);
+  window.addEventListener("pointercancel", onSelectPointerUp);
+}
+
 /** Toggles multi-select mode. */
 function toggleSelectMode(): void {
   selectMode.value = !selectMode.value;
   selectedIds.value = [];
+  selectionAnchorId = null;
+  endSelectDrag(false);
 }
 
 /**
@@ -388,6 +554,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelFolderPress();
+  endSelectDrag(false);
   clearUrls();
 });
 
@@ -484,15 +651,17 @@ defineExpose({ refresh });
       </button>
     </div>
 
-    <div class="gallery-doc-grid">
+    <div class="gallery-doc-grid" :class="{ 'is-selecting': selectMode }">
       <p v-if="!docs.length" class="gallery-empty">此文件夹为空。点「新建画布」开始。</p>
       <button
         v-for="doc in docs"
         :key="doc.id"
         type="button"
         class="gallery-doc-card"
+        :data-doc-id="doc.id"
         :class="{ 'is-selected': selectedIds.includes(doc.id) }"
-        @click="openDocument(doc)"
+        @pointerdown="onDocPointerDown($event, doc)"
+        @click="openDocument(doc, $event)"
       >
         <span v-if="selectMode" class="gallery-select-mark" aria-hidden="true">{{ selectedIds.includes(doc.id) ? "✓" : "" }}</span>
         <div class="gallery-thumb">
@@ -513,13 +682,16 @@ defineExpose({ refresh });
 
     <div class="gallery-selection-bar" :class="{ hidden: !selectionVisible }">
       <span>已选 <strong>{{ selectedIds.length }}</strong></span>
-      <button v-if="!inTrash" type="button" class="ws-btn" @click="moveSelectedFlow">
+      <button v-if="docs.length" type="button" class="ws-btn" @click="selectAllVisible">
+        {{ allVisibleSelected ? "取消全选" : "全选" }}
+      </button>
+      <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="moveSelectedFlow">
         <span class="ws-btn-icon" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>
       </button>
-      <button v-if="!inTrash" type="button" class="ws-btn" @click="trashSelected">
+      <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="trashSelected">
         <span class="ws-btn-icon" v-html="iconHtml('delete')"></span><span>移入回收站</span>
       </button>
-      <template v-else>
+      <template v-else-if="selectedIds.length">
         <button type="button" class="ws-btn" @click="restoreSelected">
           <span class="ws-btn-icon" v-html="iconHtml('restore_from_trash')"></span><span>恢复</span>
         </button>

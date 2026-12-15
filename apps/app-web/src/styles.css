@@ -1804,6 +1804,11 @@ html[data-chrome="float"] {
   align-content: start;
 }
 
+/* In select mode a drag across cards selects them, so the cards themselves do not pan. */
+.gallery-doc-grid.is-selecting .gallery-doc-card {
+  touch-action: none;
+}
+
 .gallery-doc-card {
   position: relative;
   display: flex;
