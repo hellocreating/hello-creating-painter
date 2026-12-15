@@ -26,6 +26,8 @@ const CATEGORIES: BrushCategory[] = [
   { id: "pencil", label: "铅笔", ids: ["core.brush.pencil"] },
   { id: "marker", label: "马克笔", ids: ["core.brush.marker"] },
   { id: "calligraphy", label: "毛笔", ids: ["core.brush.calligraphy"] },
+  { id: "speed", label: "速度", ids: ["core.brush.speed"] },
+  { id: "tilt", label: "倾斜", ids: ["core.brush.tilt"] },
 ];
 
 const isOpen = ref(false);

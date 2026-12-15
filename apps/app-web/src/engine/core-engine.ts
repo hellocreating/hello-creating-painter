@@ -18,6 +18,7 @@ import type {
 import { DEFAULT_BRUSH_PARAMS, isLayerBlendMode } from "@hcp/brush-api";
 import { initGalleryCore } from "@hcp/gallery";
 import { clampMappedPressure } from "../canvas/pressure-settings";
+import { enginePresetId } from "../tools/tool-set";
 import {
   core_document_export,
   core_document_export_draft,
@@ -197,10 +198,14 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Stores brush color, size, tool, and preset for the next dab. */
   setParams(params: Partial<BrushParams>): void {
-    const nextPreset = params.presetId;
-    this.params = { ...this.params, ...params };
-    if (nextPreset && nextPreset !== this.appliedPreset) {
-      if (core_set_brush(nextPreset)) this.appliedPreset = nextPreset;
+    const resolved = enginePresetId(params.presetId);
+    this.params = {
+      ...this.params,
+      ...params,
+      ...(params.presetId ? { presetId: resolved ?? params.presetId } : {}),
+    };
+    if (resolved && resolved !== this.appliedPreset && core_set_brush(resolved)) {
+      this.appliedPreset = resolved;
     }
   }
 

@@ -65,6 +65,7 @@ const PRESET_ICONS: Record<string, ToolIconMeta> = {
   "core.brush.pencil": { icon: "edit", svgHtml: SVG_PENCIL },
   "core.brush.marker": { icon: "border_color", svgHtml: SVG_HIGHLIGHTER },
   "core.brush.calligraphy": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.speed": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
   "core.brush.tilt": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
 };
 
@@ -78,7 +79,8 @@ export const BRUSH_PRESETS: BrushPreset[] = [
   { id: "core.brush.round", label: "圆头笔 · 吃压力", tool: "brush", presetId: "classic/pen", icon: "edit" },
   { id: "core.brush.pencil", label: "铅笔 · 吃压力", tool: "brush", presetId: "classic/pencil", icon: "edit" },
   { id: "core.brush.marker", label: "马克笔 · 吃压力", tool: "brush", presetId: "classic/marker", icon: "border_color" },
-  { id: "core.brush.calligraphy", label: "毛笔 · 吃速度", tool: "brush", presetId: "classic/calligraphy", icon: "brush" },
+  { id: "core.brush.calligraphy", label: "毛笔", tool: "brush", presetId: "classic/calligraphy", icon: "brush" },
+  { id: "core.brush.speed", label: "速度笔 · 吃速度", tool: "brush", presetId: "classic/speed", icon: "brush" },
   { id: "core.brush.tilt", label: "倾斜笔 · 吃倾斜", tool: "brush", presetId: "classic/tilt", icon: "brush" },
 ];
 
@@ -199,6 +201,16 @@ export function findGroup(groupId: string): ToolGroup | undefined {
 /** Group that owns an entry, or undefined for stale / unknown ids. */
 export function findGroupByEntry(entryId: string): ToolGroup | undefined {
   return groups.find((group) => group.entries.some((entry) => entry.id === entryId));
+}
+
+/**
+ * Engine `.myb` id for a rail entry or a preset id already stored on a stroke.
+ * Older logs saved the rail id (`core.brush.pencil`); replay needs `classic/pencil`.
+ */
+export function enginePresetId(id: string | undefined): string | undefined {
+  if (!id) return undefined;
+  if (id.startsWith("classic/")) return id;
+  return findEntry(id)?.presetId;
 }
 
 /** Entry by id, across all groups. */

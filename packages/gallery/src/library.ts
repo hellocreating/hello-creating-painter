@@ -68,11 +68,8 @@ function newDocumentId(): string {
   return crypto.randomUUID();
 }
 
-/**
- * Parses the append-only oplog. `head` is accepted so callers can pass the
- * stored cursor; every line is returned so a later redo still has its payload.
- */
-function parseOplog(bytes: Uint8Array, _head: number | null): HcpcanHistoryLine[] {
+/** Parses every line of the append-only oplog. Redo branches stay in the file. */
+function parseOplog(bytes: Uint8Array): HcpcanHistoryLine[] {
   const text = new TextDecoder().decode(bytes);
   const lines: HcpcanHistoryLine[] = [];
   for (const raw of text.split("\n")) {
@@ -99,6 +96,43 @@ function parseOplog(bytes: Uint8Array, _head: number | null): HcpcanHistoryLine[
     });
   }
   return lines;
+}
+
+/** Parent rev of `head`, or 0 when the head is the start of the log. */
+function parentOf(lines: HcpcanHistoryLine[], head: number): number {
+  if (head === 0) return 0;
+  return lines.find((line) => line.rev === head)?.parent ?? 0;
+}
+
+/** Newest line that continues from `head`. That is the redo target. */
+function latestChild(lines: HcpcanHistoryLine[], head: number): number {
+  let best = head;
+  for (const line of lines) {
+    if (line.parent === head && line.rev > best) best = line.rev;
+  }
+  return best;
+}
+
+/**
+ * Lines on the path from the root to `head`. Undone branches stay stored
+ * but drop out of replay until redo moves the head back onto them.
+ */
+function chainFromHead(lines: HcpcanHistoryLine[], head: number | null): HcpcanHistoryLine[] {
+  const resolved = head ?? lines.at(-1)?.rev ?? 0;
+  if (resolved === 0) return [];
+  const byRev = new Map(lines.map((line) => [line.rev, line]));
+  const stack: HcpcanHistoryLine[] = [];
+  const seen = new Set<number>();
+  let cursor = resolved;
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const line = byRev.get(cursor);
+    if (!line) break;
+    stack.push(line);
+    cursor = line.parent;
+  }
+  stack.reverse();
+  return stack;
 }
 
 /** IndexedDB-backed gallery. Mutations go through `hcp-wasm`. */
@@ -418,7 +452,8 @@ export class GalleryLibrary {
   async readHistory(docId: string): Promise<HcpcanHistoryLine[]> {
     const log = await this.store.read(oplogKey(docId));
     if (log && log.bytes.length > 0) {
-      return parseOplog(log.bytes, await this.readOplogHead(docId));
+      const lines = parseOplog(log.bytes);
+      return chainFromHead(lines, await this.readOplogHead(docId));
     }
     const key = historyKey(docId);
     const current = await this.store.read(key);
@@ -473,25 +508,27 @@ export class GalleryLibrary {
   ): Promise<void> {
     const key = oplogKey(docId);
     const current = await this.store.read(key);
-    const previous = current ? new TextDecoder().decode(current.bytes) : "";
-    const startRev = previous
-      ? previous.split("\n").filter((line) => line.trim()).length
-      : 0;
-    const encoded = lines.map((line, index) =>
-      JSON.stringify({
-        rev: startRev + index + 1,
-        parent: startRev + index,
+    const existing = current ? parseOplog(current.bytes) : [];
+    let parent = (await this.readOplogHead(docId)) ?? existing.at(-1)?.rev ?? 0;
+    let rev = existing.reduce((max, line) => Math.max(max, line.rev), 0);
+    const encoded = lines.map((line) => {
+      rev += 1;
+      const row = JSON.stringify({
+        rev,
+        parent,
         kind: line.kind,
         timelapse: line.timelapse,
         payload: line.payload,
-      }),
-    );
+      });
+      parent = rev;
+      return row;
+    });
+    const previous = current ? new TextDecoder().decode(current.bytes) : "";
     const next = previous
       ? `${previous.replace(/\n?$/, "\n")}${encoded.join("\n")}\n`
       : `${encoded.join("\n")}\n`;
-    const bytes = new TextEncoder().encode(next);
-    await this.putBytes(key, bytes);
-    await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(startRev + lines.length)));
+    await this.putBytes(key, new TextEncoder().encode(next));
+    await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(rev)));
   }
 
   /** Reads the oplog head. Missing means “follow every stored line”. */
@@ -507,12 +544,10 @@ export class GalleryLibrary {
   private async moveHistoryHead(docId: string, direction: -1 | 1): Promise<void> {
     const log = await this.store.read(oplogKey(docId));
     if (log && log.bytes.length > 0) {
-      const lines = parseOplog(log.bytes, null);
+      const lines = parseOplog(log.bytes);
       if (lines.length === 0) return;
       const current = (await this.readOplogHead(docId)) ?? lines[lines.length - 1]!.rev;
-      const next = direction < 0
-        ? lines.filter((line) => line.rev < current).at(-1)?.rev ?? 0
-        : lines.find((line) => line.rev > current)?.rev ?? current;
+      const next = direction < 0 ? parentOf(lines, current) : latestChild(lines, current);
       await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(next)));
       return;
     }

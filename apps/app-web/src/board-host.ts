@@ -308,8 +308,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     };
     const stroke = history.takeStrokeRecord?.() ?? null;
     const layers = history.takeLayerRecords?.() ?? [];
-    const presetId = activeEntryId;
-    if (stroke) pendingHistory.push({ kind: "stroke", payload: { ...stroke, presetId }, timelapse: true });
+    if (stroke) {
+      const recorded = stroke as { presetId?: string };
+      const presetId = findEntry(activeEntryId)?.presetId || recorded.presetId;
+      pendingHistory.push({
+        kind: "stroke",
+        payload: { ...stroke, ...(presetId ? { presetId } : {}) },
+        timelapse: true,
+      });
+    }
     for (const record of layers) {
       pendingHistory.push({ kind: "layer", payload: record, timelapse: true });
     }
