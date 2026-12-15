@@ -143,6 +143,42 @@ mod tests {
         assert!(session.layer_rgba(&id).unwrap()[mid + 3] > 0);
     }
 
+    /// A small dab must produce a small undo step: the whole point of the
+    /// rectangle model is that undo memory scales with stroke coverage instead
+    /// of canvas area.
+    #[test]
+    fn undo_step_covers_only_the_stroke_rectangle() {
+        let (w, h) = (1024u32, 1024u32);
+        let mut session = Session::open(w, h, [255, 255, 255]).unwrap();
+        let mut sample = brush_sample(Phase::Begin, 0.50, 0.50, 6.0);
+        sample.diameter = 16.0;
+        assert!(session.stroke(sample));
+        // A move is required: hokusai only lays a dab once the pointer travels
+        // one dab spacing, so a press-release in place paints nothing.
+        let mut mv = sample;
+        mv.phase = Phase::Move;
+        mv.x = 0.53;
+        mv.dtime = 0.016;
+        assert!(session.stroke(mv));
+        let mut end = sample;
+        end.phase = Phase::End;
+        end.x = 0.53;
+        end.dtime = 0.016;
+        assert!(session.stroke(end));
+
+        let (rect, bytes) = session.undo_step_stats();
+        let (x, y, rect_w, rect_h) = rect.expect("a rectangle undo step");
+        assert!(x + rect_w <= w && y + rect_h <= h);
+        let rect_bytes = (rect_w as usize) * (rect_h as usize) * 4;
+        let layer_bytes = (w as usize) * (h as usize) * 4;
+        assert_eq!(bytes, rect_bytes, "undo step must hold exactly the rectangle");
+        assert!(
+            rect_bytes * 8 < layer_bytes,
+            "a 16 px dab must cost far less than a whole {w}x{h} layer ({rect_bytes} vs {layer_bytes})"
+        );
+        assert!(session.undo());
+    }
+
     /// Opening a flattened v0 composite must leave a usable document: the layer
     /// list intact, a composited frame, and strokes that still report dirty rects.
     #[test]

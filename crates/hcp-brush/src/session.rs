@@ -369,7 +369,7 @@ impl Session {
                 }
                 flood_fill(&mut self.document, sample.x, sample.y, sample.color);
                 self.document.end_stroke();
-                self.reports.push(full_rect(&self.document));
+                self.push_report(full_rect(&self.document));
                 true
             }
             tool if tool.is_shape() => {
@@ -583,10 +583,23 @@ impl Session {
         self.stroke.absorb_dirty();
     }
 
-    /// Appends one reported rectangle, merged with the previous when it abuts.
+    /// Records one changed rectangle: tells the document so its undo step stays
+    /// rectangle-sized, then queues it for the next present.
     fn push_report(&mut self, rect: DirtyRect) {
         if rect.is_empty() {
             return;
+        }
+        self.document
+            .note_touched(rect.x, rect.y, rect.width, rect.height);
+        if let Some(last) = self.reports.last_mut() {
+            // Same tile row band: extend instead of queueing a second upload.
+            if last.y == rect.y && last.height == rect.height {
+                let x0 = last.x.min(rect.x);
+                let x1 = (last.x + last.width).max(rect.x + rect.width);
+                last.x = x0;
+                last.width = x1 - x0;
+                return;
+            }
         }
         self.reports.push(rect);
     }
@@ -725,6 +738,12 @@ impl Session {
             x.clamp(0.0, 1.0) * self.document.width() as f32,
             y.clamp(0.0, 1.0) * self.document.height() as f32,
         )
+    }
+
+    /// Test-only: region and byte size of the newest undo step.
+    #[cfg(test)]
+    pub fn undo_step_stats(&self) -> (Option<(u32, u32, u32, u32)>, usize) {
+        (self.document.undo_step_rect(), self.document.undo_step_bytes())
     }
 
     /// Name of the edit the next undo would reverse.

@@ -9,8 +9,9 @@ use crate::document::{Document, Layer, LayerKind, UndoStep};
 
 /// Bytes written at the start of every snapshot blob.
 const MAGIC: &[u8; 4] = b"HCPD";
-/// Snapshot format version encoded after the magic (2 adds selection).
-const VERSION: u8 = 2;
+/// Snapshot format version. 3 writes rectangle undo steps; 1 and 2 (whole-layer
+/// steps) still decode, so packages from before the rewrite keep their history.
+const VERSION: u8 = 3;
 /// Max undo/redo steps written to disk (memory may keep more).
 pub const PERSIST_UNDO_CAP: usize = 16;
 
@@ -47,7 +48,9 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if version != 1 && version != 2 {
+    // 1 and 2 wrote whole-layer undo steps, 3 writes rectangle steps; both
+    // decode because `read_step` handles either tag.
+    if version != 1 && version != 2 && version != 3 {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -110,13 +113,20 @@ fn write_step(out: &mut Vec<u8>, step: &UndoStep, width: u32, height: u32) {
     match step {
         UndoStep::Pixels {
             index,
+            rect,
             before,
             before_mask,
             label,
         } => {
-            out.push(0);
+            // Tag 3 = rectangle step. Tag 0 (whole-layer) still decodes so files
+            // written before the rectangle model keep their undo history.
+            out.push(3);
             write_string(out, label);
             write_u32(out, *index as u32);
+            write_u32(out, rect.x);
+            write_u32(out, rect.y);
+            write_u32(out, rect.width);
+            write_u32(out, rect.height);
             write_bytes(out, before);
             write_optional_bytes(out, before_mask.as_deref());
         }
@@ -157,6 +167,8 @@ fn read_steps(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Vec<UndoS
 /// Reads one undo step.
 fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, &'static str> {
     match cur.read_u8()? {
+        // Legacy whole-layer step from v1/v2: becomes a rectangle covering the
+        // document, so old packages keep a working undo stack.
         0 => {
             let label = read_string(cur)?;
             let index = cur.read_u32()? as usize;
@@ -164,6 +176,38 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
             let before_mask = read_optional_bytes(cur)?;
             Ok(UndoStep::Pixels {
                 index,
+                rect: crate::document::PixelRect::full(width, height),
+                before,
+                before_mask,
+                label,
+            })
+        }
+        // Rectangle step: index, x, y, width, height, pixels, optional mask.
+        3 => {
+            let label = read_string(cur)?;
+            let index = cur.read_u32()? as usize;
+            let x = cur.read_u32()?;
+            let y = cur.read_u32()?;
+            let rect_w = cur.read_u32()?;
+            let rect_h = cur.read_u32()?;
+            let rect = crate::document::PixelRect {
+                x,
+                y,
+                width: rect_w,
+                height: rect_h,
+            };
+            if rect.is_empty() || rect.x >= width || rect.y >= height {
+                return Err("bad undo rect");
+            }
+            let before = read_bytes(cur)?;
+            let expected = rect.area() as usize * 4;
+            if before.len() != expected {
+                return Err("undo rect size mismatch");
+            }
+            let before_mask = read_optional_bytes(cur)?;
+            Ok(UndoStep::Pixels {
+                index,
+                rect,
                 before,
                 before_mask,
                 label,
@@ -445,6 +489,89 @@ fn read_optional_bytes(cur: &mut Cursor<'_>) -> Result<Option<Vec<u8>>, &'static
 mod tests {
     use super::*;
     use crate::document::UndoKind;
+
+    /// The writer's version byte must be one the reader accepts. Bumping the
+    /// format without teaching `decode` the number silently made every new save
+    /// unreadable, which this pins down.
+    #[test]
+    fn written_version_is_readable() {
+        let doc = Document::new(8, 8, [255, 255, 255, 255]).unwrap();
+        let blob = doc.export_state();
+        assert_eq!(&blob[0..4], b"HCPD");
+        assert_eq!(blob[4], VERSION, "writer version byte");
+        let mut other = Document::new(8, 8, [0, 0, 0, 255]).unwrap();
+        other
+            .import_state(&blob)
+            .unwrap_or_else(|err| panic!("own format v{} must import: {err}", VERSION));
+    }
+
+    /// A v2 file stored whole-layer undo steps (tag 0). Those must still decode
+    /// and undo, even though new writes use rectangle steps (tag 3).
+    #[test]
+    fn legacy_whole_layer_undo_step_still_decodes() {
+        let (w, h) = (4u32, 4u32);
+        let mut doc = Document::new(w, h, [255, 255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 1, 1, [10, 20, 30, 255]);
+        assert!(doc.end_stroke());
+
+        // Build a tag-0 step by hand the way v2 wrote it.
+        let mut blob = Vec::new();
+        blob.extend_from_slice(b"HCPD");
+        blob.push(2);
+        write_u32(&mut blob, w);
+        write_u32(&mut blob, h);
+        blob.extend_from_slice(&[255, 255, 255, 255]);
+        write_u32(&mut blob, 0);
+        write_u32(&mut blob, doc.next_id);
+        blob.push(0);
+        write_u32(&mut blob, 1);
+        write_layer(&mut blob, &doc.layers[0], w, h);
+        write_optional_mask(&mut blob, None, w, h);
+        write_u32(&mut blob, 1);
+        blob.push(0);
+        write_string(&mut blob, "笔画");
+        write_u32(&mut blob, 0);
+        write_bytes(&mut blob, &vec![0u8; (w * h * 4) as usize]);
+        write_optional_bytes(&mut blob, None);
+        write_u32(&mut blob, 0);
+
+        let mut other = Document::new(w, h, [0, 0, 0, 255]).unwrap();
+        other.import_state(&blob).expect("legacy blob must import");
+        assert_eq!(other.layer_pixel(&id, 1, 1), Some([10, 20, 30, 255]));
+        assert_eq!(other.undo(), Some(UndoKind::Pixels));
+        assert_eq!(other.layer_pixel(&id, 1, 1), Some([0, 0, 0, 0]));
+    }
+
+    /// Rectangle steps round-trip: the region comes back verbatim and the rest
+    /// of the layer is untouched, both on undo and on redo.
+    #[test]
+    fn rectangle_undo_round_trips_one_region() {
+        let (w, h) = (16u32, 16u32);
+        let mut doc = Document::new(w, h, [255, 255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        doc.poke(&id, 0, 0, [9, 9, 9, 255]);
+        assert!(doc.begin_stroke());
+        doc.note_touched(4, 4, 2, 2);
+        doc.poke(&id, 4, 4, [200, 10, 10, 255]);
+        assert!(doc.end_stroke());
+
+        let bytes = doc.undo_step_bytes();
+        assert_eq!(bytes, 2 * 2 * 4, "step holds exactly the touched rect");
+
+        let blob = doc.export_state();
+        let mut other = Document::new(w, h, [0, 0, 0, 255]).unwrap();
+        other.import_state(&blob).expect("import");
+        assert_eq!(other.layer_pixel(&id, 4, 4), Some([200, 10, 10, 255]));
+        assert_eq!(other.layer_pixel(&id, 0, 0), Some([9, 9, 9, 255]));
+
+        assert_eq!(other.undo(), Some(UndoKind::Pixels));
+        assert_eq!(other.layer_pixel(&id, 4, 4), Some([0, 0, 0, 0]));
+        assert_eq!(other.layer_pixel(&id, 0, 0), Some([9, 9, 9, 255]), "outside the rect stays");
+        assert_eq!(other.redo(), Some(UndoKind::Pixels));
+        assert_eq!(other.layer_pixel(&id, 4, 4), Some([200, 10, 10, 255]));
+    }
 
     #[test]
     fn export_import_keeps_pixels_and_undo() {
