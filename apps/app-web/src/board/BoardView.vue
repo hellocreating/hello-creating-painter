@@ -140,6 +140,7 @@ defineExpose({ rootEl });
               <span v-html="iconHtml('arrow_back')"></span>
             </button>
           </div>
+          <MobilePalette :bridge="bridge" />
           <div class="canvas-column">
             <div class="canvas-stage-wrap">
               <div id="canvasStage" class="canvas-stage">
@@ -209,8 +210,6 @@ defineExpose({ rootEl });
             </div>
           </div>
         </aside>
-
-        <MobilePalette :bridge="bridge" />
 
         <MobileLayers :bridge="bridge" />
 

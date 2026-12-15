@@ -55,7 +55,7 @@ UI 是否真的变好，只看四条，不看「像不像某某软件」：
 | 阴影策略 | 混用：`0 4px 12px / .35`、`0 3px 10px / .45`、`0 1px 4px / .55`、`inset 1px 1px 0 rgb(255 255 255 / .1)` | 两处 CSS 各写一套 |
 | 图标 | Material Symbols Outlined，字体按 `icon_names` 子集加载 | `apps/app-web/index.html`、`src/icons.ts` |
 | 桌面布局 | 左工具轨 + 中画布 + 右 dock（调色 / 粗细 / 图层） | `board-host.ts` |
-| 移动布局 | 手机、平板及触屏无 hover 设备（`data-chrome="float"`）：右栏隐藏，右下调色 puck + 图层抽屉；桌面 UA 无论窗口多窄都保持侧边栏 dock（见下「APP 化桌面壳」） | `platform.ts`、`styles.css`、`layers/layer-drawer.ts` |
+| 移动布局 | 手机、平板及触屏无 hover 设备（`data-chrome="float"`）：右栏隐藏，右上合集下方调色 puck + 图层抽屉；桌面 UA 无论窗口多窄都保持侧边栏 dock（见下「APP 化桌面壳」） | `platform.ts`、`styles.css`、`layers/layer-drawer.ts` |
 | 移动浮窗 | 调色 sheet + 图层抽屉，`onOpenChange` 互斥 | `color/mobile-palette.ts`、`layers/layer-drawer.ts` |
 | 调色面板 | 叠放前景/背景色块（切角）+ 模式下拉同排 + 取色面 + 最近色条；粗细行左侧有直径预览环 | `color/color-pair-control.ts`、`ui/brush-size-preview.ts`、`board-host.ts` |
 | 手势 | `canvas/touch-gestures.ts`（2026-12-09）：两指捏合 / 拖动 / 扭转 + 2/3/4 指点按，捕获相先于笔刷 | `apps/app-web/src/canvas/touch-gestures.ts` |
@@ -161,9 +161,8 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 | 位置 | 放什么 |
 |---|---|
 | **左下** | 撤销 / 重做（最频繁） |
-| **右下** | 调色 puck、图层抽屉入口（现状已在此） |
-| 顶部 | 返回图库、保存、更多（低频） |
-| 顶部禁止 | 撤销/重做、图层、调色 |
+| **右上合集下** | 调色 puck（圆角）；图层入口在合集内 |
+| 顶部合集 | 撤销、重做、图层、设置、返回图库 |
 
 **实现**：移动端新增 `.mobile-corner-left` 容器（`position: fixed; left: calc(12px + env(safe-area-inset-left)); bottom: ...`），与现有 puck 对称。
 

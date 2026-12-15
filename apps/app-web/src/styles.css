@@ -1174,10 +1174,12 @@ html[data-chrome="float"] {
     display: block;
   }
 
+  /* Sits under the 36px studio cluster at the canvas top-right. */
   .mobile-palette-puck {
-    position: fixed;
-    right: calc(12px + env(safe-area-inset-right));
-    bottom: calc(12px + env(safe-area-inset-bottom));
+    position: absolute;
+    top: calc(36px + 8px);
+    right: 8px;
+    bottom: auto;
     z-index: var(--ui-z-sheet);
     display: flex;
     align-items: center;
@@ -1185,6 +1187,7 @@ html[data-chrome="float"] {
     height: 46px;
     padding: 0 2px 0 9px;
     border: 1px solid var(--ui-line-strong);
+    border-radius: 8px;
     background: var(--ui-panel-2);
     color: var(--ui-text);
     box-shadow: var(--ui-shadow-2);
@@ -1208,6 +1211,7 @@ html[data-chrome="float"] {
     width: 26px;
     height: 26px;
     border: 1px solid var(--ui-line);
+    border-radius: 6px;
     background: var(--chip-bg, var(--ui-checker-bg));
     overflow: hidden;
   }
@@ -1231,21 +1235,24 @@ html[data-chrome="float"] {
     opacity: 1;
   }
 
+  /* Opens under the puck so the card stays in the top-right corner. */
   .mobile-palette-sheet {
-    position: fixed;
-    right: calc(10px + env(safe-area-inset-right));
-    bottom: calc(12px + var(--float-corner-btn) + 8px + 36px + 8px + env(safe-area-inset-bottom));
+    position: absolute;
+    top: calc(36px + 8px + 46px + 8px);
+    right: 8px;
+    bottom: auto;
     z-index: var(--ui-z-sheet);
     display: none;
     flex-direction: column;
     gap: var(--ui-space-2);
     /* Bigger than the old 300×55vh card; must fit without sheet scrolling. */
-    width: min(340px, calc(100vw - 16px));
+    width: min(340px, calc(100% - 16px));
     max-height: min(72vh, 640px);
     overflow: hidden;
     overscroll-behavior: none;
     padding: var(--ui-space-3);
     border: 1px solid var(--ui-line);
+    border-radius: 8px;
     background: var(--ui-panel-glass);
     backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
     -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
