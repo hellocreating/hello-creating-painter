@@ -119,8 +119,8 @@ pub fn encode_psd(doc: &PsdDoc) -> Result<Vec<u8>, String> {
     push_be_u32(&mut out, layer_info.len() as u32);
     out.extend_from_slice(&layer_info);
 
-    // Merged image: RLE, the compression Photoshop writes by default.
-    write_merged_rle(&mut out, &merge_preview(doc), doc.width as usize, doc.height as usize)?;
+    // Merged image: RLE when every row fits a u16 count, otherwise raw.
+    write_merged_image(&mut out, &merge_preview(doc), doc.width as usize, doc.height as usize);
 
     if out.len() > MAX_BYTES {
         return Err("too_large".to_string());
@@ -697,6 +697,10 @@ fn parse_one_record(
     let mut cur = offset + 16;
     let channel_count = read_be_u16(bytes, cur)? as usize;
     cur += 2;
+    // Photoshop allows at most 56 channels. A larger count is a truncated or hostile record.
+    if channel_count > 64 {
+        return Err("bad_channel".to_string());
+    }
     let mut channel_lens = Vec::with_capacity(channel_count);
     for _ in 0..channel_count {
         let id = read_be_i16(bytes, cur)?;
@@ -828,6 +832,10 @@ fn read_channel_pixels(
 ) -> Result<usize, String> {
     let plane_w = record.right.saturating_sub(record.left).max(0) as usize;
     let plane_h = record.bottom.saturating_sub(record.top).max(0) as usize;
+    let area = (plane_w as u64).saturating_mul(plane_h as u64);
+    if area > (MAX_EDGE as u64) * (MAX_EDGE as u64) {
+        return Err("too_large".to_string());
+    }
     let canvas = (width as usize) * (height as usize);
     let mut planes: Vec<(i16, Vec<u8>)> = Vec::new();
     for &(id, len) in &record.channel_lens {
@@ -938,21 +946,21 @@ fn scatter_mask(plane: &[u8], doc_w: u32, doc_h: u32, record: &ParsedRecord, pla
 }
 
 /// File order is bottom-first. A type-3 divider opens a group; type 1 or 2 names and closes it.
+/// An unclosed divider is dropped so those layers stay at the root instead of failing import.
 fn collapse_records(records: Vec<ParsedRecord>) -> Vec<PsdLayer> {
     let mut stack: Vec<String> = vec![String::new()];
     let mut layers: Vec<PsdLayer> = Vec::new();
+    let mut open_groups = 0u32;
     for record in records {
         match record.section {
             Some(3) => {
-                let placeholder = format!("pending-{}", layers.len());
+                // Leading NUL cannot appear in a stored layer id, so this cannot collide with one.
+                let placeholder = format!("\u{0}group-{open_groups}");
+                open_groups += 1;
                 stack.push(placeholder);
             }
             Some(1) | Some(2) => {
-                let id = if record.id.is_empty() {
-                    format!("g{}", layers.len())
-                } else {
-                    record.id.clone()
-                };
+                let id = take_layer_id(&layers, record.id, "g");
                 if stack.len() > 1 {
                     let placeholder = stack.pop().unwrap_or_default();
                     for layer in &mut layers {
@@ -975,11 +983,7 @@ fn collapse_records(records: Vec<ParsedRecord>) -> Vec<PsdLayer> {
                 });
             }
             _ => {
-                let id = if record.id.is_empty() {
-                    format!("l{}", layers.len())
-                } else {
-                    record.id
-                };
+                let id = take_layer_id(&layers, record.id, "l");
                 let parent = stack.last().cloned().unwrap_or_default();
                 layers.push(PsdLayer {
                     id,
@@ -995,7 +999,25 @@ fn collapse_records(records: Vec<ParsedRecord>) -> Vec<PsdLayer> {
             }
         }
     }
+    for layer in &mut layers {
+        if layer.parent_id.starts_with('\u{0}') {
+            layer.parent_id.clear();
+        }
+    }
     layers
+}
+
+/// Picks a layer id that is unique in `layers`. Empty or repeated file ids get a suffix.
+fn take_layer_id(layers: &[PsdLayer], preferred: String, prefix: &str) -> String {
+    let mut id = if preferred.is_empty() {
+        format!("{prefix}{}", layers.len())
+    } else {
+        preferred
+    };
+    while layers.iter().any(|layer| layer.id == id) {
+        id = format!("{id}-{}", layers.len());
+    }
+    id
 }
 
 fn merge_preview(doc: &PsdDoc) -> Vec<u8> {
@@ -1191,26 +1213,45 @@ fn try_pack_plane(plane: &[u8], width: usize, height: usize) -> Option<Vec<u8>> 
     Some(counts)
 }
 
-/// Writes the composited image with one RLE table covering every channel row.
-fn write_merged_rle(out: &mut Vec<u8>, merged: &[u8], width: usize, height: usize) -> Result<(), String> {
+/// Writes the composited image. RLE when every row fits a u16 count, otherwise raw planes.
+fn write_merged_image(out: &mut Vec<u8>, merged: &[u8], width: usize, height: usize) {
+    if let Some(packed) = try_pack_merged(merged, width, height) {
+        push_be_u16(out, 1);
+        out.extend(packed);
+        return;
+    }
+    push_be_u16(out, 0);
+    let pixels = width.saturating_mul(height);
+    for channel in 0..4 {
+        for i in 0..pixels {
+            let at = i * 4 + channel;
+            out.push(merged.get(at).copied().unwrap_or(0));
+        }
+    }
+}
+
+/// PackBits the merged image as four planes. `None` when any row exceeds a u16 byte count.
+fn try_pack_merged(merged: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 {
+        return Some(Vec::new());
+    }
     let mut counts = Vec::new();
     let mut rows = Vec::new();
     for channel in 0..4 {
         for y in 0..height {
             let mut row = vec![0u8; width];
             for x in 0..width {
-                row[x] = merged[(y * width + x) * 4 + channel];
+                let at = (y * width + x) * 4 + channel;
+                row[x] = *merged.get(at)?;
             }
             let packed = packbits(&row);
-            let count = u16::try_from(packed.len()).map_err(|_| "too_large".to_string())?;
+            let count = u16::try_from(packed.len()).ok()?;
             counts.extend_from_slice(&count.to_be_bytes());
             rows.extend(packed);
         }
     }
-    push_be_u16(out, 1);
-    out.extend(counts);
-    out.extend(rows);
-    Ok(())
+    counts.extend(rows);
+    Some(counts)
 }
 
 /// PackBits one scanline. Repeats and literals are at most 128 bytes.
@@ -1320,15 +1361,21 @@ fn unpack_rle_row(src: &[u8], width: usize) -> Result<Vec<u8>, String> {
 }
 
 /// Inflates a ZIP channel. Tries the zlib wrapper Photoshop writes, then raw deflate.
+/// Stops one byte past the expected plane so a tiny payload cannot expand without bound.
 fn inflate_exact(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut zlib = ZlibDecoder::new(data);
-    if Read::read_to_end(&mut zlib, &mut out).is_ok() && out.len() == expected {
+    let zlib = ZlibDecoder::new(data);
+    if let Ok(out) = read_capped(zlib, expected) {
         return Ok(out);
     }
-    out.clear();
-    let mut raw = DeflateDecoder::new(data);
-    Read::read_to_end(&mut raw, &mut out).map_err(|_| "bad_zip".to_string())?;
+    let raw = DeflateDecoder::new(data);
+    read_capped(raw, expected)
+}
+
+/// Reads at most `expected + 1` bytes and accepts only an exact plane.
+fn read_capped(reader: impl Read, expected: usize) -> Result<Vec<u8>, String> {
+    let mut limited = reader.take((expected as u64).saturating_add(1));
+    let mut out = Vec::new();
+    Read::read_to_end(&mut limited, &mut out).map_err(|_| "bad_zip".to_string())?;
     if out.len() != expected {
         return Err("bad_zip".to_string());
     }
@@ -1568,5 +1615,57 @@ mod tests {
         let rgba = doc.layers[0].rgba.as_ref().unwrap();
         assert_eq!(&rgba[0..4], &[10, 1, 3, 255]);
         assert_eq!(&rgba[4..8], &[20, 2, 4, 255]);
+    }
+
+    fn blank_record(section: Option<u32>, id: &str) -> ParsedRecord {
+        ParsedRecord {
+            name: id.to_string(),
+            visible: true,
+            opacity: 255,
+            blend: "source-over".into(),
+            section,
+            id: id.to_string(),
+            top: 0,
+            left: 0,
+            bottom: 0,
+            right: 0,
+            channel_lens: Vec::new(),
+            rgba: None,
+            mask: None,
+        }
+    }
+
+    #[test]
+    fn unclosed_group_divider_keeps_layers_at_the_root() {
+        let layers = collapse_records(vec![
+            blank_record(Some(3), ""),
+            blank_record(None, "ink"),
+        ]);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].id, "ink");
+        assert_eq!(layers[0].parent_id, "");
+    }
+
+    #[test]
+    fn repeated_layer_ids_are_split() {
+        let layers = collapse_records(vec![blank_record(None, "ink"), blank_record(None, "ink")]);
+        assert_eq!(layers[0].id, "ink");
+        assert_ne!(layers[1].id, layers[0].id);
+    }
+
+    #[test]
+    fn merged_image_falls_back_to_raw_when_a_row_exceeds_u16() {
+        let width = 70_000usize;
+        let mut merged = vec![0u8; width * 4];
+        for x in 0..width {
+            merged[x * 4] = (x % 251) as u8;
+            merged[x * 4 + 3] = 255;
+        }
+        let mut bytes = Vec::new();
+        write_merged_image(&mut bytes, &merged, width, 1);
+        assert_eq!(u16::from_be_bytes([bytes[0], bytes[1]]), 0);
+        let back = read_merged(&bytes, 4, width as u32, 1).expect("raw merged");
+        assert_eq!(back[0], merged[0]);
+        assert_eq!(back[(width - 1) * 4], merged[(width - 1) * 4]);
     }
 }

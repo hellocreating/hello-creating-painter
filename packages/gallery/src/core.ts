@@ -23,11 +23,21 @@ import wasmUrl from "./wasm/hcp_wasm_bg.wasm?url";
 let starting: Promise<void> | null = null;
 let ready = false;
 
-/** Loads the wasm module once. Later calls wait for the same startup. */
+/**
+ * Loads the wasm module once. Later calls wait for the same startup.
+ * A failed instantiate is forgotten so the next call can try the file again.
+ */
 export function initGalleryCore(): Promise<void> {
-  starting ??= init(wasmUrl).then(() => {
-    ready = true;
-  });
+  if (ready) return Promise.resolve();
+  starting ??= init(wasmUrl).then(
+    () => {
+      ready = true;
+    },
+    (error: unknown) => {
+      starting = null;
+      throw error;
+    },
+  );
   return starting;
 }
 

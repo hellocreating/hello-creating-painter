@@ -150,6 +150,11 @@ watch(
   { immediate: true },
 );
 
+/** Reloads the page so a failed wasm instantiate can fetch the current module. */
+function reloadApp(): void {
+  window.location.reload();
+}
+
 onMounted(() => {
   boot().catch((error) => {
     bootError.value = `启动失败：${error instanceof Error ? error.message : String(error)}`;
@@ -159,7 +164,10 @@ onMounted(() => {
 </script>
 
 <template>
-  <p v-if="bootError" class="boot-error">{{ bootError }}</p>
+  <div v-if="bootError" class="boot-error">
+    <p>{{ bootError }}</p>
+    <button type="button" class="boot-retry" @click="reloadApp">重新加载</button>
+  </div>
   <template v-else-if="ready && library">
     <GalleryView v-show="mode === 'gallery'" :library="library" @open-board="openBoard" />
     <BoardView
@@ -172,3 +180,20 @@ onMounted(() => {
     />
   </template>
 </template>
+
+<style scoped>
+.boot-error {
+  margin: 24px;
+  color: #f2f2f2;
+}
+.boot-retry {
+  display: block;
+  margin-top: 12px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: #3b82f6;
+  color: #fff;
+  cursor: pointer;
+}
+</style>
