@@ -388,7 +388,7 @@ defineExpose({ refresh });
         <button type="button" class="ws-btn" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
           <span class="ws-btn-icon" v-html="iconHtml('history')"></span><span>清除最近</span>
         </button>
-        <button v-show="inTrash" type="button" class="ws-btn" data-tooltip="清空回收站" aria-label="清空回收站" @click="emptyTrashFlow">
+        <button v-show="inTrash" type="button" class="ws-btn ws-btn-danger" data-tooltip="清空回收站" aria-label="清空回收站" @click="emptyTrashFlow">
           <span class="ws-btn-icon" v-html="iconHtml('delete_forever')"></span><span>清空回收站</span>
         </button>
         <button type="button" class="ws-btn" :class="{ 'is-active': selectMode }" data-tooltip="选择" aria-label="选择" @click="toggleSelectMode">

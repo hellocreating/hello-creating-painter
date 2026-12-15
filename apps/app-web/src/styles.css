@@ -1638,6 +1638,22 @@ html[data-chrome="float"] {
   overflow-x: auto;
 }
 
+/* Empty-trash is a destructive action: red type and border, filled when held or focused. */
+.gallery-topbar-right .ws-btn.ws-btn-danger {
+  color: var(--ui-danger-strong);
+  border-color: var(--ui-danger-strong);
+  background: transparent;
+}
+
+.gallery-topbar-right .ws-btn.ws-btn-danger:hover,
+.gallery-topbar-right .ws-btn.ws-btn-danger:focus-visible,
+.gallery-topbar-right .ws-btn.ws-btn-danger:active {
+  color: #fff;
+  background: var(--ui-danger-strong);
+  border-color: var(--ui-danger-strong);
+  box-shadow: none;
+}
+
 .gallery-recent-block {
   padding: 10px 16px 4px;
   flex-shrink: 0;
