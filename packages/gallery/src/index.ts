@@ -11,7 +11,8 @@ export {
   serializeAbcbru,
   type AbcbruPackageV1,
 } from "./abcbru";
-export { initGalleryCore } from "./core";
+export { base64ToBytes } from "./bytes";
+export { hcpcan, initGalleryCore } from "./core";
 export { ALLOW_CROSS_FOLDER_COVER } from "./features";
 export type {
   AbccanDocumentV1,

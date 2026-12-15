@@ -4,7 +4,7 @@
 
 import type { BrushEngineId, DocumentSnapshot, DocumentView } from "@hcp/brush-api";
 import type { GalleryLibrary } from "@hcp/gallery";
-import { abcbruBlob, createAbcbruPackage, readAbcbruFile } from "@hcp/gallery";
+import { abcbruBlob, base64ToBytes, createAbcbruPackage, hcpcan, readAbcbruFile } from "@hcp/gallery";
 import {
   ColorPairState,
   RecentColors,
@@ -33,6 +33,7 @@ import {
 import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
 import { shellScale } from "./shell-scale";
 import type { BoardBridge } from "./board/board-ui";
+import { openExportFormatDialog, type ExportFormat } from "./board/export-dialog";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { createBrushCursor } from "./ui/brush-cursor";
 import { createBrushSizePreview } from "./ui/brush-size-preview";
@@ -49,7 +50,7 @@ import {
   runTimelapseExport,
 } from "./timelapse";
 import { isStatusDebugEnabled } from "./util/debug";
-import { saveBlobAs } from "./util/download";
+import { saveBlobAs, type SaveFileKind } from "./util/download";
 
 /**
  * Single-letter tool shortcuts (lowercase key → rail entry). Photoshop/Krita
@@ -1470,18 +1471,100 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   });
 
+  /** File name stem from the document title, safe for a save dialog. */
+  function exportStem(): string {
+    return docTitle.replace(/[\\/:*?"<>|]/g, " ").trim() || "未命名";
+  }
+
   /**
-   * Downloads the open layer stack as a PSD. The gallery copy stays `.hcpcan`.
+   * Turns the composited PNG into a JPEG on a white sheet.
+   * JPEG has no alpha, so paper shows through any transparent pixels.
    */
-  async function exportPsdFile(): Promise<void> {
-    if (!engine.exportPsd) {
-      notify("当前引擎不能导出 PSD", "info");
-      return;
+  async function compositeAsJpeg(png: Blob): Promise<Blob> {
+    const bitmap = await createImageBitmap(png);
+    const scratch = document.createElement("canvas");
+    scratch.width = bitmap.width;
+    scratch.height = bitmap.height;
+    const ctx = scratch.getContext("2d");
+    if (!ctx) {
+      bitmap.close();
+      throw new Error("无法导出 JPG");
     }
-    const bytes = await engine.exportPsd();
-    const safe = docTitle.replace(/[\\/:*?"<>|]/g, " ").trim() || "未命名";
-    const saved = await saveBlobAs(new Blob([bytes as BlobPart], { type: "image/vnd.adobe.photoshop" }), `${safe}.psd`);
-    if (saved) notify("已导出 PSD", "success");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, scratch.width, scratch.height);
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => scratch.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) throw new Error("无法导出 JPG");
+    return blob;
+  }
+
+  /**
+   * Packs the current snapshot into an `.hcpcan` zip the gallery can open again.
+   */
+  async function exportHcpcanBlob(): Promise<Blob> {
+    if (!engine.exportSnapshot) throw new Error("当前引擎不能导出工程");
+    const snapshot = await engine.exportSnapshot({ previews: false });
+    const history = (snapshot.strokes || []).find((item) => {
+      if (!item || typeof item !== "object") return false;
+      const entry = item as { kind?: unknown; data?: unknown };
+      return entry.kind === "core-history-v1" && typeof entry.data === "string" && entry.data.length > 0;
+    }) as { data: string } | undefined;
+    if (!history) throw new Error("当前画面还不能写成工程文件");
+    const parsed = JSON.parse(
+      hcpcan(
+        JSON.stringify({
+          op: "create",
+          documentId,
+          width: snapshot.width,
+          height: snapshot.height,
+          background: snapshot.background,
+          documentBase64: history.data,
+        }),
+      ),
+    ) as { ok?: boolean; zipBase64?: string; error?: string };
+    if (!parsed.ok || !parsed.zipBase64) throw new Error(parsed.error || "无法导出 HCPCAN");
+    return new Blob([base64ToBytes(parsed.zipBase64) as BlobPart], { type: "application/octet-stream" });
+  }
+
+  /**
+   * Downloads the open painting in the format the user picked.
+   * The gallery copy is left as it is.
+   */
+  async function exportDocumentFile(format: ExportFormat): Promise<void> {
+    const stem = exportStem();
+    const kinds: Record<ExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
+      png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
+      jpg: { fileName: `${stem}.jpg`, kind: { description: "JPEG", mime: "image/jpeg", extension: ".jpg" }, label: "JPG" },
+      hcpcan: {
+        fileName: `${stem}.hcpcan`,
+        kind: { description: "HCP 工程", mime: "application/octet-stream", extension: ".hcpcan" },
+        label: "HCPCAN",
+      },
+      psd: {
+        fileName: `${stem}.psd`,
+        kind: { description: "Photoshop PSD", mime: "image/vnd.adobe.photoshop", extension: ".psd" },
+        label: "PSD",
+      },
+    };
+    const spec = kinds[format];
+    let blob: Blob;
+    if (format === "png") {
+      blob = await engine.exportComposite();
+    } else if (format === "jpg") {
+      blob = await compositeAsJpeg(await engine.exportComposite());
+    } else if (format === "hcpcan") {
+      blob = await exportHcpcanBlob();
+    } else {
+      if (!engine.exportPsd) {
+        notify("当前引擎不能导出 PSD", "info");
+        return;
+      }
+      const bytes = await engine.exportPsd();
+      blob = new Blob([bytes as BlobPart], { type: spec.kind.mime });
+    }
+    const saved = await saveBlobAs(blob, spec.fileName, spec.kind);
+    if (saved) notify(`已导出 ${spec.label}`, "success");
   }
 
   /**
@@ -1683,12 +1766,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     topbarMore?.classList.remove("is-open");
     topbarMoreBtn?.setAttribute("aria-expanded", "false");
   });
-  root.querySelector("#psdExportBtn")?.addEventListener("click", () => {
+  root.querySelector("#exportBtn")?.addEventListener("click", () => {
     topbarMore?.classList.remove("is-open");
     topbarMoreBtn?.setAttribute("aria-expanded", "false");
-    void exportPsdFile().catch((err) => {
-      notify(`导出 PSD 失败：${err instanceof Error ? err.message : String(err)}`, "error");
-    });
+    void openExportFormatDialog()
+      .then((format) => (format ? exportDocumentFile(format) : undefined))
+      .catch((err) => {
+        notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      });
   });
   root.querySelector("#timelapseExportBtn")?.addEventListener("click", () => {
     topbarMore?.classList.remove("is-open");

@@ -843,9 +843,10 @@ class CoreBrushEngine implements WebBrushEngine {
     return Promise.resolve(bytes);
   }
 
-  /** Exports the composited frame as a PNG blob. */
-  exportComposite(): Promise<Blob> {
-    this.present();
+  /** Exports the composited frame as a PNG blob. Waits until a worker frame is on the canvas. */
+  async exportComposite(): Promise<Blob> {
+    if (this.remote) await this.enqueue(() => this.pullFrame());
+    else this.flushPresent();
     return new Promise((resolve, reject) => {
       this.canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png");
     });
