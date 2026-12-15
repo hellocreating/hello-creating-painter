@@ -39,15 +39,9 @@ export type TouchGestureHandlers = {
   /** A clean multi-finger tap was recognised. */
   onTap(fingers: TouchTapFingers): void;
   /**
-   * A two-finger pinch whose finger span changed and which finished inside
-   * `QUICK_PINCH_MS`. The host should fit the canvas; the incremental zoom
-   * from this gesture is discarded by that fit. A two-finger pan is not a pinch.
-   */
-  onQuickPinch(): void;
-  /**
-   * Every finger has lifted. `changed` is true when the gesture moved the view
-   * (a slow pinch), so the host can persist it. Taps and quick pinches report
-   * `changed: false` because they have their own callbacks.
+   * Every finger has lifted. `changed` is true when the gesture moved the view,
+   * so the host can persist that zoom, pan, and rotation. A tap reports
+   * `changed: false` because it has its own callback.
    */
   onGestureEnd(info: { changed: boolean }): void;
 };
@@ -65,13 +59,6 @@ const TAP_MAX_MS = 300;
 const TAP_SLOP_PX = 10;
 /** Twist (radians) before rotation is considered intentional; 3°. */
 const ROTATION_ARM_RAD = 0.052;
-/** A pinch shorter than this, once the finger span has changed, snaps back to fit. */
-const QUICK_PINCH_MS = 280;
-/**
- * How far the distance between two fingers must change before the gesture
- * counts as a pinch. A two-finger pan keeps that distance, so it must not fit.
- */
-const PINCH_SPAN_PX = 10;
 
 type TouchPoint = {
   x: number;
@@ -104,19 +91,6 @@ export function createTouchGestures(
   let gestureStartedAt = 0;
   let gestureMaxFingers = 0;
   let gestureMoved = false;
-  /** Finger span when the second finger landed; 0 before a pinch exists. */
-  let spanAtPinchStart = 0;
-  /** True once the span has changed enough to be a pinch, not a two-finger pan. */
-  let spanChanged = false;
-
-  /** Remembers the opening span and flags a real pinch once it changes. */
-  function noteSpan(distance: number): void {
-    if (spanAtPinchStart <= 0) {
-      spanAtPinchStart = distance;
-      return;
-    }
-    if (Math.abs(distance - spanAtPinchStart) >= PINCH_SPAN_PX) spanChanged = true;
-  }
 
   /** Samples both fingers into distance / angle / midpoint. */
   function readPinch(): { distance: number; angle: number; midX: number; midY: number } {
@@ -138,7 +112,6 @@ export function createTouchGestures(
     pinchMidY = pinch.midY;
     pinchTravel = 0;
     pinchRotating = false;
-    noteSpan(pinch.distance);
   }
 
   /** Clears the per-sequence tap bookkeeping. */
@@ -146,8 +119,6 @@ export function createTouchGestures(
     gestureStartedAt = 0;
     gestureMaxFingers = 0;
     gestureMoved = false;
-    spanAtPinchStart = 0;
-    spanChanged = false;
   }
 
   /** Capture-phase bookkeeping: the second finger cancels the stroke. */
@@ -208,9 +179,6 @@ export function createTouchGestures(
    */
   function onPointerUp(event: PointerEvent): void {
     if (!points.has(event.pointerId)) return;
-    // One finger often moves before the other, so a pan looks like a pinch
-    // mid-gesture. The span that matters is the one just before a finger lifts.
-    if (points.size === 2) noteSpan(readPinch().distance);
     points.delete(event.pointerId);
     if (points.size > 0) {
       if (points.size === 2) {
@@ -223,21 +191,17 @@ export function createTouchGestures(
     const elapsed = performance.now() - gestureStartedAt;
     const fingers = gestureMaxFingers;
     const moved = gestureMoved;
-    const pinched = spanChanged;
     const tapped =
       !moved &&
       elapsed < TAP_MAX_MS &&
       (fingers === 2 || fingers === 3 || fingers === 4);
-    // Only a pinch (the finger span changed) snaps back to fit. A short
-    // two-finger pan has also moved, and must keep the view where it landed.
-    const quickPinch = !tapped && pinched && fingers === 2 && elapsed < QUICK_PINCH_MS;
     pinching = false;
     pinchRotating = false;
     pinchTravel = 0;
     resetTapState();
     if (tapped) handlers.onTap(fingers);
-    else if (quickPinch) handlers.onQuickPinch();
-    handlers.onGestureEnd({ changed: moved && !tapped && !quickPinch });
+    // A finished pinch keeps its zoom. Fitting stays on the zoom badge and the 0 key.
+    handlers.onGestureEnd({ changed: moved && !tapped });
   }
 
   stage.addEventListener("pointerdown", onPointerDown, true);

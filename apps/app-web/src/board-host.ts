@@ -1231,12 +1231,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       else if (fingers === 3) performRedo();
       else setUiHidden(!uiHidden);
     },
-    /** A short moving pinch discards its zoom and refits the canvas. */
-    onQuickPinch(): void {
-      fit();
-      noteView();
-    },
-    /** A finished slow pinch should land in the next draft. */
+    /** A finished pinch keeps its zoom and lands in the next draft. */
     onGestureEnd(info): void {
       viewport.endGesture();
       if (info.changed) noteView();
