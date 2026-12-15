@@ -425,6 +425,7 @@ defineExpose({ refresh });
       </div>
     </header>
 
+    <div class="gallery-scroll">
     <section class="gallery-recent-block">
       <div class="gallery-section-head">最近打开</div>
       <div class="gallery-recent-list">
@@ -507,6 +508,7 @@ defineExpose({ refresh });
           <span class="gallery-doc-time">{{ formatTime(doc.updatedAt) }}</span>
         </div>
       </button>
+    </div>
     </div>
 
     <div class="gallery-selection-bar" :class="{ hidden: !selectionVisible }">
