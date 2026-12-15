@@ -14,8 +14,10 @@ const MAGIC: &[u8; 4] = b"HCPD";
 const VERSION: u8 = 3;
 /// Max undo/redo steps written to disk (memory may keep more).
 pub const PERSIST_UNDO_CAP: usize = 16;
+/// Stop packing older steps once their pixel payload reaches this many bytes.
+const PERSIST_UNDO_BYTES: usize = 2 * 1024 * 1024;
 
-/// Encodes the live document into an `HCPD` v2 blob (layers, selection, undo/redo).
+/// Encodes the live document into an `HCPD` v3 blob (layers, selection, rectangle undo).
 pub fn encode(doc: &Document) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
@@ -36,7 +38,7 @@ pub fn encode(doc: &Document) -> Vec<u8> {
     out
 }
 
-/// Replaces `doc` with the contents of an `HCPD` v1/v2 blob.
+/// Replaces `doc` with the contents of an `HCPD` v1, v2, or v3 blob.
 pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if doc.live.is_some() {
         return Err("stroke open");
@@ -98,13 +100,33 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Writes one undo/redo stack, keeping only the newest `PERSIST_UNDO_CAP` steps.
+/// Writes one undo/redo stack: newest steps, capped by count and by pixel bytes.
 fn write_steps(out: &mut Vec<u8>, steps: &[UndoStep], width: u32, height: u32) {
-    let start = steps.len().saturating_sub(PERSIST_UNDO_CAP);
-    let slice = &steps[start..];
-    write_u32(out, slice.len() as u32);
-    for step in slice {
+    let mut chosen: Vec<&UndoStep> = Vec::new();
+    let mut bytes = 0usize;
+    for step in steps.iter().rev().take(PERSIST_UNDO_CAP) {
+        let weight = step_bytes(step);
+        if !chosen.is_empty() && bytes.saturating_add(weight) > PERSIST_UNDO_BYTES {
+            break;
+        }
+        bytes = bytes.saturating_add(weight);
+        chosen.push(step);
+    }
+    chosen.reverse();
+    write_u32(out, chosen.len() as u32);
+    for step in chosen {
         write_step(out, step, width, height);
+    }
+}
+
+/// Pixel payload of one step, used to keep a snapshot under `PERSIST_UNDO_BYTES`.
+fn step_bytes(step: &UndoStep) -> usize {
+    match step {
+        UndoStep::Pixels { before, before_mask, .. } => {
+            before.len() + before_mask.as_ref().map(|mask| mask.len()).unwrap_or(0)
+        }
+        UndoStep::Structure { layers, .. } => layers.iter().map(|layer| layer.pixels.len()).sum(),
+        UndoStep::Selection { before, .. } => before.as_ref().map(|mask| mask.len()).unwrap_or(0),
     }
 }
 
