@@ -46,13 +46,14 @@ export const CANVAS_SIZE_CATEGORIES: CanvasSizeCategory[] = [
   {
     id: "ratio",
     label: "比例",
+    // Wider frames first (width / height), so 16:9 leads and 9:16 is last.
     presets: [
-      { id: "9-16", label: "9:16", detail: pxDetail(1640, 2915), width: 1640, height: 2915 },
-      { id: "3-4", label: "3:4", detail: pxDetail(1640, 2186), width: 1640, height: 2186 },
-      { id: "1-1", label: "1:1", detail: pxDetail(1640, 1640), width: 1640, height: 1640 },
       { id: "16-9", label: "16:9", detail: pxDetail(1640, 922), width: 1640, height: 922 },
-      { id: "4-3", label: "4:3", detail: pxDetail(1640, 1230), width: 1640, height: 1230 },
       { id: "screen", label: "屏幕", detail: pxDetail(2360, 1640), width: 2360, height: 1640 },
+      { id: "4-3", label: "4:3", detail: pxDetail(1640, 1230), width: 1640, height: 1230 },
+      { id: "1-1", label: "1:1", detail: pxDetail(1640, 1640), width: 1640, height: 1640 },
+      { id: "3-4", label: "3:4", detail: pxDetail(1640, 2186), width: 1640, height: 2186 },
+      { id: "9-16", label: "9:16", detail: pxDetail(1640, 2915), width: 1640, height: 2915 },
     ],
   },
   {
