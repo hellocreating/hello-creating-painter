@@ -410,9 +410,35 @@ class CoreBrushEngine implements WebBrushEngine {
     return { ...this.params };
   }
 
+  /**
+   * Points a paint stroke at a layer the user can see.
+   * A group, a lock, or a hidden layer accepts the dab and then shows nothing,
+   * which is what "the brush draws no stroke" looks like after a gallery open.
+   */
+  private ensureVisiblePaintLayer(): void {
+    const layers = this.listLayers();
+    const active = layers.find((layer) => layer.id === this.activeLayerId());
+    const shows = (layer: { kind: string; visible: boolean; locked: boolean } | undefined): boolean =>
+      Boolean(layer && layer.kind !== "group" && layer.visible && !layer.locked);
+    if (shows(active)) return;
+    const visible = [...layers].reverse().find((layer) => shows(layer));
+    if (visible) {
+      this.setActiveLayer(visible.id);
+      return;
+    }
+    const fallback = [...layers].reverse().find((layer) => layer.kind !== "group" && !layer.locked);
+    if (!fallback) return;
+    this.setLayerVisible(fallback.id, true);
+    this.setActiveLayer(fallback.id);
+  }
+
   /** Starts a stroke or a one-shot tool. */
   beginStroke(sample: PointerSample): void {
-    this.usingBrush = this.params.tool === "brush" || this.params.tool === "eraser";
+    const tool = this.params.tool;
+    if (tool !== "eyedropper" && tool !== "selectRect" && tool !== "selectLasso" && tool !== "selectWand") {
+      this.ensureVisiblePaintLayer();
+    }
+    this.usingBrush = tool === "brush" || tool === "eraser";
     this.lastMs = sample.time ?? performance.now();
     this.brushFrom = null;
     this.beginRecord(sample);
@@ -441,13 +467,17 @@ class CoreBrushEngine implements WebBrushEngine {
   /**
    * Samples one document point and resolves with the colour now stored.
    * The paint worker answers after the stroke message, so callers must wait
-   * instead of reading `getParams` on this turn.
+   * instead of reading `getParams` on this turn. The rail's tool is restored
+   * before this returns to the caller: a pick must not leave the engine on
+   * the eyedropper, or the next brush stroke draws nothing.
    */
   pickColor(sample: PointerSample): Promise<string | null> {
+    const tool = this.params.tool;
     this.params = { ...this.params, tool: "eyedropper" };
     this.usingBrush = false;
     this.beginRecord(sample);
     this.send(0, sample);
+    this.params = { ...this.params, tool };
     this.painting = false;
     return this.readPicked();
   }
@@ -1013,6 +1043,16 @@ class CoreBrushEngine implements WebBrushEngine {
    */
   async importSnapshot(snap: DocumentSnapshot): Promise<void> {
     this.cancelStroke();
+    // The gallery index size and the package can disagree. Present drops the
+    // frame when they do, so later strokes never show up on the canvas.
+    if (snap.width > 0 && snap.height > 0 && (snap.width !== this.width || snap.height !== this.height)) {
+      this.width = snap.width;
+      this.height = snap.height;
+      this.canvas.width = this.width;
+      this.canvas.height = this.height;
+      this.frameImage = null;
+      this.frameScratch = null;
+    }
     const history = (snap.strokes || []).find(isCoreHistoryStroke);
     if (history) {
       const bytes = base64ToBytes(history.data);
@@ -1022,12 +1062,14 @@ class CoreBrushEngine implements WebBrushEngine {
           await this.refreshLayerCache();
           await this.pullFrame();
         });
+        this.reinstallBrush();
         return;
       }
       if (!core_document_import(bytes)) {
         throw new Error("无法恢复文档快照");
       }
       this.present();
+      this.reinstallBrush();
       return;
     }
     const fallback = await flattenLayerPngs(snap, this.width, this.height);
@@ -1038,13 +1080,27 @@ class CoreBrushEngine implements WebBrushEngine {
           await this.refreshLayerCache();
           await this.pullFrame();
         });
+        this.reinstallBrush();
         return;
       }
       core_load_rgba(fallback);
       this.present();
+      this.reinstallBrush();
       return;
     }
     throw new Error("快照缺少可恢复的图层数据");
+  }
+
+  /**
+   * Sends the current preset again after a document replace.
+   * `appliedPreset` skips a repeat `setBrush`, but import swapped the session
+   * the preset was installed on, so the next stroke would have no tip.
+   */
+  private reinstallBrush(): void {
+    const preset = this.appliedPreset;
+    if (!preset) return;
+    this.appliedPreset = "";
+    this.setParams({ presetId: preset });
   }
 
   /** Encodes one paint layer as a PNG data URL for gallery / package previews. */

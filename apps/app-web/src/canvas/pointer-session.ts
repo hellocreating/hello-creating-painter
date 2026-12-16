@@ -60,6 +60,11 @@ export type CanvasPointerDeps = {
   commitEdit(): void;
   /** Hides the brush ring while the view is being dragged. */
   hideCursor(): void;
+  /**
+   * Tool the rail is showing. Null while a view tool (hand / zoom) owns the
+   * stage. The engine tool can lag behind the rail after a colour pick.
+   */
+  paintTool(): BrushTool | null;
 };
 
 export type CanvasPointerHandle = {
@@ -410,6 +415,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (deps.isPinching()) return;
     seenSamples.clear();
     deps.dismissTransientUi();
+    // The highlighted brush is what the user is holding. A pick can leave the
+    // engine on the eyedropper while the rail still shows the brush, and then
+    // every drag samples colour instead of painting.
+    const railTool = deps.paintTool();
+    if (railTool && engine.getParams().tool !== railTool) {
+      engine.setParams({ tool: railTool });
+    }
 
     // Zoom tool never paints. Alt-click and right-click step out immediately.
     // A plain left drag draws a rectangle and fits it; a click still steps in.
@@ -532,7 +544,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         return;
       }
       const incoming = freshSamples(samplesFromEvent(event));
-      const moved = Math.hypot(event.clientX - armed.x, event.clientY - armed.y);
+      const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
+      const tip = coalesced[coalesced.length - 1] ?? event;
+      const moved = Math.hypot(tip.clientX - armed.x, tip.clientY - armed.y);
       if (moved < HOLD_PICK_SLOP) {
         // Keep the samples that a later hold or a short tap should use.
         armed.samples.push(...incoming);
@@ -622,9 +636,14 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       }
       // pointercancel on tablets often replaces pointerup when the browser
       // briefly considered a scroll — still commit the buffered tap/stroke.
-      const dot = press.samples[press.samples.length - 1];
+      // The whole buffer, not just the last point: a drag that never crossed
+      // the slop check on the parent event would otherwise become one dot.
+      const samples = press.samples;
+      const dot = samples[samples.length - 1];
+      if (!dot) return;
       drawing = true;
-      engine.beginStroke(dot);
+      if (samples.length > 1) drawSamples(samples);
+      else engine.beginStroke(dot);
       engine.endStroke(dot);
       drawing = false;
       deps.commitEdit();

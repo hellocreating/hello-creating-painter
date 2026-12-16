@@ -126,6 +126,9 @@ function onGroupClick(group: ToolGroup): void {
   if (isGroupActive(group)) {
     if (group.id === "brush") {
       close();
+      // Second click opens the library, but the engine tool may have drifted
+      // (a colour pick). Re-apply the highlighted brush before toggling.
+      props.bridge.actions.selectEntry?.(entry.id);
       props.bridge.apis.library?.toggle();
       return;
     }

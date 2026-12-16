@@ -1239,11 +1239,22 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
   });
 
+  /**
+   * Tool the rail is showing. View tools stay null so a hand or zoom drag
+   * is not overwritten by the last paint tool.
+   */
+  function paintTool() {
+    const entry = findEntry(activeEntryId);
+    if (!entry?.tool || entry.viewportTool) return null;
+    return entry.tool;
+  }
+
   canvasPointer = createCanvasPointer({
     canvas,
     stage,
     viewport,
     engine,
+    paintTool,
     spaceDown: () => spaceDown,
     isPinching: () => gestures.isPinching(),
     dismissTransientUi: () => {
