@@ -5,6 +5,7 @@
 ## 文档
 
 - **[开发方针](docs/开发方针.md)**
+- **[代码结构说明](docs/architecture/code-structure.md)**（带目录与更新时间；Agent 先跳小节）
 - **[画板 MVP 验收](docs/mvp-board.md)**
 - **[跨平台代码复用](docs/architecture/portable-core.md)**
 - **[笔刷引擎改进提纲](docs/architecture/brush-engine-improve.md)**
