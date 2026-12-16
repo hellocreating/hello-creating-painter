@@ -479,11 +479,53 @@ mod bind {
             return "{\"active\":false}".to_string();
         }
         match session.selection_bounds() {
-            Some((x, y, width, height)) => format!(
-                "{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}}}"
-            ),
+            Some((x, y, width, height)) => {
+                let quad = match session.selection_quad() {
+                    Some(points) => {
+                        let nums: Vec<String> = points.iter().flat_map(|(px, py)| [px.to_string(), py.to_string()]).collect();
+                        format!(",\"quad\":[{}]", nums.join(","))
+                    }
+                    None => String::new(),
+                };
+                format!(
+                    "{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}{quad}}}"
+                )
+            }
             None => "{\"active\":false}".to_string(),
         }
+    }
+
+    /// Selects a view-aligned rectangle. `points` is `x,y` document pixels, four corners in order.
+    #[wasm_bindgen]
+    pub fn core_selection_polygon(points: &str) -> bool {
+        let mut nums = [0.0f32; 8];
+        let mut count = 0usize;
+        for part in points.split(',') {
+            if count >= 8 {
+                break;
+            }
+            let Ok(value) = part.trim().parse::<f32>() else {
+                return false;
+            };
+            nums[count] = value;
+            count += 1;
+        }
+        if count != 8 {
+            return false;
+        }
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        let quad = [
+            (nums[0], nums[1]),
+            (nums[2], nums[3]),
+            (nums[4], nums[5]),
+            (nums[6], nums[7]),
+        ];
+        session.select_view_rect(quad)
     }
 
     /// Full A8 selection mask, or empty when none.

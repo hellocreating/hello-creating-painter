@@ -304,12 +304,19 @@ export interface BrushEngine {
   hasSelection?(): boolean;
   /** Optional: axis-aligned selection bounds in document pixels. */
   selectionBounds?(): { x: number; y: number; width: number; height: number } | null;
+  /** Optional: view-aligned marquee corners in document pixels. */
+  selectionQuad?(): { x: number; y: number }[] | null;
   /** Optional: A8 selection mask copy, or null when none. */
   selectionMask?(): Uint8Array | null;
   /** Optional: invert the document selection. */
   invertSelection?(): boolean;
   /** Optional: clear the document selection. */
   clearSelection?(): boolean;
+  /**
+   * Optional: select a screen-aligned rectangle.
+   * `corners` are document fractions (0–1), four corners in order.
+   */
+  selectViewRect?(corners: { x: number; y: number }[]): boolean;
   /**
    * Optional: full document state for `.abccan` v1. Engines that only own a
    * bitmap leave this undefined and the host saves the composite instead.

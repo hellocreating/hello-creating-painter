@@ -3,12 +3,13 @@
  * One brush stroke preview: a white sine stroke whose width and alpha follow the
  * engine preset behind the entry, painted on mount (and whenever the entry changes).
  */
-import { onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ToolEntry } from "./tool-set";
 
 const props = defineProps<{ entry: ToolEntry }>();
 
 const canvasEl = ref<HTMLCanvasElement | null>(null);
+let previewObserver: IntersectionObserver | null = null;
 
 /** Preview appearance per engine preset; unknown presets read as the round pen. */
 const PRESET_LOOK: Record<string, { base: number; alpha: number; taper: number }> = {
@@ -24,6 +25,7 @@ const PRESET_LOOK: Record<string, { base: number; alpha: number; taper: number }
 function paint(): void {
   const canvas = canvasEl.value;
   if (!canvas) return;
+  if (canvas.dataset.painted === "1") return;
   const width = 220;
   const height = 56;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -56,10 +58,50 @@ function paint(): void {
     else ctx.lineTo(x, y);
   }
   ctx.stroke();
+  canvas.dataset.painted = "1";
 }
 
-onMounted(paint);
-watch(() => props.entry, paint);
+/**
+ * Paints when the card is near the list viewport.
+ * Opening the library used to stroke every preview in one turn.
+ */
+function paintWhenVisible(): void {
+  const canvas = canvasEl.value;
+  if (!canvas) return;
+  previewObserver?.disconnect();
+  previewObserver = null;
+  const list = canvas.closest(".brush-library-list");
+  if (!list || typeof IntersectionObserver === "undefined") {
+    requestAnimationFrame(paint);
+    return;
+  }
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      if (previewObserver === observer) previewObserver = null;
+      requestAnimationFrame(paint);
+    },
+    { root: list, rootMargin: "80px" },
+  );
+  previewObserver = observer;
+  observer.observe(canvas);
+}
+
+onBeforeUnmount(() => {
+  previewObserver?.disconnect();
+  previewObserver = null;
+});
+
+onMounted(paintWhenVisible);
+watch(
+  () => props.entry,
+  () => {
+    const canvas = canvasEl.value;
+    if (canvas) delete canvas.dataset.painted;
+    paintWhenVisible();
+  },
+);
 </script>
 
 <template>

@@ -215,6 +215,10 @@ function activate(item: ChromeItem, event: MouseEvent): void {
   const active = props.bridge.ui.activeEntryId;
   const already = group.entries.some((entry) => entry.id === active);
   if (already && group.entries.length > 1) {
+    // Opening the flyout used to skip selectEntry. The icon stayed highlighted
+    // while the engine was still on the eyedropper, so the brush drew nothing.
+    const entryId = entryIdOf(item);
+    if (entryId) props.bridge.actions.selectEntry?.(entryId);
     props.bridge.apis.rail?.open(item.id, anchor);
     return;
   }

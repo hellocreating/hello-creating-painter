@@ -39,6 +39,7 @@ import {
   core_selection_info,
   core_selection_invert,
   core_selection_mask,
+  core_selection_polygon,
   core_stroke,
   core_stroke_batch,
   core_undo,
@@ -123,7 +124,14 @@ class CoreBrushEngine implements WebBrushEngine {
   private remote: PaintBridge | null;
   private chain: Promise<void> = Promise.resolve();
   private layerCache: LayerAnswer = { ok: true, active: "", layers: [] };
-  private selectionCache: { active: boolean; x?: number; y?: number; width?: number; height?: number } = { active: false };
+  private selectionCache: {
+    active: boolean;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    quad?: number[];
+  } = { active: false };
   private maskCache: Uint8Array | null = null;
   private thumbUrl: { id: string; url: string } | null = null;
   private blitQueue: Presented[] = [];
@@ -133,8 +141,9 @@ class CoreBrushEngine implements WebBrushEngine {
 
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly width: number;
-  private readonly height: number;
+  /** Document size in pixels. Import can replace it when the package differs. */
+  private width: number;
+  private height: number;
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
   private painting = false;
   private maskEditing = false;
@@ -402,9 +411,35 @@ class CoreBrushEngine implements WebBrushEngine {
     return { ...this.params };
   }
 
+  /**
+   * Points a paint stroke at a layer the user can see.
+   * A group, a lock, or a hidden layer accepts the dab and then shows nothing,
+   * which is what "the brush draws no stroke" looks like after a gallery open.
+   */
+  private ensureVisiblePaintLayer(): void {
+    const layers = this.listLayers();
+    const active = layers.find((layer) => layer.id === this.activeLayerId());
+    const shows = (layer: { kind: string; visible: boolean; locked: boolean } | undefined): boolean =>
+      Boolean(layer && layer.kind !== "group" && layer.visible && !layer.locked);
+    if (shows(active)) return;
+    const visible = [...layers].reverse().find((layer) => shows(layer));
+    if (visible) {
+      this.setActiveLayer(visible.id);
+      return;
+    }
+    const fallback = [...layers].reverse().find((layer) => layer.kind !== "group" && !layer.locked);
+    if (!fallback) return;
+    this.setLayerVisible(fallback.id, true);
+    this.setActiveLayer(fallback.id);
+  }
+
   /** Starts a stroke or a one-shot tool. */
   beginStroke(sample: PointerSample): void {
-    this.usingBrush = this.params.tool === "brush" || this.params.tool === "eraser";
+    const tool = this.params.tool;
+    if (tool !== "eyedropper" && tool !== "selectRect" && tool !== "selectLasso" && tool !== "selectWand") {
+      this.ensureVisiblePaintLayer();
+    }
+    this.usingBrush = tool === "brush" || tool === "eraser";
     this.lastMs = sample.time ?? performance.now();
     this.brushFrom = null;
     this.beginRecord(sample);
@@ -420,15 +455,7 @@ class CoreBrushEngine implements WebBrushEngine {
       };
     }
     if (this.params.tool === "eyedropper") {
-      if (this.remote) {
-        void this.enqueue(async () => {
-          const hex = String((await this.post({ op: "picked" })) ?? "");
-          if (hex) this.params = { ...this.params, color: hex };
-        });
-      } else {
-        const hex = core_picked();
-        if (hex) this.params = { ...this.params, color: hex };
-      }
+      void this.readPicked();
       this.painting = false;
       return;
     }
@@ -436,6 +463,41 @@ class CoreBrushEngine implements WebBrushEngine {
       this.painting = false;
     }
     this.schedulePresent();
+  }
+
+  /**
+   * Samples one document point and resolves with the colour now stored.
+   * The paint worker answers after the stroke message, so callers must wait
+   * instead of reading `getParams` on this turn. The rail's tool is restored
+   * before this returns to the caller: a pick must not leave the engine on
+   * the eyedropper, or the next brush stroke draws nothing.
+   */
+  pickColor(sample: PointerSample): Promise<string | null> {
+    const tool = this.params.tool;
+    this.params = { ...this.params, tool: "eyedropper" };
+    this.usingBrush = false;
+    this.beginRecord(sample);
+    this.send(0, sample);
+    this.params = { ...this.params, tool };
+    this.painting = false;
+    return this.readPicked();
+  }
+
+  /**
+   * Reads the colour from the sample just sent.
+   * Remote picks share the worker queue so they run after that stroke.
+   */
+  private readPicked(): Promise<string | null> {
+    if (!this.remote) {
+      const hex = core_picked() || null;
+      if (hex) this.params = { ...this.params, color: hex };
+      return Promise.resolve(hex);
+    }
+    return this.enqueue(async () => {
+      const hex = String((await this.post({ op: "picked" })) ?? "");
+      if (hex) this.params = { ...this.params, color: hex };
+      return hex || null;
+    });
   }
 
   /**
@@ -777,6 +839,38 @@ class CoreBrushEngine implements WebBrushEngine {
     return { x: info.x, y: info.y, width: info.width, height: info.height };
   }
 
+  /** View-aligned marquee corners in document pixels, or null for other selections. */
+  selectionQuad(): { x: number; y: number }[] | null {
+    const info = this.remote ? this.selectionCache : selectionInfo();
+    const quad = info.quad;
+    if (!info.active || !quad || quad.length < 8) return null;
+    const points: { x: number; y: number }[] = [];
+    for (let i = 0; i + 1 < quad.length; i += 2) {
+      points.push({ x: quad[i] ?? 0, y: quad[i + 1] ?? 0 });
+    }
+    return points;
+  }
+
+  /**
+   * Selects the screen rectangle given by four document-space corners (0–1).
+   * The corners stay on those pixels when the view rotates afterwards.
+   */
+  selectViewRect(corners: { x: number; y: number }[]): boolean {
+    if (corners.length !== 4) return false;
+    const flat = corners.flatMap((point) => [point.x * this.width, point.y * this.height]);
+    const payload = flat.join(",");
+    if (this.remote) {
+      void this.enqueue(async () => {
+        await this.post({ op: "selectionPolygon", points: payload });
+        await this.refreshSelection();
+      });
+      return true;
+    }
+    const ok = core_selection_polygon(payload);
+    this.selectionCache = selectionInfo();
+    return ok;
+  }
+
   /** A8 selection mask copy, or null when none. */
   selectionMask(): Uint8Array | null {
     if (this.remote) return this.maskCache;
@@ -950,6 +1044,16 @@ class CoreBrushEngine implements WebBrushEngine {
    */
   async importSnapshot(snap: DocumentSnapshot): Promise<void> {
     this.cancelStroke();
+    // The gallery index size and the package can disagree. Present drops the
+    // frame when they do, so later strokes never show up on the canvas.
+    if (snap.width > 0 && snap.height > 0 && (snap.width !== this.width || snap.height !== this.height)) {
+      this.width = snap.width;
+      this.height = snap.height;
+      this.canvas.width = this.width;
+      this.canvas.height = this.height;
+      this.frameImage = null;
+      this.frameScratch = null;
+    }
     const history = (snap.strokes || []).find(isCoreHistoryStroke);
     if (history) {
       const bytes = base64ToBytes(history.data);
@@ -959,12 +1063,14 @@ class CoreBrushEngine implements WebBrushEngine {
           await this.refreshLayerCache();
           await this.pullFrame();
         });
+        this.reinstallBrush();
         return;
       }
       if (!core_document_import(bytes)) {
         throw new Error("无法恢复文档快照");
       }
       this.present();
+      this.reinstallBrush();
       return;
     }
     const fallback = await flattenLayerPngs(snap, this.width, this.height);
@@ -975,13 +1081,27 @@ class CoreBrushEngine implements WebBrushEngine {
           await this.refreshLayerCache();
           await this.pullFrame();
         });
+        this.reinstallBrush();
         return;
       }
       core_load_rgba(fallback);
       this.present();
+      this.reinstallBrush();
       return;
     }
     throw new Error("快照缺少可恢复的图层数据");
+  }
+
+  /**
+   * Sends the current preset again after a document replace.
+   * `appliedPreset` skips a repeat `setBrush`, but import swapped the session
+   * the preset was installed on, so the next stroke would have no tip.
+   */
+  private reinstallBrush(): void {
+    const preset = this.appliedPreset;
+    if (!preset) return;
+    this.appliedPreset = "";
+    this.setParams({ presetId: preset });
   }
 
   /** Encodes one paint layer as a PNG data URL for gallery / package previews. */
@@ -1462,6 +1582,7 @@ function selectionInfo(): {
   y?: number;
   width?: number;
   height?: number;
+  quad?: number[];
 } {
   try {
     return JSON.parse(core_selection_info()) as {
@@ -1470,6 +1591,7 @@ function selectionInfo(): {
       y?: number;
       width?: number;
       height?: number;
+      quad?: number[];
     };
   } catch {
     return { active: false };

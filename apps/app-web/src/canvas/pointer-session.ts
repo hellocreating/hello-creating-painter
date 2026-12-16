@@ -8,7 +8,6 @@
 import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
 import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
-import { createPickLoupe } from "./pick-loupe";
 import type { CanvasViewportHandle } from "./viewport";
 
 /** Paint tools that yield to a still long-press and sample a colour instead. */
@@ -19,10 +18,14 @@ const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
   "rect",
   "ellipse",
 ]);
-/** Still hold that becomes an eyedropper instead of a dot (~1.5s like Sketchbook). */
-const HOLD_PICK_MS = 1500;
+/**
+ * Still hold that becomes an eyedropper instead of a dot.
+ * Long enough, and tight enough, that a pause at the start of a stroke
+ * does not start a colour sample.
+ */
+const HOLD_PICK_MS = 700;
 /** Movement past this (CSS px) means the user is drawing, not sampling. */
-const HOLD_PICK_SLOP = 8;
+const HOLD_PICK_SLOP = 4;
 /** A drag smaller than this on either side stays a click-to-zoom. */
 const ZOOM_MARQUEE_MIN_PX = 8;
 
@@ -57,6 +60,11 @@ export type CanvasPointerDeps = {
   commitEdit(): void;
   /** Hides the brush ring while the view is being dragged. */
   hideCursor(): void;
+  /**
+   * Tool the rail is showing. Null while a view tool (hand / zoom) owns the
+   * stage. The engine tool can lag behind the rail after a colour pick.
+   */
+  paintTool(): BrushTool | null;
 };
 
 export type CanvasPointerHandle = {
@@ -85,58 +93,84 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let lastPanY = 0;
   /** Zoom-tool drag. A short press still steps zoom; a real rectangle fits. */
   let zoomDrag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
+  /** Screen-aligned selection drag. Corners are mapped to the document on release. */
+  let selectDrag: { pointerId: number; x: number; y: number } | null = null;
+  let selectMarquee: HTMLDivElement | null = null;
+  /** Latest finger position for the rect preview; painted at most once a frame. */
+  let selectPaintX = 0;
+  let selectPaintY = 0;
+  let selectPaintRaf = 0;
+  /**
+   * Screen-space lasso line. Points stay here until release; the mask is
+   * built once on pointer-up, not on every move.
+   */
+  let lassoPreview: {
+    pointerId: number;
+    svg: SVGSVGElement;
+    dark: SVGPolylineElement;
+    light: SVGPolylineElement;
+    committed: string;
+    lastX: number;
+    lastY: number;
+    tailX: number;
+    tailY: number;
+    raf: number;
+  } | null = null;
   let zoomMarquee: HTMLElement | null = null;
-  const loupe = createPickLoupe();
   /** Dedupes coalesced pointer events per frame on sparse devices. */
   const seenSamples = new Set<string>();
   /**
-   * Toolbar eyedropper drag: loupe is open without a long-press arm.
-   * Long-press temporary pick uses `armed.picking` instead.
+   * Toolbar eyedropper drag, with no long-press arm.
+   * A temporary long-press pick uses `armed.picking` instead.
    */
   let toolPicking = false;
+  /** Latest sample waiting to be picked. Newer moves replace it while one pick is in flight. */
+  let pickQueued: PointerSample | null = null;
+  /** True while a pick is waiting on the paint worker. */
+  let pickBusy = false;
+  /** Resolves when the in-flight pick (if any) has written the colour. */
+  let pickDone: Promise<void> = Promise.resolve();
 
   /**
-   * Samples the canvas under the pointer with the eyedropper and refreshes
-   * the loupe ring / magnifier. Used on hold-start and while dragging.
+   * Samples the canvas under the pointer into the engine colour.
+   * The paint worker answers on a later turn. A burst of moves keeps only
+   * the newest point, and nothing is drawn on top of the canvas.
    */
-  function sampleWithLoupe(clientX: number, clientY: number, sample: PointerSample): void {
-    engine.beginStroke(sample);
-    loupe.update({
-      clientX,
-      clientY,
-      newColor: engine.getParams().color,
-      canvas,
-      canvasX01: sample.x,
-      canvasY01: sample.y,
-    });
+  function sampleColor(sample: PointerSample): void {
+    pickQueued = sample;
+    if (pickBusy) return;
+    pickBusy = true;
+    const picker = engine as BrushEngine & {
+      pickColor?(sample: PointerSample): Promise<string | null>;
+    };
+    const drain = (): void => {
+      const next = pickQueued;
+      pickQueued = null;
+      if (!next) {
+        pickBusy = false;
+        return;
+      }
+      const job = picker.pickColor
+        ? picker.pickColor(next)
+        : Promise.resolve(engine.getParams().color);
+      pickDone = job.finally(drain).then(() => undefined);
+    };
+    drain();
   }
 
-  /**
-   * Opens the loupe for an explicit toolbar eyedropper press (no hold delay).
-   */
+  /** Waits until a queued colour sample has been stored on the engine. */
+  function whenPickSettled(): Promise<void> {
+    if (!pickBusy) return Promise.resolve();
+    const pending = pickDone;
+    return pending.then(() => whenPickSettled());
+  }
+
+  /** Starts an eyedropper drag from the toolbar tool, with no hold delay. */
   function startToolPick(event: PointerEvent, sample: PointerSample): void {
-    const oldColor = engine.getParams().color;
     toolPicking = true;
     activePointerId = event.pointerId;
     drawing = true;
-    engine.beginStroke(sample);
-    loupe.show({
-      clientX: event.clientX,
-      clientY: event.clientY,
-      oldColor,
-      canvas,
-      canvasX01: sample.x,
-      canvasY01: sample.y,
-    });
-    loupe.update({
-      clientX: event.clientX,
-      clientY: event.clientY,
-      newColor: engine.getParams().color,
-      canvas,
-      canvasX01: sample.x,
-      canvasY01: sample.y,
-    });
-    deps.syncToolbar();
+    sampleColor(sample);
   }
 
   /** Converts a pointer event into a normalized sample for the engine. */
@@ -186,6 +220,136 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     } catch {
       // No capture: pointermove still arrives while the pointer is over the canvas.
     }
+  }
+
+  /** Removes the in-progress selection rectangle. */
+  function clearSelectMarquee(): void {
+    if (selectPaintRaf) {
+      cancelAnimationFrame(selectPaintRaf);
+      selectPaintRaf = 0;
+    }
+    selectMarquee?.remove();
+    selectMarquee = null;
+  }
+
+  /** Draws the selection drag as a rectangle aligned to the screen. */
+  function paintSelectMarquee(x0: number, y0: number, x1: number, y1: number): void {
+    if (!selectMarquee) {
+      selectMarquee = document.createElement("div");
+      selectMarquee.className = "select-marquee";
+      document.body.appendChild(selectMarquee);
+    }
+    const inv = 1 / shellScale();
+    selectMarquee.style.left = `${Math.min(x0, x1) * inv}px`;
+    selectMarquee.style.top = `${Math.min(y0, y1) * inv}px`;
+    selectMarquee.style.width = `${Math.abs(x1 - x0) * inv}px`;
+    selectMarquee.style.height = `${Math.abs(y1 - y0) * inv}px`;
+  }
+
+  /**
+   * Schedules the rect preview for this frame.
+   * Pointer events can outrun the display; the box still tracks the finger
+   * without rewriting layout more than once per frame.
+   */
+  function queueSelectMarquee(x: number, y: number): void {
+    selectPaintX = x;
+    selectPaintY = y;
+    if (selectPaintRaf || !selectDrag) return;
+    const originX = selectDrag.x;
+    const originY = selectDrag.y;
+    selectPaintRaf = requestAnimationFrame(() => {
+      selectPaintRaf = 0;
+      if (!selectDrag) return;
+      paintSelectMarquee(originX, originY, selectPaintX, selectPaintY);
+    });
+  }
+
+  /** Drops the lasso preview line. Does not touch the document mask. */
+  function clearLassoPreview(): void {
+    if (!lassoPreview) return;
+    if (lassoPreview.raf) cancelAnimationFrame(lassoPreview.raf);
+    lassoPreview.svg.remove();
+    lassoPreview = null;
+  }
+
+  /** Starts an empty screen-space line at the lasso's first point. */
+  function beginLassoPreview(pointerId: number, x: number, y: number): void {
+    clearLassoPreview();
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "select-lasso-preview");
+    const dark = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    dark.setAttribute("class", "lasso-dark");
+    const light = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    light.setAttribute("class", "lasso-light");
+    svg.append(dark, light);
+    document.body.appendChild(svg);
+    const inv = 1 / shellScale();
+    lassoPreview = {
+      pointerId,
+      svg,
+      dark,
+      light,
+      committed: `${x * inv},${y * inv} `,
+      lastX: x,
+      lastY: y,
+      tailX: x,
+      tailY: y,
+      raf: 0,
+    };
+  }
+
+  /**
+   * Extends the lasso line toward the finger.
+   * Samples closer than 2px are skipped; the end of the line still follows
+   * the pointer, and the SVG is written once per frame.
+   */
+  function noteLassoPoint(x: number, y: number): void {
+    const preview = lassoPreview;
+    if (!preview) return;
+    preview.tailX = x;
+    preview.tailY = y;
+    if (Math.hypot(x - preview.lastX, y - preview.lastY) >= 2) {
+      const inv = 1 / shellScale();
+      preview.committed += `${x * inv},${y * inv} `;
+      preview.lastX = x;
+      preview.lastY = y;
+    }
+    if (preview.raf) return;
+    preview.raf = requestAnimationFrame(() => {
+      const live = lassoPreview;
+      if (!live) return;
+      live.raf = 0;
+      const inv = 1 / shellScale();
+      const spec = `${live.committed}${live.tailX * inv},${live.tailY * inv}`;
+      live.dark.setAttribute("points", spec);
+      live.light.setAttribute("points", spec);
+    });
+  }
+
+  /**
+   * Commits a view-aligned selection. The four screen corners become a
+   * document quad, so a later canvas rotation carries the same box.
+   */
+  function finishSelectDrag(event: PointerEvent): void {
+    const drag = selectDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    selectDrag = null;
+    clearSelectMarquee();
+    if (event.type === "pointercancel") return;
+    const width = Math.abs(event.clientX - drag.x);
+    const height = Math.abs(event.clientY - drag.y);
+    if (width < 4 || height < 4) return;
+    const x0 = Math.min(drag.x, event.clientX);
+    const y0 = Math.min(drag.y, event.clientY);
+    const x1 = Math.max(drag.x, event.clientX);
+    const y1 = Math.max(drag.y, event.clientY);
+    const corners = [
+      viewport.screenToCanvas(x0, y0),
+      viewport.screenToCanvas(x1, y0),
+      viewport.screenToCanvas(x1, y1),
+      viewport.screenToCanvas(x0, y1),
+    ];
+    if (engine.selectViewRect?.(corners)) deps.commitEdit();
   }
 
   /** Removes the zoom rectangle overlay. */
@@ -239,10 +403,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function clearArmed(): void {
     if (!armed) return;
     window.clearTimeout(armed.timer);
-    if (armed.picking) {
-      loupe.hide();
-      engine.setParams({ tool: armed.tool });
-    }
+    if (armed.picking) engine.setParams({ tool: armed.tool });
     armed = null;
   }
 
@@ -254,6 +415,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (deps.isPinching()) return;
     seenSamples.clear();
     deps.dismissTransientUi();
+    // The highlighted brush is what the user is holding. A pick can leave the
+    // engine on the eyedropper while the rail still shows the brush, and then
+    // every drag samples colour instead of painting.
+    const railTool = deps.paintTool();
+    if (railTool && engine.getParams().tool !== railTool) {
+      engine.setParams({ tool: railTool });
+    }
 
     // Zoom tool never paints. Alt-click and right-click step out immediately.
     // A plain left drag draws a rectangle and fits it; a click still steps in.
@@ -283,6 +451,16 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
 
+    // Box select is a screen rectangle. Its corners are stored in document
+    // space on release, so the outline turns with the canvas afterwards.
+    if (event.button === 0 && engine.getParams().tool === "selectRect" && engine.selectViewRect) {
+      event.preventDefault();
+      selectDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      queueSelectMarquee(event.clientX, event.clientY);
+      capturePointer(event.pointerId);
+      return;
+    }
+
     // Primary contact only. Touch/pen often report button 0; ignore barrel/eraser tips.
     if (event.button !== 0) return;
     // Tablets (esp. iPadOS) cancel the pointer for scroll/zoom unless the down
@@ -305,42 +483,29 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
           if (!armed || armed.pointerId !== pointerId || armed.picking) return;
           armed.picking = true;
           const latest = armed.samples[armed.samples.length - 1] || sample;
-          const oldColor = engine.getParams().color;
           engine.setParams({ tool: "eyedropper" });
-          engine.beginStroke(latest);
-          loupe.show({
-            clientX: armed.x,
-            clientY: armed.y,
-            oldColor,
-            canvas,
-            canvasX01: latest.x,
-            canvasY01: latest.y,
-          });
-          loupe.update({
-            clientX: armed.x,
-            clientY: armed.y,
-            newColor: engine.getParams().color,
-            canvas,
-            canvasX01: latest.x,
-            canvasY01: latest.y,
-          });
-          deps.syncToolbar();
+          sampleColor(latest);
         }, HOLD_PICK_MS),
       };
       return;
     }
     if (tool === "eyedropper") {
-      // Sidebar eyedropper: sample immediately with loupe; no long-press gate.
+      // Sidebar eyedropper: sample immediately; no long-press gate.
       startToolPick(event, sampleFromEvent(event));
       return;
     }
     activePointerId = event.pointerId;
     drawing = true;
+    if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
     engine.beginStroke(sampleFromEvent(event));
   }
 
   /** Pans the view or grows the zoom rectangle. Returns true when the event was used. */
   function onViewDrag(event: PointerEvent): boolean {
+    if (selectDrag && selectDrag.pointerId === event.pointerId) {
+      queueSelectMarquee(event.clientX, event.clientY);
+      return true;
+    }
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
       const width = Math.abs(event.clientX - zoomDrag.x);
       const height = Math.abs(event.clientY - zoomDrag.y);
@@ -366,17 +531,22 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function onDrawMove(event: PointerEvent): void {
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) return;
     if (panPointerId === event.pointerId) return;
+    if (lassoPreview && lassoPreview.pointerId === event.pointerId) {
+      noteLassoPoint(event.clientX, event.clientY);
+    }
     if (armed && armed.pointerId === event.pointerId) {
       if (armed.picking) {
-        // Drag while picking: keep sampling under the finger and move the loupe.
+        // Drag while picking: keep sampling under the finger.
         // Defer chrome sync to pointer-up so float UI does not thrash every move.
         const latest = sampleFromEvent(event);
         armed.samples.push(latest);
-        sampleWithLoupe(event.clientX, event.clientY, latest);
+        sampleColor(latest);
         return;
       }
       const incoming = freshSamples(samplesFromEvent(event));
-      const moved = Math.hypot(event.clientX - armed.x, event.clientY - armed.y);
+      const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
+      const tip = coalesced[coalesced.length - 1] ?? event;
+      const moved = Math.hypot(tip.clientX - armed.x, tip.clientY - armed.y);
       if (moved < HOLD_PICK_SLOP) {
         // Keep the samples that a later hold or a short tap should use.
         armed.samples.push(...incoming);
@@ -392,9 +562,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
     if (activePointerId !== event.pointerId) return;
     if (toolPicking || engine.getParams().tool === "eyedropper") {
-      // Keep resampling under the tip; beginStroke on eyedropper is one-shot.
-      const latest = sampleFromEvent(event);
-      sampleWithLoupe(event.clientX, event.clientY, latest);
+      // Keep resampling under the tip. The eyedropper does not paint a stroke.
+      sampleColor(sampleFromEvent(event));
       return;
     }
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
@@ -432,6 +601,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Ends the active stroke, pan, or zoom-tool drag. */
   function onPointerUp(event: PointerEvent): void {
+    if (lassoPreview && lassoPreview.pointerId === event.pointerId) clearLassoPreview();
+    if (selectDrag && selectDrag.pointerId === event.pointerId) {
+      finishSelectDrag(event);
+      return;
+    }
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
       finishZoomDrag(event);
       return;
@@ -448,20 +622,28 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       window.clearTimeout(press.timer);
       armed = null;
       if (press.picking) {
-        // Colour stays on a clean release; cancel restores the tool without a
-        // dangling eyedropper stroke (begin already cancelled any open live).
-        loupe.hide();
-        engine.setParams({ tool: press.tool });
-        if (event.type === "pointercancel") return;
-        deps.syncToolbar();
-        deps.commitEdit();
+        // Colour stays on a clean release. Wait for the worker pick so the
+        // toolbar reads the new colour, then restore the brush.
+        const tool = press.tool;
+        const cancelled = event.type === "pointercancel";
+        void whenPickSettled().then(() => {
+          engine.setParams({ tool });
+          if (cancelled) return;
+          deps.syncToolbar();
+          deps.commitEdit();
+        });
         return;
       }
       // pointercancel on tablets often replaces pointerup when the browser
       // briefly considered a scroll — still commit the buffered tap/stroke.
-      const dot = press.samples[press.samples.length - 1];
+      // The whole buffer, not just the last point: a drag that never crossed
+      // the slop check on the parent event would otherwise become one dot.
+      const samples = press.samples;
+      const dot = samples[samples.length - 1];
+      if (!dot) return;
       drawing = true;
-      engine.beginStroke(dot);
+      if (samples.length > 1) drawSamples(samples);
+      else engine.beginStroke(dot);
       engine.endStroke(dot);
       drawing = false;
       deps.commitEdit();
@@ -473,18 +655,18 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     const endedTool = engine.getParams().tool;
     const wasToolPick = toolPicking;
     if (wasToolPick || endedTool === "eyedropper") {
-      // Final sample on release, then dismiss the loupe. Colour is already live.
-      if (event.type !== "pointercancel") {
-        sampleWithLoupe(event.clientX, event.clientY, sampleFromEvent(event));
-      }
-      loupe.hide();
+      // Final sample on release. The toolbar updates once that pick lands.
+      const cancelled = event.type === "pointercancel";
+      if (!cancelled) sampleColor(sampleFromEvent(event));
       toolPicking = false;
       seenSamples.clear();
       activePointerId = null;
       drawing = false;
-      if (event.type === "pointercancel") return;
-      deps.syncToolbar();
-      deps.commitEdit();
+      void whenPickSettled().then(() => {
+        if (cancelled) return;
+        deps.syncToolbar();
+        deps.commitEdit();
+      });
       return;
     }
     engine.endStroke(sampleFromEvent(event));
@@ -512,10 +694,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     /** Drops an in-flight press or stroke because a second finger took over. */
     cancel(): void {
       clearArmed();
-      if (toolPicking) {
-        loupe.hide();
-        toolPicking = false;
+      if (toolPicking) toolPicking = false;
+      if (selectDrag) {
+        selectDrag = null;
+        clearSelectMarquee();
       }
+      clearLassoPreview();
       if (zoomDrag) {
         zoomDrag = null;
         clearZoomMarquee();
@@ -525,13 +709,15 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       activePointerId = null;
       drawing = false;
     },
-    /** Removes listeners and any zoom / loupe overlay. */
+    /** Removes listeners and any zoom overlay. */
     destroy(): void {
       clearArmed();
       toolPicking = false;
-      loupe.hide();
       zoomDrag = null;
       clearZoomMarquee();
+      selectDrag = null;
+      clearSelectMarquee();
+      clearLassoPreview();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerrawupdate", onPointerRaw);

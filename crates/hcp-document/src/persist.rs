@@ -110,6 +110,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     doc.next_id = next_id.max(1);
     doc.mask_editing = mask_editing;
     doc.selection = selection;
+    doc.selection_quad = None;
     doc.undo = undo;
     doc.redo = redo;
     doc.live = None;
@@ -181,7 +182,7 @@ fn write_step(out: &mut Vec<u8>, step: &UndoStep, width: u32, height: u32) {
                 write_layer(out, layer, width, height);
             }
         }
-        UndoStep::Selection { before, label } => {
+        UndoStep::Selection { before, label, .. } => {
             out.push(2);
             write_string(out, label);
             write_optional_mask(out, before.as_deref(), width, height);
@@ -274,7 +275,7 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
         2 => {
             let label = read_string(cur)?;
             let before = read_optional_mask(cur, width, height)?;
-            Ok(UndoStep::Selection { before, label })
+            Ok(UndoStep::Selection { before, quad: None, label })
         }
         _ => Err("bad step"),
     }
