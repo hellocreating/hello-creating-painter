@@ -1491,7 +1491,7 @@ html[data-chrome="float"] {
 
   .mobile-layers-sheet {
     position: fixed;
-    z-index: var(--ui-z-sheet);
+    z-index: calc(var(--ui-z-tooltip) - 1);
     display: none;
     flex-direction: column;
     width: min(272px, calc(100vw - 24px));
@@ -3085,8 +3085,7 @@ html[data-debug="1"] .engine-switch {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  /* Above canvas chrome inside #dockCenter (studio-cluster is only z-index 6). */
-  z-index: var(--ui-z-float, 40);
+  z-index: 1;
   flex-direction: column;
   gap: 4px;
   min-width: 140px;
@@ -3547,7 +3546,8 @@ html[data-chrome="float"] #dockCenter:has(.tolerance-bar.is-below.is-on) .mobile
   /* Flush with #dockCenter / canvas top-right; right edge is square against the frame. */
   top: 0;
   right: 0;
-  z-index: 6;
+  /* Above docks, the tolerance bar and sheets. Tooltips and dialogs stay higher. */
+  z-index: calc(var(--ui-z-tooltip) - 1);
   display: flex;
   align-items: center;
   box-sizing: border-box;
