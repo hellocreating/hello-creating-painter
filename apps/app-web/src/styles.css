@@ -2784,8 +2784,31 @@ html[data-chrome="float"] .gallery-selection-bar {
   background: var(--ui-panel-3);
 }
 
+/* Chevron drawn on the box. The old ligature text ("chevron_right") stays hidden. */
 .dock-collapse-icon {
-  font-size: 18px;
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin-top: -2px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
+  transform: rotate(-45deg);
+}
+
+.dock-collapse-icon > * {
+  display: none;
+}
+
+[data-dock-collapse="left"] .dock-collapse-icon,
+#collabWorkspace[data-dock-right="collapsed"] [data-dock-collapse="right"] .dock-collapse-icon {
+  transform: rotate(135deg);
+}
+
+#collabWorkspace[data-dock-left="collapsed"] [data-dock-collapse="left"] .dock-collapse-icon {
+  transform: rotate(-45deg);
 }
 
 #dockRight {
