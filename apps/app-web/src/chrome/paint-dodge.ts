@@ -16,6 +16,7 @@ const GROUP_SELECTORS = [
   ".collab-topbar",
   ".studio-cluster",
   ".mobile-palette",
+  ".mobile-palette-puck",
   ".tolerance-bar.is-on",
   ".canvas-corner",
   ".canvas-zoom-badge",
@@ -38,15 +39,37 @@ function contains(zone: Zone, x: number, y: number): boolean {
   return x >= zone.left && x <= zone.right && y >= zone.top && y <= zone.bottom;
 }
 
-/** Box around an element, grown by `margin` on every side. Empty boxes are skipped. */
+/** Union of an element's own box and any visible descendants. */
+function contentBox(el: HTMLElement): Zone | null {
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  const consider = (rect: DOMRect): void => {
+    if (rect.width < 1 || rect.height < 1) return;
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  };
+  consider(el.getBoundingClientRect());
+  // Absolute children (the colour puck) do not enlarge a static parent.
+  for (const child of el.children) {
+    if (child instanceof HTMLElement) consider(child.getBoundingClientRect());
+  }
+  if (right <= left || bottom <= top) return null;
+  return { left, top, right, bottom };
+}
+
+/** Box around a chrome group, grown by `margin` on every side. */
 function expanded(el: HTMLElement, margin: number): Zone | null {
-  const rect = el.getBoundingClientRect();
-  if (rect.width < 1 || rect.height < 1) return null;
+  const box = contentBox(el);
+  if (!box) return null;
   return {
-    left: rect.left - margin,
-    top: rect.top - margin,
-    right: rect.right + margin,
-    bottom: rect.bottom + margin,
+    left: box.left - margin,
+    top: box.top - margin,
+    right: box.right + margin,
+    bottom: box.bottom + margin,
   };
 }
 
