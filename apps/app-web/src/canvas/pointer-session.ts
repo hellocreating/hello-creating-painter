@@ -23,7 +23,7 @@ const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
  * Long enough, and tight enough, that a pause at the start of a stroke
  * does not start a colour sample.
  */
-const HOLD_PICK_MS = 2000;
+const HOLD_PICK_MS = 700;
 /** Movement past this (CSS px) means the user is drawing, not sampling. */
 const HOLD_PICK_SLOP = 4;
 /** A drag smaller than this on either side stays a click-to-zoom. */
