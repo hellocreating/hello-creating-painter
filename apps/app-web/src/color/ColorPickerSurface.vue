@@ -22,6 +22,7 @@ import {
 } from "./color-math";
 import type { BoardBridge } from "../board/board-ui";
 import type { ColorPickerMode, PopupPickerShape } from "./color-settings";
+import { iconHtml } from "../icons";
 
 /** Modes the surface can show, including the popup-only HSV triangle. */
 type DisplayMode = ColorPickerMode | "triangle";
@@ -636,7 +637,7 @@ function revert(): void {
           aria-label="清空最近颜色"
           @click="clearSwatches"
         >
-          <span class="material-symbols-outlined" aria-hidden="true">block</span>
+          <span v-html="iconHtml('block')"></span>
         </button>
         <div class="krita-history-list">
           <button
@@ -653,7 +654,7 @@ function revert(): void {
       </div>
       <div class="krita-picker-channels">
         <button type="button" class="krita-revert" aria-label="还原颜色" @click="revert">
-          <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+          <span v-html="iconHtml('refresh')"></span>
         </button>
         <div class="krita-channel-stack">
           <input

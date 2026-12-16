@@ -426,6 +426,12 @@ html[data-chrome="dock"] body {
   height: 22px;
 }
 
+.krita-history-clear svg,
+.krita-revert svg {
+  width: 14px;
+  height: 14px;
+}
+
 .popup-palette-tool-icon.tool-lucide-icon svg,
 .popup-palette-tool-icon.tool-shape-icon svg {
   width: 20px;
@@ -2129,8 +2135,14 @@ html[data-chrome="float"] .gallery-selection-bar {
 }
 
 .ui-toast-icon {
-  font-size: var(--ui-icon-sm);
-  line-height: 1;
+  display: inline-flex;
+  line-height: 0;
+}
+
+.ui-toast-icon svg,
+.ui-toast-close svg {
+  width: 18px;
+  height: 18px;
 }
 
 .ui-toast.is-success .ui-toast-icon {
@@ -2157,10 +2169,10 @@ html[data-chrome="float"] .gallery-selection-bar {
   border: 0;
   border-radius: var(--ui-radius-control);
   background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--ui-muted);
-  font-family: "Material Symbols Outlined", sans-serif;
-  font-size: var(--ui-icon-sm);
-  line-height: 1;
   cursor: pointer;
 }
 
@@ -3039,8 +3051,9 @@ html[data-chrome="float"] {
   background: rgba(255, 255, 255, 0.12);
 }
 
-.selection-actions-btn .material-symbols-outlined {
-  font-size: 18px;
+.selection-actions-btn svg {
+  width: 18px;
+  height: 18px;
 }
 
 .canvas-stage.is-zoom-marquee,

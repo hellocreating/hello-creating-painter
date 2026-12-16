@@ -8,6 +8,7 @@
  */
 
 import type { WebBrushEngine } from "@hcp/brush-api";
+import { iconHtml } from "../icons";
 
 export type SelectionOverlayHandle = {
   /** Rebuilds the marching ants from the engine; hides them when the selection is empty. */
@@ -54,10 +55,10 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   bar.className = "selection-actions-bar";
   bar.innerHTML = `
     <button type="button" class="selection-actions-btn" data-sel-action="invert" title="反选" aria-label="反选">
-      <span class="material-symbols-outlined" aria-hidden="true">invert_colors</span>
+      ${iconHtml("invert_colors")}
     </button>
     <button type="button" class="selection-actions-btn" data-sel-action="clear" title="取消选区" aria-label="取消选区">
-      <span class="material-symbols-outlined" aria-hidden="true">deselect</span>
+      ${iconHtml("deselect")}
     </button>
   `;
   root.appendChild(bar);

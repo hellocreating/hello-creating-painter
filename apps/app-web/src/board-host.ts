@@ -32,6 +32,7 @@ import {
 } from "./tools/tool-set";
 import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
 import { createPaintDodge } from "./chrome/paint-dodge";
+import { setIcon } from "./icons";
 import { shellScale } from "./shell-scale";
 import type { BoardBridge } from "./board/board-ui";
 import { openExportFormatDialog, type ExportFormat } from "./board/export-dialog";
@@ -1191,7 +1192,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const label = toggle.querySelector<HTMLElement>("[data-ui-toggle-label]");
       if (label) label.textContent = hidden ? "退出全屏" : "全屏";
       const icon = toggle.querySelector<HTMLElement>(".ws-btn-icon");
-      if (icon) icon.textContent = hidden ? "fullscreen_exit" : "fullscreen";
+      if (icon) setIcon(icon, hidden ? "fullscreen_exit" : "fullscreen");
     }
     requestAnimationFrame(() => {
       engine.resizeToStage(stage);

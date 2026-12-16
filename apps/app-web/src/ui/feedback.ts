@@ -12,6 +12,8 @@
  *  - `warn` / `error`   → L2, includes the reason and stays until dismissed.
  */
 
+import { setIcon } from "../icons";
+
 export type NotifyLevel = "info" | "success" | "warn" | "error";
 
 /** Material glyph per level; text always accompanies it (§4.4 two channels). */
@@ -61,8 +63,8 @@ export function notify(message: string, level: NotifyLevel = "info"): void {
   toast.className = `ui-toast is-${level}`;
 
   const icon = document.createElement("span");
-  icon.className = "material-symbols-outlined ui-toast-icon";
-  icon.textContent = ICON_BY_LEVEL[level];
+  icon.className = "ui-toast-icon";
+  setIcon(icon, ICON_BY_LEVEL[level]);
 
   const text = document.createElement("span");
   text.className = "ui-toast-text";
@@ -89,7 +91,7 @@ export function notify(message: string, level: NotifyLevel = "info"): void {
     close.type = "button";
     close.className = "ui-toast-close";
     close.setAttribute("aria-label", "关闭提示");
-    close.textContent = "close";
+    setIcon(close, "close");
     close.addEventListener("click", () => dismiss());
     toast.append(close);
   }

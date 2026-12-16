@@ -4,6 +4,7 @@
  * for testing strokes inside the settings window without touching the board.
  */
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
+import { iconHtml } from "../icons";
 import {
   PRESSURE_GAIN_MAX,
   PRESSURE_GAIN_MIN,
@@ -230,7 +231,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="pressure-settings">
     <div class="pressure-row">
-      <span class="ws-btn-icon material-symbols-outlined" aria-hidden="true">gesture</span>
+      <span class="ws-btn-icon" v-html="iconHtml('gesture')"></span>
       <span class="pressure-label">压感</span>
       <el-switch
         :model-value="s.enabled"
