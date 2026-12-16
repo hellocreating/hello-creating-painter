@@ -4254,7 +4254,8 @@ html[data-layout-edit="1"] .corner-picker-backdrop {
   touch-action: manipulation;
 }
 
-.canvas-corner.is-top-left { top: 8px; left: 8px; }
+/* Zoom badge sits at the canvas top-left (~8px + one line). Keep the shortcut under it. */
+.canvas-corner.is-top-left { top: 40px; left: 8px; }
 .canvas-corner.is-bottom-left { bottom: 8px; left: 8px; }
 .canvas-corner.is-bottom-right { bottom: 8px; right: 8px; }
 
