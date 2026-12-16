@@ -31,6 +31,7 @@ import {
   resolveActiveEntryId,
 } from "./tools/tool-set";
 import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
+import { createPaintDodge } from "./chrome/paint-dodge";
 import { shellScale } from "./shell-scale";
 import type { BoardBridge } from "./board/board-ui";
 import { openExportFormatDialog, type ExportFormat } from "./board/export-dialog";
@@ -1255,6 +1256,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     return entry.tool;
   }
 
+  const paintDodge = createPaintDodge(root);
+
   canvasPointer = createCanvasPointer({
     canvas,
     stage,
@@ -1276,6 +1279,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     hideCursor: () => brushCursor.setVisible(false),
+    notePaintPoint: (clientX, clientY) => paintDodge.note(clientX, clientY),
+    endPaintDodge: () => paintDodge.end(),
   });
 
   selectionOverlay = createSelectionOverlay({
@@ -2017,6 +2022,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   if (savedView) viewport.restore(savedView);
 
   return () => {
+    paintDodge.end();
     canvasPointer?.destroy();
     selectionOverlay?.destroy();
     unmountDocks();

@@ -4,7 +4,7 @@
  * mobile floaters. Behaviour stays in the board controller (board-host.ts),
  * which queries the same ids this markup has always emitted.
  */
-import { computed, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
@@ -24,6 +24,7 @@ import {
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
 import { findEntry } from "../tools/tool-set";
+import { watchChrome } from "../platform";
 import type { BoardBridge } from "./board-ui";
 
 const props = defineProps<{
@@ -54,6 +55,191 @@ const showTolerance = computed(() => {
 
 /** Thumb position for the current tolerance, as a percent of the track. */
 const toleranceFill = computed(() => `${((props.bridge.ui.tolerance - 1) / 254) * 100}%`);
+
+const toleranceBarEl = ref<HTMLElement | null>(null);
+/** True when the bar beside the palette would cover other chrome, so it sits under the palette. */
+const toleranceBelow = ref(false);
+
+const TOLERANCE_CHROME_GAP = 6;
+const TOLERANCE_MIN_BAR_WIDTH = 96;
+
+type LayoutBox = { left: number; right: number; top: number; bottom: number };
+
+/** True when two boxes share any area. */
+function boxesOverlap(a: LayoutBox, b: LayoutBox): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+/** Pads a box so we keep a small breathing gap from neighbouring controls. */
+function inflateBox(box: LayoutBox, gap: number): LayoutBox {
+  return {
+    left: box.left - gap,
+    right: box.right + gap,
+    top: box.top - gap,
+    bottom: box.bottom + gap,
+  };
+}
+
+/** Canvas chrome that must not sit under the tolerance row. */
+function toleranceObstacles(dock: HTMLElement): LayoutBox[] {
+  return [...dock.querySelectorAll<HTMLElement>(".studio-cluster, .canvas-corner, .canvas-zoom-badge")]
+    .filter((el) => !el.classList.contains("is-empty"))
+    .map((el) => el.getBoundingClientRect())
+    .filter((rect) => rect.width > 0 && rect.height > 0)
+    .map((rect) => ({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }));
+}
+
+/** Where the bar would sit when aligned beside the colour puck (or the dock top-right). */
+function besideTargetBox(
+  dockRect: DOMRect,
+  puckRect: DOMRect | null | undefined,
+  puckVisible: boolean,
+  barWidth: number,
+  barHeight: number,
+): LayoutBox {
+  if (puckVisible && puckRect) {
+    return {
+      left: puckRect.left - 8 - barWidth,
+      right: puckRect.left - 8,
+      top: puckRect.top,
+      bottom: puckRect.top + puckRect.height,
+    };
+  }
+  const top = dockRect.top + 36 + 8;
+  return {
+    left: dockRect.right - 8 - barWidth,
+    right: dockRect.right - 8,
+    top,
+    bottom: top + barHeight,
+  };
+}
+
+/** Narrows the bar on the below row so it does not cover corner shortcuts. */
+function fitBelowRow(bar: HTMLElement): void {
+  const dock = bar.parentElement;
+  if (!dock) return;
+  bar.style.maxWidth = "none";
+  const dockRect = dock.getBoundingClientRect();
+  const puck = dock.querySelector<HTMLElement>(".mobile-palette-puck");
+  const puckRect = puck?.getBoundingClientRect();
+  const puckVisible = Boolean(
+    puckRect && puckRect.width > 0 && puckRect.height > 0 && puck && getComputedStyle(puck).display !== "none",
+  );
+  const right = puckVisible && puckRect ? puckRect.right : dockRect.right - 8;
+  const barRect = bar.getBoundingClientRect();
+  let leftLimit = dockRect.left + 8;
+  for (const obstacle of toleranceObstacles(dock)) {
+    const inBand =
+      obstacle.bottom > barRect.top - TOLERANCE_CHROME_GAP &&
+      obstacle.top < barRect.bottom + TOLERANCE_CHROME_GAP &&
+      obstacle.left < right;
+    if (inBand) leftLimit = Math.max(leftLimit, obstacle.right + 8);
+  }
+  const room = right - leftLimit;
+  if (room > 0 && room < bar.offsetWidth) {
+    bar.style.maxWidth = `${Math.max(TOLERANCE_MIN_BAR_WIDTH, room)}px`;
+  }
+}
+
+let tolerancePlaceFrame = 0;
+
+/** Re-measures after layout so the beside/below choice matches painted CSS. */
+function runTolerancePlace(): void {
+  const bar = toleranceBarEl.value;
+  if (!bar || !showTolerance.value) {
+    toleranceBelow.value = false;
+    bar?.style.removeProperty("max-width");
+    return;
+  }
+  const dock = bar.parentElement;
+  if (!dock) return;
+
+  toleranceBelow.value = false;
+  bar.style.maxWidth = "none";
+
+  void nextTick().then(() => {
+    requestAnimationFrame(() => {
+      const dockRect = dock.getBoundingClientRect();
+      const puck = dock.querySelector<HTMLElement>(".mobile-palette-puck");
+      const puckRect = puck?.getBoundingClientRect();
+      const puckVisible = Boolean(
+        puckRect && puckRect.width > 0 && puckRect.height > 0 && puck && getComputedStyle(puck).display !== "none",
+      );
+      const natural = bar.getBoundingClientRect();
+      if (natural.width < 4) return;
+
+      const obstacles = toleranceObstacles(dock);
+      const beside = besideTargetBox(dockRect, puckRect, puckVisible, natural.width, natural.height);
+      let moveBelow = obstacles.some((obstacle) => boxesOverlap(inflateBox(beside, TOLERANCE_CHROME_GAP), obstacle));
+      if (!moveBelow) {
+        const actual: LayoutBox = {
+          left: natural.left,
+          right: natural.right,
+          top: natural.top,
+          bottom: natural.bottom,
+        };
+        moveBelow = obstacles.some((obstacle) => boxesOverlap(inflateBox(actual, TOLERANCE_CHROME_GAP), obstacle));
+      }
+
+      toleranceBelow.value = moveBelow;
+
+      void nextTick().then(() => {
+        requestAnimationFrame(() => {
+          if (!toleranceBelow.value) {
+            bar.style.removeProperty("max-width");
+            const actual = bar.getBoundingClientRect();
+            const hit = toleranceObstacles(dock).some((obstacle) =>
+              boxesOverlap(inflateBox(actual, TOLERANCE_CHROME_GAP), obstacle),
+            );
+            if (hit) {
+              toleranceBelow.value = true;
+              void nextTick().then(() => requestAnimationFrame(() => fitBelowRow(bar)));
+            }
+            return;
+          }
+          fitBelowRow(bar);
+        });
+      });
+    });
+  });
+}
+
+/** Coalesces resize and chrome changes into one layout pass. */
+function scheduleTolerancePlace(): void {
+  if (tolerancePlaceFrame) cancelAnimationFrame(tolerancePlaceFrame);
+  tolerancePlaceFrame = requestAnimationFrame(() => {
+    tolerancePlaceFrame = requestAnimationFrame(() => runTolerancePlace());
+  });
+}
+
+let tolerancePlaceObserver: ResizeObserver | null = null;
+let unwatchChrome: (() => void) | null = null;
+
+onMounted(() => {
+  const dock = toleranceBarEl.value?.parentElement;
+  if (dock && typeof ResizeObserver !== "undefined") {
+    tolerancePlaceObserver = new ResizeObserver(() => scheduleTolerancePlace());
+    tolerancePlaceObserver.observe(dock);
+    if (toleranceBarEl.value) tolerancePlaceObserver.observe(toleranceBarEl.value);
+  }
+  window.addEventListener("resize", scheduleTolerancePlace, { passive: true });
+  unwatchChrome = watchChrome(() => scheduleTolerancePlace());
+  void nextTick(() => {
+    scheduleTolerancePlace();
+    window.setTimeout(scheduleTolerancePlace, 0);
+  });
+});
+
+onBeforeUnmount(() => {
+  tolerancePlaceObserver?.disconnect();
+  window.removeEventListener("resize", scheduleTolerancePlace);
+  unwatchChrome?.();
+  if (tolerancePlaceFrame) cancelAnimationFrame(tolerancePlaceFrame);
+});
+
+watch(showTolerance, () => scheduleTolerancePlace(), { immediate: true });
+watch(() => props.bridge.ui.activeEntryId, () => scheduleTolerancePlace());
+watch(() => props.bridge.ui.layoutEdit, () => scheduleTolerancePlace());
 
 /** Drag origin. The value follows the finger slowly instead of jumping to the track position. */
 let toleranceDrag: { pointerId: number; x: number; value: number } | null = null;
@@ -198,7 +384,7 @@ defineExpose({ rootEl });
             </button>
           </div>
           <MobilePalette :bridge="bridge" />
-          <label class="tolerance-bar" :class="{ 'is-on': showTolerance }">
+          <label ref="toleranceBarEl" class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-below': toleranceBelow }">
             <span class="tolerance-bar-label">容差</span>
             <div
               class="tolerance-slider"

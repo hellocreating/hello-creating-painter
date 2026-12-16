@@ -10,6 +10,17 @@ import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
 import type { CanvasViewportHandle } from "./viewport";
 
+/** Strokes that should fade chrome they are about to draw through. */
+const PAINT_DODGE_TOOLS = new Set<BrushTool>([
+  "brush",
+  "eraser",
+  "fill",
+  "gradient",
+  "line",
+  "rect",
+  "ellipse",
+]);
+
 /** Paint tools that yield to a still long-press and sample a colour instead. */
 const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
   "brush",
@@ -60,6 +71,10 @@ export type CanvasPointerDeps = {
   commitEdit(): void;
   /** Hides the brush ring while the view is being dragged. */
   hideCursor(): void;
+  /** A paint stroke moved. Client pixels, so chrome can fade out of the way. */
+  notePaintPoint?(clientX: number, clientY: number): void;
+  /** The paint stroke ended or was cancelled. Chrome should come back. */
+  endPaintDodge?(): void;
   /**
    * Tool the rail is showing. Null while a view tool (hand / zoom) owns the
    * stage. The engine tool can lag behind the rail after a colour pick.
@@ -202,6 +217,17 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
     const events = coalesced.length > 0 ? coalesced : [event];
     return events.map((item) => sampleFromEvent(item));
+  }
+
+  /** Tells the host where a paint stroke is, so nearby chrome can fade. */
+  function trackPaintDodge(event: PointerEvent): void {
+    if (!drawing || !PAINT_DODGE_TOOLS.has(engine.getParams().tool)) return;
+    deps.notePaintPoint?.(event.clientX, event.clientY);
+  }
+
+  /** Shows chrome that a stroke had faded. Safe to call when nothing is hidden. */
+  function clearPaintDodge(): void {
+    deps.endPaintDodge?.();
   }
 
   /** Feeds every coalesced sample into the open stroke, in order. */
@@ -502,6 +528,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     drawing = true;
     if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
     engine.beginStroke(sampleFromEvent(event));
+    trackPaintDodge(event);
   }
 
   /** Pans the view or grows the zoom rectangle. Returns true when the event was used. */
@@ -562,6 +589,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       activePointerId = event.pointerId;
       drawing = true;
       drawSamples(samples);
+      trackPaintDodge(event);
       return;
     }
     if (activePointerId !== event.pointerId) return;
@@ -571,6 +599,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
+    trackPaintDodge(event);
   }
 
   /**
@@ -605,6 +634,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Ends the active stroke, pan, or zoom-tool drag. */
   function onPointerUp(event: PointerEvent): void {
+    clearPaintDodge();
     if (lassoPreview && lassoPreview.pointerId === event.pointerId) clearLassoPreview();
     if (selectDrag && selectDrag.pointerId === event.pointerId) {
       finishSelectDrag(event);
@@ -712,6 +742,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       seenSamples.clear();
       activePointerId = null;
       drawing = false;
+      clearPaintDodge();
     },
     /** Removes listeners and any zoom overlay. */
     destroy(): void {
@@ -722,6 +753,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       selectDrag = null;
       clearSelectMarquee();
       clearLassoPreview();
+      clearPaintDodge();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerrawupdate", onPointerRaw);

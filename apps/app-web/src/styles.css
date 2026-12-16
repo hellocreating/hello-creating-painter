@@ -1126,6 +1126,13 @@ html[data-chrome="dock"] body {
   display: inline-flex;
 }
 
+/* A stroke fading the one group it is about to draw through. */
+[data-paint-dodge="1"] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: 80ms;
+}
+
 /* 手机、平板，以及窄于 900px 的电脑窗口。横屏平板即使更宽也仍用浮窗。 */
 html[data-chrome="float"] {
   --float-puck-w: 64px;
@@ -3427,6 +3434,28 @@ html[data-chrome="float"] .tolerance-bar.is-on {
   top: calc(36px + 8px);
   right: calc(8px + var(--float-puck-w) + 8px);
   height: 46px;
+}
+
+/* Beside the puck would cover another control, so the bar sits under the puck. */
+.tolerance-bar.is-below {
+  top: calc(36px + 8px + 36px + 8px);
+  right: 8px;
+}
+
+html[data-chrome="float"] .tolerance-bar.is-on.is-below {
+  top: calc(36px + 8px + 46px + 8px);
+  right: 8px;
+  height: 46px;
+}
+
+.tolerance-bar.is-below .tolerance-slider {
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+html[data-chrome="float"] #dockCenter:has(.tolerance-bar.is-below.is-on) .mobile-palette-sheet {
+  top: calc(36px + 8px + 46px + 8px + 46px + 8px);
 }
 
 .tolerance-bar-label {
