@@ -32,15 +32,15 @@ let disposeBoard: (() => void) | null = null;
 /** Bumped on every open; a stale async open disposes itself instead of leaking. */
 let openSeq = 0;
 
-/** Tears down the board and shows the gallery. */
-function showGallery(): void {
-  // Invalidate any in-flight open so it cannot mount onto a hidden board.
-  openSeq++;
-  if (disposeBoard) {
-    disposeBoard();
-    disposeBoard = null;
-  }
-  mode.value = "gallery";
+/**
+ * Leaves the board by reloading the gallery URL.
+ * A soft switch keeps the in-memory library, so thumbs and titles stay stale
+ * until the next full load. Save and discard finish before this runs.
+ */
+function returnToGallery(): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("doc");
+  window.location.replace(url.toString());
 }
 
 /** Opens the still board for a new or existing gallery document. */
@@ -109,10 +109,7 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
     height,
     openExisting,
     onCloseToGallery: () => {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("doc");
-      window.history.replaceState({}, "", url);
-      showGallery();
+      returnToGallery();
     },
   });
   // A newer open started while this one was mounting: tear down immediately
