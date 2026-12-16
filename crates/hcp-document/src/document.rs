@@ -216,6 +216,8 @@ pub(crate) enum UndoStep {
     /// Document-level selection mask before the edit (`None` = no selection).
     Selection {
         before: Option<Vec<u8>>,
+        /// View-aligned rectangle in document pixels, when the mask was one.
+        quad: Option<[(f32, f32); 4]>,
         label: String,
     },
 }
@@ -236,6 +238,9 @@ pub struct Document {
     pub(crate) mask_editing: bool,
     /// Document selection (A8, 255 = selected). `None` means the whole canvas is editable.
     pub(crate) selection: Option<Vec<u8>>,
+    /// Four corners of a view-aligned marquee, in document pixels.
+    /// Absent for lasso, wand, and invert. The mask is still the editable region.
+    pub(crate) selection_quad: Option<[(f32, f32); 4]>,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -264,6 +269,7 @@ impl Document {
             live: None,
             mask_editing: false,
             selection: None,
+            selection_quad: None,
         };
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));
@@ -1043,6 +1049,7 @@ impl Document {
         self.undo.clear();
         self.redo.clear();
         self.selection = None;
+        self.selection_quad = None;
         self.mask_editing = false;
         self.live = None;
         Ok(())
@@ -1067,6 +1074,7 @@ impl Document {
         self.layers[0].mask = None;
         self.mask_editing = false;
         self.selection = None;
+        self.selection_quad = None;
         self.active = 0;
         self.undo.clear();
         self.redo.clear();
@@ -1109,6 +1117,11 @@ impl Document {
         Some((min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
     }
 
+    /// Corners of a view-aligned marquee, in document pixels.
+    pub fn selection_quad(&self) -> Option<[(f32, f32); 4]> {
+        self.selection_quad
+    }
+
     /// Replaces the selection mask (must be `width * height` bytes). Records undo.
     pub fn replace_selection(&mut self, mask: Vec<u8>) -> bool {
         if self.live.is_some() {
@@ -1123,6 +1136,19 @@ impl Document {
         }
         self.push_selection_undo("选区");
         self.selection = Some(mask);
+        self.selection_quad = None;
+        true
+    }
+
+    /// Same as `replace_selection`, then remembers the view-aligned corners.
+    /// The corners stay with undo so a later view rotation can redraw the same box.
+    pub fn replace_selection_quad(&mut self, mask: Vec<u8>, quad: [(f32, f32); 4]) -> bool {
+        if !self.replace_selection(mask) {
+            return false;
+        }
+        if self.selection.is_some() {
+            self.selection_quad = Some(quad);
+        }
         true
     }
 
@@ -1136,6 +1162,7 @@ impl Document {
         }
         self.push_selection_undo("取消选区");
         self.selection = None;
+        self.selection_quad = None;
         true
     }
 
@@ -1161,6 +1188,7 @@ impl Document {
             None => Some(vec![255u8; count]),
         };
         self.selection = next;
+        self.selection_quad = None;
         true
     }
 
@@ -1391,6 +1419,7 @@ impl Document {
         self.redo.clear();
         self.push_undo(UndoStep::Selection {
             before: self.selection.clone(),
+            quad: self.selection_quad,
             label: label.to_string(),
         });
     }
@@ -1519,10 +1548,12 @@ impl Document {
                     label,
                 }
             }
-            UndoStep::Selection { before, label } => {
+            UndoStep::Selection { before, quad, label } => {
                 let current = std::mem::replace(&mut self.selection, before);
+                let current_quad = std::mem::replace(&mut self.selection_quad, quad);
                 UndoStep::Selection {
                     before: current,
+                    quad: current_quad,
                     label,
                 }
             }
@@ -1704,6 +1735,20 @@ mod tests {
         let frame = document.composite();
         assert_eq!(&frame.bytes[..4], &[0, 0, 0, 255]);
         assert_eq!(&frame.bytes[4..8], &[0, 255, 255, 255]);
+    }
+
+    #[test]
+    fn view_rect_quad_comes_back_on_redo() {
+        let mut document = doc();
+        let mut mask = vec![0u8; 16];
+        mask[0] = 255;
+        let quad = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
+        assert!(document.replace_selection_quad(mask, quad));
+        assert_eq!(document.selection_quad(), Some(quad));
+        assert!(document.undo().is_some());
+        assert!(document.selection_quad().is_none());
+        assert!(document.redo().is_some());
+        assert_eq!(document.selection_quad(), Some(quad));
     }
 
     #[test]

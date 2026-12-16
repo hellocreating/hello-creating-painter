@@ -1,16 +1,15 @@
 /**
- * Selection shade and marching ants for the document mask.
+ * Marching ants for the document selection.
  *
  * Lives inside the transformed stage surface, so pan / zoom / rotation move it
- * with the paper. A solid rectangle is four div bands. Any other mask is
- * rasterized once at the canvas layout size. Ants are a CSS animation, not a
- * per-frame canvas redraw.
+ * with the paper. A view-aligned marquee is the four stored corners; anything
+ * else uses the axis-aligned bounds. There is no dimming mask.
  */
 
 import type { WebBrushEngine } from "@hcp/brush-api";
 
 export type SelectionOverlayHandle = {
-  /** Rebuilds the shade from the engine mask; hides chrome when empty. */
+  /** Rebuilds the marching ants from the engine; hides them when the selection is empty. */
   sync(): void;
   /** Keeps the action buttons upright after a view change. Does not read the mask. */
   followView(): void;
@@ -41,27 +40,11 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   root.className = "selection-overlay";
   root.hidden = true;
 
-  const shade = document.createElement("div");
-  shade.className = "selection-shade";
-  const sides = ["top", "left", "right", "bottom"].map((side) => {
-    const band = document.createElement("span");
-    band.dataset.side = side;
-    shade.appendChild(band);
-    return band;
-  });
-  const [bandTop, bandLeft, bandRight, bandBottom] = sides;
-  root.appendChild(shade);
-
-  const canvas = document.createElement("canvas");
-  canvas.className = "selection-overlay-canvas";
-  canvas.hidden = true;
-  root.appendChild(canvas);
-
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "selection-ants");
-  const antsDark = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  const antsDark = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
   antsDark.setAttribute("class", "ants-dark");
-  const antsLight = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  const antsLight = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
   antsLight.setAttribute("class", "ants-light");
   svg.append(antsDark, antsLight);
   root.appendChild(svg);
@@ -80,15 +63,15 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   surface.appendChild(root);
 
   let bounds: SelectionBounds | null = null;
+  let outline: { x: number; y: number }[] | null = null;
   let docW = 0;
   let docH = 0;
 
   /** Hides the overlay and drops the last bounds. */
   function clear(): void {
     bounds = null;
+    outline = null;
     root.hidden = true;
-    shade.hidden = true;
-    canvas.hidden = true;
   }
 
   /** Reads the surface transform the viewport just wrote. No layout. */
@@ -104,101 +87,48 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     };
   }
 
-  /** Places one shade band as percentages of the document. */
-  function placeBand(band: HTMLElement, left: number, top: number, width: number, height: number): void {
-    band.style.left = `${left}%`;
-    band.style.top = `${top}%`;
-    band.style.width = `${Math.max(0, width)}%`;
-    band.style.height = `${Math.max(0, height)}%`;
-  }
-
-  /**
-   * Dims everything outside a solid rectangle with four bands.
-   * A giant box-shadow would inflate the transformed layer on mobile.
-   */
-  function showBands(box: SelectionBounds): void {
-    canvas.hidden = true;
-    shade.hidden = false;
-    const left = (box.x / docW) * 100;
-    const top = (box.y / docH) * 100;
-    const right = ((box.x + box.width) / docW) * 100;
-    const bottom = ((box.y + box.height) / docH) * 100;
-    placeBand(bandTop, 0, 0, 100, top);
-    placeBand(bandLeft, 0, top, left, bottom - top);
-    placeBand(bandRight, right, top, 100 - right, bottom - top);
-    placeBand(bandBottom, 0, bottom, 100, 100 - bottom);
-  }
-
-  /** True when every pixel inside the bounds is selected. */
-  function isSolidRect(mask: Uint8Array, box: SelectionBounds): boolean {
-    const x0 = Math.max(0, Math.floor(box.x));
-    const y0 = Math.max(0, Math.floor(box.y));
-    const x1 = Math.min(docW, Math.ceil(box.x + box.width));
-    const y1 = Math.min(docH, Math.ceil(box.y + box.height));
-    if (x1 <= x0 || y1 <= y0) return false;
-    for (let y = y0; y < y1; y += 1) {
-      const row = y * docW;
-      for (let x = x0; x < x1; x += 1) {
-        if (mask[row + x] === 0) return false;
-      }
-    }
-    return true;
-  }
-
-  /**
-   * Paints unselected pixels into a layout-sized canvas.
-   * Used for lasso, wand, and invert. Zoom after this is the surface scale.
-   */
-  function paintRaster(mask: Uint8Array): void {
-    const paint = surface.querySelector<HTMLCanvasElement>("canvas:not(.selection-overlay-canvas)");
-    const cssW = Math.max(1, Math.round(paint?.clientWidth ?? 0));
-    const cssH = Math.max(1, Math.round(paint?.clientHeight ?? 0));
-    if (!paint || cssW <= 1 || cssH <= 1) {
-      shade.hidden = true;
-      canvas.hidden = true;
-      return;
-    }
-    shade.hidden = true;
-    canvas.hidden = false;
-    if (canvas.width !== cssW || canvas.height !== cssH) {
-      canvas.width = cssW;
-      canvas.height = cssH;
-    }
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const image = ctx.createImageData(cssW, cssH);
-    const data = image.data;
-    for (let y = 0; y < cssH; y += 1) {
-      const sy = Math.min(docH - 1, Math.floor(((y + 0.5) * docH) / cssH));
-      const row = sy * docW;
-      const dest = y * cssW;
-      for (let x = 0; x < cssW; x += 1) {
-        const sx = Math.min(docW - 1, Math.floor(((x + 0.5) * docW) / cssW));
-        if (mask[row + sx] === 0) data[(dest + x) * 4 + 3] = 72;
-      }
-    }
-    ctx.putImageData(image, 0, 0);
-  }
-
-  /** Writes the bounding rectangle into both dash strokes. */
-  function placeAnts(box: SelectionBounds): void {
+  /** Writes the selection outline into both dash strokes. */
+  function placeAnts(points: { x: number; y: number }[]): void {
     svg.setAttribute("viewBox", `0 0 ${docW} ${docH}`);
-    const width = Math.max(0, box.width - 1);
-    const height = Math.max(0, box.height - 1);
-    for (const rect of [antsDark, antsLight]) {
-      rect.setAttribute("x", String(box.x + 0.5));
-      rect.setAttribute("y", String(box.y + 0.5));
-      rect.setAttribute("width", String(width));
-      rect.setAttribute("height", String(height));
+    const spec = points.map((point) => `${point.x},${point.y}`).join(" ");
+    for (const shape of [antsDark, antsLight]) {
+      shape.setAttribute("points", spec);
     }
   }
 
-  /** Pins the buttons under the selection and cancels the surface spin. */
+  /** Four corners of an axis-aligned box, clockwise from the top left. */
+  function boundsOutline(box: SelectionBounds): { x: number; y: number }[] {
+    return [
+      { x: box.x, y: box.y },
+      { x: box.x + box.width, y: box.y },
+      { x: box.x + box.width, y: box.y + box.height },
+      { x: box.x, y: box.y + box.height },
+    ];
+  }
+
+  /**
+   * Pins the buttons on the screen-lowest corner and cancels the surface spin.
+   * The corner is chosen in the current view so the buttons stay under the box
+   * after the canvas turns.
+   */
   function placeBar(): void {
-    if (!bounds || docW <= 0 || docH <= 0) return;
-    bar.style.left = `${((bounds.x + bounds.width / 2) / docW) * 100}%`;
-    bar.style.top = `${((bounds.y + bounds.height) / docH) * 100}%`;
+    if (!outline || outline.length === 0 || docW <= 0 || docH <= 0) return;
     const { ratio, rotation } = readSurfaceSpin();
+    const width = surface.clientWidth || 1;
+    const height = surface.clientHeight || 1;
+    let anchor = outline[0]!;
+    let best = -Infinity;
+    for (const point of outline) {
+      const lx = (point.x / docW - 0.5) * width;
+      const ly = (point.y / docH - 0.5) * height;
+      const screenY = lx * Math.sin(rotation) + ly * Math.cos(rotation);
+      if (screenY > best) {
+        best = screenY;
+        anchor = point;
+      }
+    }
+    bar.style.left = `${(anchor.x / docW) * 100}%`;
+    bar.style.top = `${(anchor.y / docH) * 100}%`;
     bar.style.transform =
       `translate(-50%, ${8 / ratio}px) rotate(${-rotation}rad) scale(${1 / ratio})`;
   }
@@ -230,19 +160,17 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
       return;
     }
     const nextBounds = engine.selectionBounds?.() ?? null;
-    const nextMask = engine.selectionMask?.() ?? null;
     const size = getSize();
-    if (!nextBounds || !nextMask || nextMask.length !== size.width * size.height) {
+    if (!nextBounds || size.width < 1 || size.height < 1) {
       clear();
       return;
     }
     bounds = nextBounds;
     docW = size.width;
     docH = size.height;
+    outline = engine.selectionQuad?.() ?? boundsOutline(bounds);
     root.hidden = false;
-    if (isSolidRect(nextMask, bounds)) showBands(bounds);
-    else paintRaster(nextMask);
-    placeAnts(bounds);
+    placeAnts(outline);
     placeBar();
   }
 

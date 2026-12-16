@@ -24,6 +24,7 @@ import init, {
   core_selection_clear,
   core_selection_invert,
   core_selection_mask,
+  core_selection_polygon,
   core_stroke,
   core_stroke_batch,
   core_undo,
@@ -78,6 +79,7 @@ export type WorkerRequest =
   | { id: number; op: "selectionMask" }
   | { id: number; op: "selectionInvert" }
   | { id: number; op: "selectionClear" }
+  | { id: number; op: "selectionPolygon"; points: string }
   | { id: number; op: "view"; state: string; command: string }
   | { id: number; op: "setBrush"; presetId: string }
   | { id: number; op: "history"; delta: number }
@@ -230,6 +232,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_selection_invert() };
       case "selectionClear":
         return { id: msg.id, ok: true, result: core_selection_clear() };
+      case "selectionPolygon":
+        return { id: msg.id, ok: true, result: core_selection_polygon(msg.points) };
       case "view":
         return { id: msg.id, ok: true, result: view_command(msg.state, msg.command) };
       default:

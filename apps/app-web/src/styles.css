@@ -2873,6 +2873,17 @@ html[data-chrome="float"] {
   z-index: var(--ui-z-float);
 }
 
+/* Screen-aligned box while a selection drag is still down. */
+.select-marquee {
+  position: fixed;
+  box-sizing: border-box;
+  border: 1px dashed #fff;
+  outline: 1px dashed #111;
+  outline-offset: -1px;
+  pointer-events: none;
+  z-index: var(--ui-z-float);
+}
+
 /* Long-press eyedropper loupe: ring (new/old) + magnified pixels + crosshair. */
 .pick-loupe {
   position: fixed;
@@ -2999,7 +3010,7 @@ html[data-chrome="float"] {
   pointer-events: none;
 }
 
-.selection-ants rect {
+.selection-ants polygon {
   fill: none;
   stroke-width: 1px;
   vector-effect: non-scaling-stroke;
@@ -3022,7 +3033,7 @@ html[data-chrome="float"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .selection-ants rect { animation: none; }
+  .selection-ants polygon { animation: none; }
 }
 
 .selection-actions-bar {

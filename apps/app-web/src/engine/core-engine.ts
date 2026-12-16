@@ -39,6 +39,7 @@ import {
   core_selection_info,
   core_selection_invert,
   core_selection_mask,
+  core_selection_polygon,
   core_stroke,
   core_stroke_batch,
   core_undo,
@@ -123,7 +124,14 @@ class CoreBrushEngine implements WebBrushEngine {
   private remote: PaintBridge | null;
   private chain: Promise<void> = Promise.resolve();
   private layerCache: LayerAnswer = { ok: true, active: "", layers: [] };
-  private selectionCache: { active: boolean; x?: number; y?: number; width?: number; height?: number } = { active: false };
+  private selectionCache: {
+    active: boolean;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    quad?: number[];
+  } = { active: false };
   private maskCache: Uint8Array | null = null;
   private thumbUrl: { id: string; url: string } | null = null;
   private blitQueue: Presented[] = [];
@@ -775,6 +783,38 @@ class CoreBrushEngine implements WebBrushEngine {
       return null;
     }
     return { x: info.x, y: info.y, width: info.width, height: info.height };
+  }
+
+  /** View-aligned marquee corners in document pixels, or null for other selections. */
+  selectionQuad(): { x: number; y: number }[] | null {
+    const info = this.remote ? this.selectionCache : selectionInfo();
+    const quad = info.quad;
+    if (!info.active || !quad || quad.length < 8) return null;
+    const points: { x: number; y: number }[] = [];
+    for (let i = 0; i + 1 < quad.length; i += 2) {
+      points.push({ x: quad[i] ?? 0, y: quad[i + 1] ?? 0 });
+    }
+    return points;
+  }
+
+  /**
+   * Selects the screen rectangle given by four document-space corners (0–1).
+   * The corners stay on those pixels when the view rotates afterwards.
+   */
+  selectViewRect(corners: { x: number; y: number }[]): boolean {
+    if (corners.length !== 4) return false;
+    const flat = corners.flatMap((point) => [point.x * this.width, point.y * this.height]);
+    const payload = flat.join(",");
+    if (this.remote) {
+      void this.enqueue(async () => {
+        await this.post({ op: "selectionPolygon", points: payload });
+        await this.refreshSelection();
+      });
+      return true;
+    }
+    const ok = core_selection_polygon(payload);
+    this.selectionCache = selectionInfo();
+    return ok;
   }
 
   /** A8 selection mask copy, or null when none. */
@@ -1462,6 +1502,7 @@ function selectionInfo(): {
   y?: number;
   width?: number;
   height?: number;
+  quad?: number[];
 } {
   try {
     return JSON.parse(core_selection_info()) as {
@@ -1470,6 +1511,7 @@ function selectionInfo(): {
       y?: number;
       width?: number;
       height?: number;
+      quad?: number[];
     };
   } catch {
     return { active: false };

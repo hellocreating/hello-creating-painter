@@ -108,6 +108,19 @@ fn point_in_polygon(x: f32, y: f32, points: &[(f32, f32)]) -> bool {
     inside
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rotated_quad_leaves_out_the_bounding_box_corners() {
+        let points = [(10.0, 30.0), (40.0, 10.0), (60.0, 40.0), (30.0, 60.0)];
+        let mask = mask_from_lasso(80, 80, &points);
+        assert_eq!(mask[(35 * 80 + 35) as usize], 255);
+        assert_eq!(mask[(10 * 80 + 12) as usize], 0);
+    }
+}
+
 fn pixel_index(norm: f32, limit: u32) -> u32 {
     let raw = (norm.clamp(0.0, 1.0) * limit as f32).floor() as i32;
     raw.clamp(0, limit as i32 - 1) as u32

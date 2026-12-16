@@ -85,6 +85,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let lastPanY = 0;
   /** Zoom-tool drag. A short press still steps zoom; a real rectangle fits. */
   let zoomDrag: { pointerId: number; x: number; y: number; moved: boolean } | null = null;
+  /** Screen-aligned selection drag. Corners are mapped to the document on release. */
+  let selectDrag: { pointerId: number; x: number; y: number } | null = null;
+  let selectMarquee: HTMLDivElement | null = null;
   let zoomMarquee: HTMLElement | null = null;
   const loupe = createPickLoupe();
   /** Dedupes coalesced pointer events per frame on sparse devices. */
@@ -188,6 +191,52 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
   }
 
+  /** Removes the in-progress selection rectangle. */
+  function clearSelectMarquee(): void {
+    selectMarquee?.remove();
+    selectMarquee = null;
+  }
+
+  /** Draws the selection drag as a rectangle aligned to the screen. */
+  function paintSelectMarquee(x0: number, y0: number, x1: number, y1: number): void {
+    if (!selectMarquee) {
+      selectMarquee = document.createElement("div");
+      selectMarquee.className = "select-marquee";
+      document.body.appendChild(selectMarquee);
+    }
+    const inv = 1 / shellScale();
+    selectMarquee.style.left = `${Math.min(x0, x1) * inv}px`;
+    selectMarquee.style.top = `${Math.min(y0, y1) * inv}px`;
+    selectMarquee.style.width = `${Math.abs(x1 - x0) * inv}px`;
+    selectMarquee.style.height = `${Math.abs(y1 - y0) * inv}px`;
+  }
+
+  /**
+   * Commits a view-aligned selection. The four screen corners become a
+   * document quad, so a later canvas rotation carries the same box.
+   */
+  function finishSelectDrag(event: PointerEvent): void {
+    const drag = selectDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    selectDrag = null;
+    clearSelectMarquee();
+    if (event.type === "pointercancel") return;
+    const width = Math.abs(event.clientX - drag.x);
+    const height = Math.abs(event.clientY - drag.y);
+    if (width < 4 || height < 4) return;
+    const x0 = Math.min(drag.x, event.clientX);
+    const y0 = Math.min(drag.y, event.clientY);
+    const x1 = Math.max(drag.x, event.clientX);
+    const y1 = Math.max(drag.y, event.clientY);
+    const corners = [
+      viewport.screenToCanvas(x0, y0),
+      viewport.screenToCanvas(x1, y0),
+      viewport.screenToCanvas(x1, y1),
+      viewport.screenToCanvas(x0, y1),
+    ];
+    if (engine.selectViewRect?.(corners)) deps.commitEdit();
+  }
+
   /** Removes the zoom rectangle overlay. */
   function clearZoomMarquee(): void {
     zoomMarquee?.remove();
@@ -283,6 +332,15 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
 
+    // Box select is a screen rectangle. Its corners are stored in document
+    // space on release, so the outline turns with the canvas afterwards.
+    if (event.button === 0 && engine.getParams().tool === "selectRect" && engine.selectViewRect) {
+      event.preventDefault();
+      selectDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      capturePointer(event.pointerId);
+      return;
+    }
+
     // Primary contact only. Touch/pen often report button 0; ignore barrel/eraser tips.
     if (event.button !== 0) return;
     // Tablets (esp. iPadOS) cancel the pointer for scroll/zoom unless the down
@@ -341,6 +399,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Pans the view or grows the zoom rectangle. Returns true when the event was used. */
   function onViewDrag(event: PointerEvent): boolean {
+    if (selectDrag && selectDrag.pointerId === event.pointerId) {
+      paintSelectMarquee(selectDrag.x, selectDrag.y, event.clientX, event.clientY);
+      return true;
+    }
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
       const width = Math.abs(event.clientX - zoomDrag.x);
       const height = Math.abs(event.clientY - zoomDrag.y);
@@ -432,6 +494,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Ends the active stroke, pan, or zoom-tool drag. */
   function onPointerUp(event: PointerEvent): void {
+    if (selectDrag && selectDrag.pointerId === event.pointerId) {
+      finishSelectDrag(event);
+      return;
+    }
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
       finishZoomDrag(event);
       return;
@@ -516,6 +582,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         loupe.hide();
         toolPicking = false;
       }
+      if (selectDrag) {
+        selectDrag = null;
+        clearSelectMarquee();
+      }
       if (zoomDrag) {
         zoomDrag = null;
         clearZoomMarquee();
@@ -532,6 +602,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       loupe.hide();
       zoomDrag = null;
       clearZoomMarquee();
+      selectDrag = null;
+      clearSelectMarquee();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerrawupdate", onPointerRaw);

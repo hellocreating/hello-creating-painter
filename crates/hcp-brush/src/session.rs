@@ -909,6 +909,20 @@ impl Session {
         self.document.selection_bounds()
     }
 
+    /// View-aligned marquee corners in document pixels, when the selection is one.
+    pub fn selection_quad(&self) -> Option<[(f32, f32); 4]> {
+        self.document.selection_quad()
+    }
+
+    /// Selects the screen rectangle whose corners are already in document pixels.
+    /// A later view rotation keeps this quad on the same pixels.
+    pub fn select_view_rect(&mut self, quad: [(f32, f32); 4]) -> bool {
+        let (width, height) = self.size();
+        let mask = mask_from_lasso(width, height, &quad);
+        self.select = None;
+        self.document.replace_selection_quad(mask, quad)
+    }
+
     /// Copies the A8 selection mask, or empty when none.
     pub fn selection_mask(&self) -> Vec<u8> {
         self.document.selection_mask().map(|mask| mask.to_vec()).unwrap_or_default()
