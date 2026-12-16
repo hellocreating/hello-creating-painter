@@ -16,6 +16,7 @@ import ColorPickerPanel from "../color/ColorPickerPanel.vue";
 import MobilePalette from "../color/MobilePalette.vue";
 import PopupPalette from "../color/PopupPalette.vue";
 import SettingsDialog from "../ui/SettingsDialog.vue";
+import CanvasCorners from "./CanvasCorners.vue";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -40,6 +41,85 @@ const engineChoice = ref<BrushEngineId>(props.engineId);
 function onPickerModeSelect(event: Event): void {
   const mode = (event.target as HTMLSelectElement).value as ColorPickerMode;
   props.bridge.actions.color?.setMode(mode);
+}
+
+/** Visual pixels of drag that change the tolerance by one. Keeps the 1–255 range easy to dial. */
+const TOLERANCE_PX_PER_STEP = 6;
+
+/** Fill and magic wand share one tolerance slider beside the colour puck. */
+const showTolerance = computed(() => {
+  const tool = findEntry(props.bridge.ui.activeEntryId)?.tool;
+  return tool === "fill" || tool === "selectWand";
+});
+
+/** Thumb position for the current tolerance, as a percent of the track. */
+const toleranceFill = computed(() => `${((props.bridge.ui.tolerance - 1) / 254) * 100}%`);
+
+const TOLERANCE_FOLD_KEY = "hcp-tolerance-collapsed";
+
+/** True when the user has folded the slider down to a value chip. */
+const toleranceCollapsed = ref(readToleranceFold());
+
+/** Reads the remembered fold. A missing or blocked store stays expanded. */
+function readToleranceFold(): boolean {
+  try {
+    return window.localStorage.getItem(TOLERANCE_FOLD_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Remembers whether the tolerance slider is folded, and updates the bar. */
+function toggleToleranceFold(): void {
+  toleranceCollapsed.value = !toleranceCollapsed.value;
+  try {
+    window.localStorage.setItem(TOLERANCE_FOLD_KEY, toleranceCollapsed.value ? "1" : "0");
+  } catch {
+    // The in-memory fold still applies until reload.
+  }
+}
+
+/** Drag origin. The value follows the finger slowly instead of jumping to the track position. */
+let toleranceDrag: { pointerId: number; x: number; value: number } | null = null;
+
+/** Starts a slow horizontal scrub. A click does not jump the value. */
+function onToleranceDown(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  toleranceDrag = { pointerId: event.pointerId, x: event.clientX, value: props.bridge.ui.tolerance };
+  const el = event.currentTarget as HTMLElement;
+  try {
+    el.setPointerCapture(event.pointerId);
+  } catch {
+    // Capture throws once the pointer is already gone. Moves still update the value.
+  }
+  event.preventDefault();
+}
+
+/** Moves the tolerance by one step for every few pixels of drag. */
+function onToleranceMove(event: PointerEvent): void {
+  const drag = toleranceDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  const steps = Math.trunc((event.clientX - drag.x) / TOLERANCE_PX_PER_STEP);
+  props.bridge.actions.applyTolerance?.(drag.value + steps);
+}
+
+/** Ends the scrub. */
+function onToleranceUp(event: PointerEvent): void {
+  if (!toleranceDrag || toleranceDrag.pointerId !== event.pointerId) return;
+  toleranceDrag = null;
+}
+
+/** Arrow keys change the value by 1, Shift by 10. */
+function onToleranceKey(event: KeyboardEvent): void {
+  const step = event.shiftKey ? 10 : 1;
+  if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+    props.bridge.actions.applyTolerance?.(props.bridge.ui.tolerance + step);
+  } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+    props.bridge.actions.applyTolerance?.(props.bridge.ui.tolerance - step);
+  } else {
+    return;
+  }
+  event.preventDefault();
 }
 
 /** The phone tool button mirrors the active entry's icon. */
@@ -75,7 +155,7 @@ defineExpose({ rootEl });
         </div>
       </header>
       <div id="layoutEditBar" class="layout-edit-bar" :hidden="!bridge.ui.layoutEdit">
-        <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。此状态下不能绘画。</p>
+        <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。点画布三个角的按钮，可以填入撤销、重做或切换橡皮/笔。此状态下不能绘画。</p>
         <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
       </div>
       <p v-if="debugStatus" id="statusText" class="status-text"></p>
@@ -99,6 +179,7 @@ defineExpose({ rootEl });
         </aside>
 
         <div id="dockCenter" data-dock-slot="center">
+          <CanvasCorners :bridge="bridge" />
           <div class="studio-cluster" id="studioCluster">
             <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
               <span v-html="iconHtml('undo')"></span>
@@ -141,6 +222,37 @@ defineExpose({ rootEl });
             </button>
           </div>
           <MobilePalette :bridge="bridge" />
+          <div class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }">
+            <button
+              type="button"
+              class="tolerance-fold"
+              :aria-expanded="!toleranceCollapsed"
+              :aria-label="toleranceCollapsed ? '展开容差' : '收起容差'"
+              @click="toggleToleranceFold"
+            >
+              <span v-html="iconHtml(toleranceCollapsed ? 'chevron_left' : 'chevron_right')"></span>
+            </button>
+            <span class="tolerance-bar-label">容差</span>
+            <div
+              v-show="!toleranceCollapsed"
+              class="tolerance-slider"
+              role="slider"
+              tabindex="0"
+              aria-label="容差"
+              aria-valuemin="1"
+              aria-valuemax="255"
+              :aria-valuenow="bridge.ui.tolerance"
+              @pointerdown="onToleranceDown"
+              @pointermove="onToleranceMove"
+              @pointerup="onToleranceUp"
+              @pointercancel="onToleranceUp"
+              @keydown="onToleranceKey"
+            >
+              <span class="tolerance-slider-fill" :style="{ width: toleranceFill }"></span>
+              <span class="tolerance-slider-thumb" :style="{ left: toleranceFill }"></span>
+            </div>
+            <span class="tolerance-bar-value">{{ bridge.ui.tolerance }}</span>
+          </div>
           <div class="canvas-column">
             <div class="canvas-stage-wrap">
               <div id="canvasStage" class="canvas-stage">

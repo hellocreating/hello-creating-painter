@@ -218,6 +218,8 @@ pub(crate) enum UndoStep {
         before: Option<Vec<u8>>,
         /// View-aligned rectangle in document pixels, when the mask was one.
         quad: Option<[(f32, f32); 4]>,
+        /// Closed lasso in document pixels, when the mask was one.
+        polygon: Option<Vec<(f32, f32)>>,
         label: String,
     },
 }
@@ -241,6 +243,9 @@ pub struct Document {
     /// Four corners of a view-aligned marquee, in document pixels.
     /// Absent for lasso, wand, and invert. The mask is still the editable region.
     pub(crate) selection_quad: Option<[(f32, f32); 4]>,
+    /// Closed lasso polyline in document pixels.
+    /// Absent for rect, wand, and invert. The mask is still the editable region.
+    pub(crate) selection_polygon: Option<Vec<(f32, f32)>>,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -270,6 +275,7 @@ impl Document {
             mask_editing: false,
             selection: None,
             selection_quad: None,
+            selection_polygon: None,
         };
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));
@@ -1049,7 +1055,7 @@ impl Document {
         self.undo.clear();
         self.redo.clear();
         self.selection = None;
-        self.selection_quad = None;
+        self.clear_selection_outline();
         self.mask_editing = false;
         self.live = None;
         Ok(())
@@ -1074,7 +1080,7 @@ impl Document {
         self.layers[0].mask = None;
         self.mask_editing = false;
         self.selection = None;
-        self.selection_quad = None;
+        self.clear_selection_outline();
         self.active = 0;
         self.undo.clear();
         self.redo.clear();
@@ -1122,6 +1128,17 @@ impl Document {
         self.selection_quad
     }
 
+    /// Closed lasso polyline in document pixels, when the selection is one.
+    pub fn selection_polygon(&self) -> Option<&[(f32, f32)]> {
+        self.selection_polygon.as_deref()
+    }
+
+    /// Forgets the marquee corners and the lasso polyline. The mask stays.
+    fn clear_selection_outline(&mut self) {
+        self.selection_quad = None;
+        self.selection_polygon = None;
+    }
+
     /// Replaces the selection mask (must be `width * height` bytes). Records undo.
     pub fn replace_selection(&mut self, mask: Vec<u8>) -> bool {
         if self.live.is_some() {
@@ -1136,7 +1153,7 @@ impl Document {
         }
         self.push_selection_undo("选区");
         self.selection = Some(mask);
-        self.selection_quad = None;
+        self.clear_selection_outline();
         true
     }
 
@@ -1152,6 +1169,21 @@ impl Document {
         true
     }
 
+    /// Same as `replace_selection`, then remembers the closed lasso polyline.
+    /// The polyline stays with undo so the ants follow the gesture, not the bounds.
+    pub fn replace_selection_polygon(&mut self, mask: Vec<u8>, polygon: Vec<(f32, f32)>) -> bool {
+        if polygon.len() < 3 {
+            return self.replace_selection(mask);
+        }
+        if !self.replace_selection(mask) {
+            return false;
+        }
+        if self.selection.is_some() {
+            self.selection_polygon = Some(polygon);
+        }
+        true
+    }
+
     /// Removes the selection so the whole canvas is editable again.
     pub fn clear_selection(&mut self) -> bool {
         if self.live.is_some() {
@@ -1162,7 +1194,7 @@ impl Document {
         }
         self.push_selection_undo("取消选区");
         self.selection = None;
-        self.selection_quad = None;
+        self.clear_selection_outline();
         true
     }
 
@@ -1188,7 +1220,7 @@ impl Document {
             None => Some(vec![255u8; count]),
         };
         self.selection = next;
-        self.selection_quad = None;
+        self.clear_selection_outline();
         true
     }
 
@@ -1420,6 +1452,7 @@ impl Document {
         self.push_undo(UndoStep::Selection {
             before: self.selection.clone(),
             quad: self.selection_quad,
+            polygon: self.selection_polygon.clone(),
             label: label.to_string(),
         });
     }
@@ -1548,12 +1581,14 @@ impl Document {
                     label,
                 }
             }
-            UndoStep::Selection { before, quad, label } => {
+            UndoStep::Selection { before, quad, polygon, label } => {
                 let current = std::mem::replace(&mut self.selection, before);
                 let current_quad = std::mem::replace(&mut self.selection_quad, quad);
+                let current_polygon = std::mem::replace(&mut self.selection_polygon, polygon);
                 UndoStep::Selection {
                     before: current,
                     quad: current_quad,
+                    polygon: current_polygon,
                     label,
                 }
             }
@@ -1749,6 +1784,23 @@ mod tests {
         assert!(document.selection_quad().is_none());
         assert!(document.redo().is_some());
         assert_eq!(document.selection_quad(), Some(quad));
+    }
+
+    #[test]
+    fn lasso_polygon_comes_back_on_redo_and_drops_on_invert() {
+        let mut document = doc();
+        let mut mask = vec![0u8; 16];
+        mask[0] = 255;
+        let polygon = vec![(0.0, 0.0), (3.0, 0.0), (1.0, 3.0)];
+        assert!(document.replace_selection_polygon(mask, polygon.clone()));
+        assert_eq!(document.selection_polygon(), Some(polygon.as_slice()));
+        assert!(document.selection_quad().is_none());
+        assert!(document.undo().is_some());
+        assert!(document.selection_polygon().is_none());
+        assert!(document.redo().is_some());
+        assert_eq!(document.selection_polygon(), Some(polygon.as_slice()));
+        assert!(document.invert_selection());
+        assert!(document.selection_polygon().is_none());
     }
 
     #[test]

@@ -31,6 +31,8 @@ import {
   resolveActiveEntryId,
 } from "./tools/tool-set";
 import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders";
+import { createPaintDodge } from "./chrome/paint-dodge";
+import { setIcon } from "./icons";
 import { shellScale } from "./shell-scale";
 import type { BoardBridge } from "./board/board-ui";
 import { openExportFormatDialog, type ExportFormat } from "./board/export-dialog";
@@ -948,6 +950,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // the components that were mounted before it.
   bridge.actions.selectEntry = (entryId) => applyEntry(entryId);
   bridge.actions.applySize = (size) => applySize(String(size));
+  bridge.actions.applyTolerance = (tolerance) => applyTolerance(tolerance);
+  bridge.actions.undo = () => performUndo();
+  bridge.actions.redo = () => performRedo();
+  bridge.actions.toggleBrushEraser = () => toggleBrushEraser();
+  bridge.ui.tolerance = engine.getParams().tolerance;
   bridge.actions.importBrushes = () => root.querySelector<HTMLButtonElement>("#brushImportBtn")?.click();
   bridge.actions.exportBrushes = (entryIds) => exportBrushPackage(entryIds);
 
@@ -1012,6 +1019,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     engine.setParams({ color: colorPair.foreground, color2: colorPair.background });
     if (filledInput) filledInput.checked = params.filled;
     bridge.ui.brushSize = params.size;
+    bridge.ui.tolerance = params.tolerance;
     pendingSizeUi = null;
     if (sizeUiRaf) {
       cancelAnimationFrame(sizeUiRaf);
@@ -1184,7 +1192,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const label = toggle.querySelector<HTMLElement>("[data-ui-toggle-label]");
       if (label) label.textContent = hidden ? "退出全屏" : "全屏";
       const icon = toggle.querySelector<HTMLElement>(".ws-btn-icon");
-      if (icon) icon.textContent = hidden ? "fullscreen_exit" : "fullscreen";
+      if (icon) setIcon(icon, hidden ? "fullscreen_exit" : "fullscreen");
     }
     requestAnimationFrame(() => {
       engine.resizeToStage(stage);
@@ -1249,6 +1257,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     return entry.tool;
   }
 
+  const paintDodge = createPaintDodge(root);
+
   canvasPointer = createCanvasPointer({
     canvas,
     stage,
@@ -1270,6 +1280,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     hideCursor: () => brushCursor.setVisible(false),
+    notePaintPoint: (clientX, clientY) => paintDodge.note(clientX, clientY),
+    endPaintDodge: () => paintDodge.end(),
   });
 
   selectionOverlay = createSelectionOverlay({
@@ -1400,6 +1412,24 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     syncSizePreview();
     // Thumb position is already updated by the active drag; avoid a second pass.
     if (!edgeSliders?.isDragging()) edgeSliders?.sync();
+  }
+
+  /**
+   * Switches the active tool between the last brush and the last eraser.
+   * Any other tool jumps to the eraser.
+   */
+  function toggleBrushEraser(): void {
+    const active = findEntry(bridge.ui.activeEntryId);
+    const brushId = bridge.ui.groupEntries.brush || "core.brush.round";
+    const eraserId = bridge.ui.groupEntries.eraser || "core.eraser.hard";
+    applyEntry(active?.tool === "eraser" ? brushId : eraserId);
+  }
+
+  /** Stores the fill / wand tolerance and shows it on the canvas slider. */
+  function applyTolerance(raw: number): void {
+    const tolerance = Math.min(255, Math.max(1, Math.round(raw)));
+    engine.setParams({ tolerance });
+    bridge.ui.tolerance = tolerance;
   }
 
   /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */
@@ -1993,6 +2023,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   if (savedView) viewport.restore(savedView);
 
   return () => {
+    paintDodge.end();
     canvasPointer?.destroy();
     selectionOverlay?.destroy();
     unmountDocks();

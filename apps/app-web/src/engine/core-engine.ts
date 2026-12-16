@@ -33,6 +33,7 @@ import {
   core_open,
   core_paper_hex,
   core_set_brush,
+  core_set_tolerance,
   core_picked,
   core_redo,
   core_selection_clear,
@@ -124,14 +125,7 @@ class CoreBrushEngine implements WebBrushEngine {
   private remote: PaintBridge | null;
   private chain: Promise<void> = Promise.resolve();
   private layerCache: LayerAnswer = { ok: true, active: "", layers: [] };
-  private selectionCache: {
-    active: boolean;
-    x?: number;
-    y?: number;
-    width?: number;
-    height?: number;
-    quad?: number[];
-  } = { active: false };
+  private selectionCache: SelectionInfo = { active: false };
   private maskCache: Uint8Array | null = null;
   private thumbUrl: { id: string; url: string } | null = null;
   private blitQueue: Presented[] = [];
@@ -145,6 +139,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private width: number;
   private height: number;
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
+  /** Last tolerance sent to the paint session. `-1` forces the next push. */
+  private appliedTolerance = -1;
   private painting = false;
   private maskEditing = false;
   /** Previous paint sample in document pixels, for gap fill on sparse devices. */
@@ -214,6 +210,7 @@ class CoreBrushEngine implements WebBrushEngine {
       if (!core_open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2])) {
         throw new Error("无法打开 Rust 画布");
       }
+      this.pushTolerance();
       this.present();
     }
   }
@@ -232,6 +229,7 @@ class CoreBrushEngine implements WebBrushEngine {
       blue: this.paper[2],
     });
     if (!opened) throw new Error("无法打开 Rust 画布");
+    await this.pushTolerance(true);
     await this.refreshLayerCache();
     await this.refreshUndoLabel();
     await this.pullFrame();
@@ -249,7 +247,26 @@ class CoreBrushEngine implements WebBrushEngine {
     if (!core_open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2])) {
       throw new Error("无法打开 Rust 画布");
     }
+    this.pushTolerance();
     this.present();
+  }
+
+  /**
+   * Sends the fill / wand tolerance to the paint session.
+   * A new document starts at the default, so this runs again after every open.
+   * `direct` skips the stroke queue: boot is already talking to the worker.
+   */
+  private pushTolerance(direct = false): Promise<void> {
+    const value = clampTolerance(this.params.tolerance);
+    this.params.tolerance = value;
+    if (value === this.appliedTolerance) return Promise.resolve();
+    this.appliedTolerance = value;
+    if (!this.remote) {
+      core_set_tolerance(value);
+      return Promise.resolve();
+    }
+    const send = (): Promise<void> => this.post({ op: "setTolerance", value }).then(() => undefined);
+    return direct ? send() : this.enqueue(send);
   }
 
   /** Resolves when queued worker jobs, including the latest stroke, have landed. */
@@ -388,14 +405,17 @@ class CoreBrushEngine implements WebBrushEngine {
     };
   }
 
-  /** Stores brush color, size, tool, and preset for the next dab. */
+  /** Stores brush color, size, tool, preset, and fill tolerance for the next dab. */
   setParams(params: Partial<BrushParams>): void {
     const resolved = enginePresetId(params.presetId);
+    const tolerance = params.tolerance == null ? undefined : clampTolerance(params.tolerance);
     this.params = {
       ...this.params,
       ...params,
+      ...(tolerance == null ? {} : { tolerance }),
       ...(params.presetId ? { presetId: resolved ?? params.presetId } : {}),
     };
+    if (tolerance != null) this.pushTolerance();
     if (resolved && resolved !== this.appliedPreset) {
       if (this.remote) {
         this.appliedPreset = resolved;
@@ -842,13 +862,15 @@ class CoreBrushEngine implements WebBrushEngine {
   /** View-aligned marquee corners in document pixels, or null for other selections. */
   selectionQuad(): { x: number; y: number }[] | null {
     const info = this.remote ? this.selectionCache : selectionInfo();
-    const quad = info.quad;
-    if (!info.active || !quad || quad.length < 8) return null;
-    const points: { x: number; y: number }[] = [];
-    for (let i = 0; i + 1 < quad.length; i += 2) {
-      points.push({ x: quad[i] ?? 0, y: quad[i + 1] ?? 0 });
-    }
-    return points;
+    if (!info.active) return null;
+    return pointsFromFlat(info.quad, 4);
+  }
+
+  /** Closed lasso polyline in document pixels, or null when the selection is not one. */
+  selectionPolygon(): { x: number; y: number }[] | null {
+    const info = this.remote ? this.selectionCache : selectionInfo();
+    if (!info.active) return null;
+    return pointsFromFlat(info.polygon, 3);
   }
 
   /**
@@ -1575,27 +1597,42 @@ function toolCode(tool: BrushTool): number {
   }
 }
 
-/** Parses `core_selection_info` JSON into a typed row. */
-function selectionInfo(): {
+type SelectionInfo = {
   active: boolean;
   x?: number;
   y?: number;
   width?: number;
   height?: number;
   quad?: number[];
-} {
+  polygon?: number[];
+};
+
+/**
+ * Pairs a flat `x,y` list into points.
+ * Returns null when there are fewer than `min` points.
+ */
+function pointsFromFlat(flat: number[] | undefined, min: number): { x: number; y: number }[] | null {
+  if (!flat || flat.length < min * 2) return null;
+  const points: { x: number; y: number }[] = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    points.push({ x: flat[i] ?? 0, y: flat[i + 1] ?? 0 });
+  }
+  return points.length >= min ? points : null;
+}
+
+/** Parses `core_selection_info` JSON into a typed row. */
+function selectionInfo(): SelectionInfo {
   try {
-    return JSON.parse(core_selection_info()) as {
-      active: boolean;
-      x?: number;
-      y?: number;
-      width?: number;
-      height?: number;
-      quad?: number[];
-    };
+    return JSON.parse(core_selection_info()) as SelectionInfo;
   } catch {
     return { active: false };
   }
+}
+
+/** Clamps fill / wand tolerance into the slider range. */
+function clampTolerance(value: number): number {
+  if (!Number.isFinite(value)) return 32;
+  return Math.min(255, Math.max(1, Math.round(value)));
 }
 
 /** Lets the browser paint / handle input before the next sync wasm chunk. */

@@ -10,6 +10,17 @@ import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
 import type { CanvasViewportHandle } from "./viewport";
 
+/** Strokes that should fade chrome they are about to draw through. */
+const PAINT_DODGE_TOOLS = new Set<BrushTool>([
+  "brush",
+  "eraser",
+  "fill",
+  "gradient",
+  "line",
+  "rect",
+  "ellipse",
+]);
+
 /** Paint tools that yield to a still long-press and sample a colour instead. */
 const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
   "brush",
@@ -60,6 +71,10 @@ export type CanvasPointerDeps = {
   commitEdit(): void;
   /** Hides the brush ring while the view is being dragged. */
   hideCursor(): void;
+  /** A paint stroke moved. Client pixels, so chrome can fade out of the way. */
+  notePaintPoint?(clientX: number, clientY: number): void;
+  /** The paint stroke ended or was cancelled. Chrome should come back. */
+  endPaintDodge?(): void;
   /**
    * Tool the rail is showing. Null while a view tool (hand / zoom) owns the
    * stage. The engine tool can lag behind the rail after a colour pick.
@@ -101,8 +116,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let selectPaintY = 0;
   let selectPaintRaf = 0;
   /**
-   * Screen-space lasso line. Points stay here until release; the mask is
-   * built once on pointer-up, not on every move.
+   * Screen-space lasso. The drawn path plus a straight close back to the
+   * start stay here until release; the mask is built once on pointer-up.
    */
   let lassoPreview: {
     pointerId: number;
@@ -110,6 +125,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     dark: SVGPolylineElement;
     light: SVGPolylineElement;
     committed: string;
+    originX: number;
+    originY: number;
     lastX: number;
     lastY: number;
     tailX: number;
@@ -202,6 +219,17 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     return events.map((item) => sampleFromEvent(item));
   }
 
+  /** Tells the host where a paint stroke is, so nearby chrome can fade. */
+  function trackPaintDodge(event: PointerEvent): void {
+    if (!drawing || !PAINT_DODGE_TOOLS.has(engine.getParams().tool)) return;
+    deps.notePaintPoint?.(event.clientX, event.clientY);
+  }
+
+  /** Shows chrome that a stroke had faded. Safe to call when nothing is hidden. */
+  function clearPaintDodge(): void {
+    deps.endPaintDodge?.();
+  }
+
   /** Feeds every coalesced sample into the open stroke, in order. */
   function drawSamples(samples: PointerSample[]): void {
     if (samples.length === 0) return;
@@ -272,7 +300,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     lassoPreview = null;
   }
 
-  /** Starts an empty screen-space line at the lasso's first point. */
+  /** Starts the screen-space lasso at its first point, already closed on itself. */
   function beginLassoPreview(pointerId: number, x: number, y: number): void {
     clearLassoPreview();
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -290,6 +318,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       dark,
       light,
       committed: `${x * inv},${y * inv} `,
+      originX: x,
+      originY: y,
       lastX: x,
       lastY: y,
       tailX: x,
@@ -299,9 +329,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   }
 
   /**
-   * Extends the lasso line toward the finger.
-   * Samples closer than 2px are skipped; the end of the line still follows
-   * the pointer, and the SVG is written once per frame.
+   * Extends the lasso toward the finger and closes it with a straight segment
+   * back to the start. Samples closer than 2px are skipped; the end of the
+   * line still follows the pointer, and the SVG is written once per frame.
    */
   function noteLassoPoint(x: number, y: number): void {
     const preview = lassoPreview;
@@ -320,7 +350,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       if (!live) return;
       live.raf = 0;
       const inv = 1 / shellScale();
-      const spec = `${live.committed}${live.tailX * inv},${live.tailY * inv}`;
+      const spec = `${live.committed}${live.tailX * inv},${live.tailY * inv} ${live.originX * inv},${live.originY * inv}`;
       live.dark.setAttribute("points", spec);
       live.light.setAttribute("points", spec);
     });
@@ -498,6 +528,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     drawing = true;
     if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
     engine.beginStroke(sampleFromEvent(event));
+    trackPaintDodge(event);
   }
 
   /** Pans the view or grows the zoom rectangle. Returns true when the event was used. */
@@ -558,6 +589,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       activePointerId = event.pointerId;
       drawing = true;
       drawSamples(samples);
+      trackPaintDodge(event);
       return;
     }
     if (activePointerId !== event.pointerId) return;
@@ -567,6 +599,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
+    trackPaintDodge(event);
   }
 
   /**
@@ -601,6 +634,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Ends the active stroke, pan, or zoom-tool drag. */
   function onPointerUp(event: PointerEvent): void {
+    clearPaintDodge();
     if (lassoPreview && lassoPreview.pointerId === event.pointerId) clearLassoPreview();
     if (selectDrag && selectDrag.pointerId === event.pointerId) {
       finishSelectDrag(event);
@@ -708,6 +742,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       seenSamples.clear();
       activePointerId = null;
       drawing = false;
+      clearPaintDodge();
     },
     /** Removes listeners and any zoom overlay. */
     destroy(): void {
@@ -718,6 +753,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       selectDrag = null;
       clearSelectMarquee();
       clearLassoPreview();
+      clearPaintDodge();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerrawupdate", onPointerRaw);

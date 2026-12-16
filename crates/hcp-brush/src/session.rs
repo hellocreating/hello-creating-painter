@@ -12,7 +12,7 @@ use hokusai::{Brush, BrushState, TiledSurface};
 use serde_json::{json, Value};
 
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
-use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand};
+use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
 use crate::{flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 
@@ -254,6 +254,8 @@ pub struct Session {
     painting_brush: bool,
     /// Rectangles produced since the host last asked. Cleared by `take_dirty_rects`.
     reports: Vec<DirtyRect>,
+    /// Per-channel colour distance shared by the fill bucket and the magic wand.
+    tolerance: u8,
 }
 
 impl Session {
@@ -297,7 +299,13 @@ impl Session {
             stroke: StrokeRuntime::new(),
             painting_brush: false,
             reports: Vec::new(),
+            tolerance: WAND_TOLERANCE,
         })
+    }
+
+    /// Sets the fill and magic-wand tolerance. Values outside 1..=255 are clamped.
+    pub fn set_tolerance(&mut self, value: u8) {
+        self.tolerance = value.clamp(1, 255);
     }
 
     /// Flushes deferred brush tiles, then returns every rectangle dirtied since
@@ -398,7 +406,7 @@ impl Session {
                 self.picked.is_some()
             }
             Tool::SelectWand => {
-                let mask = mask_from_wand(&self.document, sample.x, sample.y);
+                let mask = mask_from_wand(&self.document, sample.x, sample.y, self.tolerance);
                 if mask.iter().all(|&value| value == 0) {
                     return false;
                 }
@@ -419,7 +427,7 @@ impl Session {
                 if !self.document.begin_stroke() {
                     return false;
                 }
-                flood_fill(&mut self.document, sample.x, sample.y, sample.color);
+                flood_fill(&mut self.document, sample.x, sample.y, sample.color, self.tolerance);
                 self.document.end_stroke();
                 self.push_report(full_rect(&self.document));
                 true
@@ -534,19 +542,23 @@ impl Session {
         if let Some(mut select) = self.select.take() {
             let (px, py) = self.to_px(sample.x, sample.y);
             let (width, height) = self.size();
-            let mask = match select.tool {
-                Tool::SelectRect => mask_from_rect(width, height, select.start_x, select.start_y, px, py),
+            self.last = None;
+            return match select.tool {
+                Tool::SelectRect => {
+                    let mask = mask_from_rect(width, height, select.start_x, select.start_y, px, py);
+                    self.document.replace_selection(mask)
+                }
                 Tool::SelectLasso => {
                     match select.points.last() {
                         Some(last) if (last.0 - px).hypot(last.1 - py) < 0.5 => {}
                         _ => select.points.push((px, py)),
                     }
-                    mask_from_lasso(width, height, &select.points)
+                    let outline = select.points;
+                    let mask = mask_from_lasso(width, height, &outline);
+                    self.document.replace_selection_polygon(mask, outline)
                 }
-                _ => return false,
+                _ => false,
             };
-            self.last = None;
-            return self.document.replace_selection(mask);
         }
         let open = self.last.take().is_some();
         if !open {
@@ -912,6 +924,11 @@ impl Session {
     /// View-aligned marquee corners in document pixels, when the selection is one.
     pub fn selection_quad(&self) -> Option<[(f32, f32); 4]> {
         self.document.selection_quad()
+    }
+
+    /// Closed lasso polyline in document pixels, when the selection is one.
+    pub fn selection_polygon(&self) -> Option<&[(f32, f32)]> {
+        self.document.selection_polygon()
     }
 
     /// Selects the screen rectangle whose corners are already in document pixels.

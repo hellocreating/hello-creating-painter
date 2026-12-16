@@ -128,6 +128,11 @@ export interface BrushParams {
   presetId?: string;
   /** Stroke alpha in the unit interval applied to every dab (1 = opaque). */
   opacity?: number;
+  /**
+   * Per-channel colour distance for the fill bucket and the magic wand.
+   * 1 matches almost the same colour; 255 matches any colour.
+   */
+  tolerance: number;
 }
 
 /** Layer row shown in the still UI. */
@@ -306,6 +311,8 @@ export interface BrushEngine {
   selectionBounds?(): { x: number; y: number; width: number; height: number } | null;
   /** Optional: view-aligned marquee corners in document pixels. */
   selectionQuad?(): { x: number; y: number }[] | null;
+  /** Optional: closed lasso polyline in document pixels. */
+  selectionPolygon?(): { x: number; y: number }[] | null;
   /** Optional: A8 selection mask copy, or null when none. */
   selectionMask?(): Uint8Array | null;
   /** Optional: invert the document selection. */
@@ -358,4 +365,5 @@ export const DEFAULT_BRUSH_PARAMS: BrushParams = {
   size: 8,
   tool: "brush",
   filled: true,
+  tolerance: 32,
 };

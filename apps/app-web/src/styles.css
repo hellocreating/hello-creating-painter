@@ -426,6 +426,12 @@ html[data-chrome="dock"] body {
   height: 22px;
 }
 
+.krita-history-clear svg,
+.krita-revert svg {
+  width: 14px;
+  height: 14px;
+}
+
 .popup-palette-tool-icon.tool-lucide-icon svg,
 .popup-palette-tool-icon.tool-shape-icon svg {
   width: 20px;
@@ -1090,6 +1096,9 @@ html[data-chrome="dock"] body {
 #dockRight,
 .studio-cluster,
 .mobile-palette,
+.mobile-palette-puck,
+.tolerance-bar,
+.canvas-corner,
 .mobile-panel-rail,
 .mobile-corner-left,
 .mobile-size-bar {
@@ -1101,6 +1110,8 @@ html[data-chrome="dock"] body {
 .hcp-shell[data-ui-hidden="true"] #dockRight,
 .hcp-shell[data-ui-hidden="true"] .studio-cluster,
 .hcp-shell[data-ui-hidden="true"] .mobile-palette,
+.hcp-shell[data-ui-hidden="true"] .tolerance-bar,
+.hcp-shell[data-ui-hidden="true"] .canvas-corner,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
 .hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
 .hcp-shell[data-ui-hidden="true"] .mobile-size-bar {
@@ -1120,6 +1131,13 @@ html[data-chrome="dock"] body {
 
 .hcp-shell[data-ui-hidden="true"] .ui-restore-badge {
   display: inline-flex;
+}
+
+/* A stroke fading the one group it is about to draw through. */
+[data-paint-dodge="1"] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: 80ms;
 }
 
 /* 手机、平板，以及窄于 900px 的电脑窗口。横屏平板即使更宽也仍用浮窗。 */
@@ -1480,7 +1498,7 @@ html[data-chrome="float"] {
 
   .mobile-layers-sheet {
     position: fixed;
-    z-index: var(--ui-z-sheet);
+    z-index: calc(var(--ui-z-tooltip) - 1);
     display: none;
     flex-direction: column;
     width: min(272px, calc(100vw - 24px));
@@ -2118,8 +2136,14 @@ html[data-chrome="float"] .gallery-selection-bar {
 }
 
 .ui-toast-icon {
-  font-size: var(--ui-icon-sm);
-  line-height: 1;
+  display: inline-flex;
+  line-height: 0;
+}
+
+.ui-toast-icon svg,
+.ui-toast-close svg {
+  width: 18px;
+  height: 18px;
 }
 
 .ui-toast.is-success .ui-toast-icon {
@@ -2146,10 +2170,10 @@ html[data-chrome="float"] .gallery-selection-bar {
   border: 0;
   border-radius: var(--ui-radius-control);
   background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--ui-muted);
-  font-family: "Material Symbols Outlined", sans-serif;
-  font-size: var(--ui-icon-sm);
-  line-height: 1;
   cursor: pointer;
 }
 
@@ -2773,8 +2797,31 @@ html[data-chrome="float"] .gallery-selection-bar {
   background: var(--ui-panel-3);
 }
 
+/* Chevron drawn on the box. The old ligature text ("chevron_right") stays hidden. */
 .dock-collapse-icon {
-  font-size: 18px;
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin-top: -2px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
+  transform: rotate(-45deg);
+}
+
+.dock-collapse-icon > * {
+  display: none;
+}
+
+[data-dock-collapse="left"] .dock-collapse-icon,
+#collabWorkspace[data-dock-right="collapsed"] [data-dock-collapse="right"] .dock-collapse-icon {
+  transform: rotate(135deg);
+}
+
+#collabWorkspace[data-dock-left="collapsed"] [data-dock-collapse="left"] .dock-collapse-icon {
+  transform: rotate(-45deg);
 }
 
 #dockRight {
@@ -2884,7 +2931,8 @@ html[data-chrome="float"] {
   z-index: var(--ui-z-float);
 }
 
-/* Freehand lasso line. One SVG write per frame; the mask waits for release. */
+/* Freehand lasso while the pointer is down. Path plus the straight close
+   back to the start. One SVG write per frame; the mask waits for release. */
 .select-lasso-preview {
   position: fixed;
   inset: 0;
@@ -2897,18 +2945,18 @@ html[data-chrome="float"] {
 
 .select-lasso-preview polyline {
   fill: none;
+  stroke-width: 1px;
   stroke-linejoin: round;
-  stroke-linecap: round;
+  stroke-linecap: butt;
+  stroke-dasharray: 4 4;
+  animation: selection-march 12s linear infinite;
 }
 
-.select-lasso-preview .lasso-dark {
-  stroke: #111;
-  stroke-width: 3px;
-}
+.select-lasso-preview .lasso-dark { stroke: #111; }
 
 .select-lasso-preview .lasso-light {
   stroke: #fff;
-  stroke-width: 1.5px;
+  animation-name: selection-march-offset;
 }
 
 .selection-overlay {
@@ -2970,6 +3018,7 @@ html[data-chrome="float"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .select-lasso-preview polyline,
   .selection-ants polygon { animation: none; }
 }
 
@@ -3003,8 +3052,9 @@ html[data-chrome="float"] {
   background: rgba(255, 255, 255, 0.12);
 }
 
-.selection-actions-btn .material-symbols-outlined {
-  font-size: 18px;
+.selection-actions-btn svg {
+  width: 18px;
+  height: 18px;
 }
 
 .canvas-stage.is-zoom-marquee,
@@ -3049,8 +3099,7 @@ html[data-debug="1"] .engine-switch {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  /* Above canvas chrome inside #dockCenter (studio-cluster is only z-index 6). */
-  z-index: var(--ui-z-float, 40);
+  z-index: 1;
   flex-direction: column;
   gap: 4px;
   min-width: 140px;
@@ -3392,6 +3441,139 @@ html[data-debug="1"] .engine-switch {
   }
 }
 
+/* Fill / wand tolerance. Sits on the canvas, left of the colour puck. */
+.tolerance-bar {
+  display: none;
+  position: absolute;
+  top: calc(36px + 8px);
+  right: 8px;
+  z-index: var(--ui-z-sheet);
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: #2a2a2a;
+  color: #fff;
+  box-shadow: var(--ui-shadow-2);
+  font-size: 13px;
+  user-select: none;
+}
+
+.tolerance-bar.is-on {
+  display: flex;
+}
+
+html[data-chrome="float"] .tolerance-bar.is-on {
+  top: calc(36px + 8px);
+  right: calc(8px + var(--float-puck-w) + 8px);
+  height: 46px;
+}
+
+/* Narrow windows have no room beside the palette, so the bar sits under it. */
+@media (max-width: 640px) {
+  .tolerance-bar.is-on {
+    top: calc(36px + 8px + 36px + 8px);
+    right: 8px;
+  }
+
+  html[data-chrome="float"] .tolerance-bar.is-on {
+    top: calc(36px + 8px + 46px + 8px);
+    right: 8px;
+    height: 46px;
+  }
+
+  html[data-chrome="float"] #dockCenter:has(.tolerance-bar.is-on) .mobile-palette-sheet {
+    top: calc(36px + 8px + 46px + 8px + 46px + 8px);
+  }
+}
+
+.tolerance-fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.tolerance-fold:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.tolerance-fold svg {
+  width: 16px;
+  height: 16px;
+}
+
+.tolerance-bar.is-collapsed .tolerance-slider {
+  display: none;
+}
+
+.tolerance-bar-label {
+  flex: none;
+}
+
+.tolerance-slider {
+  position: relative;
+  width: 168px;
+  height: 22px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+.tolerance-slider-fill,
+.tolerance-slider-thumb {
+  position: absolute;
+  pointer-events: none;
+}
+
+.tolerance-slider::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: #5a5a5a;
+}
+
+.tolerance-slider-fill {
+  left: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: #4aa3ff;
+}
+
+.tolerance-slider-thumb {
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.tolerance-bar-value {
+  flex: none;
+  min-width: 2.4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 画布右上角合集：撤销、重做、图层、设置、返回图库。 */
 #dockCenter {
   position: relative;
@@ -3402,7 +3584,8 @@ html[data-debug="1"] .engine-switch {
   /* Flush with #dockCenter / canvas top-right; right edge is square against the frame. */
   top: 0;
   right: 0;
-  z-index: 6;
+  /* Above docks, the tolerance bar and sheets. Tooltips and dialogs stay higher. */
+  z-index: calc(var(--ui-z-tooltip) - 1);
   display: flex;
   align-items: center;
   box-sizing: border-box;
@@ -3606,8 +3789,6 @@ html[data-handset="1"] #dockCenter {
   font-weight: 700;
 }
 
-#dockRight[data-context="view"] .color-mode-field,
-#dockRight[data-context="view"] #colorPickerMount,
 #dockRight[data-context="view"] .tool-opts,
 #dockRight[data-context="view"] .brush-pack,
 #dockRight[data-context="shape"] .brush-pack,
@@ -4136,6 +4317,94 @@ html[data-layout-edit="1"] .dock-collapse {
 }
 
 html[data-layout-edit="1"] #layoutEditBar,
-html[data-layout-edit="1"] #dockLeft {
+html[data-layout-edit="1"] #dockLeft,
+html[data-layout-edit="1"] .canvas-corner,
+html[data-layout-edit="1"] .corner-picker-backdrop {
   pointer-events: auto;
+}
+
+/* Canvas corners filled from 设置 → 自定义布局. */
+.canvas-corner {
+  position: absolute;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-2);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* Zoom badge sits at the canvas top-left (~8px + one line). Keep the shortcut under it. */
+.canvas-corner.is-top-left { top: 40px; left: 8px; }
+.canvas-corner.is-bottom-left { bottom: 8px; left: 8px; }
+.canvas-corner.is-bottom-right { bottom: 8px; right: 8px; }
+
+.canvas-corner.is-empty {
+  border-style: dashed;
+  color: var(--ui-muted);
+  background: color-mix(in srgb, var(--ui-panel) 88%, transparent);
+}
+
+.canvas-corner-icon {
+  display: inline-flex;
+  font-size: var(--ui-icon-md);
+}
+
+html[data-chrome="float"] .canvas-corner.is-top-left,
+html[data-chrome="float"] .canvas-corner.is-bottom-left,
+html[data-handset="1"] .canvas-corner.is-top-left,
+html[data-handset="1"] .canvas-corner.is-bottom-left {
+  left: calc(var(--ui-rail-w) + 8px);
+}
+
+.corner-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-modal, 80);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.corner-picker {
+  min-width: 200px;
+  padding: 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow-2);
+}
+
+.corner-picker-title {
+  margin: 4px 8px 8px;
+  font-size: 13px;
+  color: var(--ui-muted);
+}
+
+.corner-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.corner-picker-option:hover,
+.corner-picker-option.is-current {
+  background: var(--ui-panel-2);
 }

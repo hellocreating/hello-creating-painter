@@ -1,10 +1,9 @@
 /**
  * Tool / chrome icons.
  *
- * Prefer **inline Lucide SVG** (ISC): they do not depend on the Google Fonts
- * Material Symbols subset in index.html. Ligature names missing from that
- * subset used to render as garbage text (e.g. crop_free → "P_F").
- * Material Symbols remain a fallback for one-off chrome labels only.
+ * Prefer **inline Lucide SVG** (ISC). Do not render Material ligature names:
+ * a missing font subset paints the name as text (screen_rotation, chevron_right).
+ * `iconHtml` / `setIcon` are the only way to put an icon in the UI.
  */
 
 /**
@@ -248,11 +247,49 @@ export const SVG_RESTORE = lucideSvgHtml(
   `<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="m9.5 17 5-5"/><path d="M9.5 12H15v5.5"/>`,
 );
 
-/**
- * Material ligature → Lucide SVG for `iconHtml`.
- * Tool rail / shelf / flyout must go through this so a missing font subset
- * cannot paint ligature garbage into the button.
- */
+/** Canvas settings: Lucide rotate-cw. */
+const SVG_ROTATE = lucideSvgHtml(
+  `<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>`,
+);
+/** Layer eye on. */
+const SVG_EYE = lucideSvgHtml(
+  `<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>`,
+);
+/** Layer eye off. */
+const SVG_EYE_OFF = lucideSvgHtml(
+  `<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>`,
+);
+const SVG_CHECK_CIRCLE = lucideSvgHtml(`<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>`);
+const SVG_CIRCLE = lucideSvgHtml(`<circle cx="12" cy="12" r="10"/>`);
+const SVG_ARROW_UP = lucideSvgHtml(`<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>`);
+const SVG_MERGE = lucideSvgHtml(
+  `<path d="m8 6 4-4 4 4"/><path d="M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22"/><path d="m20 22-5-5"/>`,
+);
+const SVG_LAYERS_CLEAR = lucideSvgHtml(
+  `<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m2 2 20 20"/>`,
+);
+const SVG_FOLDER_OFF = lucideSvgHtml(
+  `<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="m2 2 20 20"/>`,
+);
+const SVG_INFO = lucideSvgHtml(`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>`);
+const SVG_WARNING = lucideSvgHtml(
+  `<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>`,
+);
+const SVG_ERROR = lucideSvgHtml(`<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>`);
+const SVG_INVERT = lucideSvgHtml(
+  `<circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 0 20Z" fill="currentColor" stroke="none"/>`,
+);
+const SVG_DESELECT = lucideSvgHtml(
+  `<path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/><path d="M21 19a2 2 0 0 1-2 2"/><path d="M5 21a2 2 0 0 1-2-2"/><path d="M9 3h1"/><path d="M9 21h1"/><path d="M14 3h1"/><path d="M14 21h1"/><path d="M3 9v1"/><path d="M21 9v1"/><path d="M3 14v1"/><path d="M21 14v1"/>`,
+);
+const SVG_BAN = lucideSvgHtml(`<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>`);
+const SVG_REFRESH = lucideSvgHtml(
+  `<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>`,
+);
+const SVG_GRADIENT = lucideSvgHtml(`<circle cx="9" cy="9" r="7"/><circle cx="15" cy="15" r="7"/>`);
+/** Shown when a name was never mapped. A blank circle, never the raw name. */
+const SVG_ICON_MISSING = lucideSvgHtml(`<circle cx="12" cy="12" r="8"/>`);
+
 const MATERIAL_SVG: Record<string, string> = {
   crop_free: SVG_SELECT_RECT,
   gesture: SVG_LASSO,
@@ -294,6 +331,23 @@ const MATERIAL_SVG: Record<string, string> = {
   fullscreen: SVG_FULLSCREEN,
   fullscreen_exit: SVG_FULLSCREEN_EXIT,
   swap_horiz: SVG_SWAP,
+  screen_rotation: SVG_ROTATE,
+  visibility: SVG_EYE,
+  visibility_off: SVG_EYE_OFF,
+  check_circle: SVG_CHECK_CIRCLE,
+  circle: SVG_CIRCLE,
+  arrow_upward: SVG_ARROW_UP,
+  merge_type: SVG_MERGE,
+  layers_clear: SVG_LAYERS_CLEAR,
+  folder_off: SVG_FOLDER_OFF,
+  info: SVG_INFO,
+  warning: SVG_WARNING,
+  error: SVG_ERROR,
+  invert_colors: SVG_INVERT,
+  deselect: SVG_DESELECT,
+  block: SVG_BAN,
+  refresh: SVG_REFRESH,
+  gradient: SVG_GRADIENT,
   light_mode: SVG_SUN,
   dark_mode: SVG_MOON,
   history: SVG_HISTORY,
@@ -312,14 +366,23 @@ function withIconClass(svgHtml: string, className: string): string {
 }
 
 /**
- * Icon HTML for chrome / tools.
- * Uses Lucide SVG when the Material name is mapped; otherwise Material Symbols.
+ * Icon HTML for chrome / tools. Always an inline SVG.
+ * An unknown name draws a placeholder circle instead of the ligature text.
  */
 export function iconHtml(name: string, className = ""): string {
-  const svg = MATERIAL_SVG[name];
-  if (svg) return withIconClass(svg, className);
-  const cls = `material-symbols-outlined${className ? ` ${className}` : ""}`;
-  return `<span class="${cls}" aria-hidden="true">${name}</span>`;
+  const svg = MATERIAL_SVG[name] ?? SVG_ICON_MISSING;
+  return withIconClass(svg, className);
+}
+
+/**
+ * Replaces `el`'s contents with the SVG for `name`.
+ * Use this from imperative UI instead of assigning the icon name to textContent.
+ */
+export function setIcon(el: HTMLElement, name: string): void {
+  const holder = document.createElement("span");
+  holder.innerHTML = iconHtml(name);
+  const icon = holder.firstElementChild;
+  el.replaceChildren(...(icon ? [...icon.childNodes] : []));
 }
 
 /**

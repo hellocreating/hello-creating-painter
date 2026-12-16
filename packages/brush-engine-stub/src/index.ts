@@ -636,31 +636,30 @@ class StubBrushEngine implements WebBrushEngine {
     target.restore();
   }
 
-  /** Simple flood fill on the current bitmap (visible composite). */
+  /**
+   * Flood-fills the current bitmap from one pixel.
+   * A channel may differ from the start colour by at most the fill tolerance.
+   */
   private floodFill(nx: number, ny: number, color: string): void {
     const x0 = Math.min(this.width - 1, Math.max(0, Math.floor(nx * this.width)));
     const y0 = Math.min(this.height - 1, Math.max(0, Math.floor(ny * this.height)));
     const image = this.ctx.getImageData(0, 0, this.width, this.height);
     const data = image.data;
+    const source = data.slice();
+    const seen = new Uint8Array(this.width * this.height);
     const idx = (x: number, y: number) => (y * this.width + x) * 4;
-    const target = data.slice(idx(x0, y0), idx(x0, y0) + 4);
+    const start = idx(x0, y0);
+    const target = source.slice(start, start + 4);
     const rgb = hexToRgb(color);
-    if (
-      target[0] === rgb.r &&
-      target[1] === rgb.g &&
-      target[2] === rgb.b &&
-      target[3] === 255
-    ) {
-      return;
-    }
+    const tolerance = Math.min(255, Math.max(1, Math.round(this.params.tolerance)));
     const match = (x: number, y: number) => {
-      const i = idx(x, y);
-      return (
-        data[i] === target[0] &&
-        data[i + 1] === target[1] &&
-        data[i + 2] === target[2] &&
-        data[i + 3] === target[3]
-      );
+      const key = y * this.width + x;
+      if (seen[key]) return false;
+      const i = key * 4;
+      for (let channel = 0; channel < 4; channel += 1) {
+        if (Math.abs(source[i + channel]! - target[channel]!) > tolerance) return false;
+      }
+      return true;
     };
     const stack = [x0, y0];
     let ops = 0;
@@ -674,6 +673,7 @@ class StubBrushEngine implements WebBrushEngine {
       let spanUp = false;
       let spanDown = false;
       for (let scan = left; scan < this.width && match(scan, y); scan += 1) {
+        seen[y * this.width + scan] = 1;
         const i = idx(scan, y);
         data[i] = rgb.r;
         data[i + 1] = rgb.g;

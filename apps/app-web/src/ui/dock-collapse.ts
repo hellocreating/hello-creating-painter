@@ -3,6 +3,8 @@
  * strip, and that choice is remembered for the still studio only.
  */
 
+import { iconHtml } from "../icons";
+
 const STORAGE_KEY = "hcp-studio-still";
 
 type StillStudio = {
@@ -54,7 +56,7 @@ function syncButton(
   button.setAttribute("aria-expanded", collapsed ? "false" : "true");
   const icon = button.querySelector(".dock-collapse-icon");
   if (icon) {
-    icon.textContent =
+    const name =
       side === "left"
         ? collapsed
           ? "chevron_right"
@@ -62,6 +64,7 @@ function syncButton(
         : collapsed
           ? "chevron_left"
           : "chevron_right";
+    icon.innerHTML = iconHtml(name);
   }
 }
 

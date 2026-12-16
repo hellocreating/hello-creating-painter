@@ -105,6 +105,8 @@ export function createBoardBridge() {
     ) as Record<string, string>,
     /** Brush diameter in px; the dock slider writes, the engine reads. */
     brushSize: 8,
+    /** Fill and magic-wand colour distance, 1–255. */
+    tolerance: 32,
     /** Bumped when `.abcbru` presets register, so rail/library re-derive. */
     presetsVersion: 0,
     /** Layer snapshot (bottom → top) the strips render; the controller pushes. */
@@ -138,6 +140,14 @@ export function createBoardBridge() {
   const actions = reactive({
     selectEntry: undefined as ((entryId: string) => void) | undefined,
     applySize: undefined as ((size: number) => void) | undefined,
+    /** Writes fill / wand tolerance (1–255) into the engine. */
+    applyTolerance: undefined as ((tolerance: number) => void) | undefined,
+    /** Undoes one step. Used by the customizable canvas corners. */
+    undo: undefined as (() => void) | undefined,
+    /** Redoes one step. Used by the customizable canvas corners. */
+    redo: undefined as (() => void) | undefined,
+    /** Switches between the last brush and the last eraser. */
+    toggleBrushEraser: undefined as (() => void) | undefined,
     importBrushes: undefined as (() => void) | undefined,
     exportBrushes: undefined as ((entryIds: string[]) => Promise<void>) | undefined,
     /** Layer intents; assigned once by the controller, shared by both strips. */

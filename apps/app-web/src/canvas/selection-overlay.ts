@@ -2,11 +2,13 @@
  * Marching ants for the document selection.
  *
  * Lives inside the transformed stage surface, so pan / zoom / rotation move it
- * with the paper. A view-aligned marquee is the four stored corners; anything
- * else uses the axis-aligned bounds. There is no dimming mask.
+ * with the paper. A lasso uses its stored polyline, a view-aligned marquee
+ * uses its four corners, and anything else uses the axis-aligned bounds.
+ * There is no dimming mask.
  */
 
 import type { WebBrushEngine } from "@hcp/brush-api";
+import { iconHtml } from "../icons";
 
 export type SelectionOverlayHandle = {
   /** Rebuilds the marching ants from the engine; hides them when the selection is empty. */
@@ -53,10 +55,10 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   bar.className = "selection-actions-bar";
   bar.innerHTML = `
     <button type="button" class="selection-actions-btn" data-sel-action="invert" title="反选" aria-label="反选">
-      <span class="material-symbols-outlined" aria-hidden="true">invert_colors</span>
+      ${iconHtml("invert_colors")}
     </button>
     <button type="button" class="selection-actions-btn" data-sel-action="clear" title="取消选区" aria-label="取消选区">
-      <span class="material-symbols-outlined" aria-hidden="true">deselect</span>
+      ${iconHtml("deselect")}
     </button>
   `;
   root.appendChild(bar);
@@ -168,7 +170,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     bounds = nextBounds;
     docW = size.width;
     docH = size.height;
-    outline = engine.selectionQuad?.() ?? boundsOutline(bounds);
+    outline = engine.selectionPolygon?.() ?? engine.selectionQuad?.() ?? boundsOutline(bounds);
     root.hidden = false;
     placeAnts(outline);
     placeBar();

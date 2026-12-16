@@ -3,7 +3,7 @@
  * Explicit dark/light only; system follow lives in platform.setThemePreference.
  */
 
-import { iconHtml } from "../icons";
+import { iconHtml, setIcon } from "../icons";
 import { resolveTheme, setTheme } from "../platform";
 
 /** Theme currently painted on the document element. */
@@ -32,7 +32,7 @@ export function bindThemeToggle(root: ParentNode): void {
     button.setAttribute("aria-label", `切换到${nextLabel}`);
     button.title = `切换到${nextLabel}`;
     const glyph = button.querySelector(".ws-btn-icon");
-    if (glyph) glyph.textContent = icon;
+    if (glyph instanceof HTMLElement) setIcon(glyph, icon);
     const label = button.querySelector("[data-theme-label]");
     if (label) label.textContent = nextLabel;
   };

@@ -1,0 +1,150 @@
+<!--
+  Three canvas corners (top-left, bottom-left, bottom-right) that the user
+  fills from 设置 → 自定义布局. An empty corner stays hidden while painting.
+  The top-left corner starts as undo.
+-->
+<script setup lang="ts">
+import { reactive, ref } from "vue";
+import { iconHtml } from "../icons";
+import type { BoardBridge } from "./board-ui";
+
+const props = defineProps<{ bridge: BoardBridge }>();
+
+const STORAGE_KEY = "hcp-canvas-corners-v1";
+
+type CornerId = "topLeft" | "bottomLeft" | "bottomRight";
+type CornerAction = "undo" | "redo" | "toggleEraser";
+
+const CORNERS: { id: CornerId; label: string }[] = [
+  { id: "topLeft", label: "左上角" },
+  { id: "bottomLeft", label: "左下角" },
+  { id: "bottomRight", label: "右下角" },
+];
+
+const ACTIONS: { id: CornerAction; label: string; icon: string }[] = [
+  { id: "undo", label: "撤销", icon: "undo" },
+  { id: "redo", label: "重做", icon: "redo" },
+  { id: "toggleEraser", label: "切换橡皮/笔", icon: "ink_eraser" },
+];
+
+/** True when a stored string is one of the corner actions. */
+function isAction(value: unknown): value is CornerAction {
+  return ACTIONS.some((action) => action.id === value);
+}
+
+/** First-run arrangement: undo at the top-left, the other corners empty. */
+function defaultSlots(): Record<CornerId, CornerAction | null> {
+  return { topLeft: "undo", bottomLeft: null, bottomRight: null };
+}
+
+/** Reads a saved arrangement. A missing or broken file keeps the default. */
+function loadSlots(): Record<CornerId, CornerAction | null> {
+  const slots = defaultSlots();
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return slots;
+    const parsed = JSON.parse(raw) as Partial<Record<CornerId, unknown>>;
+    for (const corner of CORNERS) {
+      const value = parsed[corner.id];
+      slots[corner.id] = value == null ? null : isAction(value) ? value : null;
+    }
+    return slots;
+  } catch {
+    return slots;
+  }
+}
+
+const slots = reactive(loadSlots());
+/** Corner whose picker is open. Null while the dialog is closed. */
+const pickerSlot = ref<CornerId | null>(null);
+
+/** Writes the three corners. Private mode keeps them until the tab closes. */
+function saveSlots(): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slots));
+  } catch {
+    // The in-memory choice still applies until reload.
+  }
+}
+
+/** Label and icon for a filled corner. */
+function actionOf(id: CornerAction): { label: string; icon: string } {
+  const action = ACTIONS.find((item) => item.id === id);
+  if (!action) return { label: "功能", icon: "add" };
+  return action;
+}
+
+/** True when this corner should be on screen. */
+function visible(id: CornerId): boolean {
+  return props.bridge.ui.layoutEdit || slots[id] != null;
+}
+
+/** Runs the filled action. Layout edit opens the picker instead. */
+function onPointerDown(id: CornerId, event: PointerEvent): void {
+  if (event.button !== 0) return;
+  if (props.bridge.ui.layoutEdit) return;
+  event.preventDefault();
+  const action = slots[id];
+  if (action === "undo") props.bridge.actions.undo?.();
+  else if (action === "redo") props.bridge.actions.redo?.();
+  else if (action === "toggleEraser") props.bridge.actions.toggleBrushEraser?.();
+}
+
+/** Opens the function picker for one corner while layout edit is on. */
+function onClick(id: CornerId): void {
+  if (!props.bridge.ui.layoutEdit) return;
+  pickerSlot.value = id;
+}
+
+/** Stores the chosen function and closes the picker. */
+function assign(action: CornerAction | null): void {
+  const id = pickerSlot.value;
+  if (!id) return;
+  slots[id] = action;
+  saveSlots();
+  pickerSlot.value = null;
+}
+</script>
+
+<template>
+  <button
+    v-for="corner in CORNERS"
+    v-show="visible(corner.id)"
+    :key="corner.id"
+    type="button"
+    class="canvas-corner"
+    :class="[
+      `is-${corner.id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
+      { 'is-empty': slots[corner.id] == null },
+    ]"
+    :aria-label="slots[corner.id] ? actionOf(slots[corner.id]!).label : `为${corner.label}选择功能`"
+    :data-tooltip="slots[corner.id] ? actionOf(slots[corner.id]!).label : corner.label"
+    @pointerdown="onPointerDown(corner.id, $event)"
+    @click="onClick(corner.id)"
+  >
+    <span
+      class="canvas-corner-icon"
+      v-html="iconHtml(slots[corner.id] ? actionOf(slots[corner.id]!).icon : 'add')"
+    ></span>
+  </button>
+  <Teleport to="body">
+    <div v-if="pickerSlot" class="corner-picker-backdrop" @click="pickerSlot = null">
+      <div class="corner-picker" role="dialog" aria-modal="true" aria-label="选择功能" @click.stop>
+        <p class="corner-picker-title">{{ CORNERS.find((corner) => corner.id === pickerSlot)?.label }}</p>
+        <button
+          v-for="action in ACTIONS"
+          :key="action.id"
+          type="button"
+          class="corner-picker-option"
+          :class="{ 'is-current': slots[pickerSlot] === action.id }"
+          @click="assign(action.id)"
+        >
+          <span v-html="iconHtml(action.icon)"></span><span>{{ action.label }}</span>
+        </button>
+        <button type="button" class="corner-picker-option" @click="assign(null)">
+          <span v-html="iconHtml('close')"></span><span>不使用</span>
+        </button>
+      </div>
+    </div>
+  </Teleport>
+</template>
