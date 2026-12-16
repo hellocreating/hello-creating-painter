@@ -88,6 +88,26 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   /** Screen-aligned selection drag. Corners are mapped to the document on release. */
   let selectDrag: { pointerId: number; x: number; y: number } | null = null;
   let selectMarquee: HTMLDivElement | null = null;
+  /** Latest finger position for the rect preview; painted at most once a frame. */
+  let selectPaintX = 0;
+  let selectPaintY = 0;
+  let selectPaintRaf = 0;
+  /**
+   * Screen-space lasso line. Points stay here until release; the mask is
+   * built once on pointer-up, not on every move.
+   */
+  let lassoPreview: {
+    pointerId: number;
+    svg: SVGSVGElement;
+    dark: SVGPolylineElement;
+    light: SVGPolylineElement;
+    committed: string;
+    lastX: number;
+    lastY: number;
+    tailX: number;
+    tailY: number;
+    raf: number;
+  } | null = null;
   let zoomMarquee: HTMLElement | null = null;
   const loupe = createPickLoupe();
   /** Dedupes coalesced pointer events per frame on sparse devices. */
@@ -193,6 +213,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Removes the in-progress selection rectangle. */
   function clearSelectMarquee(): void {
+    if (selectPaintRaf) {
+      cancelAnimationFrame(selectPaintRaf);
+      selectPaintRaf = 0;
+    }
     selectMarquee?.remove();
     selectMarquee = null;
   }
@@ -209,6 +233,86 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     selectMarquee.style.top = `${Math.min(y0, y1) * inv}px`;
     selectMarquee.style.width = `${Math.abs(x1 - x0) * inv}px`;
     selectMarquee.style.height = `${Math.abs(y1 - y0) * inv}px`;
+  }
+
+  /**
+   * Schedules the rect preview for this frame.
+   * Pointer events can outrun the display; the box still tracks the finger
+   * without rewriting layout more than once per frame.
+   */
+  function queueSelectMarquee(x: number, y: number): void {
+    selectPaintX = x;
+    selectPaintY = y;
+    if (selectPaintRaf || !selectDrag) return;
+    const originX = selectDrag.x;
+    const originY = selectDrag.y;
+    selectPaintRaf = requestAnimationFrame(() => {
+      selectPaintRaf = 0;
+      if (!selectDrag) return;
+      paintSelectMarquee(originX, originY, selectPaintX, selectPaintY);
+    });
+  }
+
+  /** Drops the lasso preview line. Does not touch the document mask. */
+  function clearLassoPreview(): void {
+    if (!lassoPreview) return;
+    if (lassoPreview.raf) cancelAnimationFrame(lassoPreview.raf);
+    lassoPreview.svg.remove();
+    lassoPreview = null;
+  }
+
+  /** Starts an empty screen-space line at the lasso's first point. */
+  function beginLassoPreview(pointerId: number, x: number, y: number): void {
+    clearLassoPreview();
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "select-lasso-preview");
+    const dark = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    dark.setAttribute("class", "lasso-dark");
+    const light = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    light.setAttribute("class", "lasso-light");
+    svg.append(dark, light);
+    document.body.appendChild(svg);
+    const inv = 1 / shellScale();
+    lassoPreview = {
+      pointerId,
+      svg,
+      dark,
+      light,
+      committed: `${x * inv},${y * inv} `,
+      lastX: x,
+      lastY: y,
+      tailX: x,
+      tailY: y,
+      raf: 0,
+    };
+  }
+
+  /**
+   * Extends the lasso line toward the finger.
+   * Samples closer than 2px are skipped; the end of the line still follows
+   * the pointer, and the SVG is written once per frame.
+   */
+  function noteLassoPoint(x: number, y: number): void {
+    const preview = lassoPreview;
+    if (!preview) return;
+    preview.tailX = x;
+    preview.tailY = y;
+    if (Math.hypot(x - preview.lastX, y - preview.lastY) >= 2) {
+      const inv = 1 / shellScale();
+      preview.committed += `${x * inv},${y * inv} `;
+      preview.lastX = x;
+      preview.lastY = y;
+    }
+    if (preview.raf) return;
+    preview.raf = requestAnimationFrame(() => {
+      const live = lassoPreview;
+      if (!live) return;
+      live.raf = 0;
+      const inv = 1 / shellScale();
+      const spec = `${live.committed}${live.tailX * inv},${live.tailY * inv}`;
+      live.dark.setAttribute("points", spec);
+      live.light.setAttribute("points", spec);
+    });
   }
 
   /**
@@ -337,6 +441,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (event.button === 0 && engine.getParams().tool === "selectRect" && engine.selectViewRect) {
       event.preventDefault();
       selectDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      queueSelectMarquee(event.clientX, event.clientY);
       capturePointer(event.pointerId);
       return;
     }
@@ -394,13 +499,14 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
     activePointerId = event.pointerId;
     drawing = true;
+    if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
     engine.beginStroke(sampleFromEvent(event));
   }
 
   /** Pans the view or grows the zoom rectangle. Returns true when the event was used. */
   function onViewDrag(event: PointerEvent): boolean {
     if (selectDrag && selectDrag.pointerId === event.pointerId) {
-      paintSelectMarquee(selectDrag.x, selectDrag.y, event.clientX, event.clientY);
+      queueSelectMarquee(event.clientX, event.clientY);
       return true;
     }
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
@@ -428,6 +534,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function onDrawMove(event: PointerEvent): void {
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) return;
     if (panPointerId === event.pointerId) return;
+    if (lassoPreview && lassoPreview.pointerId === event.pointerId) {
+      noteLassoPoint(event.clientX, event.clientY);
+    }
     if (armed && armed.pointerId === event.pointerId) {
       if (armed.picking) {
         // Drag while picking: keep sampling under the finger and move the loupe.
@@ -494,6 +603,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Ends the active stroke, pan, or zoom-tool drag. */
   function onPointerUp(event: PointerEvent): void {
+    if (lassoPreview && lassoPreview.pointerId === event.pointerId) clearLassoPreview();
     if (selectDrag && selectDrag.pointerId === event.pointerId) {
       finishSelectDrag(event);
       return;
@@ -586,6 +696,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         selectDrag = null;
         clearSelectMarquee();
       }
+      clearLassoPreview();
       if (zoomDrag) {
         zoomDrag = null;
         clearZoomMarquee();
@@ -604,6 +715,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       clearZoomMarquee();
       selectDrag = null;
       clearSelectMarquee();
+      clearLassoPreview();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerrawupdate", onPointerRaw);

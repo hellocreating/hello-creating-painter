@@ -2884,6 +2884,33 @@ html[data-chrome="float"] {
   z-index: var(--ui-z-float);
 }
 
+/* Freehand lasso line. One SVG write per frame; the mask waits for release. */
+.select-lasso-preview {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: var(--ui-z-float);
+}
+
+.select-lasso-preview polyline {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.select-lasso-preview .lasso-dark {
+  stroke: #111;
+  stroke-width: 3px;
+}
+
+.select-lasso-preview .lasso-light {
+  stroke: #fff;
+  stroke-width: 1.5px;
+}
+
 /* Long-press eyedropper loupe: ring (new/old) + magnified pixels + crosshair. */
 .pick-loupe {
   position: fixed;
