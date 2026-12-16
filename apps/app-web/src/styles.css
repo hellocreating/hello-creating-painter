@@ -3471,26 +3471,50 @@ html[data-chrome="float"] .tolerance-bar.is-on {
   height: 46px;
 }
 
-/* Beside the puck would cover another control, so the bar sits under the puck. */
-.tolerance-bar.is-below {
-  top: calc(36px + 8px + 36px + 8px);
-  right: 8px;
+/* Narrow windows have no room beside the palette, so the bar sits under it. */
+@media (max-width: 640px) {
+  .tolerance-bar.is-on {
+    top: calc(36px + 8px + 36px + 8px);
+    right: 8px;
+  }
+
+  html[data-chrome="float"] .tolerance-bar.is-on {
+    top: calc(36px + 8px + 46px + 8px);
+    right: 8px;
+    height: 46px;
+  }
+
+  html[data-chrome="float"] #dockCenter:has(.tolerance-bar.is-on) .mobile-palette-sheet {
+    top: calc(36px + 8px + 46px + 8px + 46px + 8px);
+  }
 }
 
-html[data-chrome="float"] .tolerance-bar.is-on.is-below {
-  top: calc(36px + 8px + 46px + 8px);
-  right: 8px;
-  height: 46px;
+.tolerance-fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
 
-.tolerance-bar.is-below .tolerance-slider {
-  width: auto;
-  flex: 1 1 auto;
-  min-width: 0;
+.tolerance-fold:hover {
+  background: rgba(255, 255, 255, 0.12);
 }
 
-html[data-chrome="float"] #dockCenter:has(.tolerance-bar.is-below.is-on) .mobile-palette-sheet {
-  top: calc(36px + 8px + 46px + 8px + 46px + 8px);
+.tolerance-fold svg {
+  width: 16px;
+  height: 16px;
+}
+
+.tolerance-bar.is-collapsed .tolerance-slider {
+  display: none;
 }
 
 .tolerance-bar-label {
