@@ -11,6 +11,7 @@ import PressureSettings from "../canvas/PressureSettings.vue";
 import { iconHtml } from "../icons";
 import ThemeToggle from "./ThemeToggle.vue";
 import { rotationSnapSettings } from "../canvas/rotation-snap";
+import { promptPwaInstall, pwaInstall } from "../pwa-install";
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
 import type { BoardBridge } from "../board/board-ui";
 import {
@@ -33,6 +34,7 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
     list.push({ id: "canvas", label: "画布", icon: "screen_rotation" });
   }
   list.push({ id: "appearance", label: "外观", icon: "contrast" });
+  if (!props.bridge) list.push({ id: "app", label: "应用", icon: "download" });
   return list;
 });
 
@@ -67,6 +69,11 @@ function hide(): void {
 function startLayoutEdit(): void {
   hide();
   props.bridge?.actions.chrome?.setLayoutEdit(true);
+}
+
+/** Opens the browser install dialog from the gallery 应用 page. */
+function onInstallPwa(): void {
+  void promptPwaInstall();
 }
 
 /** Desktop setting: which widget sits in the right-click radial palette center. */
@@ -154,6 +161,17 @@ onBeforeUnmount(() => {
                   @change="(value: string | number | boolean) => (rotationSnapSettings.enabled = Boolean(value))"
                 />
               </div>
+            </section>
+            <section v-else-if="active === 'app'" class="settings-section">
+              <h3 class="settings-section-title">安装到设备</h3>
+              <p v-if="pwaInstall.installed" class="settings-section-text">已在应用中打开。画作仍保存在这台设备上。</p>
+              <template v-else-if="pwaInstall.canPrompt">
+                <p class="settings-section-text">安装后从图标打开，没有浏览器地址栏。画作仍保存在这台设备上。</p>
+                <button type="button" class="ui-btn is-primary" @click="onInstallPwa">安装到设备</button>
+              </template>
+              <p v-else class="settings-section-text">
+                这个浏览器不能直接弹出安装。在 Safari 里点分享，再选「添加到主屏幕」。
+              </p>
             </section>
             <section v-else-if="active === 'appearance'" class="settings-section">
               <h3 class="settings-section-title">主题</h3>

@@ -1,13 +1,28 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { VitePWA } from "vite-plugin-pwa";
 import path from "node:path";
 
 /**
  * Vite config for the still-image Web shell; aliases workspace packages.
+ * The PWA plugin only emits a service worker on `vite build`. Dev stays
+ * uncached so a stale worker cannot pin a half-reloaded page.
  */
 export default defineConfig({
   root: path.resolve(__dirname),
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    VitePWA({
+      registerType: "autoUpdate",
+      injectRegister: null,
+      includeAssets: ["pwa-192.png", "pwa-512.png", "manifest.webmanifest"],
+      manifest: false,
+      workbox: {
+        globPatterns: ["**/*.{js,css,html,wasm,png,svg,ico,webmanifest}"],
+      },
+      devOptions: { enabled: false },
+    }),
+  ],
   server: {
     host: "127.0.0.1",
     port: 5173,
