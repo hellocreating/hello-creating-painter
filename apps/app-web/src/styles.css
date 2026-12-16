@@ -4042,7 +4042,10 @@ html[data-layout-edit="1"] .edge-sliders {
 .brush-library {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 64px);
+  min-height: 0;
+  overflow: hidden;
+  /* 52px is the panel's top. The foot stays inside this box so the list can scroll past it. */
+  max-height: calc(100dvh - 52px - 12px - env(safe-area-inset-bottom, 0px));
   background: var(--ui-panel);
   color: var(--ui-text);
   border-color: var(--ui-line);
@@ -4087,6 +4090,7 @@ html[data-layout-edit="1"] .edge-sliders {
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
+  overflow: hidden;
   border-top: 1px solid var(--ui-line);
 }
 
@@ -4120,8 +4124,9 @@ html[data-layout-edit="1"] .edge-sliders {
 .brush-library-list {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   overflow: auto;
-  padding: 8px;
+  padding: 8px 8px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;

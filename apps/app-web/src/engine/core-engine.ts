@@ -428,15 +428,7 @@ class CoreBrushEngine implements WebBrushEngine {
       };
     }
     if (this.params.tool === "eyedropper") {
-      if (this.remote) {
-        void this.enqueue(async () => {
-          const hex = String((await this.post({ op: "picked" })) ?? "");
-          if (hex) this.params = { ...this.params, color: hex };
-        });
-      } else {
-        const hex = core_picked();
-        if (hex) this.params = { ...this.params, color: hex };
-      }
+      void this.readPicked();
       this.painting = false;
       return;
     }
@@ -444,6 +436,37 @@ class CoreBrushEngine implements WebBrushEngine {
       this.painting = false;
     }
     this.schedulePresent();
+  }
+
+  /**
+   * Samples one document point and resolves with the colour now stored.
+   * The paint worker answers after the stroke message, so callers must wait
+   * instead of reading `getParams` on this turn.
+   */
+  pickColor(sample: PointerSample): Promise<string | null> {
+    this.params = { ...this.params, tool: "eyedropper" };
+    this.usingBrush = false;
+    this.beginRecord(sample);
+    this.send(0, sample);
+    this.painting = false;
+    return this.readPicked();
+  }
+
+  /**
+   * Reads the colour from the sample just sent.
+   * Remote picks share the worker queue so they run after that stroke.
+   */
+  private readPicked(): Promise<string | null> {
+    if (!this.remote) {
+      const hex = core_picked() || null;
+      if (hex) this.params = { ...this.params, color: hex };
+      return Promise.resolve(hex);
+    }
+    return this.enqueue(async () => {
+      const hex = String((await this.post({ op: "picked" })) ?? "");
+      if (hex) this.params = { ...this.params, color: hex };
+      return hex || null;
+    });
   }
 
   /**

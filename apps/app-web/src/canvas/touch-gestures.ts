@@ -138,19 +138,17 @@ export function createTouchGestures(
     beginPinch();
   }
 
-  /** Applies an incremental two-finger pan / zoom / rotate step. */
-  function onPointerMove(event: PointerEvent): void {
-    const point = points.get(event.pointerId);
-    if (!point) return;
-    point.x = event.clientX;
-    point.y = event.clientY;
-    if (!gestureMoved) {
-      const travel = Math.hypot(point.x - point.startX, point.y - point.startY);
-      if (travel > TAP_SLOP_PX) gestureMoved = true;
-    }
-    // Three or more fingers park the view; only a pair drives it.
-    if (!pinching || points.size !== 2) return;
+  /**
+   * True once a touchmove has delivered every finger together.
+   * Pointer events arrive one finger at a time, so using them for the
+   * midpoint makes a two-finger drag move the canvas at about half speed
+   * whenever the second finger's event is late or dropped.
+   */
+  let positionsFromTouch = false;
 
+  /** Sends one pinch step from the current two-finger sample. */
+  function emitPinch(): void {
+    if (!pinching || points.size !== 2) return;
     const pinch = readPinch();
     let delta = pinch.angle - pinchAngle;
     if (delta > Math.PI) delta -= Math.PI * 2;
@@ -171,6 +169,48 @@ export function createTouchGestures(
     pinchAngle = pinch.angle;
     pinchMidX = pinch.midX;
     pinchMidY = pinch.midY;
+  }
+
+  /**
+   * Writes every finger from one touchmove, then pans once.
+   * `touch.identifier` matches the pointer id for a touch contact.
+   */
+  function onTouchMove(event: TouchEvent): void {
+    if (!pinching || points.size !== 2) return;
+    let matched = false;
+    for (let i = 0; i < event.touches.length; i += 1) {
+      const touch = event.touches.item(i);
+      if (!touch) continue;
+      const point = points.get(touch.identifier);
+      if (!point) continue;
+      matched = true;
+      point.x = touch.clientX;
+      point.y = touch.clientY;
+      if (Math.hypot(point.x - point.startX, point.y - point.startY) > TAP_SLOP_PX) {
+        gestureMoved = true;
+      }
+    }
+    if (!matched) return;
+    positionsFromTouch = true;
+    event.preventDefault();
+    emitPinch();
+  }
+
+  /** Applies an incremental two-finger pan / zoom / rotate step. */
+  function onPointerMove(event: PointerEvent): void {
+    const point = points.get(event.pointerId);
+    if (!point) return;
+    if (!gestureMoved) {
+      const travel = Math.hypot(event.clientX - point.startX, event.clientY - point.startY);
+      if (travel > TAP_SLOP_PX) gestureMoved = true;
+    }
+    // touchmove already sampled both fingers for this gesture.
+    if (event.pointerType === "touch" && positionsFromTouch) return;
+    point.x = event.clientX;
+    point.y = event.clientY;
+    // Three or more fingers park the view; only a pair drives it.
+    if (!pinching || points.size !== 2) return;
+    emitPinch();
   }
 
   /**
@@ -198,6 +238,7 @@ export function createTouchGestures(
     pinching = false;
     pinchRotating = false;
     pinchTravel = 0;
+    positionsFromTouch = false;
     resetTapState();
     if (tapped) handlers.onTap(fingers);
     // A finished pinch keeps its zoom. Fitting stays on the zoom badge and the 0 key.
@@ -208,6 +249,7 @@ export function createTouchGestures(
   stage.addEventListener("pointermove", onPointerMove, true);
   stage.addEventListener("pointerup", onPointerUp, true);
   stage.addEventListener("pointercancel", onPointerUp, true);
+  stage.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
 
   return {
     isPinching: () => pinching,
@@ -217,6 +259,7 @@ export function createTouchGestures(
       stage.removeEventListener("pointermove", onPointerMove, true);
       stage.removeEventListener("pointerup", onPointerUp, true);
       stage.removeEventListener("pointercancel", onPointerUp, true);
+      stage.removeEventListener("touchmove", onTouchMove, true);
     },
   };
 }
