@@ -14,6 +14,11 @@
 
 import { view_command } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 import { shellScale } from "../shell-scale";
+import {
+  applyRotationSnap,
+  resetRotationSnap,
+  type RotationSnapState,
+} from "./rotation-snap";
 
 export type CanvasViewState = {
   /** Screen pixels per document pixel (1 = 100%). */
@@ -122,6 +127,8 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
   const minVisible = options.minVisible ?? DEFAULT_MIN_VISIBLE;
 
   const view: CanvasViewState = { scale: 1, panX: 0, panY: 0, rotation: 0 };
+  /** Cardinal magnet for the pinch that is in progress. */
+  const rotationSnap: RotationSnapState = { lastMs: 0, held: null, escape: 0, released: null };
   /** Fit scale at the last apply, so resizes can tell "fit" from "zoomed". */
   let lastFitScale = 0;
   /** Cached stage box; pan/zoom of the surface does not move the stage. */
@@ -244,6 +251,7 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
   /** Reads layout once and lifts the clip that forces a CPU resample while rotating. */
   function beginGesture(): void {
     if (gesturing) return;
+    resetRotationSnap(rotationSnap);
     gesturing = true;
     invalidateStageBox();
     gestureMetrics = metrics();
@@ -351,13 +359,21 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     },
 
     pinchBy(change): void {
+      if (!gesturing) beginGesture();
+      const queued = pendingView?.op === "pinch" ? Number(pendingView.rotation) : 0;
+      const rotation = applyRotationSnap(
+        rotationSnap,
+        view.rotation + queued,
+        change.rotation,
+        performance.now(),
+      );
       const from = fromCenter(change.clientX, change.clientY);
       queueView({
         op: "pinch",
         dx: change.dx,
         dy: change.dy,
         factor: change.scale,
-        rotation: change.rotation,
+        rotation,
         anchorX: from.x,
         anchorY: from.y,
       });
