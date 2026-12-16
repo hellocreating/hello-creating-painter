@@ -141,8 +141,9 @@ class CoreBrushEngine implements WebBrushEngine {
 
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly width: number;
-  private readonly height: number;
+  /** Document size in pixels. Import can replace it when the package differs. */
+  private width: number;
+  private height: number;
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
   private painting = false;
   private maskEditing = false;

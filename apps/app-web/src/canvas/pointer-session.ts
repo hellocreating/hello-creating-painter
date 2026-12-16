@@ -153,7 +153,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const job = picker.pickColor
         ? picker.pickColor(next)
         : Promise.resolve(engine.getParams().color);
-      pickDone = job.finally(drain);
+      pickDone = job.finally(drain).then(() => undefined);
     };
     drain();
   }
