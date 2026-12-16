@@ -4044,8 +4044,9 @@ html[data-layout-edit="1"] .edge-sliders {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  /* 52px is the panel's top. The foot stays inside this box so the list can scroll past it. */
-  max-height: calc(100dvh - 52px - 12px - env(safe-area-inset-bottom, 0px));
+  height: auto;
+  /* Small viewport: stays above Safari's address bar. place() tightens this to visualViewport. */
+  max-height: calc(100svh - 52px - 12px - env(safe-area-inset-bottom, 0px));
   background: var(--ui-panel);
   color: var(--ui-text);
   border-color: var(--ui-line);

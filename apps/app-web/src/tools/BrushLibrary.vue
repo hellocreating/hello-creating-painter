@@ -7,6 +7,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { iconHtml } from "../icons";
+import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "../board/board-ui";
 import { findGroup, type ToolEntry } from "./tool-set";
 import BrushStrokePreview from "./BrushStrokePreview.vue";
@@ -38,10 +39,11 @@ const picked = ref<string[]>([]);
 /** Bumped by refresh() so cards remount and repaint their previews. */
 const renderTick = ref(0);
 const panelEl = ref<HTMLElement | null>(null);
-const panelStyle = ref<{ left: string; top: string; width: string }>({
+const panelStyle = ref<{ left: string; top: string; width: string; maxHeight: string }>({
   left: "64px",
   top: "52px",
   width: "380px",
+  maxHeight: "calc(100svh - 64px)",
 });
 
 /** Every brush entry, including ones imported after startup. */
@@ -82,7 +84,12 @@ const visibleEntries = computed<ToolEntry[]>(() => {
 /** Diameter label shown on every card. */
 const sizeLabel = computed(() => `${Math.round(props.bridge.ui.brushSize)}`);
 
-/** Places the panel just to the right of the tool dock. */
+/**
+ * Places the panel beside the tool dock and caps its height to the visible
+ * viewport. iPad Safari's 100vh includes the address bar, so the cap uses
+ * visualViewport and stays inside the screen. Content shorter than that
+ * shrinks; the list scrolls once the cap is hit.
+ */
 function place(): void {
   const dock = document.getElementById("dockLeft");
   const rect = dock?.getBoundingClientRect();
@@ -90,7 +97,16 @@ function place(): void {
   const dockOpen = Boolean(rect && rect.width > 40);
   let left = (dockOpen ? rect!.right : 56) + 8;
   if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
-  panelStyle.value = { left: `${Math.round(left)}px`, top: "52px", width: `${width}px` };
+  const scale = shellScale();
+  const visible = (window.visualViewport?.height ?? window.innerHeight) / scale;
+  const top = 52;
+  const maxHeight = Math.max(160, Math.floor(visible - top - 12));
+  panelStyle.value = {
+    left: `${Math.round(left)}px`,
+    top: `${top}px`,
+    width: `${width}px`,
+    maxHeight: `${maxHeight}px`,
+  };
 }
 
 /** Shows the panel; category state survives a close/open cycle. */
@@ -181,6 +197,8 @@ onMounted(() => {
   document.addEventListener("pointerdown", onDocPointer, true);
   document.addEventListener("keydown", onDocKey, true);
   window.addEventListener("resize", place);
+  window.visualViewport?.addEventListener("resize", place);
+  window.visualViewport?.addEventListener("scroll", place);
   props.bridge.apis.library = { open, close, toggle, startExport, refresh };
 });
 
@@ -188,6 +206,8 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointer, true);
   document.removeEventListener("keydown", onDocKey, true);
   window.removeEventListener("resize", place);
+  window.visualViewport?.removeEventListener("resize", place);
+  window.visualViewport?.removeEventListener("scroll", place);
   if (props.bridge.apis.library) props.bridge.apis.library = undefined;
 });
 </script>
