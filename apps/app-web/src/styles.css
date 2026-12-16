@@ -1090,6 +1090,8 @@ html[data-chrome="dock"] body {
 #dockRight,
 .studio-cluster,
 .mobile-palette,
+.tolerance-bar,
+.canvas-corner,
 .mobile-panel-rail,
 .mobile-corner-left,
 .mobile-size-bar {
@@ -1101,6 +1103,8 @@ html[data-chrome="dock"] body {
 .hcp-shell[data-ui-hidden="true"] #dockRight,
 .hcp-shell[data-ui-hidden="true"] .studio-cluster,
 .hcp-shell[data-ui-hidden="true"] .mobile-palette,
+.hcp-shell[data-ui-hidden="true"] .tolerance-bar,
+.hcp-shell[data-ui-hidden="true"] .canvas-corner,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
 .hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
 .hcp-shell[data-ui-hidden="true"] .mobile-size-bar {
@@ -3394,6 +3398,93 @@ html[data-debug="1"] .engine-switch {
   }
 }
 
+/* Fill / wand tolerance. Sits on the canvas, left of the colour puck. */
+.tolerance-bar {
+  display: none;
+  position: absolute;
+  top: calc(36px + 8px);
+  right: 8px;
+  z-index: var(--ui-z-sheet);
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: #2a2a2a;
+  color: #fff;
+  box-shadow: var(--ui-shadow-2);
+  font-size: 13px;
+  user-select: none;
+}
+
+.tolerance-bar.is-on {
+  display: flex;
+}
+
+html[data-chrome="float"] .tolerance-bar.is-on {
+  top: calc(36px + 8px);
+  right: calc(8px + var(--float-puck-w) + 8px);
+  height: 46px;
+}
+
+.tolerance-bar-label {
+  flex: none;
+}
+
+.tolerance-slider {
+  position: relative;
+  width: 168px;
+  height: 22px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+.tolerance-slider-fill,
+.tolerance-slider-thumb {
+  position: absolute;
+  pointer-events: none;
+}
+
+.tolerance-slider::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: #5a5a5a;
+}
+
+.tolerance-slider-fill {
+  left: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: #4aa3ff;
+}
+
+.tolerance-slider-thumb {
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.tolerance-bar-value {
+  flex: none;
+  min-width: 2.4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 画布右上角合集：撤销、重做、图层、设置、返回图库。 */
 #dockCenter {
   position: relative;
@@ -4138,6 +4229,93 @@ html[data-layout-edit="1"] .dock-collapse {
 }
 
 html[data-layout-edit="1"] #layoutEditBar,
-html[data-layout-edit="1"] #dockLeft {
+html[data-layout-edit="1"] #dockLeft,
+html[data-layout-edit="1"] .canvas-corner,
+html[data-layout-edit="1"] .corner-picker-backdrop {
   pointer-events: auto;
+}
+
+/* Canvas corners filled from 设置 → 自定义布局. */
+.canvas-corner {
+  position: absolute;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-2);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.canvas-corner.is-top-left { top: 8px; left: 8px; }
+.canvas-corner.is-bottom-left { bottom: 8px; left: 8px; }
+.canvas-corner.is-bottom-right { bottom: 8px; right: 8px; }
+
+.canvas-corner.is-empty {
+  border-style: dashed;
+  color: var(--ui-muted);
+  background: color-mix(in srgb, var(--ui-panel) 88%, transparent);
+}
+
+.canvas-corner-icon {
+  display: inline-flex;
+  font-size: var(--ui-icon-md);
+}
+
+html[data-chrome="float"] .canvas-corner.is-top-left,
+html[data-chrome="float"] .canvas-corner.is-bottom-left,
+html[data-handset="1"] .canvas-corner.is-top-left,
+html[data-handset="1"] .canvas-corner.is-bottom-left {
+  left: calc(var(--ui-rail-w) + 8px);
+}
+
+.corner-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-modal, 80);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.corner-picker {
+  min-width: 200px;
+  padding: 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow-2);
+}
+
+.corner-picker-title {
+  margin: 4px 8px 8px;
+  font-size: 13px;
+  color: var(--ui-muted);
+}
+
+.corner-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.corner-picker-option:hover,
+.corner-picker-option.is-current {
+  background: var(--ui-panel-2);
 }

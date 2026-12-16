@@ -128,6 +128,11 @@ export interface BrushParams {
   presetId?: string;
   /** Stroke alpha in the unit interval applied to every dab (1 = opaque). */
   opacity?: number;
+  /**
+   * Per-channel colour distance for the fill bucket and the magic wand.
+   * 1 matches almost the same colour; 255 matches any colour.
+   */
+  tolerance: number;
 }
 
 /** Layer row shown in the still UI. */
@@ -360,4 +365,5 @@ export const DEFAULT_BRUSH_PARAMS: BrushParams = {
   size: 8,
   tool: "brush",
   filled: true,
+  tolerance: 32,
 };

@@ -948,6 +948,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // the components that were mounted before it.
   bridge.actions.selectEntry = (entryId) => applyEntry(entryId);
   bridge.actions.applySize = (size) => applySize(String(size));
+  bridge.actions.applyTolerance = (tolerance) => applyTolerance(tolerance);
+  bridge.actions.undo = () => performUndo();
+  bridge.actions.redo = () => performRedo();
+  bridge.actions.toggleBrushEraser = () => toggleBrushEraser();
+  bridge.ui.tolerance = engine.getParams().tolerance;
   bridge.actions.importBrushes = () => root.querySelector<HTMLButtonElement>("#brushImportBtn")?.click();
   bridge.actions.exportBrushes = (entryIds) => exportBrushPackage(entryIds);
 
@@ -1012,6 +1017,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     engine.setParams({ color: colorPair.foreground, color2: colorPair.background });
     if (filledInput) filledInput.checked = params.filled;
     bridge.ui.brushSize = params.size;
+    bridge.ui.tolerance = params.tolerance;
     pendingSizeUi = null;
     if (sizeUiRaf) {
       cancelAnimationFrame(sizeUiRaf);
@@ -1400,6 +1406,24 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     syncSizePreview();
     // Thumb position is already updated by the active drag; avoid a second pass.
     if (!edgeSliders?.isDragging()) edgeSliders?.sync();
+  }
+
+  /**
+   * Switches the active tool between the last brush and the last eraser.
+   * Any other tool jumps to the eraser.
+   */
+  function toggleBrushEraser(): void {
+    const active = findEntry(bridge.ui.activeEntryId);
+    const brushId = bridge.ui.groupEntries.brush || "core.brush.round";
+    const eraserId = bridge.ui.groupEntries.eraser || "core.eraser.hard";
+    applyEntry(active?.tool === "eraser" ? brushId : eraserId);
+  }
+
+  /** Stores the fill / wand tolerance and shows it on the canvas slider. */
+  function applyTolerance(raw: number): void {
+    const tolerance = Math.min(255, Math.max(1, Math.round(raw)));
+    engine.setParams({ tolerance });
+    bridge.ui.tolerance = tolerance;
   }
 
   /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */

@@ -157,6 +157,19 @@ mod bind {
         session.set_brush(preset_id)
     }
 
+    /// Sets the shared fill and magic-wand tolerance (clamped to 1..=255).
+    #[wasm_bindgen]
+    pub fn core_set_tolerance(value: u8) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_tolerance(value);
+        true
+    }
+
     /// Feeds one pointer sample. `phase` is 0 begin, 1 move, 2 end, 3 cancel.
     /// `dtime` is seconds; `xtilt` / `ytilt` use libmypaint's -1..1 range.
     /// `red2..alpha2` is the gradient end color (ignored by other tools).

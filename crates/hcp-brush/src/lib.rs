@@ -312,11 +312,25 @@ mod tests {
         let id = document.active_id().to_string();
         document.poke(&id, 0, 0, [0, 0, 255, 255]);
         assert!(document.begin_stroke());
-        assert!(flood_fill(&mut document, 0.5, 0.1, [255, 0, 0, 255]));
+        assert!(flood_fill(&mut document, 0.5, 0.1, [255, 0, 0, 255], 1));
         document.end_stroke();
         assert_eq!(document.layer_pixel(&id, 0, 0), Some([0, 0, 255, 255]));
         assert_eq!(document.layer_pixel(&id, 1, 0), Some([255, 0, 0, 255]));
         assert_eq!(document.layer_pixel(&id, 7, 7), Some([255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn flood_fill_tolerance_includes_a_near_color() {
+        let mut document = tiny();
+        let id = document.active_id().to_string();
+        document.poke(&id, 1, 0, [235, 235, 235, 255]);
+        document.poke(&id, 2, 0, [0, 0, 255, 255]);
+        assert!(document.begin_stroke());
+        assert!(flood_fill(&mut document, 0.01, 0.1, [255, 0, 0, 255], 30));
+        document.end_stroke();
+        assert_eq!(document.layer_pixel(&id, 0, 0), Some([255, 0, 0, 255]));
+        assert_eq!(document.layer_pixel(&id, 1, 0), Some([255, 0, 0, 255]));
+        assert_eq!(document.layer_pixel(&id, 2, 0), Some([0, 0, 255, 255]));
     }
 
     #[test]

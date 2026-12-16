@@ -14,6 +14,7 @@ import init, {
   core_last_dirty,
   core_selection_info,
   core_set_brush,
+  core_set_tolerance,
   core_layer,
   core_layer_rgba,
   core_load_rgba,
@@ -82,6 +83,7 @@ export type WorkerRequest =
   | { id: number; op: "selectionPolygon"; points: string }
   | { id: number; op: "view"; state: string; command: string }
   | { id: number; op: "setBrush"; presetId: string }
+  | { id: number; op: "setTolerance"; value: number }
   | { id: number; op: "history"; delta: number }
   | { id: number; op: "exportPsd" }
   | { id: number; op: "documentExportDraft" };
@@ -169,6 +171,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "setBrush":
         return { id: msg.id, ok: true, result: core_set_brush(msg.presetId) };
+      case "setTolerance":
+        return { id: msg.id, ok: true, result: core_set_tolerance(msg.value) };
       case "history": {
         let moved = 0;
         if (msg.delta < 0) {

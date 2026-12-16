@@ -33,6 +33,7 @@ import {
   core_open,
   core_paper_hex,
   core_set_brush,
+  core_set_tolerance,
   core_picked,
   core_redo,
   core_selection_clear,
@@ -138,6 +139,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private width: number;
   private height: number;
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
+  /** Last tolerance sent to the paint session. `-1` forces the next push. */
+  private appliedTolerance = -1;
   private painting = false;
   private maskEditing = false;
   /** Previous paint sample in document pixels, for gap fill on sparse devices. */
@@ -207,6 +210,7 @@ class CoreBrushEngine implements WebBrushEngine {
       if (!core_open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2])) {
         throw new Error("无法打开 Rust 画布");
       }
+      this.pushTolerance();
       this.present();
     }
   }
@@ -225,6 +229,7 @@ class CoreBrushEngine implements WebBrushEngine {
       blue: this.paper[2],
     });
     if (!opened) throw new Error("无法打开 Rust 画布");
+    await this.pushTolerance(true);
     await this.refreshLayerCache();
     await this.refreshUndoLabel();
     await this.pullFrame();
@@ -242,7 +247,26 @@ class CoreBrushEngine implements WebBrushEngine {
     if (!core_open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2])) {
       throw new Error("无法打开 Rust 画布");
     }
+    this.pushTolerance();
     this.present();
+  }
+
+  /**
+   * Sends the fill / wand tolerance to the paint session.
+   * A new document starts at the default, so this runs again after every open.
+   * `direct` skips the stroke queue: boot is already talking to the worker.
+   */
+  private pushTolerance(direct = false): Promise<void> {
+    const value = clampTolerance(this.params.tolerance);
+    this.params.tolerance = value;
+    if (value === this.appliedTolerance) return Promise.resolve();
+    this.appliedTolerance = value;
+    if (!this.remote) {
+      core_set_tolerance(value);
+      return Promise.resolve();
+    }
+    const send = (): Promise<void> => this.post({ op: "setTolerance", value }).then(() => undefined);
+    return direct ? send() : this.enqueue(send);
   }
 
   /** Resolves when queued worker jobs, including the latest stroke, have landed. */
@@ -381,14 +405,17 @@ class CoreBrushEngine implements WebBrushEngine {
     };
   }
 
-  /** Stores brush color, size, tool, and preset for the next dab. */
+  /** Stores brush color, size, tool, preset, and fill tolerance for the next dab. */
   setParams(params: Partial<BrushParams>): void {
     const resolved = enginePresetId(params.presetId);
+    const tolerance = params.tolerance == null ? undefined : clampTolerance(params.tolerance);
     this.params = {
       ...this.params,
       ...params,
+      ...(tolerance == null ? {} : { tolerance }),
       ...(params.presetId ? { presetId: resolved ?? params.presetId } : {}),
     };
+    if (tolerance != null) this.pushTolerance();
     if (resolved && resolved !== this.appliedPreset) {
       if (this.remote) {
         this.appliedPreset = resolved;
@@ -1600,6 +1627,12 @@ function selectionInfo(): SelectionInfo {
   } catch {
     return { active: false };
   }
+}
+
+/** Clamps fill / wand tolerance into the slider range. */
+function clampTolerance(value: number): number {
+  if (!Number.isFinite(value)) return 32;
+  return Math.min(255, Math.max(1, Math.round(value)));
 }
 
 /** Lets the browser paint / handle input before the next sync wasm chunk. */

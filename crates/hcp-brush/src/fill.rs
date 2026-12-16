@@ -2,17 +2,18 @@
 
 use hcp_document::Document;
 
-/// Fills the connected region whose composited color matches the pixel under the pointer.
-pub fn flood_fill(document: &mut Document, x: f32, y: f32, color: [u8; 4]) -> bool {
+use crate::selection::colors_within;
+
+/// Fills the connected region whose composited color is within `tolerance` of the pixel under the pointer.
+/// `tolerance` is the largest per-channel distance that still counts as the same colour (1..=255).
+pub fn flood_fill(document: &mut Document, x: f32, y: f32, color: [u8; 4], tolerance: u8) -> bool {
     let frame = document.composite();
     let width = frame.width;
     let height = frame.height;
     let px = pixel_index(x, width);
     let py = pixel_index(y, height);
     let start = pixel_of(&frame.bytes, width, px, py);
-    if start == color {
-        return document.paint(|_, _, _| {});
-    }
+    let tolerance = tolerance.clamp(1, 255);
     let mut pending = vec![(px, py)];
     let mut seen = vec![false; (width * height) as usize];
     let mut paint_at = Vec::new();
@@ -22,10 +23,13 @@ pub fn flood_fill(document: &mut Document, x: f32, y: f32, color: [u8; 4]) -> bo
             continue;
         }
         seen[key] = true;
-        if pixel_of(&frame.bytes, width, cx, cy) != start {
+        let pixel = pixel_of(&frame.bytes, width, cx, cy);
+        if !colors_within(start, pixel, tolerance) {
             continue;
         }
-        paint_at.push(key);
+        if pixel != color {
+            paint_at.push(key);
+        }
         if cx > 0 {
             pending.push((cx - 1, cy));
         }
@@ -38,6 +42,9 @@ pub fn flood_fill(document: &mut Document, x: f32, y: f32, color: [u8; 4]) -> bo
         if cy + 1 < height {
             pending.push((cx, cy + 1));
         }
+    }
+    if paint_at.is_empty() {
+        return document.paint(|_, _, _| {});
     }
     document.paint(move |pixels, _, _| {
         for key in paint_at {

@@ -54,7 +54,8 @@ pub fn mask_from_lasso(width: u32, height: u32, points: &[(f32, f32)]) -> Vec<u8
 }
 
 /// Magic-wand: flood-fills the composite under `(x, y)` into a selection mask.
-pub fn mask_from_wand(document: &Document, x: f32, y: f32) -> Vec<u8> {
+/// `tolerance` is the largest per-channel distance that still counts as the same colour.
+pub fn mask_from_wand(document: &Document, x: f32, y: f32, tolerance: u8) -> Vec<u8> {
     let frame = document.composite();
     let width = frame.width;
     let height = frame.height;
@@ -71,7 +72,7 @@ pub fn mask_from_wand(document: &Document, x: f32, y: f32) -> Vec<u8> {
         }
         seen[key] = true;
         let color = pixel_of(&frame.bytes, width, cx, cy);
-        if !colors_near(start, color, WAND_TOLERANCE) {
+        if !colors_within(start, color, tolerance) {
             continue;
         }
         mask[key] = 255;
@@ -119,6 +120,22 @@ mod tests {
         assert_eq!(mask[(35 * 80 + 35) as usize], 255);
         assert_eq!(mask[(10 * 80 + 12) as usize], 0);
     }
+
+    #[test]
+    fn wand_tolerance_keeps_a_near_pixel_and_drops_a_far_one() {
+        let mut document = Document::new(3, 1, [0, 0, 0, 255]).unwrap();
+        let id = document.active_id().to_string();
+        document.poke(&id, 0, 0, [100, 100, 100, 255]);
+        document.poke(&id, 1, 0, [120, 100, 100, 255]);
+        document.poke(&id, 2, 0, [200, 100, 100, 255]);
+        let tight = mask_from_wand(&document, 0.1, 0.5, 10);
+        assert_eq!(tight[0], 255);
+        assert_eq!(tight[1], 0);
+        let wide = mask_from_wand(&document, 0.1, 0.5, 30);
+        assert_eq!(wide[0], 255);
+        assert_eq!(wide[1], 255);
+        assert_eq!(wide[2], 0);
+    }
 }
 
 fn pixel_index(norm: f32, limit: u32) -> u32 {
@@ -131,7 +148,8 @@ fn pixel_of(bytes: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
 }
 
-fn colors_near(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
+/// True when every channel of `a` and `b` differs by at most `tolerance`.
+pub(crate) fn colors_within(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
     for i in 0..4 {
         let diff = (a[i] as i16 - b[i] as i16).unsigned_abs() as u8;
         if diff > tolerance {
