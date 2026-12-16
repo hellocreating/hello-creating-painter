@@ -306,6 +306,8 @@ export interface BrushEngine {
   selectionBounds?(): { x: number; y: number; width: number; height: number } | null;
   /** Optional: view-aligned marquee corners in document pixels. */
   selectionQuad?(): { x: number; y: number }[] | null;
+  /** Optional: closed lasso polyline in document pixels. */
+  selectionPolygon?(): { x: number; y: number }[] | null;
   /** Optional: A8 selection mask copy, or null when none. */
   selectionMask?(): Uint8Array | null;
   /** Optional: invert the document selection. */

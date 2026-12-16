@@ -2,8 +2,9 @@
  * Marching ants for the document selection.
  *
  * Lives inside the transformed stage surface, so pan / zoom / rotation move it
- * with the paper. A view-aligned marquee is the four stored corners; anything
- * else uses the axis-aligned bounds. There is no dimming mask.
+ * with the paper. A lasso uses its stored polyline, a view-aligned marquee
+ * uses its four corners, and anything else uses the axis-aligned bounds.
+ * There is no dimming mask.
  */
 
 import type { WebBrushEngine } from "@hcp/brush-api";
@@ -168,7 +169,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     bounds = nextBounds;
     docW = size.width;
     docH = size.height;
-    outline = engine.selectionQuad?.() ?? boundsOutline(bounds);
+    outline = engine.selectionPolygon?.() ?? engine.selectionQuad?.() ?? boundsOutline(bounds);
     root.hidden = false;
     placeAnts(outline);
     placeBar();

@@ -534,19 +534,23 @@ impl Session {
         if let Some(mut select) = self.select.take() {
             let (px, py) = self.to_px(sample.x, sample.y);
             let (width, height) = self.size();
-            let mask = match select.tool {
-                Tool::SelectRect => mask_from_rect(width, height, select.start_x, select.start_y, px, py),
+            self.last = None;
+            return match select.tool {
+                Tool::SelectRect => {
+                    let mask = mask_from_rect(width, height, select.start_x, select.start_y, px, py);
+                    self.document.replace_selection(mask)
+                }
                 Tool::SelectLasso => {
                     match select.points.last() {
                         Some(last) if (last.0 - px).hypot(last.1 - py) < 0.5 => {}
                         _ => select.points.push((px, py)),
                     }
-                    mask_from_lasso(width, height, &select.points)
+                    let outline = select.points;
+                    let mask = mask_from_lasso(width, height, &outline);
+                    self.document.replace_selection_polygon(mask, outline)
                 }
-                _ => return false,
+                _ => false,
             };
-            self.last = None;
-            return self.document.replace_selection(mask);
         }
         let open = self.last.take().is_some();
         if !open {
@@ -912,6 +916,11 @@ impl Session {
     /// View-aligned marquee corners in document pixels, when the selection is one.
     pub fn selection_quad(&self) -> Option<[(f32, f32); 4]> {
         self.document.selection_quad()
+    }
+
+    /// Closed lasso polyline in document pixels, when the selection is one.
+    pub fn selection_polygon(&self) -> Option<&[(f32, f32)]> {
+        self.document.selection_polygon()
     }
 
     /// Selects the screen rectangle whose corners are already in document pixels.

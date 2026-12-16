@@ -101,8 +101,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let selectPaintY = 0;
   let selectPaintRaf = 0;
   /**
-   * Screen-space lasso line. Points stay here until release; the mask is
-   * built once on pointer-up, not on every move.
+   * Screen-space lasso. The drawn path plus a straight close back to the
+   * start stay here until release; the mask is built once on pointer-up.
    */
   let lassoPreview: {
     pointerId: number;
@@ -110,6 +110,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     dark: SVGPolylineElement;
     light: SVGPolylineElement;
     committed: string;
+    originX: number;
+    originY: number;
     lastX: number;
     lastY: number;
     tailX: number;
@@ -272,7 +274,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     lassoPreview = null;
   }
 
-  /** Starts an empty screen-space line at the lasso's first point. */
+  /** Starts the screen-space lasso at its first point, already closed on itself. */
   function beginLassoPreview(pointerId: number, x: number, y: number): void {
     clearLassoPreview();
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -290,6 +292,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       dark,
       light,
       committed: `${x * inv},${y * inv} `,
+      originX: x,
+      originY: y,
       lastX: x,
       lastY: y,
       tailX: x,
@@ -299,9 +303,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   }
 
   /**
-   * Extends the lasso line toward the finger.
-   * Samples closer than 2px are skipped; the end of the line still follows
-   * the pointer, and the SVG is written once per frame.
+   * Extends the lasso toward the finger and closes it with a straight segment
+   * back to the start. Samples closer than 2px are skipped; the end of the
+   * line still follows the pointer, and the SVG is written once per frame.
    */
   function noteLassoPoint(x: number, y: number): void {
     const preview = lassoPreview;
@@ -320,7 +324,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       if (!live) return;
       live.raf = 0;
       const inv = 1 / shellScale();
-      const spec = `${live.committed}${live.tailX * inv},${live.tailY * inv}`;
+      const spec = `${live.committed}${live.tailX * inv},${live.tailY * inv} ${live.originX * inv},${live.originY * inv}`;
       live.dark.setAttribute("points", spec);
       live.light.setAttribute("points", spec);
     });

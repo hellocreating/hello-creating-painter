@@ -2884,7 +2884,8 @@ html[data-chrome="float"] {
   z-index: var(--ui-z-float);
 }
 
-/* Freehand lasso line. One SVG write per frame; the mask waits for release. */
+/* Freehand lasso while the pointer is down. Path plus the straight close
+   back to the start. One SVG write per frame; the mask waits for release. */
 .select-lasso-preview {
   position: fixed;
   inset: 0;
@@ -2897,18 +2898,18 @@ html[data-chrome="float"] {
 
 .select-lasso-preview polyline {
   fill: none;
+  stroke-width: 1px;
   stroke-linejoin: round;
-  stroke-linecap: round;
+  stroke-linecap: butt;
+  stroke-dasharray: 4 4;
+  animation: selection-march 12s linear infinite;
 }
 
-.select-lasso-preview .lasso-dark {
-  stroke: #111;
-  stroke-width: 3px;
-}
+.select-lasso-preview .lasso-dark { stroke: #111; }
 
 .select-lasso-preview .lasso-light {
   stroke: #fff;
-  stroke-width: 1.5px;
+  animation-name: selection-march-offset;
 }
 
 .selection-overlay {
@@ -2970,6 +2971,7 @@ html[data-chrome="float"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .select-lasso-preview polyline,
   .selection-ants polygon { animation: none; }
 }
 

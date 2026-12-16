@@ -466,7 +466,23 @@ mod bind {
         format!("#{r:02x}{g:02x}{b:02x}")
     }
 
+    /// JSON fragment `,"name":[x,y,...]` for a stored outline, or empty when absent.
+    fn flat_outline(points: Option<&[(f32, f32)]>, name: &str) -> String {
+        let Some(points) = points else {
+            return String::new();
+        };
+        if points.len() < 3 {
+            return String::new();
+        }
+        let nums: Vec<String> = points
+            .iter()
+            .flat_map(|(px, py)| [px.to_string(), py.to_string()])
+            .collect();
+        format!(",\"{name}\":[{}]", nums.join(","))
+    }
+
     /// JSON `{ active, x, y, width, height }` for the document selection.
+    /// A marquee adds `quad`; a lasso adds `polygon`. Both are document pixels.
     #[wasm_bindgen]
     pub fn core_selection_info() -> String {
         let Ok(guard) = CORE.lock() else {
@@ -480,15 +496,10 @@ mod bind {
         }
         match session.selection_bounds() {
             Some((x, y, width, height)) => {
-                let quad = match session.selection_quad() {
-                    Some(points) => {
-                        let nums: Vec<String> = points.iter().flat_map(|(px, py)| [px.to_string(), py.to_string()]).collect();
-                        format!(",\"quad\":[{}]", nums.join(","))
-                    }
-                    None => String::new(),
-                };
+                let quad = flat_outline(session.selection_quad().as_ref().map(|points| points.as_slice()), "quad");
+                let polygon = flat_outline(session.selection_polygon(), "polygon");
                 format!(
-                    "{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}{quad}}}"
+                    "{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}{quad}{polygon}}}"
                 )
             }
             None => "{\"active\":false}".to_string(),

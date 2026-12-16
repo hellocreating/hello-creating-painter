@@ -124,14 +124,7 @@ class CoreBrushEngine implements WebBrushEngine {
   private remote: PaintBridge | null;
   private chain: Promise<void> = Promise.resolve();
   private layerCache: LayerAnswer = { ok: true, active: "", layers: [] };
-  private selectionCache: {
-    active: boolean;
-    x?: number;
-    y?: number;
-    width?: number;
-    height?: number;
-    quad?: number[];
-  } = { active: false };
+  private selectionCache: SelectionInfo = { active: false };
   private maskCache: Uint8Array | null = null;
   private thumbUrl: { id: string; url: string } | null = null;
   private blitQueue: Presented[] = [];
@@ -842,13 +835,15 @@ class CoreBrushEngine implements WebBrushEngine {
   /** View-aligned marquee corners in document pixels, or null for other selections. */
   selectionQuad(): { x: number; y: number }[] | null {
     const info = this.remote ? this.selectionCache : selectionInfo();
-    const quad = info.quad;
-    if (!info.active || !quad || quad.length < 8) return null;
-    const points: { x: number; y: number }[] = [];
-    for (let i = 0; i + 1 < quad.length; i += 2) {
-      points.push({ x: quad[i] ?? 0, y: quad[i + 1] ?? 0 });
-    }
-    return points;
+    if (!info.active) return null;
+    return pointsFromFlat(info.quad, 4);
+  }
+
+  /** Closed lasso polyline in document pixels, or null when the selection is not one. */
+  selectionPolygon(): { x: number; y: number }[] | null {
+    const info = this.remote ? this.selectionCache : selectionInfo();
+    if (!info.active) return null;
+    return pointsFromFlat(info.polygon, 3);
   }
 
   /**
@@ -1575,24 +1570,33 @@ function toolCode(tool: BrushTool): number {
   }
 }
 
-/** Parses `core_selection_info` JSON into a typed row. */
-function selectionInfo(): {
+type SelectionInfo = {
   active: boolean;
   x?: number;
   y?: number;
   width?: number;
   height?: number;
   quad?: number[];
-} {
+  polygon?: number[];
+};
+
+/**
+ * Pairs a flat `x,y` list into points.
+ * Returns null when there are fewer than `min` points.
+ */
+function pointsFromFlat(flat: number[] | undefined, min: number): { x: number; y: number }[] | null {
+  if (!flat || flat.length < min * 2) return null;
+  const points: { x: number; y: number }[] = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    points.push({ x: flat[i] ?? 0, y: flat[i + 1] ?? 0 });
+  }
+  return points.length >= min ? points : null;
+}
+
+/** Parses `core_selection_info` JSON into a typed row. */
+function selectionInfo(): SelectionInfo {
   try {
-    return JSON.parse(core_selection_info()) as {
-      active: boolean;
-      x?: number;
-      y?: number;
-      width?: number;
-      height?: number;
-      quad?: number[];
-    };
+    return JSON.parse(core_selection_info()) as SelectionInfo;
   } catch {
     return { active: false };
   }
