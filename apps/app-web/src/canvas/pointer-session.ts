@@ -8,7 +8,6 @@
 import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
 import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
-import { createPickLoupe } from "./pick-loupe";
 import type { CanvasViewportHandle } from "./viewport";
 
 /** Paint tools that yield to a still long-press and sample a colour instead. */
@@ -22,7 +21,7 @@ const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
 /**
  * Still hold that becomes an eyedropper instead of a dot.
  * Long enough, and tight enough, that a pause at the start of a stroke
- * does not open the loupe.
+ * does not start a colour sample.
  */
 const HOLD_PICK_MS = 2000;
 /** Movement past this (CSS px) means the user is drawing, not sampling. */
@@ -113,28 +112,27 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     raf: number;
   } | null = null;
   let zoomMarquee: HTMLElement | null = null;
-  const loupe = createPickLoupe();
   /** Dedupes coalesced pointer events per frame on sparse devices. */
   const seenSamples = new Set<string>();
   /**
-   * Toolbar eyedropper drag: loupe is open without a long-press arm.
-   * Long-press temporary pick uses `armed.picking` instead.
+   * Toolbar eyedropper drag, with no long-press arm.
+   * A temporary long-press pick uses `armed.picking` instead.
    */
   let toolPicking = false;
   /** Latest sample waiting to be picked. Newer moves replace it while one pick is in flight. */
-  let pickQueued: { clientX: number; clientY: number; sample: PointerSample } | null = null;
+  let pickQueued: PointerSample | null = null;
   /** True while a pick is waiting on the paint worker. */
   let pickBusy = false;
   /** Resolves when the in-flight pick (if any) has written the colour. */
   let pickDone: Promise<void> = Promise.resolve();
 
   /**
-   * Samples the canvas under the pointer and refreshes the loupe.
-   * The paint worker answers on a later turn, so the loupe updates when the
-   * colour arrives, and a burst of moves keeps only the newest point.
+   * Samples the canvas under the pointer into the engine colour.
+   * The paint worker answers on a later turn. A burst of moves keeps only
+   * the newest point, and nothing is drawn on top of the canvas.
    */
-  function sampleWithLoupe(clientX: number, clientY: number, sample: PointerSample): void {
-    pickQueued = { clientX, clientY, sample };
+  function sampleColor(sample: PointerSample): void {
+    pickQueued = sample;
     if (pickBusy) return;
     pickBusy = true;
     const picker = engine as BrushEngine & {
@@ -148,19 +146,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         return;
       }
       const job = picker.pickColor
-        ? picker.pickColor(next.sample)
+        ? picker.pickColor(next)
         : Promise.resolve(engine.getParams().color);
-      pickDone = job.then((color) => {
-        if (!color) return;
-        loupe.update({
-          clientX: next.clientX,
-          clientY: next.clientY,
-          newColor: color,
-          canvas,
-          canvasX01: next.sample.x,
-          canvasY01: next.sample.y,
-        });
-      }).finally(drain);
+      pickDone = job.finally(drain);
     };
     drain();
   }
@@ -172,23 +160,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     return pending.then(() => whenPickSettled());
   }
 
-  /**
-   * Opens the loupe for an explicit toolbar eyedropper press (no hold delay).
-   */
+  /** Starts an eyedropper drag from the toolbar tool, with no hold delay. */
   function startToolPick(event: PointerEvent, sample: PointerSample): void {
-    const oldColor = engine.getParams().color;
     toolPicking = true;
     activePointerId = event.pointerId;
     drawing = true;
-    loupe.show({
-      clientX: event.clientX,
-      clientY: event.clientY,
-      oldColor,
-      canvas,
-      canvasX01: sample.x,
-      canvasY01: sample.y,
-    });
-    sampleWithLoupe(event.clientX, event.clientY, sample);
+    sampleColor(sample);
   }
 
   /** Converts a pointer event into a normalized sample for the engine. */
@@ -421,10 +398,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function clearArmed(): void {
     if (!armed) return;
     window.clearTimeout(armed.timer);
-    if (armed.picking) {
-      loupe.hide();
-      engine.setParams({ tool: armed.tool });
-    }
+    if (armed.picking) engine.setParams({ tool: armed.tool });
     armed = null;
   }
 
@@ -497,23 +471,14 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
           if (!armed || armed.pointerId !== pointerId || armed.picking) return;
           armed.picking = true;
           const latest = armed.samples[armed.samples.length - 1] || sample;
-          const oldColor = engine.getParams().color;
           engine.setParams({ tool: "eyedropper" });
-          loupe.show({
-            clientX: armed.x,
-            clientY: armed.y,
-            oldColor,
-            canvas,
-            canvasX01: latest.x,
-            canvasY01: latest.y,
-          });
-          sampleWithLoupe(armed.x, armed.y, latest);
+          sampleColor(latest);
         }, HOLD_PICK_MS),
       };
       return;
     }
     if (tool === "eyedropper") {
-      // Sidebar eyedropper: sample immediately with loupe; no long-press gate.
+      // Sidebar eyedropper: sample immediately; no long-press gate.
       startToolPick(event, sampleFromEvent(event));
       return;
     }
@@ -559,11 +524,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
     if (armed && armed.pointerId === event.pointerId) {
       if (armed.picking) {
-        // Drag while picking: keep sampling under the finger and move the loupe.
+        // Drag while picking: keep sampling under the finger.
         // Defer chrome sync to pointer-up so float UI does not thrash every move.
         const latest = sampleFromEvent(event);
         armed.samples.push(latest);
-        sampleWithLoupe(event.clientX, event.clientY, latest);
+        sampleColor(latest);
         return;
       }
       const incoming = freshSamples(samplesFromEvent(event));
@@ -583,9 +548,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
     if (activePointerId !== event.pointerId) return;
     if (toolPicking || engine.getParams().tool === "eyedropper") {
-      // Keep resampling under the tip; beginStroke on eyedropper is one-shot.
-      const latest = sampleFromEvent(event);
-      sampleWithLoupe(event.clientX, event.clientY, latest);
+      // Keep resampling under the tip. The eyedropper does not paint a stroke.
+      sampleColor(sampleFromEvent(event));
       return;
     }
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
@@ -649,7 +613,6 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         const tool = press.tool;
         const cancelled = event.type === "pointercancel";
         void whenPickSettled().then(() => {
-          loupe.hide();
           engine.setParams({ tool });
           if (cancelled) return;
           deps.syncToolbar();
@@ -673,15 +636,14 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     const endedTool = engine.getParams().tool;
     const wasToolPick = toolPicking;
     if (wasToolPick || endedTool === "eyedropper") {
-      // Final sample on release, then dismiss the loupe once that pick lands.
+      // Final sample on release. The toolbar updates once that pick lands.
       const cancelled = event.type === "pointercancel";
-      if (!cancelled) sampleWithLoupe(event.clientX, event.clientY, sampleFromEvent(event));
+      if (!cancelled) sampleColor(sampleFromEvent(event));
       toolPicking = false;
       seenSamples.clear();
       activePointerId = null;
       drawing = false;
       void whenPickSettled().then(() => {
-        loupe.hide();
         if (cancelled) return;
         deps.syncToolbar();
         deps.commitEdit();
@@ -713,10 +675,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     /** Drops an in-flight press or stroke because a second finger took over. */
     cancel(): void {
       clearArmed();
-      if (toolPicking) {
-        loupe.hide();
-        toolPicking = false;
-      }
+      if (toolPicking) toolPicking = false;
       if (selectDrag) {
         selectDrag = null;
         clearSelectMarquee();
@@ -731,11 +690,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       activePointerId = null;
       drawing = false;
     },
-    /** Removes listeners and any zoom / loupe overlay. */
+    /** Removes listeners and any zoom overlay. */
     destroy(): void {
       clearArmed();
       toolPicking = false;
-      loupe.hide();
       zoomDrag = null;
       clearZoomMarquee();
       selectDrag = null;
