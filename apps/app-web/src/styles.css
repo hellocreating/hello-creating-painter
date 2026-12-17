@@ -436,6 +436,9 @@ button.color-pair-slot.is-active {
  * like a sidebar list instead of a floating grid over the workspace.
  * 1px gap over the accent-neutral line colour draws the row dividers. */
 .tool-rail-flyout.is-column {
+  position: fixed;
+  /* Above chrome-shelf (--ui-z-sheet-float) so view/brush flyouts from 收纳 stay on top. */
+  z-index: calc(var(--ui-z-sheet-float) + 1);
   display: flex;
   flex-direction: column;
   align-items: stretch;
