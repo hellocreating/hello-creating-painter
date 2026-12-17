@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 <script setup lang="ts">
 /**
  * Gallery / start page as a Vue component: folder chips, thumbnail grid,

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Index records stored in `library.json`. No clock and no filesystem.
 
 use serde::{Deserialize, Serialize};

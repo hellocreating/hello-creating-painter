@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Dedicated worker that owns the painting `hcp-wasm` Session.
  * The UI thread only posts samples and blits dirty RGBA — dab work stays off-main.
@@ -17,6 +21,7 @@ import init, {
   core_set_tolerance,
   core_layer,
   core_layer_rgba,
+  core_layer_thumb,
   core_load_rgba,
   core_open,
   core_paper_hex,
@@ -66,6 +71,7 @@ export type WorkerRequest =
   | { id: number; op: "lastDirty" }
   | { id: number; op: "frame" }
   | { id: number; op: "frameRect"; x: number; y: number; width: number; height: number }
+  | { id: number; op: "frameTiles"; rects: number[] }
   | { id: number; op: "layer"; command: string }
   | { id: number; op: "undo" }
   | { id: number; op: "redo" }
@@ -76,6 +82,7 @@ export type WorkerRequest =
   | { id: number; op: "documentImport"; bytes: Uint8Array }
   | { id: number; op: "loadRgba"; bytes: Uint8Array }
   | { id: number; op: "layerRgba"; idKey: string }
+  | { id: number; op: "layerThumb"; idKey: string; maxSize: number }
   | { id: number; op: "selectionInfo" }
   | { id: number; op: "selectionMask" }
   | { id: number; op: "selectionInvert" }
@@ -95,8 +102,10 @@ export type WorkerResponse =
 /**
  * Flushes tiles and composites each dirty band.
  * One buffer so the main thread can blit every rectangle from a single transfer.
+ * Selection JSON is fetched only when requested (select tools), avoiding per-batch
+ * JSON string allocation & parsing during regular brush strokes.
  */
-function presentDirty(): { rects: number[]; pixels: Uint8Array; selection: string } {
+function presentDirty(includeSelection = false): { rects: number[]; pixels: Uint8Array; selection?: string } {
   const rects = Array.from(core_dirty_rects());
   const parts: Uint8Array[] = [];
   let total = 0;
@@ -111,7 +120,34 @@ function presentDirty(): { rects: number[]; pixels: Uint8Array; selection: strin
     pixels.set(part, at);
     at += part.length;
   }
-  return { rects, pixels, selection: core_selection_info() };
+  return includeSelection
+    ? { rects, pixels, selection: core_selection_info() }
+    : { rects, pixels };
+}
+
+/** Composites multiple requested document tiles into one transferable buffer. */
+function packTiles(rects: number[]): { rects: number[]; pixels: Uint8Array } {
+  const packedRects: number[] = [];
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (let i = 0; i + 3 < rects.length; i += 4) {
+    const x = rects[i]!;
+    const y = rects[i + 1]!;
+    const w = rects[i + 2]!;
+    const h = rects[i + 3]!;
+    const part = new Uint8Array(core_frame_rect(x, y, w, h));
+    if (part.length !== w * h * 4) continue;
+    packedRects.push(x, y, w, h);
+    parts.push(part);
+    total += part.length;
+  }
+  const pixels = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    pixels.set(part, at);
+    at += part.length;
+  }
+  return { rects: packedRects, pixels };
 }
 
 /** The present buffer is a fresh ArrayBuffer. The DOM lib types it as ArrayBufferLike. */
@@ -151,7 +187,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
           msg.xtilt,
           msg.ytilt,
         );
-        const presented = presentDirty();
+        const isSelect = msg.tool === 7 || msg.tool === 8 || msg.tool === 9;
+        const presented = presentDirty(isSelect);
         return {
           id: msg.id,
           ok: true,
@@ -161,7 +198,7 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "strokeBatch": {
         const painted = core_stroke_batch(msg.phases, msg.coords, msg.colors, msg.tools, msg.flags);
-        const presented = presentDirty();
+        const presented = presentDirty(false);
         return {
           id: msg.id,
           ok: true,
@@ -202,6 +239,15 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         const copy = Uint8Array.from(core_frame_rect(msg.x, msg.y, msg.width, msg.height));
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
+      case "frameTiles": {
+        const packed = packTiles(msg.rects);
+        return {
+          id: msg.id,
+          ok: true,
+          result: packed,
+          transfer: [ownedBuffer(packed.pixels)],
+        };
+      }
       case "layer":
         return { id: msg.id, ok: true, result: core_layer(msg.command) };
       case "undo":
@@ -224,6 +270,10 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_load_rgba(msg.bytes) };
       case "layerRgba": {
         const copy = Uint8Array.from(core_layer_rgba(msg.idKey));
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
+      case "layerThumb": {
+        const copy = Uint8Array.from(core_layer_thumb(msg.idKey, msg.maxSize));
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
       case "selectionInfo":

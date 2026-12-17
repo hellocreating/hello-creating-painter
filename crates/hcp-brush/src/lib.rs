@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Brush session that stamps hokusai `.myb` dabs into an hcp-document layer.
 //!
 //! Shells pass normalized pointer samples. Shape tools still use hard disks.

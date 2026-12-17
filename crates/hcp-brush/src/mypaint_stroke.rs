@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Loads the default `.myb` and maps UI diameter / color / eraser onto hokusai.
 //!
 //! The dock's size is a diameter the user expects to *get*, so it is mapped to

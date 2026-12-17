@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 <script setup lang="ts">
 /**
  * Left tool rail as a Vue component. The first click on a group applies its
@@ -126,9 +132,9 @@ function onGroupClick(group: ToolGroup): void {
   if (isGroupActive(group)) {
     if (group.id === "brush") {
       close();
-      // Second click opens the library, but the engine tool may have drifted
-      // (a colour pick). Re-apply the highlighted brush before toggling.
-      props.bridge.actions.selectEntry?.(entry.id);
+      if (props.bridge.ui.activeEntryId !== entry.id) {
+        props.bridge.actions.selectEntry?.(entry.id);
+      }
       props.bridge.apis.library?.toggle();
       return;
     }
@@ -213,30 +219,32 @@ onBeforeUnmount(() => {
     </template>
 
     <Teleport to="body">
-      <div
-        v-if="flyoutGroup"
-        ref="flyoutEl"
-        class="tool-rail-flyout is-column"
-        role="menu"
-        :aria-label="flyoutGroup.label"
-        :style="{ ...flyoutStyle, position: 'fixed', zIndex: 2000 }"
-      >
-        <button
-          v-for="entry in flyoutGroup.entries"
-          :key="entry.id"
-          type="button"
-          class="tool-rail-flyout-item has-label"
-          :class="{ 'is-active': entry.id === bridge.ui.groupEntries[flyoutGroup.id] }"
-          :data-entry="entry.id"
-          role="menuitem"
-          :aria-label="entry.label"
-          :data-tooltip="entry.label"
-          @click.stop="onPick(entry)"
+      <Transition name="ui-expand-popover">
+        <div
+          v-if="flyoutGroup"
+          ref="flyoutEl"
+          class="tool-rail-flyout is-column"
+          role="menu"
+          :aria-label="flyoutGroup.label"
+          :style="{ ...flyoutStyle, position: 'fixed', zIndex: 2000 }"
         >
-          <span class="tool-rail-flyout-icon-wrap" v-html="toolIconHtml(entry, 'tool-rail-flyout-icon')"></span>
-          <span class="tool-rail-flyout-label">{{ entry.label }}</span>
-        </button>
-      </div>
+          <button
+            v-for="entry in flyoutGroup.entries"
+            :key="entry.id"
+            type="button"
+            class="tool-rail-flyout-item has-label"
+            :class="{ 'is-active': entry.id === bridge.ui.groupEntries[flyoutGroup.id] }"
+            :data-entry="entry.id"
+            role="menuitem"
+            :aria-label="entry.label"
+            :data-tooltip="entry.label"
+            @click.stop="onPick(entry)"
+          >
+            <span class="tool-rail-flyout-icon-wrap" v-html="toolIconHtml(entry, 'tool-rail-flyout-icon')"></span>
+            <span class="tool-rail-flyout-label">{{ entry.label }}</span>
+          </button>
+        </div>
+      </Transition>
     </Teleport>
   </div>
 </template>

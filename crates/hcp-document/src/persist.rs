@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Compact binary snapshot of a [`Document`](super::Document), including undo/redo.
 //!
 //! Format `HCPD` v1: dimensions, paper, layers (RGBA + optional mask), then the

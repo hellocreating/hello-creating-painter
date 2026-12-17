@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Gallery adapter. Index rules live in Rust. Bytes go through `GalleryByteStore`
  * under `doc/{id}/…` and `draft/{id}`. This class does not open OPFS itself.
@@ -6,6 +10,7 @@
 import { base64ToBytes, blobFromBase64, bytesToBase64 } from "./bytes";
 import {
   applyGallery,
+  createHcpcanDraft,
   decodePackageV0,
   decodePackageV1,
   encodePackageV0,
@@ -145,6 +150,8 @@ export class GalleryLibrary {
   private indexRev: number;
   /** Serializes history writes so an undo cannot replace a line still being appended. */
   private historyChain: Promise<void> = Promise.resolve();
+  /** Cached oplog tail state per document so appending lines avoids O(N²) JSON re-parses. */
+  private oplogCache = new Map<string, { lastRev: number; headRev: number }>();
   private makeThumb: ThumbMaker | null;
 
   private constructor(
@@ -401,20 +408,42 @@ export class GalleryLibrary {
   ): Promise<void> {
     const hcpd = hcpdBase64FromDocument(options.document);
     if (!hcpd) throw new Error("draft missing core-history-v1");
-    const created = parseHcpcan(
-      hcpcan(
-        JSON.stringify({
-          op: "create",
-          documentId: docId,
-          width: options.document.width,
-          height: options.document.height,
-          background: options.document.background,
-          documentBase64: hcpd,
-        }),
-      ),
+    const zipBytes = createHcpcanDraft(
+      docId,
+      options.document.width,
+      options.document.height,
+      options.document.background,
+      base64ToBytes(hcpd),
     );
-    await this.putBytes(draftKey(docId), base64ToBytes(created.zipBase64));
+    if (!zipBytes.length) throw new Error("草稿打包失败");
+    await this.putBytes(draftKey(docId), zipBytes);
     await this.writeView(draftViewKey(docId), options.document.view);
+  }
+
+  /**
+   * Stores a pre-packed (or raw `HCPD`) draft directly without base64/JSON overhead.
+   * Callers that zipped on a dedicated worker pass `zipBytes`; otherwise falls back to binary wasm.
+   */
+  async saveDraftRaw(
+    docId: string,
+    options: {
+      width: number;
+      height: number;
+      background: string;
+      hcpdBytes?: Uint8Array;
+      zipBytes?: Uint8Array;
+      view?: AbccanDocumentV1["view"];
+    },
+  ): Promise<void> {
+    const zipBytes =
+      options.zipBytes && options.zipBytes.length > 0
+        ? options.zipBytes
+        : options.hcpdBytes && options.hcpdBytes.length > 0
+          ? createHcpcanDraft(docId, options.width, options.height, options.background, options.hcpdBytes)
+          : null;
+    if (!zipBytes || !zipBytes.length) throw new Error("草稿打包失败");
+    await this.putBytes(draftKey(docId), zipBytes);
+    await this.writeView(draftViewKey(docId), options.view);
   }
 
   /** Reads the draft left by an interrupted session, if any. */
@@ -510,16 +539,23 @@ export class GalleryLibrary {
     return run;
   }
 
-  /** Appends lines to the oplog file. The project zip is left for explicit save. */
+  /** Appends lines to the oplog file without re-parsing prior JSON lines on every pen-up. */
   private async writeHistoryLines(
     docId: string,
     lines: { kind: "stroke" | "layer" | "checkpoint"; payload: object; timelapse: boolean }[],
   ): Promise<void> {
     const key = oplogKey(docId);
     const current = await this.store.read(key);
-    const existing = current ? parseOplog(current.bytes) : [];
-    let parent = (await this.readOplogHead(docId)) ?? existing.at(-1)?.rev ?? 0;
-    let rev = existing.reduce((max, line) => Math.max(max, line.rev), 0);
+    let cached = this.oplogCache.get(docId);
+    if (!cached) {
+      const existing = current ? parseOplog(current.bytes) : [];
+      const lastRev = existing.reduce((max, line) => Math.max(max, line.rev), 0);
+      const headRev = (await this.readOplogHead(docId)) ?? existing.at(-1)?.rev ?? 0;
+      cached = { lastRev, headRev };
+      this.oplogCache.set(docId, cached);
+    }
+    let parent = cached.headRev;
+    let rev = cached.lastRev;
     const encoded = lines.map((line) => {
       rev += 1;
       const row = JSON.stringify({
@@ -532,12 +568,24 @@ export class GalleryLibrary {
       parent = rev;
       return row;
     });
-    const previous = current ? new TextDecoder().decode(current.bytes) : "";
-    const next = previous
-      ? `${previous.replace(/\n?$/, "\n")}${encoded.join("\n")}\n`
-      : `${encoded.join("\n")}\n`;
-    await this.putBytes(key, new TextEncoder().encode(next));
-    await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(rev)));
+    const encoder = new TextEncoder();
+    const prevBytes = current?.bytes;
+    const needsNewline = Boolean(
+      prevBytes && prevBytes.length > 0 && prevBytes[prevBytes.length - 1] !== 0x0a,
+    );
+    const tailBytes = encoder.encode(`${needsNewline ? "\n" : ""}${encoded.join("\n")}\n`);
+    let nextBytes: Uint8Array;
+    if (prevBytes && prevBytes.length > 0) {
+      nextBytes = new Uint8Array(prevBytes.length + tailBytes.length);
+      nextBytes.set(prevBytes, 0);
+      nextBytes.set(tailBytes, prevBytes.length);
+    } else {
+      nextBytes = tailBytes;
+    }
+    await this.store.write(key, nextBytes, current?.rev ?? 0);
+    await this.putBytes(oplogHeadKey(docId), encoder.encode(String(rev)));
+    cached.lastRev = rev;
+    cached.headRev = rev;
   }
 
   /** Reads the oplog head. Missing means “follow every stored line”. */
@@ -558,6 +606,8 @@ export class GalleryLibrary {
       const current = (await this.readOplogHead(docId)) ?? lines[lines.length - 1]!.rev;
       const next = direction < 0 ? parentOf(lines, current) : latestChild(lines, current);
       await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(next)));
+      const lastRev = lines.reduce((max, line) => Math.max(max, line.rev), 0);
+      this.oplogCache.set(docId, { lastRev, headRev: next });
       return;
     }
     const key = historyKey(docId);

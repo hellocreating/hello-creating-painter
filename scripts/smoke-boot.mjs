@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Production-boot smoke: serve apps/app-web/dist, open the gallery, assert
  * there is no 「启动失败」 banner and the page console has no TDZ errors.

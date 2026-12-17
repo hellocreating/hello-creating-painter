@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Still-image dock collapse. The left tool rail and the right panel fold to a
  * strip, and that choice is remembered for the still studio only.

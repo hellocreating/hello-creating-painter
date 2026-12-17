@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Blocking confirmation dialog (design language §4.4, level L3) and the
  * replacement for `window.confirm`.

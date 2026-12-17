@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /// <reference types="vite/client" />
 
 /** Lets TypeScript import single-file Vue components. */

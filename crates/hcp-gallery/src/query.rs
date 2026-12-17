@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Read-only views. Cover eligibility is applied here so callers never reimplement it.
 
 use serde_json::{json, Value};

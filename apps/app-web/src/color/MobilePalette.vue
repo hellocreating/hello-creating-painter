@@ -1,4 +1,10 @@
 <!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
   Vue port of mobile-palette.ts plus its markup: the Sketchbook-style colour
   puck floating over the canvas that expands into the palette sheet. Open
   state is local; the controller steers it via bridge.apis.mobilePalette and
@@ -111,10 +117,11 @@ onBeforeUnmount(() => {
     <div
       id="mobilePaletteSheet"
       ref="sheetEl"
-      class="mobile-palette-sheet"
+      class="mobile-palette-sheet ui-expand is-sheet"
       role="dialog"
       aria-label="调色板"
       :aria-hidden="!open"
+      :data-expand="open ? 'open' : 'closed'"
       @click.stop
     >
       <header class="mobile-palette-head">

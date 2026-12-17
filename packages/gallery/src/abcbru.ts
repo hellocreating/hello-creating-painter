@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Web wrappers around the `.abcbru` codec in `hcp-file`.
  * File and Blob stay here; validation does not.

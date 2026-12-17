@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! One open document plus the stroke the shell is currently dragging.
 //!
 //! `hcp-wasm` and `hcp-ffi` both call these methods. Brush and eraser dabs come
@@ -6,6 +10,8 @@
 //! Layering rule: hokusai is touched from `apply_brush_sample` only. Everything
 //! above it here — when brush settings are applied, when atomics open, what a
 //! dirty rect is, what a shape preview costs — is this crate's job.
+
+use std::collections::HashMap;
 
 use hcp_document::{Document, LayerView};
 use hokusai::{Brush, BrushState, TiledSurface};
@@ -119,6 +125,8 @@ impl BrushStyle {
 /// The stroke currently being dragged.
 struct StrokeRuntime {
     brush: Brush,
+    /// Parsed built-in presets kept across switches so changing brush skips JSON parsing.
+    preset_cache: HashMap<String, Brush>,
     brush_state: BrushState,
     surface: LayerTileSurface,
     /// Style last pushed into `brush`; `None` forces a re-apply.
@@ -136,8 +144,11 @@ impl StrokeRuntime {
     fn new() -> Self {
         let brush = load_default_brush();
         let opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
+        let mut preset_cache = HashMap::new();
+        preset_cache.insert("classic/pen".to_string(), brush.clone());
         Self {
             brush,
+            preset_cache,
             brush_state: BrushState::default(),
             surface: LayerTileSurface::new(),
             style: None,
@@ -145,6 +156,16 @@ impl StrokeRuntime {
             hardness_override: None,
             bounds: None,
         }
+    }
+
+    /// Looks up a built-in preset in cache, parsing `.myb` JSON only on first use.
+    fn load_cached(&mut self, id: &str) -> Option<Brush> {
+        if let Some(cached) = self.preset_cache.get(id) {
+            return Some(cached.clone());
+        }
+        let parsed = crate::presets::load_preset(id)?;
+        self.preset_cache.insert(id.to_string(), parsed.clone());
+        Some(parsed)
     }
 
     /// Swaps in a freshly loaded preset and forgets dab state from the previous one.
@@ -274,7 +295,7 @@ impl Session {
                 true
             }
             other => {
-                let Some(brush) = crate::presets::load_preset(other) else {
+                let Some(brush) = self.stroke.load_cached(other) else {
                     return false;
                 };
                 self.stroke.install(brush);
@@ -983,6 +1004,32 @@ impl Session {
     /// Straight RGBA of one paint layer, if it exists.
     pub fn layer_rgba(&self, id: &str) -> Option<Vec<u8>> {
         self.document.layer_rgba(id)
+    }
+
+    /// Downsampled straight RGBA thumbnail for one paint layer, fitting within `max_size`.
+    /// Returns `(thumb_width, thumb_height, rgba_bytes)` so hosts avoid transferring full-layer buffers.
+    pub fn layer_thumb_rgba(&self, id: &str, max_size: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let rgba = self.document.layer_rgba(id)?;
+        let (w, h) = self.size();
+        if w == 0 || h == 0 || max_size == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
+            return None;
+        }
+        let scale = (max_size as f32 / w.max(h) as f32).min(1.0);
+        let tw = ((w as f32 * scale).round() as u32).max(1);
+        let th = ((h as f32 * scale).round() as u32).max(1);
+        let mut out = vec![0u8; (tw as usize) * (th as usize) * 4];
+        for y in 0..th {
+            let sy = ((y as u64 * h as u64) / th as u64).min((h - 1) as u64) as usize;
+            let row_src = sy * w as usize;
+            let row_dst = (y as usize) * (tw as usize);
+            for x in 0..tw {
+                let sx = ((x as u64 * w as u64) / tw as u64).min((w - 1) as u64) as usize;
+                let src = (row_src + sx) * 4;
+                let dst = (row_dst + x as usize) * 4;
+                out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+            }
+        }
+        Some((tw, th, out))
     }
 
     /// Active layer id.

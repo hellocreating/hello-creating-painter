@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Desktop "app" scaling: dock chrome keeps its fixed design layout and the
  * whole shell scales down uniformly when the window is narrower than the

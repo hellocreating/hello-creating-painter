@@ -1,4 +1,10 @@
 <!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
   Vue port of chrome-layout.ts: the flexible chrome buttons between the tool
   rail and the docks. Brush and eraser stay on the rail; everything else can
   sit on the rail or inside the shelf, and that choice plus the order is
@@ -305,9 +311,24 @@ function onShelfClick(event: MouseEvent): void {
 watch(shelfOpen, (open) => {
   if (open) void placePopover();
 });
-/** Entering edit mode opens the shelf so items can be dragged out of it. */
+
+/**
+ * True if the shelf was already open when layout edit began. Leaving edit
+ * closes the popover only when it was forced open for editing.
+ */
+let shelfWasOpenBeforeEdit = false;
+
+/**
+ * Entering edit opens the shelf so items can be dragged out of it.
+ * Leaving edit restores the prior open state (closes if it was closed).
+ */
 watch(editing, (on) => {
-  if (on && showShelfBtn.value) openShelf();
+  if (on) {
+    shelfWasOpenBeforeEdit = shelfOpen.value;
+    if (showShelfBtn.value) openShelf();
+    return;
+  }
+  if (!shelfWasOpenBeforeEdit) shelfOpen.value = false;
 });
 /** The shelf button vanishes when nothing is shelved outside edit mode. */
 watch(showShelfBtn, (show) => {
@@ -622,6 +643,7 @@ function cleanupTouchDrag(): void {
 
   <!-- Shelf popover: shelved rows with labels, teleported beside the button. -->
   <Teleport to="body">
+    <Transition name="ui-expand-popover">
     <div
       v-if="shelfOpen && showShelfBtn"
       ref="popoverEl"
@@ -669,5 +691,6 @@ function cleanupTouchDrag(): void {
         </div>
       </div>
     </div>
+    </Transition>
   </Teleport>
 </template>

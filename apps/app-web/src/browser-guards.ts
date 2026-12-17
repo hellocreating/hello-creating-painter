@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Disables browser chrome that fights a painting shell: page pinch-zoom,
  * Safari double-tap zoom, ctrl/cmd+wheel zoom, text selection callouts, and

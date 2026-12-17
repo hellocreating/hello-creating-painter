@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 <script setup lang="ts">
 /**
  * Still-workspace shell as a Vue template: topbar, docks, canvas stage and the
@@ -204,7 +210,7 @@ defineExpose({ rootEl });
               >
                 <span v-html="iconHtml('settings')"></span>
               </button>
-              <div id="topbarMoreMenu" class="topbar-more-menu">
+              <div id="topbarMoreMenu" class="topbar-more-menu ui-expand is-sheet" data-expand="closed">
                 <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
                   <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
@@ -234,22 +240,28 @@ defineExpose({ rootEl });
             </button>
             <span class="tolerance-bar-label">容差</span>
             <div
-              v-show="!toleranceCollapsed"
-              class="tolerance-slider"
-              role="slider"
-              tabindex="0"
-              aria-label="容差"
-              aria-valuemin="1"
-              aria-valuemax="255"
-              :aria-valuenow="bridge.ui.tolerance"
-              @pointerdown="onToleranceDown"
-              @pointermove="onToleranceMove"
-              @pointerup="onToleranceUp"
-              @pointercancel="onToleranceUp"
-              @keydown="onToleranceKey"
+              class="tolerance-fold-slot ui-expand is-fold"
+              :data-expand="toleranceCollapsed ? 'closed' : 'open'"
             >
-              <span class="tolerance-slider-fill" :style="{ width: toleranceFill }"></span>
-              <span class="tolerance-slider-thumb" :style="{ left: toleranceFill }"></span>
+              <div class="ui-expand-fold-inner">
+                <div
+                  class="tolerance-slider"
+                  role="slider"
+                  tabindex="0"
+                  aria-label="容差"
+                  aria-valuemin="1"
+                  aria-valuemax="255"
+                  :aria-valuenow="bridge.ui.tolerance"
+                  @pointerdown="onToleranceDown"
+                  @pointermove="onToleranceMove"
+                  @pointerup="onToleranceUp"
+                  @pointercancel="onToleranceUp"
+                  @keydown="onToleranceKey"
+                >
+                  <span class="tolerance-slider-fill" :style="{ width: toleranceFill }"></span>
+                  <span class="tolerance-slider-thumb" :style="{ left: toleranceFill }"></span>
+                </div>
+              </div>
             </div>
             <span class="tolerance-bar-value">{{ bridge.ui.tolerance }}</span>
           </div>
@@ -263,6 +275,7 @@ defineExpose({ rootEl });
                 <div id="canvasStageSurface" class="canvas-stage-surface">
                   <canvas id="drawCanvas" width="1920" height="1080"></canvas>
                 </div>
+                <canvas id="tileViewportCanvas" class="tile-viewport-canvas" hidden></canvas>
               </div>
             </div>
           </div>

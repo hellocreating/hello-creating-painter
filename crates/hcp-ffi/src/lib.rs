@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! C ABI used by Windows, macOS, Linux, iOS, Android and Harmony shells.
 //!
 //! Every call takes pointers and lengths and writes into a caller-owned buffer.

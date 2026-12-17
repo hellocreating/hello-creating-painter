@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Still-image document: layers of straight RGBA8, undo, and source-over.
 //!
 //! This crate does not read the disk, a canvas, or a browser. `hcp-brush`

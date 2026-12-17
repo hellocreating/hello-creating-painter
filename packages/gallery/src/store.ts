@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Byte store the web gallery uses. Native shells keep the same keys as
  * relative paths. This file does not open IndexedDB.

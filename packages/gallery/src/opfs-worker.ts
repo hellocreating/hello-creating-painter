@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * OPFS calls that the page thread is not allowed to make.
  * Some browsers throw SecurityError from `getFileHandle` on the page, and the

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Axis-aligned line, rectangle, ellipse, and linear gradient stamps. Coordinates are pixel space.
 
 use crate::stamp_disk;

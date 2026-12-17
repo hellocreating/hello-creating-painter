@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Zoom, pan and rotation for a still document.
 //!
 //! The numbers are platform-neutral. A shell measures its window, calls these

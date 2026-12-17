@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! C ABI for the still-image core. One session per process.
 //!
 //! The composite frame is the only bulk buffer. Stroke inputs are plain numbers

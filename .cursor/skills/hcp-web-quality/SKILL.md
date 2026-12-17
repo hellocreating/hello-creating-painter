@@ -1,4 +1,8 @@
 ---
+# SPDX-FileCopyrightText: 2026 2026 baitang_bt
+#
+# SPDX-License-Identifier: MPL-2.0
+
 name: hcp-web-quality
 description: Hello Creating Painter web quality gates: TDZ/let ordering, ESLint, madge cycles, Playwright boot smoke.
 ---

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Encodes sampled frame canvases to WebM, optionally converting to mp4/mov via ffmpeg.
  */

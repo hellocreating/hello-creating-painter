@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # HCP 插件 API 设计（草案 v0.1）
 
 > **状态：** 设计草案，尚未实现。目标阶段 **P5（Pyawa 插件宿主）**。

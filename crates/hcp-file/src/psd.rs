@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Photoshop `.psd` interchange. Default save stays `.hcpcan`.
 //!
 //! Reads and writes 8-bit RGB documents: raw, PackBits (RLE), and ZIP channel

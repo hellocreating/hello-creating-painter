@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Index transitions. Each command takes a caller-supplied timestamp.
 //! Permanent delete is the only command that asks the shell to drop bytes.
 

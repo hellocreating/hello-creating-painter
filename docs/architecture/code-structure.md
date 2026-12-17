@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # HCP 代码结构说明
 
 > **更新时间：** 2026-12-16 22:19 +0800  
@@ -186,7 +192,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 | [`mvp-board.md`](../mvp-board.md) | Web 画板验收 |
 | [`portable-core.md`](portable-core.md) | 七端复用与切片 |
 | [`plugin-api.md`](plugin-api.md) | 插件 API 草案（未实现） |
-| [`brush-engine-improve.md`](brush-engine-improve.md) 等 | 笔刷改进 / 检查 |
+| [`brush-engine-improve.md`](brush-engine-improve.md) / [`brush-feel.md`](brush-feel.md) 等 | 笔刷改进 / 手感调研 / 检查 |
 | [`web-ui-design-language.md`](../web-ui-design-language.md) / [`ui-roadmap.md`](../ui-roadmap.md) | UI |
 | **本文** | 目录与落点速查 |
 

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! `.hcpcan` operation log.
 //!
 //! A zip of `manifest.json` (rewritten) and `ops.jsonl` (append-only).
@@ -16,6 +20,29 @@ const MANIFEST_NAME: &str = "manifest.json";
 const OPS_NAME: &str = "ops.jsonl";
 /// Current document snapshot (HCPD bytes) rewritten on save.
 const DOCUMENT_NAME: &str = "document.hcpd";
+
+/// Builds a draft `.hcpcan` zip directly from raw `HCPD` bytes without base64/JSON
+/// overhead, using fast deflate so autosave stays off the critical path.
+pub fn create_draft_zip_bytes(
+    document_id: &str,
+    width: u32,
+    height: u32,
+    background: &str,
+    document: &[u8],
+) -> Result<Vec<u8>, String> {
+    if document_id.is_empty() {
+        return Err("missing_documentId".to_string());
+    }
+    let manifest = json!({
+        "format": "hcpcan",
+        "version": 1,
+        "documentId": document_id,
+        "canvas": { "width": width, "height": height, "background": background },
+        "head": 0,
+        "saved": { "rev": 0, "docSha256": sha256_hex(document) }
+    });
+    encode_zip_with_compression(&manifest.to_string(), b"", Some(document), Compression::fast())
+}
 
 /// Runs one history command and returns a JSON envelope. `zipBase64` is the new archive.
 pub fn hcpcan_json(request: &str) -> String {
@@ -278,13 +305,23 @@ fn fail(error: &str) -> String {
 
 /// Writes manifest, ops, and optional document snapshot. `ops` keeps its newlines.
 fn encode_zip(manifest: &str, ops: &[u8], document: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    encode_zip_with_compression(manifest, ops, document, Compression::default())
+}
+
+/// Writes a `.hcpcan` zip using the caller-selected deflate compression level.
+fn encode_zip_with_compression(
+    manifest: &str,
+    ops: &[u8],
+    document: Option<&[u8]>,
+    level: Compression,
+) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     let mut count = 0u16;
-    write_member(&mut out, &mut central, &mut count, MANIFEST_NAME, manifest.as_bytes())?;
-    write_member(&mut out, &mut central, &mut count, OPS_NAME, ops)?;
+    write_member(&mut out, &mut central, &mut count, MANIFEST_NAME, manifest.as_bytes(), level)?;
+    write_member(&mut out, &mut central, &mut count, OPS_NAME, ops, level)?;
     if let Some(bytes) = document {
-        write_member(&mut out, &mut central, &mut count, DOCUMENT_NAME, bytes)?;
+        write_member(&mut out, &mut central, &mut count, DOCUMENT_NAME, bytes, level)?;
     }
     let central_offset = out.len() as u32;
     out.extend_from_slice(&central);
@@ -307,8 +344,9 @@ fn write_member(
     count: &mut u16,
     name: &str,
     bytes: &[u8],
+    level: Compression,
 ) -> Result<(), String> {
-    let (method, stored) = compress(bytes)?;
+    let (method, stored) = compress(bytes, level)?;
     let offset = out.len() as u32;
     let crc = crc32(bytes);
     let name_bytes = name.as_bytes();
@@ -349,8 +387,8 @@ fn write_member(
 }
 
 /// Deflates when that is smaller. Otherwise stores the bytes as they are.
-fn compress(bytes: &[u8]) -> Result<(u16, Vec<u8>), String> {
-    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+fn compress(bytes: &[u8], level: Compression) -> Result<(u16, Vec<u8>), String> {
+    let mut encoder = DeflateEncoder::new(Vec::new(), level);
     encoder.write_all(bytes).map_err(|err| err.to_string())?;
     let deflated = encoder.finish().map_err(|err| err.to_string())?;
     if deflated.len() < bytes.len() {
@@ -421,15 +459,30 @@ fn inflate(method: u16, stored: &[u8], uncomp_size: usize) -> Result<Vec<u8>, St
     Ok(bytes)
 }
 
-/// ISO-HDLC CRC-32 used by zip local headers.
+/// Standard IEEE 802.3 CRC-32 lookup table generated at compile time.
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
+/// ISO-HDLC CRC-32 used by zip local headers (table-driven).
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
     for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
-        }
+        let idx = ((crc ^ u32::from(byte)) & 0xff) as usize;
+        crc = (crc >> 8) ^ CRC32_TABLE[idx];
     }
     !crc
 }
@@ -548,5 +601,24 @@ mod tests {
         assert_eq!(got, doc);
         let saved_value: Value = serde_json::from_str(&saved).unwrap();
         assert_eq!(saved_value["docSha256"].as_str().unwrap().len(), 64);
+    }
+
+    #[test]
+    fn crc32_matches_ieee_standard_vector() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+
+    #[test]
+    fn create_draft_zip_bytes_round_trips_through_read() {
+        let doc = vec![0x42u8; 4096];
+        let zip = create_draft_zip_bytes("draft-doc", 640, 480, "#ffffff", &doc).unwrap();
+        let read = hcpcan_json(&json!({
+            "op": "read",
+            "zipBase64": STANDARD.encode(&zip)
+        }).to_string());
+        let value: Value = serde_json::from_str(&read).unwrap();
+        assert_eq!(value["ok"], true);
+        let got = STANDARD.decode(value["documentBase64"].as_str().unwrap()).unwrap();
+        assert_eq!(got, doc);
     }
 }

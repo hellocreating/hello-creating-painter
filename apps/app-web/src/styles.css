@@ -1,8 +1,20 @@
+/*
+ * SPDX-FileCopyrightText: 2026 baitang_bt
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ */
+
 /* Inkmesh workspace chrome (dock / tool-rail / layers).
  * Import order matters: tokens first, then the two vendor sheets that read them. */
 @import "./vendor/ink-ui/ui-tokens.css";
 @import "./vendor/ink-ui/collab-workspace.css";
 @import "./vendor/ink-ui/drawing-board.css";
+@import "./ui/expand-motion.css";
+
+/* Dock collapse: animate column widths (content still toggles display). */
+#collabWorkspace {
+  transition: grid-template-columns var(--ui-dur) var(--ui-ease);
+}
 
 /* App shell: fill viewport like inkmesh room-screen. */
 html,
@@ -169,9 +181,9 @@ html[data-chrome="dock"] body {
   background: var(--ui-panel-3);
 }
 
-/* —— 前景 / 背景色对（§3.4「双层用切角区分」）——
- * Krita / Photoshop 的叠放式色块：前面是当前编辑的槽，后面是另一槽；
- * 右上角小箭头交换两色，点任一色块切换编辑目标。 */
+/* —— 前景 / 背景色对 ——
+ * 叠放式圆角色块：前面是当前编辑的槽，后面是另一槽；
+ * 点后景色块把该色换到前面并选中，点前景色块只选中前景。 */
 .color-top-row {
   display: flex;
   align-items: center;
@@ -199,20 +211,28 @@ html[data-chrome="dock"] body {
 
 .color-pair {
   position: relative;
-  width: 62px;
+  width: 58px;
   height: 58px;
 }
 
-.color-pair-slot {
+/*
+ * 必须压过 collab-workspace 的 `.room-screen button { border-radius: 0;
+ * box-shadow: none }`（(0,1,1)），否则色块会一直算成直角。
+ */
+.room-screen button.color-pair-slot,
+.settings-modal button.color-pair-slot,
+.room-panel-modal button.color-pair-slot,
+button.color-pair-slot {
   position: absolute;
   width: 38px;
   height: 38px;
   padding: 0;
   border: 1px solid var(--ui-line-strong);
+  border-radius: calc(var(--ui-radius-card) * 2);
   background: none;
   cursor: pointer;
-  /* 面板色分离环把前后两层分开：同色相邻时不至于糊成一整块（outline 不占布局） */
-  outline: 2px solid var(--ui-panel);
+  overflow: hidden;
+  box-shadow: 0 0 0 2px var(--ui-panel);
 }
 
 .color-pair-slot[data-slot="fg"] {
@@ -224,60 +244,33 @@ html[data-chrome="dock"] body {
 .color-pair-slot[data-slot="bg"] {
   left: 20px;
   top: 20px;
-  /* 切角：后层读作「另一块」，而不是前层的延伸 */
-  clip-path: polygon(12px 0, 100% 0, 100% 100%, 0 100%, 0 12px);
 }
 
 .color-pair-slot:hover {
   border-color: var(--ui-line-control);
 }
 
-.color-pair-slot:active,
-.color-pair-slot.is-active {
+.room-screen button.color-pair-slot:active,
+.room-screen button.color-pair-slot.is-active,
+.room-screen button.color-pair-slot:focus,
+.room-screen button.color-pair-slot:focus-visible,
+.settings-modal button.color-pair-slot:active,
+.settings-modal button.color-pair-slot.is-active,
+.room-panel-modal button.color-pair-slot:active,
+.room-panel-modal button.color-pair-slot.is-active,
+button.color-pair-slot:active,
+button.color-pair-slot.is-active {
   border-color: var(--ui-accent);
-  box-shadow: inset 0 0 0 1px var(--ui-accent);
+  box-shadow:
+    0 0 0 2px var(--ui-panel),
+    inset 0 0 0 1px var(--ui-accent);
 }
 
 .color-pair-fill {
   position: absolute;
   inset: 0;
   display: block;
-}
-
-.color-pair-swap {
-  position: absolute;
-  left: 42px;
-  top: 0;
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-panel-2);
-  color: var(--ui-muted);
-  cursor: pointer;
-}
-
-/* 视觉 20px，命中区撑到 32px（§3.1 指针下限）；不占额外布局空间 */
-.color-pair-swap::after {
-  content: "";
-  position: absolute;
-  inset: -6px;
-}
-
-.color-pair-swap:hover {
-  background: var(--ui-panel-3);
-  color: var(--ui-text);
-}
-
-.color-pair-swap:active {
-  box-shadow: inset 0 0 0 1px var(--ui-accent);
-}
-
-.color-pair-swap-icon {
-  font-size: var(--ui-icon-sm);
+  border-radius: inherit;
 }
 
 /* 最近颜色：色带式小色块（Krita 的 palette strip），比大格子省一半高度 */
@@ -619,6 +612,7 @@ html[data-chrome="dock"] body {
 
 .layer-fold-icon {
   font-size: var(--ui-icon-sm);
+  transition: transform var(--ui-dur) var(--ui-ease);
 }
 
 /* Folder glyph inside the preview square (groups have no pixels to show). */
@@ -815,11 +809,11 @@ html[data-chrome="dock"] body {
   opacity: 0.7;
 }
 
-/* Secondary menu: floats beside the preview it was opened from. */
+/* Secondary menu: floats beside the preview; Vue Transition mounts it. */
 .layer-detail {
   position: fixed;
   z-index: var(--ui-z-sheet-float);
-  display: none;
+  display: flex;
   flex-direction: column;
   width: 236px;
   padding: var(--ui-space-3);
@@ -827,10 +821,6 @@ html[data-chrome="dock"] body {
   background: var(--ui-panel);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-2);
-}
-
-.layer-detail.is-open {
-  display: flex;
 }
 
 .layer-detail-head {
@@ -1051,6 +1041,52 @@ html[data-chrome="dock"] body {
   outline-offset: -2px;
 }
 
+/* High-zoom tiled viewport canvas: screen-sized surface that replaces the
+ * CSS-scaled `#drawCanvas` layer at extreme zoom so mobile compositors never
+ * rasterize 20x–32x scaled full-document textures. */
+.tile-viewport-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  display: block;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.tile-viewport-canvas[hidden] {
+  display: none;
+}
+
+.canvas-stage.is-tiled-viewport #drawCanvas {
+  display: none !important;
+}
+
+.canvas-stage.is-tiled-viewport .canvas-stage-surface {
+  background: transparent !important;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.canvas-stage.is-tiled-viewport .selection-actions-bar {
+  pointer-events: auto;
+}
+
+.canvas-stage.has-brush-cursor .tile-viewport-canvas {
+  cursor: none;
+}
+
+.canvas-stage.is-pan-ready .tile-viewport-canvas {
+  cursor: grab;
+}
+
+.canvas-stage.is-pan-ready.is-panning .tile-viewport-canvas {
+  cursor: grabbing;
+}
+
 /* —— 画布优先（P1）：手机和平板的左下撤销 / 重做与隐藏界面 ——
  * 浮窗布局把「撤销 / 重做」放到拇指区；顶栏那一对藏起来，只留一处。
  * 隐藏界面时 chrome 淡出、网格塌缩，画布拿到整宽，恢复角标是唯一出口。 */
@@ -1253,14 +1289,14 @@ html[data-chrome="float"] {
     opacity: 1;
   }
 
-  /* Opens under the puck so the card stays in the top-right corner. */
+  /* Opens under the puck; expand motion owns show/hide (no display toggle). */
   .mobile-palette-sheet {
     position: absolute;
     top: calc(36px + 8px + 46px + 8px);
     right: 8px;
     bottom: auto;
     z-index: var(--ui-z-sheet);
-    display: none;
+    display: flex;
     flex-direction: column;
     gap: var(--ui-space-2);
     /* Bigger than the old 300×55vh card; must fit without sheet scrolling. */
@@ -1275,10 +1311,6 @@ html[data-chrome="float"] {
     backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
     -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
     box-shadow: var(--ui-shadow-2);
-  }
-
-  .mobile-palette.is-open .mobile-palette-sheet {
-    display: flex;
   }
 
   .mobile-palette-head {
@@ -1346,12 +1378,6 @@ html[data-chrome="float"] {
   .mobile-palette-hero-pair .color-pair-slot[data-slot="bg"] {
     left: 22px;
     top: 22px;
-  }
-
-  .mobile-palette-hero-pair .color-pair-swap {
-    left: 50px;
-    width: 24px;
-    height: 24px;
   }
 
   .mobile-palette-hero-side {
@@ -1496,10 +1522,11 @@ html[data-chrome="float"] {
     z-index: var(--ui-z-sheet);
   }
 
+  /* Expand motion owns show/hide (data-expand); keep flex layout always. */
   .mobile-layers-sheet {
     position: fixed;
     z-index: calc(var(--ui-z-tooltip) - 1);
-    display: none;
+    display: flex;
     flex-direction: column;
     width: min(272px, calc(100vw - 24px));
     /* §9.3: floating sheets stay under 55% of the viewport height. */
@@ -1510,10 +1537,6 @@ html[data-chrome="float"] {
     backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
     -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
     box-shadow: var(--ui-shadow-2);
-  }
-
-  .mobile-panel-rail.is-open .mobile-layers-sheet {
-    display: flex;
   }
 
   .mobile-layers-head {
@@ -2034,9 +2057,9 @@ html[data-chrome="float"] .gallery-selection-bar {
     min-height: var(--ui-hit-touch);
   }
 
-  /* 触控下色块与交换键一起长到 44，叠放关系保持不变。 */
+  /* 触控下色块长到 44，叠放关系保持不变。 */
   .color-pair {
-    width: 76px;
+    width: 66px;
     height: 66px;
   }
 
@@ -2048,18 +2071,6 @@ html[data-chrome="float"] .gallery-selection-bar {
   .color-pair-slot[data-slot="bg"] {
     left: 22px;
     top: 22px;
-    clip-path: polygon(14px 0, 100% 0, 100% 100%, 0 100%, 0 14px);
-  }
-
-  .color-pair-swap {
-    left: 48px;
-    width: 28px;
-    height: 28px;
-  }
-
-  /* 28px 视觉 + 8px 外扩 = 44px 命中区 */
-  .color-pair-swap::after {
-    inset: -8px;
   }
 
   .mobile-palette-close {
@@ -3094,8 +3105,10 @@ html[data-debug="1"] .engine-switch {
   display: inline-flex;
 }
 
+/* Expand motion (data-expand) owns show/hide; keep flex layout always.
+ * Square top (seats under the cluster), rounded bottom corners (card). */
 .topbar-more-menu {
-  display: none;
+  display: flex;
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
@@ -3106,12 +3119,9 @@ html[data-debug="1"] .engine-switch {
   padding: 8px;
   background: var(--ui-panel);
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control, 8px);
+  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
   box-shadow: var(--ui-shadow-2);
-}
-
-.topbar-more.is-open .topbar-more-menu {
-  display: flex;
+  transform-origin: top right;
 }
 
 /* 设置浮窗：左侧分类 + 右侧内容。 */
@@ -3514,8 +3524,11 @@ html[data-chrome="float"] .tolerance-bar.is-on {
   height: 16px;
 }
 
-.tolerance-bar.is-collapsed .tolerance-slider {
-  display: none;
+/* Fold motion owns the slider height; keep the value chip always visible. */
+.tolerance-fold-slot {
+  flex: none;
+  align-self: stretch;
+  display: grid;
 }
 
 .tolerance-bar-label {

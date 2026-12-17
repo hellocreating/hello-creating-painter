@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Web gallery library. Rules live in `hcp-gallery` / `hcp-file`; this package
  * keeps the IndexedDB byte store and the wasm call.
@@ -12,7 +16,7 @@ export {
   type AbcbruPackageV1,
 } from "./abcbru";
 export { base64ToBytes } from "./bytes";
-export { hcpcan, initGalleryCore } from "./core";
+export { createHcpcanDraft, hcpcan, initGalleryCore } from "./core";
 export { ALLOW_CROSS_FOLDER_COVER } from "./features";
 export type {
   AbccanDocumentV1,

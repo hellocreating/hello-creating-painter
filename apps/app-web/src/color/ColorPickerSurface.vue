@@ -1,4 +1,10 @@
 <!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
   Vue port of color-picker-surface.ts: HSV / wheel / RGB / HSL controls.
   Reads the active color and picker mode from the board bridge, and routes
   live picks and commits through bridge.actions.color, so the dock picker,

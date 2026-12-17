@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Gallery thumbnail. The shared codec never touches a canvas, so the web shell
  * draws the preview and hands the PNG bytes to the library.

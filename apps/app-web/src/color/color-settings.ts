@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Persists the dock color-picker mode (HSV / wheel / RGB / HSL) and the
  * right-click popup's central shape (square / circle / triangle).

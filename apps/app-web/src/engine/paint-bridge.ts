@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Main-thread bridge to the paint Dedicated Worker.
  * Stroke calls use one-in-flight backpressure so sample floods cannot queue-debt.

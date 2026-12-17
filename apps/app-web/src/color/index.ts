@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Color dock / popup palette modules ported from inkmesh board/color.
  * The interactive surfaces are Vue components now (ColorPickerPanel,

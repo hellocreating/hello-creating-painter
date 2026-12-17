@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Web shell for the Rust still-image core.
  * Pointer samples go to wasm; the canvas only receives the composited RGBA frame.
@@ -29,6 +33,7 @@ import {
   core_frame_rect,
   core_layer,
   core_layer_rgba,
+  core_layer_thumb,
   core_load_rgba,
   core_open,
   core_paper_hex,
@@ -48,6 +53,7 @@ import {
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 import { PaintBridge } from "./paint-bridge";
+import type { TileFetchResult, TileViewportHandle } from "../canvas/tile-viewport";
 
 /** Move samples one batch can carry before it flushes mid-frame. */
 const MOVE_CAPACITY = 256;
@@ -123,6 +129,7 @@ class CoreBrushEngine implements WebBrushEngine {
   runtimeNote = "主线程";
 
   private remote: PaintBridge | null;
+  private tileViewport: TileViewportHandle | null = null;
   private chain: Promise<void> = Promise.resolve();
   private layerCache: LayerAnswer = { ok: true, active: "", layers: [] };
   private selectionCache: SelectionInfo = { active: false };
@@ -301,10 +308,54 @@ class CoreBrushEngine implements WebBrushEngine {
     this.layerCache = { ok: Boolean(parsed.ok), active: parsed.active ?? "", layers: parsed.layers ?? [] };
   }
 
-  /** Copies a full worker frame onto the canvas. */
-  private async pullFrame(): Promise<void> {
+  /** Copies a full worker frame onto the canvas (or invalidates visible tiles when zoomed in). */
+  private async pullFrame(forceFull = false): Promise<void> {
+    if (!forceFull && this.tileViewport?.invalidateAll()) return;
     const frame = (await this.post({ op: "frame" })) as Uint8Array;
     this.blitFull(frame);
+  }
+
+  /** Attaches the high-zoom tiled viewport renderer so dirty rects bypass hidden `#drawCanvas`. */
+  attachTileViewport(viewport: TileViewportHandle | null): void {
+    this.tileViewport = viewport;
+  }
+
+  /** Fetches multiple document rectangles from the paint core in one batched RPC. */
+  fetchTiles(rects: number[]): Promise<TileFetchResult> {
+    if (rects.length < 4) return Promise.resolve({ rects: [], pixels: new Uint8Array() });
+    if (!this.remote) {
+      const packedRects: number[] = [];
+      const parts: Uint8Array[] = [];
+      let total = 0;
+      for (let i = 0; i + 3 < rects.length; i += 4) {
+        const x = rects[i]!;
+        const y = rects[i + 1]!;
+        const w = rects[i + 2]!;
+        const h = rects[i + 3]!;
+        const part = new Uint8Array(core_frame_rect(x, y, w, h));
+        if (part.length !== w * h * 4) continue;
+        packedRects.push(x, y, w, h);
+        parts.push(part);
+        total += part.length;
+      }
+      const pixels = new Uint8Array(total);
+      let at = 0;
+      for (const part of parts) {
+        pixels.set(part, at);
+        at += part.length;
+      }
+      return Promise.resolve({ rects: packedRects, pixels });
+    }
+    return this.enqueue(
+      () => this.post({ op: "frameTiles", rects }) as Promise<TileFetchResult>,
+    );
+  }
+
+  /** Forces `#drawCanvas` to match the Rust document (used when exiting tiled mode). */
+  syncFullCanvas(): Promise<void> {
+    if (this.remote) return this.enqueue(() => this.pullFrame(true));
+    this.presentFullMain();
+    return Promise.resolve();
   }
 
   /** Remembers selection info and, when one is active, its mask bytes. */
@@ -349,6 +400,7 @@ class CoreBrushEngine implements WebBrushEngine {
     const rects = presented.rects ?? [];
     const pixels = presented.pixels;
     if (!pixels || rects.length < 4) return;
+    if (this.tileViewport?.applyDirtyRects(rects, pixels)) return;
     let offset = 0;
     for (let i = 0; i + 3 < rects.length; i += 4) {
       const rect = {
@@ -594,14 +646,14 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Fetches one layer's pixels from the paint worker and caches a strip preview.
-   * The synchronous thumbnail read returns that cache.
+   * Fetches one layer's downsampled thumbnail directly from the paint worker
+   * (~20 KB instead of full-layer 8–64 MB RGBA) and caches a strip preview.
    */
   async previewLayer(id: string, maxSize = 96): Promise<string | null> {
     if (!this.remote) return this.layerThumbnail(id, maxSize);
     return this.enqueue(async () => {
-      const rgba = (await this.post({ op: "layerRgba", idKey: id })) as Uint8Array;
-      const url = this.thumbFromRgba(rgba, maxSize);
+      const packed = (await this.post({ op: "layerThumb", idKey: id, maxSize })) as Uint8Array;
+      const url = this.thumbFromPacked(packed);
       if (url) this.thumbUrl = { id, url };
       return url;
     });
@@ -610,29 +662,18 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Small preview of one paint layer. Off-main mode returns the last worker preview. */
   layerThumbnail(id: string, maxSize = 96): string | null {
     if (this.remote) return this.thumbUrl?.id === id ? this.thumbUrl.url : null;
-    return this.thumbFromRgba(core_layer_rgba(id), maxSize);
+    return this.thumbFromPacked(core_layer_thumb(id, maxSize));
   }
 
-  /** Builds a strip PNG from straight RGBA, or null when the buffer is the wrong size. */
-  private thumbFromRgba(rgba: Uint8Array, maxSize: number): string | null {
-    const expected = this.width * this.height * 4;
-    if (rgba.length !== expected || this.width === 0 || this.height === 0) return null;
-    const scale = Math.min(1, maxSize / Math.max(this.width, this.height));
-    const tw = Math.max(1, Math.round(this.width * scale));
-    const th = Math.max(1, Math.round(this.height * scale));
+  /** Turns a packed `[w_u32_le, h_u32_le, rgba...]` buffer into a strip PNG data URL. */
+  private thumbFromPacked(packed: Uint8Array): string | null {
+    if (!packed || packed.length < 8) return null;
+    const view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
+    const tw = view.getUint32(0, true);
+    const th = view.getUint32(4, true);
+    if (tw < 1 || th < 1 || packed.length !== 8 + tw * th * 4) return null;
     const out = new Uint8ClampedArray(tw * th * 4);
-    for (let y = 0; y < th; y += 1) {
-      const sy = Math.min(this.height - 1, Math.floor((y * this.height) / th));
-      for (let x = 0; x < tw; x += 1) {
-        const sx = Math.min(this.width - 1, Math.floor((x * this.width) / tw));
-        const src = (sy * this.width + sx) * 4;
-        const dst = (y * tw + x) * 4;
-        out[dst] = rgba[src]!;
-        out[dst + 1] = rgba[src + 1]!;
-        out[dst + 2] = rgba[src + 2]!;
-        out[dst + 3] = rgba[src + 3]!;
-      }
-    }
+    out.set(packed.subarray(8));
     return this.finishThumb(out, tw, th);
   }
 
@@ -927,11 +968,19 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /**
    * Keeps the bitmap at document resolution and writes the CSS box from Rust.
-   * The viewport then scales that box; this method does not resample pixels.
+   * Only re-presents when the canvas backing store dimensions actually changed
+   * (CSS box resize never clears canvas pixels, so resume/resize stays free).
    */
   resizeToStage(stage: HTMLElement): void {
-    if (this.canvas.width !== this.width) this.canvas.width = this.width;
-    if (this.canvas.height !== this.height) this.canvas.height = this.height;
+    let resizedBacking = false;
+    if (this.canvas.width !== this.width) {
+      this.canvas.width = this.width;
+      resizedBacking = true;
+    }
+    if (this.canvas.height !== this.height) {
+      this.canvas.height = this.height;
+      resizedBacking = true;
+    }
     const parsed = JSON.parse(view_command("{}", JSON.stringify({
       op: "layout",
       stageW: stage.clientWidth,
@@ -940,10 +989,18 @@ class CoreBrushEngine implements WebBrushEngine {
       docH: this.height,
     }))) as { ok?: boolean; layoutW?: number; layoutH?: number };
     if (parsed.ok && parsed.layoutW && parsed.layoutH) {
-      this.canvas.style.width = `${parsed.layoutW}px`;
-      this.canvas.style.height = `${parsed.layoutH}px`;
+      const cssW = `${parsed.layoutW}px`;
+      const cssH = `${parsed.layoutH}px`;
+      if (this.canvas.style.width !== cssW) this.canvas.style.width = cssW;
+      if (this.canvas.style.height !== cssH) this.canvas.style.height = cssH;
+      // Keep the surface box explicit so hiding `#drawCanvas` in tiled mode never collapses it.
+      const surface = this.canvas.parentElement;
+      if (surface) {
+        if (surface.style.width !== cssW) surface.style.width = cssW;
+        if (surface.style.height !== cssH) surface.style.height = cssH;
+      }
     }
-    this.present();
+    if (resizedBacking) this.present();
   }
 
   /** Writes the open layer stack as a PSD. Empty output is a failed encode. */
@@ -962,8 +1019,11 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Exports the composited frame as a PNG blob. Waits until a worker frame is on the canvas. */
   async exportComposite(): Promise<Blob> {
-    if (this.remote) await this.enqueue(() => this.pullFrame());
-    else this.flushPresent();
+    if (this.remote) await this.enqueue(() => this.pullFrame(true));
+    else {
+      this.flushPresent();
+      if (this.tileViewport?.isActive()) this.presentFullMain();
+    }
     return new Promise((resolve, reject) => {
       this.canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png");
     });
@@ -996,6 +1056,34 @@ class CoreBrushEngine implements WebBrushEngine {
     }
     core_load_rgba(rgba);
     this.present();
+  }
+
+  /**
+   * Fast binary draft export for off-main autosave: skips base64 stringification
+   * and layer preview encoding completely.
+   */
+  async exportDraftBytes(): Promise<{
+    width: number;
+    height: number;
+    background: string;
+    bytes: Uint8Array;
+  }> {
+    const run = async () => {
+      const bytes = this.remote
+        ? ((await this.post({ op: "documentExportDraft" })) as Uint8Array)
+        : new Uint8Array(core_document_export_draft());
+      if (!bytes?.length) {
+        throw new Error(`草稿导出为空 (${this.remote ? "后台" : "主线程"})`);
+      }
+      const background = this.remote
+        ? String((await this.post({ op: "paperHex" })) ?? "") || "#ffffff"
+        : core_paper_hex() || "#ffffff";
+      return { width: this.width, height: this.height, background, bytes };
+    };
+    if (this.remote) return this.enqueue(run);
+    this.flushPresent();
+    await yieldToUi();
+    return run();
   }
 
   /**
@@ -1075,6 +1163,7 @@ class CoreBrushEngine implements WebBrushEngine {
       this.canvas.height = this.height;
       this.frameImage = null;
       this.frameScratch = null;
+      this.tileViewport?.onDocumentResized();
     }
     const history = (snap.strokes || []).find(isCoreHistoryStroke);
     if (history) {
@@ -1452,12 +1541,18 @@ class CoreBrushEngine implements WebBrushEngine {
     return Math.max(0, Math.min(255, Math.round(raw * 255)));
   }
 
-  /** Copies the whole Rust frame onto the host canvas. */
+  /** Copies the whole Rust frame onto the host canvas (or invalidates tiled cache). */
   private present(): void {
     if (this.remote) {
       void this.enqueue(() => this.pullFrame());
       return;
     }
+    if (this.tileViewport?.invalidateAll()) return;
+    this.presentFullMain();
+  }
+
+  /** Main-thread full-frame composite onto `#drawCanvas`. */
+  private presentFullMain(): void {
     // Commit any deferred brush tiles before compositing the full frame.
     this.collectDirty();
     this.pendingRects = [];
@@ -1473,17 +1568,21 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Copies one composited rectangle onto the host canvas.
-   *
-   * No size threshold and no fallback: the core already merged its dirty tiles
-   * into bands, so a thick stroke costs its bands and a full-canvas rect (paper
-   * swap, gradient commit) is a legitimate whole-frame present.
+   * Copies one composited rectangle onto the host canvas (or patches tiled cache).
    */
   private presentRect(rect: DirtyRect): void {
     const area = rect.width * rect.height;
     if (area <= 0) return;
     const frame = core_frame_rect(rect.x, rect.y, rect.width, rect.height);
     if (frame.length !== area * 4) return;
+    if (
+      this.tileViewport?.applyDirtyRects(
+        [rect.x, rect.y, rect.width, rect.height],
+        frame,
+      )
+    ) {
+      return;
+    }
     this.ensureRectPool(rect.width, rect.height);
     const stride = this.rectCapW * 4;
     const rowBytes = rect.width * 4;

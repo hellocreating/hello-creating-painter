@@ -1,4 +1,10 @@
 <!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
   Vue port of popup-palette.ts: the right-click radial palette over the canvas
   stage — tool ring, recent-color ring, fg/bg swatches, and a compact picker
   surface at the center. Everything renders from the bridge, so no manual
@@ -198,6 +204,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
+    <Transition name="ui-expand-popover">
     <div v-if="open" id="popupPalette" class="popup-palette">
       <div class="popup-palette-backdrop" @click="close"></div>
       <div
@@ -295,5 +302,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+    </Transition>
   </Teleport>
 </template>

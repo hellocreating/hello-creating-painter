@@ -1,4 +1,10 @@
 <!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
   Vue port of color-picker.ts: hex preview + artistic ColorPickerSurface.
   The color and the mode both come from the board bridge, so the dock panel
   and the mobile sheet stay in sync without any manual mirroring.

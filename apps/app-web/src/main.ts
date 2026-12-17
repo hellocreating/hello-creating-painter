@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Web shell entry: Vue app with gallery first, then the still board.
  * Element Plus is registered globally; its dark CSS variables follow the

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! `.abccan` v0 and v1 as a relative-path → bytes table.
 //!
 //! `document` bytes and PNG bytes are copied as-is. This module never parses

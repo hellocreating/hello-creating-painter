@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * HCP web quality gate: catch TDZ-class bugs (let/const used before init)
  * that minify into "Cannot access 'x' before initialization" on devices.

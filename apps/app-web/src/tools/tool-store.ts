@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Persistent tool selection: last entry per tool group plus the globally
  * active entry. Storage is best-effort so private mode / blocked localStorage

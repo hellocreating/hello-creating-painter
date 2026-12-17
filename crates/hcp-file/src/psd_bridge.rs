@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Turns a PSD into an HCPD snapshot and back, so the gallery can store layers.
 
 use hcp_document::{BlendMode, Document, ImportedLayer, LayerKind};

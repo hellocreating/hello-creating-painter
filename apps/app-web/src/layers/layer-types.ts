@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Shared types for the layer strip (Vue) and the board controller.
  * Rows are rendered from a snapshot the host pushes onto the bridge; every

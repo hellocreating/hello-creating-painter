@@ -1,21 +1,37 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Debounced autosave into `draft/{docId}`.
  *
  * The project bytes are not rewritten here. A quota error on the draft must
- * not replace a save the user asked for. The board decides at open time
- * whether a draft is newer than the package and offers recovery.
+ * not replace a save the user asked for. When the engine exposes raw `HCPD`
+ * bytes, `.hcpcan` draft zipping runs on `PersistBridge` (a dedicated worker
+ * separate from `paint-worker`) so neither strokes nor the main UI thread stall.
  */
 
 import type { BrushEngine, DocumentView } from "@hcp/brush-api";
 import type { GalleryLibrary } from "@hcp/gallery";
+import { PersistBridge } from "../engine/persist-bridge";
 
 /** Autosave state surfaced to the board chrome. */
 export type AutosaveState = "idle" | "saving" | "saved" | "error";
 
+/** Optional fast binary draft export exposed by `CoreBrushEngine`. */
+export type DraftBytesEngine = BrushEngine & {
+  exportDraftBytes?(): Promise<{
+    width: number;
+    height: number;
+    background: string;
+    bytes: Uint8Array;
+  }>;
+};
+
 export type AutosaveOptions = {
   library: GalleryLibrary;
   docId: string;
-  engine: BrushEngine;
+  engine: DraftBytesEngine;
   /** Current title, resolved at write time so a rename does not fork drafts. */
   getTitle: () => string;
   /** Viewport at write time, stored on the draft next to the engine snapshot. */
@@ -35,20 +51,23 @@ export type AutosaveHandle = {
   flush(): Promise<void>;
   /** Drops pending work and deletes the draft (after a manual save). */
   discard(): Promise<void>;
-  /** Removes listeners and the pending timer. */
+  /** Removes listeners, worker, and the pending timer. */
   destroy(): void;
 };
 
-const DEFAULT_DELAY_MS = 1500;
+const DEFAULT_DELAY_MS = 2200;
 /** Retry space while a stroke is still live, so we never spin. */
-const BUSY_RETRY_MS = 800;
+const BUSY_RETRY_MS = 1000;
 
 /** Creates the autosave controller for one open document. */
 export function createAutosave(options: AutosaveOptions): AutosaveHandle {
   const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
   let timer: number | null = null;
+  let idleHandle: number | null = null;
   let dirty = false;
   let running: Promise<void> | null = null;
+  let persistBridge: PersistBridge | null = null;
+  let persistInitAttempted = false;
   /**
    * Bumped by `discard` so a write that was already past the dirty check
    * cannot recreate the draft after a manual save.
@@ -59,25 +78,73 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
 
   const emit = (state: AutosaveState, detail?: string) => options.onState?.(state, detail);
   const clearTimer = () => {
-    if (timer == null) return;
-    window.clearTimeout(timer);
-    timer = null;
+    if (timer != null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    if (idleHandle != null) {
+      const cancelIdle = (window as Window & { cancelIdleCallback?: (id: number) => void })
+        .cancelIdleCallback;
+      if (cancelIdle) cancelIdle(idleHandle);
+      idleHandle = null;
+    }
   };
+
+  /** Lazily spawns the off-main draft zipper on first binary autosave. */
+  function getPersistBridge(): PersistBridge | null {
+    if (!persistInitAttempted) {
+      persistInitAttempted = true;
+      persistBridge = PersistBridge.create();
+    }
+    return persistBridge;
+  }
 
   /**
    * Runs one draft write. Returns false when a manual save cancelled it.
    * Keeps `dirty` for a follow-up edit during the write.
    */
   async function writeOnce(token: number): Promise<boolean> {
+    if (typeof options.engine.exportDraftBytes === "function") {
+      const draft = await options.engine.exportDraftBytes();
+      if (token !== epoch) return false;
+      const view = options.getView?.();
+      if (token !== epoch) return false;
+
+      let zipBytes: Uint8Array | undefined;
+      const worker = getPersistBridge();
+      if (worker) {
+        try {
+          zipBytes = await worker.createDraftZip({
+            docId: options.docId,
+            width: draft.width,
+            height: draft.height,
+            background: draft.background,
+            hcpd: draft.bytes,
+          });
+        } catch {
+          // Worker crashed or was blocked; fall back to binary wasm below.
+          worker.destroy();
+          persistBridge = null;
+        }
+      }
+      if (token !== epoch) return false;
+      await options.library.saveDraftRaw(options.docId, {
+        width: draft.width,
+        height: draft.height,
+        background: draft.background,
+        hcpdBytes: zipBytes ? undefined : draft.bytes,
+        zipBytes,
+        view,
+      });
+      return token === epoch;
+    }
+
     const exportSnapshot = options.engine.exportSnapshot;
     if (!exportSnapshot) {
-      // Composite-only engine: autosave would duplicate the whole bitmap on
-      // every edit for no recovery benefit, so it stays manual-save only.
       dirty = false;
       return true;
     }
     const snapshot = await exportSnapshot.call(options.engine, { previews: false });
-    // Manual save won the race: drop this snapshot instead of resurrecting a draft.
     if (token !== epoch) return false;
     if (options.getView) snapshot.view = options.getView();
     if (token !== epoch) return false;
@@ -142,9 +209,10 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
         requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       }).requestIdleCallback;
       if (requestIdle) {
-        requestIdle(() => {
+        idleHandle = requestIdle(() => {
+          idleHandle = null;
           void flush();
-        }, { timeout: 2000 });
+        }, { timeout: 2500 });
       } else {
         void flush();
       }
@@ -163,7 +231,8 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
 
   // Browsers give no reliable "before close" hook, so both of these are best
   // effort: `pagehide` fires on close/refresh, `hidden` on tab switch and
-  // mobile backgrounding. The 1.5 s debounce bounds what a hard kill can lose.
+  // mobile backgrounding. Because zipping now runs on PersistBridge, foreground
+  // resume is never blocked by a synchronous main-thread Deflate pass.
   const onPageHide = () => {
     void flush();
   };
@@ -179,6 +248,8 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
     discard,
     destroy: () => {
       clearTimer();
+      persistBridge?.destroy();
+      persistBridge = null;
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("visibilitychange", onVisibility);
     },

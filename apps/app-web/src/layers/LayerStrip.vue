@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 <script setup lang="ts">
 /**
  * Layer strip shared by the desktop dock and the mobile layer drawer.
@@ -845,10 +851,11 @@ onBeforeUnmount(() => {
     </div>
 
     <Teleport to="body">
+      <Transition name="ui-expand-popover">
       <div
         v-if="detailView"
         ref="detailEl"
-        class="layer-detail is-open"
+        class="layer-detail"
         role="dialog"
         aria-label="图层设置"
         :style="{ ...detailStyle, position: 'fixed' }"
@@ -936,6 +943,7 @@ onBeforeUnmount(() => {
           <span class="layer-detail-opacity-value">{{ Math.round(opacityDraft) }}%</span>
         </label>
       </div>
+      </Transition>
     </Teleport>
   </div>
 </template>

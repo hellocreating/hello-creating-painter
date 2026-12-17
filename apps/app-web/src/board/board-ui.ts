@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Bridge between the Vue workspace components and the imperative board
  * controller (board-host.ts). The App creates one bridge per board session,

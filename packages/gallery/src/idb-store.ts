@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * IndexedDB backend for the web library. Database name `hcp`.
  * One store holds the index JSON. Another holds blobs keyed by the gallery keys.
@@ -27,13 +31,17 @@ function storageError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
-/** Opens the `hcp` database, creating the two stores on first use. */
+let cachedDb: Promise<IDBDatabase> | null = null;
+
+/** Opens the `hcp` database once and reuses the live handle across transactions. */
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDb) return cachedDb;
+  cachedDb = new Promise<IDBDatabase>((resolve, reject) => {
     let request: IDBOpenDBRequest;
     try {
       request = indexedDB.open(DB_NAME, DB_VERSION);
     } catch (error) {
+      cachedDb = null;
       reject(storageError(error));
       return;
     }
@@ -42,9 +50,24 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(INDEX_STORE)) db.createObjectStore(INDEX_STORE);
       if (!db.objectStoreNames.contains(BLOB_STORE)) db.createObjectStore(BLOB_STORE);
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(storageError(request.error));
+    request.onsuccess = () => {
+      const db = request.result;
+      const drop = () => {
+        cachedDb = null;
+      };
+      db.onclose = drop;
+      db.onversionchange = () => {
+        db.close();
+        drop();
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      cachedDb = null;
+      reject(storageError(request.error));
+    };
   });
+  return cachedDb;
 }
 
 /** Runs one read-write or readonly transaction and surfaces quota errors. */

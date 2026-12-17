@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Collaboration API skeleton.
 //!
 //! Official product code does not ship realtime collab. Plugins or a future

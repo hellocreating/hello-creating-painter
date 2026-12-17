@@ -9,6 +9,7 @@
 - **[画板 MVP 验收](docs/mvp-board.md)**
 - **[跨平台代码复用](docs/architecture/portable-core.md)**
 - **[笔刷引擎改进提纲](docs/architecture/brush-engine-improve.md)**
+- **[笔刷手感调研](docs/architecture/brush-feel.md)**（用户「手感好」要求与实现原因，改引擎对照）
 - **[笔刷运行时检查](docs/architecture/brush-runtime-check.md)**
 - **[插件 API 设计（草案）](docs/architecture/plugin-api.md)**
 - **[Web UI 设计语言](docs/web-ui-design-language.md)**
@@ -39,3 +40,11 @@ npm run build && npm run smoke:boot   # 生产包启动冒烟（无「启动失�
 ```
 
 PR / `main` 上会跑 [Quality](.github/workflows/quality.yml)。在 `mount*` 等长生命周期初始化里，把会被早路径用到的 `let`/`const` 写在函数体靠前位置，避免真机上的 TDZ。Agent 约定见 `.cursor/rules/hcp-web-quality.mdc`。
+
+## 贡献
+
+欢迎开 PR。请先读 [`CONTRIBUTING.md`](CONTRIBUTING.md)：提交须带 `Signed-off-by`（`git commit -s`），即同意 [`DCO`](DCO)（Developer Certificate of Origin 1.1）。从 `main` 拉 `feature/…`，经 PR 合入。
+
+## 许可证
+
+自有代码采用 [Mozilla Public License 2.0](LICENSE)（`MPL-2.0`），版权人为 baitang_bt。仓库按 [REUSE](https://reuse.software/) 标注：见 [`LICENSES/`](LICENSES/)、[`REUSE.toml`](REUSE.toml)。第三方与素材见 [`ATTRIBUTION.md`](ATTRIBUTION.md)、[`third_party/NOTICES.md`](third_party/NOTICES.md)。

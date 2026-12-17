@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Host detection for the web shell: theme + platform attributes.
  *
@@ -80,11 +84,16 @@ export function detectChrome(): ShellChrome {
 function applyChrome(): void {
   const root = document.documentElement;
   const chrome = detectChrome();
-  root.dataset.chrome = chrome;
+  // Avoid redundant DOM attribute writes; MutationObserver fires even when
+  // dataset is assigned the same value, which doubled board resize work.
+  if (root.dataset.chrome !== chrome) {
+    root.dataset.chrome = chrome;
+  }
   const shortEdge = Math.min(window.innerWidth, window.innerHeight);
-  if (chrome === "float" && shortEdge < HANDSET_SHORT_EDGE_PX) {
-    root.dataset.handset = "1";
-  } else {
+  const wantHandset = chrome === "float" && shortEdge < HANDSET_SHORT_EDGE_PX;
+  if (wantHandset) {
+    if (root.dataset.handset !== "1") root.dataset.handset = "1";
+  } else if ("handset" in root.dataset) {
     delete root.dataset.handset;
   }
   applyShellScale();

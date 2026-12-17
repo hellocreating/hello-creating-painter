@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Minimal brush engine used to prove engine swapping.
  * Supports path stamps plus simple fill / shapes / eyedropper (no vendor import).

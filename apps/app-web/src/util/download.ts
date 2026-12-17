@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Browser download helpers for in-memory exports (`保存` stays separate: the
  * gallery owns documents, this is only for user-requested file exports).

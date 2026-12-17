@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Layer stack and the undo log. Pixel bytes are straight RGBA8, row-major.
 
 use std::sync::Arc;
@@ -133,6 +137,44 @@ impl PixelRect {
             height: y1 - y0,
         })
     }
+}
+
+/// Returns true when any RGBA byte inside `rect` differs between `a` and `b`.
+fn rect_differs(a: &[u8], b: &[u8], doc_w: u32, rect: PixelRect) -> bool {
+    if a.len() != b.len() {
+        return true;
+    }
+    let row_bytes = (rect.width as usize) * 4;
+    for row in 0..rect.height {
+        let start = (((rect.y + row) * doc_w + rect.x) as usize) * 4;
+        let end = start + row_bytes;
+        if end > a.len() {
+            return true;
+        }
+        if a[start..end] != b[start..end] {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns true when any A8 mask byte inside `rect` differs between `a` and `b`.
+fn mask_rect_differs(a: &[u8], b: &[u8], doc_w: u32, rect: PixelRect) -> bool {
+    if a.len() != b.len() {
+        return true;
+    }
+    let width = rect.width as usize;
+    for row in 0..rect.height {
+        let start = ((rect.y + row) * doc_w + rect.x) as usize;
+        let end = start + width;
+        if end > a.len() {
+            return true;
+        }
+        if a[start..end] != b[start..end] {
+            return true;
+        }
+    }
+    false
 }
 
 /// Copies one rectangle out of a row-major RGBA buffer.
@@ -760,17 +802,21 @@ impl Document {
             return false;
         };
         let layer = &self.layers[before.index];
-        if layer.pixels == *before.pixels
-            && layer.mask.as_deref() == before.mask.as_deref().map(|mask| mask.as_slice())
-        {
-            return false;
-        }
         // No recorded rectangle means a path skipped `note_touched`; fall back to
         // the whole layer so a stroke can never become un-undoable.
         let rect = before
             .touched
             .and_then(|rect| rect.clip(self.width, self.height))
             .unwrap_or_else(|| PixelRect::full(self.width, self.height));
+        let pixels_changed = rect_differs(&layer.pixels, before.pixels.as_slice(), self.width, rect);
+        let mask_changed = match (layer.mask.as_deref(), before.mask.as_deref()) {
+            (Some(now), Some(prev)) => mask_rect_differs(now, prev.as_slice(), self.width, rect),
+            (None, None) => false,
+            _ => true,
+        };
+        if !pixels_changed && !mask_changed {
+            return false;
+        }
         let before_pixels = rect_to_vec(before.pixels.as_slice(), self.width, rect);
         let before_mask = before
             .mask

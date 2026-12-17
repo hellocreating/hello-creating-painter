@@ -1,15 +1,21 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 <script setup lang="ts">
 /**
- * One brush stroke preview: a white sine stroke whose width and alpha follow the
- * engine preset behind the entry, painted on mount (and whenever the entry changes).
+ * One brush stroke preview rendered as a cached data-URL image.
+ *
+ * Previews are painted once per `(presetKey, theme)` onto a single shared
+ * offscreen canvas instead of mounting a GPU `<canvas>` and IntersectionObserver
+ * for every card in the library.
  */
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { ToolEntry } from "./tool-set";
 
 const props = defineProps<{ entry: ToolEntry }>();
-
-const canvasEl = ref<HTMLCanvasElement | null>(null);
-let previewObserver: IntersectionObserver | null = null;
 
 /** Preview appearance per engine preset; unknown presets read as the round pen. */
 const PRESET_LOOK: Record<string, { base: number; alpha: number; taper: number }> = {
@@ -21,89 +27,106 @@ const PRESET_LOOK: Record<string, { base: number; alpha: number; taper: number }
   "classic/eraser-soft": { base: 6.5, alpha: 0.5, taper: 0.4 },
 };
 
-/** Draws the preview stroke into the canvas at device pixel ratio. */
-function paint(): void {
-  const canvas = canvasEl.value;
-  if (!canvas) return;
-  if (canvas.dataset.painted === "1") return;
-  const width = 220;
-  const height = 56;
+const PREVIEW_W = 220;
+const PREVIEW_H = 56;
+
+const previewCache = new Map<string, string>();
+let scratchCanvas: HTMLCanvasElement | null = null;
+let cachedTheme = "";
+let cachedInk = "";
+
+/** Reads the ink colour once per theme so cards never trigger per-card style recalc. */
+function currentInk(): { theme: string; ink: string } {
+  const theme = document.documentElement.dataset.theme || "dark";
+  if (theme !== cachedTheme || !cachedInk) {
+    cachedTheme = theme;
+    cachedInk = getComputedStyle(document.body).color || "#e8e8e8";
+  }
+  return { theme, ink: cachedInk };
+}
+
+/** Paints and caches one preset preview on a single reused scratch canvas. */
+function renderPresetPreview(presetKey: string): string {
+  const { theme, ink } = currentInk();
+  const cacheKey = `${theme}|${presetKey}`;
+  const hit = previewCache.get(cacheKey);
+  if (hit) return hit;
+
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!scratchCanvas) scratchCanvas = document.createElement("canvas");
+  const targetW = Math.round(PREVIEW_W * dpr);
+  const targetH = Math.round(PREVIEW_H * dpr);
+  if (scratchCanvas.width !== targetW) scratchCanvas.width = targetW;
+  if (scratchCanvas.height !== targetH) scratchCanvas.height = targetH;
+
+  const ctx = scratchCanvas.getContext("2d");
+  if (!ctx) return "";
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  const entry = props.entry;
-  const look = PRESET_LOOK[entry.presetId ?? ""] ?? PRESET_LOOK["classic/pen"]!;
-  const ink = getComputedStyle(document.body).color;
+  ctx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
+
+  const look = PRESET_LOOK[presetKey] ?? PRESET_LOOK["classic/pen"]!;
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.globalAlpha = look.alpha;
+
   const steps = 42;
-  ctx.beginPath();
-  for (let i = 0; i <= steps; i += 1) {
+  let prevX = 18;
+  let prevY = PREVIEW_H / 2;
+  for (let i = 1; i <= steps; i += 1) {
     const t = i / steps;
-    const x = 18 + t * (width - 36);
-    const y = height / 2 + Math.sin(t * Math.PI * 2) * 12;
-    // Pressure envelope: peaks mid-stroke, so taper reads like a real stroke.
+    const x = 18 + t * (PREVIEW_W - 36);
+    const y = PREVIEW_H / 2 + Math.sin(t * Math.PI * 2) * 12;
     const pressure = 0.25 + 0.75 * Math.sin(t * Math.PI);
     ctx.lineWidth = Math.max(1.2, look.base * (1 - look.taper * (1 - pressure)) * 1.6);
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+    ctx.beginPath();
+    ctx.moveTo(prevX, prevY);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    prevX = x;
+    prevY = y;
   }
-  ctx.stroke();
-  canvas.dataset.painted = "1";
+
+  const url = scratchCanvas.toDataURL("image/png");
+  previewCache.set(cacheKey, url);
+  return url;
 }
 
-/**
- * Paints when the card is near the list viewport.
- * Opening the library used to stroke every preview in one turn.
- */
-function paintWhenVisible(): void {
-  const canvas = canvasEl.value;
-  if (!canvas) return;
-  previewObserver?.disconnect();
-  previewObserver = null;
-  const list = canvas.closest(".brush-library-list");
-  if (!list || typeof IntersectionObserver === "undefined") {
-    requestAnimationFrame(paint);
-    return;
-  }
-  const observer = new IntersectionObserver(
-    (entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer.disconnect();
-      if (previewObserver === observer) previewObserver = null;
-      requestAnimationFrame(paint);
-    },
-    { root: list, rootMargin: "80px" },
-  );
-  previewObserver = observer;
-  observer.observe(canvas);
-}
+const themeTick = ref(0);
+let themeObserver: MutationObserver | null = null;
 
-onBeforeUnmount(() => {
-  previewObserver?.disconnect();
-  previewObserver = null;
+onMounted(() => {
+  if (typeof MutationObserver === "undefined") return;
+  themeObserver = new MutationObserver(() => {
+    cachedTheme = "";
+    themeTick.value += 1;
+  });
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
 });
 
-onMounted(paintWhenVisible);
-watch(
-  () => props.entry,
-  () => {
-    const canvas = canvasEl.value;
-    if (canvas) delete canvas.dataset.painted;
-    paintWhenVisible();
-  },
-);
+onBeforeUnmount(() => {
+  themeObserver?.disconnect();
+  themeObserver = null;
+});
+
+const previewSrc = computed(() => {
+  void themeTick.value;
+  const key = props.entry.presetId ?? "classic/pen";
+  return renderPresetPreview(key);
+});
 </script>
 
 <template>
-  <canvas ref="canvasEl" class="brush-library-stroke" aria-hidden="true"></canvas>
+  <img
+    class="brush-library-stroke"
+    :src="previewSrc"
+    alt=""
+    aria-hidden="true"
+    decoding="async"
+    draggable="false"
+  />
 </template>

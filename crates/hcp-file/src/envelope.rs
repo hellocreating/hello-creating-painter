@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! JSON envelopes shared by `hcp-ffi` and `hcp-wasm`.
 //!
 //! Binary fields travel as standard base64 so a single pointer/length buffer
