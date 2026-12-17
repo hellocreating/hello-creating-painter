@@ -15,6 +15,7 @@ import type {
   LayerBlendMode,
   LayerInfo,
   LayerSnapshot,
+  LayerTagColor,
   PointerSample,
   WebBrushEngine,
   WebBrushEngineOptions,
@@ -93,7 +94,25 @@ type LayerRow = {
   parentId?: string;
   blend?: string;
   maskEnabled?: boolean;
+  alphaLock?: boolean;
+  clipping?: boolean;
+  reference?: boolean;
+  tagColor?: number;
 };
+
+/** Layer filter preview payload forwarded to `Session::layer`. */
+export type LayerFilterPayload =
+  | { filter: "hsl"; hue: number; saturation: number; lightness: number }
+  | { filter: "colorBalance"; red: number; green: number; blue: number }
+  | { filter: "blur"; radius: number }
+  | {
+      filter: "edge";
+      mode: "stroke" | "watercolor";
+      width: number;
+      strength: number;
+      hardness: number;
+      color: [number, number, number, number];
+    };
 
 /**
  * Creates the default engine. Ink vendor is not imported on this path.
@@ -779,6 +798,10 @@ class CoreBrushEngine implements WebBrushEngine {
       parentId: layer.parentId || "",
       blend: isLayerBlendMode(layer.blend) ? layer.blend : "source-over",
       maskEnabled: Boolean(layer.maskEnabled),
+      alphaLock: Boolean(layer.alphaLock),
+      clipping: Boolean(layer.clipping),
+      reference: Boolean(layer.reference),
+      tagColor: clampTagColor(layer.tagColor),
     }));
   }
 
@@ -821,6 +844,119 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Sets layer opacity in 0..1. */
   setLayerOpacity(id: string, opacity: number): void {
     this.command({ op: "opacity", id, value: opacity });
+    this.present();
+  }
+
+  /** Live opacity preview during slider drag without recording an undo step. */
+  previewLayerOpacity(id: string, opacity: number): void {
+    this.command({ op: "opacityPreview", id, value: opacity });
+    this.present();
+  }
+
+  /** Toggles alpha lock on a paint layer. */
+  setLayerAlphaLock(id: string, enabled: boolean): void {
+    this.command({ op: "alphaLock", id, value: enabled });
+  }
+
+  /** Toggles clipping mask on a paint layer and refreshes composite. */
+  setLayerClipping(id: string, enabled: boolean): void {
+    this.command({ op: "clipping", id, value: enabled });
+    this.present();
+  }
+
+  /** Sets or clears the single reference layer used by fill and magic wand. */
+  setLayerReference(id: string, enabled: boolean): void {
+    this.command({ op: "reference", id, value: enabled });
+  }
+
+  /** Sets the organizational color tag (0..7) for a layer or group. */
+  setLayerTagColor(id: string, tagColor: LayerTagColor): void {
+    this.command({ op: "tagColor", id, value: tagColor });
+  }
+
+  /** Duplicates a paint layer directly above it. */
+  duplicateLayer(id: string): boolean {
+    const ok = this.command({ op: "duplicate", id }).ok;
+    this.present();
+    return ok;
+  }
+
+  /** Fills a paint layer with a hex color (respects selection & alpha lock). */
+  fillLayer(id: string, hexColor: string): boolean {
+    const [r, g, b] = parseHex(hexColor);
+    const ok = this.command({ op: "fill", id, rgba: [r, g, b, 255] }).ok;
+    this.present();
+    return ok;
+  }
+
+  /** Flips a paint layer horizontally or vertically. */
+  flipLayer(id: string, axis: "horizontal" | "vertical"): boolean {
+    const ok = this.command({ op: axis === "horizontal" ? "flipH" : "flipV", id }).ok;
+    this.present();
+    return ok;
+  }
+
+  /** Inverts RGB colors on a paint layer while keeping alpha. */
+  invertLayer(id: string): boolean {
+    const ok = this.command({ op: "invert", id }).ok;
+    this.present();
+    return ok;
+  }
+
+  /** Creates a document selection from a paint layer's non-transparent pixels. */
+  selectLayerAlpha(id: string): Promise<boolean> {
+    if (this.remote) {
+      return this.enqueue(async () => {
+        const answer = JSON.parse(
+          String(await this.post({ op: "layer", command: JSON.stringify({ op: "selectAlpha", id }) })),
+        ) as { ok?: boolean };
+        await this.refreshSelection();
+        await this.refreshUndoLabel();
+        return Boolean(answer.ok);
+      });
+    }
+    const ok = this.command({ op: "selectAlpha", id }).ok;
+    this.selectionCache = selectionInfo();
+    return Promise.resolve(ok);
+  }
+
+  /** Stamps all visible layers onto a new layer at the top of the stack. */
+  stampVisibleLayers(): boolean {
+    const ok = this.command({ op: "stampVisible" }).ok;
+    this.present();
+    return ok;
+  }
+
+  /** Deletes all hidden layers while keeping at least one paint layer. */
+  deleteHiddenLayers(): boolean {
+    const ok = this.command({ op: "deleteHidden" }).ok;
+    this.present();
+    return ok;
+  }
+
+  /** Starts non-destructive live filter preview for `id`. */
+  beginLayerFilter(id: string): Promise<boolean> {
+    if (this.remote) {
+      return this.applyLayer({ op: "filterBegin", id }).then((res) => res.ok);
+    }
+    return Promise.resolve(this.command({ op: "filterBegin", id }).ok);
+  }
+
+  /** Updates live filter preview pixels and presents the canvas. */
+  previewLayerFilter(payload: LayerFilterPayload): void {
+    this.command({ op: "filterPreview", ...payload });
+    this.present();
+  }
+
+  /** Commits the active filter preview as one undo step. */
+  commitLayerFilter(label: string): void {
+    this.command({ op: "filterCommit", label });
+    this.present();
+  }
+
+  /** Cancels the active filter preview and restores original pixels. */
+  cancelLayerFilter(): void {
+    this.command({ op: "filterCancel" });
     this.present();
   }
 
@@ -1915,9 +2051,25 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 }
 
-/** Layer commands that belong in the operation log. Selection and mask-edit mode do not. */
+/** Layer commands that belong in the operation log. Selection, mask-edit, and live previews do not. */
 function recordedLayerOp(op: string): boolean {
-  return op !== "list" && op !== "active" && op !== "maskEditing";
+  return (
+    op !== "list" &&
+    op !== "active" &&
+    op !== "maskEditing" &&
+    op !== "opacityPreview" &&
+    op !== "filterBegin" &&
+    op !== "filterPreview" &&
+    op !== "filterCancel"
+  );
+}
+
+/** Normalizes a layer tag color number into `0..=7`. */
+function clampTagColor(value: number | undefined): LayerTagColor {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  const n = Math.round(value);
+  if (n < 1 || n > 7) return 0;
+  return n as LayerTagColor;
 }
 
 /** Integer tool code shared with `hcp_core_stroke`. */

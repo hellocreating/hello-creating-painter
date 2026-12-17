@@ -6,7 +6,7 @@
  * Still-image board host using inkmesh workspace chrome (Material icons + docks).
  */
 
-import type { BrushEngineId, DocumentSnapshot, DocumentView } from "@hcp/brush-api";
+import type { BrushEngineId, DocumentSnapshot, DocumentView, LayerTagColor } from "@hcp/brush-api";
 import type { GalleryLibrary } from "@hcp/gallery";
 import {
   abcbruBlob,
@@ -39,7 +39,7 @@ import {
   type TileViewportHandle,
 } from "./canvas/tile-viewport";
 import { createCanvasViewport } from "./canvas/viewport";
-import type { LayerAction, LayerView } from "./layers/layer-types";
+import type { LayerAction, LayerFilterPayload, LayerView } from "./layers/layer-types";
 import {
   BRUSH_PRESETS,
   findEntry,
@@ -166,6 +166,22 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }>;
     exportThumbBlob?(maxEdge?: number): Promise<Blob>;
     importHcpcanBytes?(zipBytes: Uint8Array): Promise<void>;
+    previewLayerOpacity?(id: string, opacity: number): void;
+    setLayerAlphaLock?(id: string, enabled: boolean): void;
+    setLayerClipping?(id: string, enabled: boolean): void;
+    setLayerReference?(id: string, enabled: boolean): void;
+    setLayerTagColor?(id: string, tagColor: LayerTagColor): void;
+    duplicateLayer?(id: string): boolean;
+    fillLayer?(id: string, hexColor: string): boolean;
+    flipLayer?(id: string, axis: "horizontal" | "vertical"): boolean;
+    invertLayer?(id: string): boolean;
+    selectLayerAlpha?(id: string): Promise<boolean>;
+    stampVisibleLayers?(): boolean;
+    deleteHiddenLayers?(): boolean;
+    beginLayerFilter?(id: string): Promise<boolean>;
+    previewLayerFilter?(payload: LayerFilterPayload): void;
+    commitLayerFilter?(label: string): void;
+    cancelLayerFilter?(): void;
   };
   const tiledCore = engine as TiledCoreEngine;
   /** Shared off-main `.hcpcan` zipper used by both manual save and autosave. */
@@ -534,6 +550,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       parentId: layer.parentId,
       blend: layer.blend,
       maskEnabled: layer.maskEnabled,
+      alphaLock: Boolean(layer.alphaLock),
+      clipping: Boolean(layer.clipping),
+      reference: Boolean(layer.reference),
+      tagColor: (layer.tagColor ?? 0) as LayerTagColor,
       // Only the active layer is re-encoded. Other rows keep the last PNG so an
       // idle pass does not toDataURL the whole stack.
       thumbnail:
@@ -568,7 +588,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       views
         .map(
           (layer) =>
-            `${layer.id}:${layer.name}:${layer.visible ? 1 : 0}${layer.locked ? 1 : 0}:${layer.opacity}:${layer.kind}:${layer.parentId}:${layer.blend}:${layer.maskEnabled ? 1 : 0}:${layer.thumbnail ? 1 : 0}`,
+            `${layer.id}:${layer.name}:${layer.visible ? 1 : 0}${layer.locked ? 1 : 0}${layer.alphaLock ? 1 : 0}${layer.clipping ? 1 : 0}${layer.reference ? 1 : 0}:${layer.tagColor}:${layer.opacity}:${layer.kind}:${layer.parentId}:${layer.blend}:${layer.maskEnabled ? 1 : 0}:${layer.thumbnail ? 1 : 0}`,
         )
         .join("|"),
     ].join(";");
@@ -786,6 +806,41 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         renderLayers();
       });
     },
+    toggleAlphaLock: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer || !tiledCore.setLayerAlphaLock) return;
+      tiledCore.setLayerAlphaLock(id, !layer.alphaLock);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
+    toggleClipping: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer || !tiledCore.setLayerClipping) return;
+      tiledCore.setLayerClipping(id, !layer.clipping);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
+    toggleReference: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer || !tiledCore.setLayerReference) return;
+      tiledCore.setLayerReference(id, !layer.reference);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
+    setTagColor: (id, tag) => {
+      if (!tiledCore.setLayerTagColor) return;
+      tiledCore.setLayerTagColor(id, tag);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
     rename: (id, name) => {
       engine.renameLayer(id, name);
       afterEngine(() => {
@@ -793,12 +848,95 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         renderLayers();
       });
     },
+    opacityPreview: (id, percent) => {
+      tiledCore.previewLayerOpacity?.(id, percent / 100);
+    },
     opacityCommit: (id, percent) => {
       engine.setLayerOpacity(id, percent / 100);
       afterEngine(() => {
         noteEdit();
         renderLayers();
       });
+    },
+    duplicate: (id) => {
+      if (!tiledCore.duplicateLayer) return;
+      tiledCore.duplicateLayer(id);
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    fill: (id) => {
+      if (!tiledCore.fillLayer) return;
+      tiledCore.fillLayer(id, engine.getParams().color || "#000000");
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    flip: (id, axis) => {
+      if (!tiledCore.flipLayer) return;
+      tiledCore.flipLayer(id, axis);
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    invert: (id) => {
+      if (!tiledCore.invertLayer) return;
+      tiledCore.invertLayer(id);
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    selectAlpha: (id) => {
+      if (!tiledCore.selectLayerAlpha) return;
+      void tiledCore.selectLayerAlpha(id).then((ok) => {
+        if (!ok) {
+          notify("该图层没有不透明像素，无法创建选区", "info");
+          return;
+        }
+        selectionOverlay?.sync();
+        renderLayers({ thumbs: false });
+      });
+    },
+    stampVisible: () => {
+      if (!tiledCore.stampVisibleLayers) return;
+      tiledCore.stampVisibleLayers();
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    deleteHidden: () => {
+      if (!tiledCore.deleteHiddenLayers) return;
+      tiledCore.deleteHiddenLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
+    filterBegin: (id) => tiledCore.beginLayerFilter?.(id) ?? Promise.resolve(false),
+    filterPreview: (payload) => {
+      tiledCore.previewLayerFilter?.(payload);
+    },
+    filterCommit: (label) => {
+      if (!tiledCore.commitLayerFilter) return;
+      tiledCore.commitLayerFilter(label);
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    filterCancel: () => {
+      tiledCore.cancelLayerFilter?.();
     },
     createGroup: () => {
       engine.createGroup?.();

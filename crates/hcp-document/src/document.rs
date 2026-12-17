@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use crate::blend::{blend_pixel, BlendMode};
+use crate::filters::{apply_filter, FilterOp};
 
 /// In-memory undo depth. Each pixel step keeps a full-layer RGBA buffer; 64
 /// steps blew past phone RAM on large canvases. Persist still caps at 16.
@@ -56,6 +57,10 @@ pub struct LayerView {
     pub parent_id: String,
     pub blend: BlendMode,
     pub mask_enabled: bool,
+    pub alpha_lock: bool,
+    pub clipping: bool,
+    pub reference: bool,
+    pub tag_color: u8,
 }
 
 /// What the last undo step restored. Tests use this to tell a dab from a structure edit.
@@ -78,6 +83,20 @@ pub(crate) struct Layer {
     pub(crate) pixels: Vec<u8>,
     /// One byte per pixel. `None` means the mask is off. 0 hides, 255 reveals.
     pub(crate) mask: Option<Vec<u8>>,
+    /// When set, painting/fills/filters preserve existing per-pixel alpha.
+    pub(crate) alpha_lock: bool,
+    /// When set, effective alpha is clipped to the nearest non-clipping sibling below.
+    pub(crate) clipping: bool,
+    /// When set (at most one per document), fill & magic-wand sample this layer's boundaries.
+    pub(crate) reference: bool,
+    /// Optional color tag: 0 = none, 1..=7 = red, orange, yellow, green, cyan, blue, purple.
+    pub(crate) tag_color: u8,
+}
+
+/// Active non-destructive filter preview snapshot, cancelled or committed as one undo step.
+pub(crate) struct FilterPreview {
+    pub(crate) index: usize,
+    pub(crate) pixels: Vec<u8>,
 }
 
 pub(crate) struct StrokeBase {
@@ -288,6 +307,10 @@ pub struct Document {
     /// Closed lasso polyline in document pixels.
     /// Absent for rect, wand, and invert. The mask is still the editable region.
     pub(crate) selection_polygon: Option<Vec<(f32, f32)>>,
+    /// Ephemeral snapshot for live filter/adjustment preview. Never serialized.
+    pub(crate) filter_preview: Option<FilterPreview>,
+    /// Original opacity before live slider preview so commit records a clean undo step.
+    pub(crate) opacity_preview: Option<(usize, f32)>,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -318,6 +341,8 @@ impl Document {
             selection: None,
             selection_quad: None,
             selection_polygon: None,
+            filter_preview: None,
+            opacity_preview: None,
         };
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));
@@ -369,6 +394,8 @@ impl Document {
 
     /// Restores a prior [`export_state`](Self::export_state) blob. Fails while a stroke is open.
     pub fn import_state(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
+        self.cancel_filter_preview();
+        self.opacity_preview = None;
         crate::persist::decode(self, bytes)
     }
 
@@ -391,6 +418,10 @@ impl Document {
                 parent_id: layer.parent_id.clone(),
                 blend: layer.blend,
                 mask_enabled: layer.mask.is_some(),
+                alpha_lock: layer.alpha_lock,
+                clipping: layer.clipping,
+                reference: layer.reference,
+                tag_color: layer.tag_color,
             })
             .collect()
     }
@@ -473,12 +504,39 @@ impl Document {
         })
     }
 
-    /// Sets layer opacity in 0..1. Values outside that range are clamped.
+    /// Live opacity preview during slider drag without pushing an undo step.
+    pub fn set_opacity_preview(&mut self, id: &str, opacity: f32) -> bool {
+        if !opacity.is_finite() {
+            return false;
+        }
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if let Some((prev_idx, prev_val)) = self.opacity_preview {
+            if prev_idx != index {
+                if let Some(prev) = self.layers.get_mut(prev_idx) {
+                    prev.opacity = prev_val;
+                }
+                self.opacity_preview = Some((index, self.layers[index].opacity));
+            }
+        } else {
+            self.opacity_preview = Some((index, self.layers[index].opacity));
+        }
+        self.layers[index].opacity = opacity.clamp(0.0, 1.0);
+        true
+    }
+
+    /// Sets layer opacity in 0..1 and records a single undo step (capturing any pre-preview value).
     pub fn set_opacity(&mut self, id: &str, opacity: f32) -> bool {
         if !opacity.is_finite() {
             return false;
         }
         let opacity = opacity.clamp(0.0, 1.0);
+        if let Some((prev_idx, prev_val)) = self.opacity_preview.take() {
+            if let Some(prev) = self.layers.get_mut(prev_idx) {
+                prev.opacity = prev_val;
+            }
+        }
         self.set_flag(id, "不透明度", |layer| {
             if (layer.opacity - opacity).abs() < f32::EPSILON {
                 return false;
@@ -486,6 +544,419 @@ impl Document {
             layer.opacity = opacity;
             true
         })
+    }
+
+    /// Toggles alpha lock on a paint layer.
+    pub fn set_alpha_lock(&mut self, id: &str, enabled: bool) -> bool {
+        self.set_flag(id, "锁定透明度", |layer| {
+            if layer.kind != LayerKind::Paint || layer.alpha_lock == enabled {
+                return false;
+            }
+            layer.alpha_lock = enabled;
+            true
+        })
+    }
+
+    /// Toggles clipping mask on a paint layer.
+    pub fn set_clipping(&mut self, id: &str, enabled: bool) -> bool {
+        self.set_flag(id, "剪贴蒙版", |layer| {
+            if layer.kind != LayerKind::Paint || layer.clipping == enabled {
+                return false;
+            }
+            layer.clipping = enabled;
+            true
+        })
+    }
+
+    /// Sets or clears the single document-wide reference layer used by fill and magic wand.
+    pub fn set_reference(&mut self, id: &str, enabled: bool) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].kind != LayerKind::Paint {
+            return false;
+        }
+        if self.layers[index].reference == enabled {
+            return true;
+        }
+        self.push_structure("参考图层");
+        if enabled {
+            for layer in &mut self.layers {
+                layer.reference = false;
+            }
+        }
+        self.layers[index].reference = enabled;
+        true
+    }
+
+    /// Returns straight RGBA of the visible reference layer, if one is active.
+    pub fn reference_layer_rgba(&self) -> Option<Vec<u8>> {
+        let layer = self
+            .layers
+            .iter()
+            .find(|layer| layer.kind == LayerKind::Paint && layer.reference && layer.visible)?;
+        if !self.is_effectively_visible(&layer.id) {
+            return None;
+        }
+        Some(masked_pixels(layer, self.width, self.height))
+    }
+
+    /// Sets the organizational color tag (`0` = none, `1..=7` = red..purple).
+    pub fn set_tag_color(&mut self, id: &str, tag: u8) -> bool {
+        let clamped = tag.min(7);
+        self.set_flag(id, "标记颜色", |layer| {
+            if layer.tag_color == clamped {
+                return false;
+            }
+            layer.tag_color = clamped;
+            true
+        })
+    }
+
+    /// Duplicates a paint layer (pixels, mask, attributes) directly above it and selects the copy.
+    pub fn duplicate_layer(&mut self, id: &str) -> Option<String> {
+        let index = self.index_of(id)?;
+        if self.layers[index].kind != LayerKind::Paint {
+            return None;
+        }
+        self.push_structure("复制图层");
+        let new_id = self.alloc_id();
+        let mut copy = self.layers[index].clone();
+        copy.id = new_id.clone();
+        copy.name = format!("{} 副本", copy.name);
+        copy.reference = false;
+        let insert_at = index + 1;
+        self.layers.insert(insert_at, copy);
+        self.active = insert_at;
+        Some(new_id)
+    }
+
+    /// Fills a paint layer with `rgba`, respecting any active selection and alpha lock.
+    pub fn fill_layer(&mut self, id: &str, rgba: [u8; 4]) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].kind != LayerKind::Paint || self.layers[index].locked {
+            return false;
+        }
+        let prev = self.layers[index].pixels.clone();
+        let alpha_lock = self.layers[index].alpha_lock;
+        let sel = self.selection.as_deref();
+        let count = (self.width as usize) * (self.height as usize);
+        let pixels = &mut self.layers[index].pixels;
+        for i in 0..count {
+            let at = i * 4;
+            let orig_a = prev[at + 3];
+            if alpha_lock && orig_a == 0 {
+                continue;
+            }
+            let cov = sel.map_or(255u8, |mask| mask.get(i).copied().unwrap_or(0));
+            if cov == 0 {
+                continue;
+            }
+            let mut target = rgba;
+            if alpha_lock {
+                target[3] = orig_a;
+            }
+            if cov == 255 {
+                pixels[at..at + 4].copy_from_slice(&target);
+            } else {
+                let c = u32::from(cov);
+                let inv = 255 - c;
+                for ch in 0..4 {
+                    pixels[at + ch] = ((u32::from(prev[at + ch]) * inv + u32::from(target[ch]) * c) / 255) as u8;
+                }
+            }
+        }
+        if pixels == &prev {
+            return true;
+        }
+        self.redo.clear();
+        self.push_undo(UndoStep::Pixels {
+            index,
+            rect: PixelRect::full(self.width, self.height),
+            before: prev,
+            before_mask: None,
+            label: "填充图层".to_string(),
+        });
+        true
+    }
+
+    /// Flips a paint layer's pixels and optional mask horizontally or vertically.
+    pub fn flip_layer(&mut self, id: &str, horizontal: bool) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].kind != LayerKind::Paint || self.layers[index].locked {
+            return false;
+        }
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let prev = self.layers[index].pixels.clone();
+        let prev_mask = self.layers[index].mask.clone();
+        let pixels = &mut self.layers[index].pixels;
+        if horizontal {
+            for y in 0..h {
+                let row = y * w;
+                for x in 0..(w / 2) {
+                    let a = (row + x) * 4;
+                    let b = (row + (w - 1 - x)) * 4;
+                    for ch in 0..4 {
+                        pixels.swap(a + ch, b + ch);
+                    }
+                }
+            }
+            if let Some(mask) = self.layers[index].mask.as_mut() {
+                for y in 0..h {
+                    let row = y * w;
+                    mask[row..row + w].reverse();
+                }
+            }
+        } else {
+            let row_bytes = w * 4;
+            for y in 0..(h / 2) {
+                let top = y * row_bytes;
+                let bot = (h - 1 - y) * row_bytes;
+                for i in 0..row_bytes {
+                    pixels.swap(top + i, bot + i);
+                }
+            }
+            if let Some(mask) = self.layers[index].mask.as_mut() {
+                for y in 0..(h / 2) {
+                    let top = y * w;
+                    let bot = (h - 1 - y) * w;
+                    for i in 0..w {
+                        mask.swap(top + i, bot + i);
+                    }
+                }
+            }
+        }
+        self.redo.clear();
+        self.push_undo(UndoStep::Pixels {
+            index,
+            rect: PixelRect::full(self.width, self.height),
+            before: prev,
+            before_mask: prev_mask,
+            label: if horizontal { "水平翻转" } else { "垂直翻转" }.to_string(),
+        });
+        true
+    }
+
+    /// Inverts RGB channels of a paint layer while preserving alpha and respecting selection.
+    pub fn invert_layer(&mut self, id: &str) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].kind != LayerKind::Paint || self.layers[index].locked {
+            return false;
+        }
+        let prev = self.layers[index].pixels.clone();
+        let sel = self.selection.as_deref();
+        let count = (self.width as usize) * (self.height as usize);
+        let pixels = &mut self.layers[index].pixels;
+        for i in 0..count {
+            let at = i * 4;
+            if pixels[at + 3] == 0 {
+                continue;
+            }
+            let cov = sel.map_or(255u8, |mask| mask.get(i).copied().unwrap_or(0));
+            if cov == 0 {
+                continue;
+            }
+            for ch in 0..3 {
+                let inv_val = 255 - pixels[at + ch];
+                if cov == 255 {
+                    pixels[at + ch] = inv_val;
+                } else {
+                    let c = u32::from(cov);
+                    pixels[at + ch] = ((u32::from(prev[at + ch]) * (255 - c) + u32::from(inv_val) * c) / 255) as u8;
+                }
+            }
+        }
+        if pixels == &prev {
+            return true;
+        }
+        self.redo.clear();
+        self.push_undo(UndoStep::Pixels {
+            index,
+            rect: PixelRect::full(self.width, self.height),
+            before: prev,
+            before_mask: None,
+            label: "反相".to_string(),
+        });
+        true
+    }
+
+    /// Creates a document selection from a paint layer's non-transparent alpha channel.
+    pub fn select_layer_alpha(&mut self, id: &str) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].kind != LayerKind::Paint {
+            return false;
+        }
+        let src = masked_pixels(&self.layers[index], self.width, self.height);
+        let count = (self.width as usize) * (self.height as usize);
+        let mut mask = vec![0u8; count];
+        let mut any = false;
+        for i in 0..count {
+            let a = src[i * 4 + 3];
+            mask[i] = a;
+            if a > 0 {
+                any = true;
+            }
+        }
+        if !any {
+            return false;
+        }
+        self.replace_selection(mask)
+    }
+
+    /// Stamps all visible layers onto a new transparent-background layer at the top of the stack.
+    pub fn stamp_visible(&mut self) -> Option<String> {
+        let mut stamped = vec![0u8; (self.width as usize) * (self.height as usize) * 4];
+        self.blend_children(&mut stamped, "", 0);
+        self.push_structure("盖印可见图层");
+        let id = self.alloc_id();
+        let mut layer = self.blank_layer(id.clone(), "可见图层合并");
+        layer.pixels = stamped;
+        self.layers.push(layer);
+        self.active = self.layers.len() - 1;
+        Some(id)
+    }
+
+    /// Deletes all hidden layers while keeping at least one paint layer.
+    pub fn delete_hidden_layers(&mut self) -> bool {
+        let to_remove: Vec<usize> = self
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(_, layer)| !layer.visible)
+            .map(|(i, _)| i)
+            .collect();
+        if to_remove.is_empty() {
+            return false;
+        }
+        let remaining_paint = self
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(i, layer)| !to_remove.contains(i) && layer.kind == LayerKind::Paint)
+            .count();
+        if remaining_paint == 0 {
+            return false;
+        }
+        self.push_structure("删除隐藏图层");
+        let active_id = self.layers[self.active].id.clone();
+        let hidden_group_ids: Vec<String> = self
+            .layers
+            .iter()
+            .filter(|layer| !layer.visible && layer.kind == LayerKind::Group)
+            .map(|layer| layer.id.clone())
+            .collect();
+        self.layers.retain(|layer| {
+            layer.visible && !hidden_group_ids.contains(&layer.parent_id)
+        });
+        if self.layers.is_empty() {
+            let id = self.alloc_id();
+            self.layers.push(self.blank_layer(id, "图层 1"));
+        }
+        self.active = self.index_of(&active_id).unwrap_or(self.layers.len() - 1);
+        true
+    }
+
+    /// Begins a non-destructive live filter preview on paint layer `id`.
+    pub fn begin_filter_preview(&mut self, id: &str) -> bool {
+        self.cancel_filter_preview();
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].kind != LayerKind::Paint || self.layers[index].locked {
+            return false;
+        }
+        self.filter_preview = Some(FilterPreview {
+            index,
+            pixels: self.layers[index].pixels.clone(),
+        });
+        true
+    }
+
+    /// Applies `op` from the captured preview snapshot into the live layer buffer.
+    pub fn update_filter_preview(&mut self, op: FilterOp) -> bool {
+        let Some(preview) = self.filter_preview.as_ref() else {
+            return false;
+        };
+        let index = preview.index;
+        let Some(layer) = self.layers.get_mut(index) else {
+            return false;
+        };
+        let alpha_lock = layer.alpha_lock;
+        let sel = self.selection.as_deref();
+        apply_filter(
+            &preview.pixels,
+            &mut layer.pixels,
+            self.width,
+            self.height,
+            op,
+            sel,
+            alpha_lock,
+        );
+        true
+    }
+
+    /// Commits the current filter preview as a single pixel undo step.
+    pub fn commit_filter_preview(&mut self, label: &str) -> bool {
+        let Some(preview) = self.filter_preview.take() else {
+            return false;
+        };
+        let Some(layer) = self.layers.get(preview.index) else {
+            return false;
+        };
+        if layer.pixels == preview.pixels {
+            return true;
+        }
+        self.redo.clear();
+        self.push_undo(UndoStep::Pixels {
+            index: preview.index,
+            rect: PixelRect::full(self.width, self.height),
+            before: preview.pixels,
+            before_mask: None,
+            label: if label.trim().is_empty() {
+                "图层滤镜".to_string()
+            } else {
+                label.to_string()
+            },
+        });
+        true
+    }
+
+    /// Cancels any active filter preview and restores the original layer pixels.
+    pub fn cancel_filter_preview(&mut self) -> bool {
+        let Some(preview) = self.filter_preview.take() else {
+            return false;
+        };
+        if let Some(layer) = self.layers.get_mut(preview.index) {
+            layer.pixels = preview.pixels;
+        }
+        true
+    }
+
+    /// True when `id` and every ancestor group above it are visible.
+    fn is_effectively_visible(&self, id: &str) -> bool {
+        let mut cursor = id;
+        for _ in 0..64 {
+            let Some(layer) = self.layers.iter().find(|l| l.id == cursor) else {
+                return false;
+            };
+            if !layer.visible {
+                return false;
+            }
+            if layer.parent_id.is_empty() {
+                return true;
+            }
+            cursor = &layer.parent_id;
+        }
+        false
     }
 
     /// Renames a layer. A blank name is ignored.
@@ -566,11 +1037,22 @@ impl Document {
             return false;
         }
         self.push_structure("向下合并");
-        let upper = masked_pixels(&self.layers[index], self.width, self.height);
+        let mut upper = masked_pixels(&self.layers[index], self.width, self.height);
         let opacity = self.layers[index].opacity;
+        let blend = self.layers[index].blend;
+        let is_clipping = self.layers[index].clipping;
         let width = self.width;
         let height = self.height;
-        blend_buffer(&mut self.layers[lower].pixels, &upper, width, height, opacity, BlendMode::SourceOver);
+        if is_clipping {
+            let lower_masked = masked_pixels(&self.layers[lower], width, height);
+            let lower_op = (self.layers[lower].opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+            let count = (width as usize) * (height as usize);
+            for i in 0..count {
+                let base_a = u32::from(lower_masked[i * 4 + 3]) * lower_op / 255;
+                upper[i * 4 + 3] = (u32::from(upper[i * 4 + 3]) * base_a / 255) as u8;
+            }
+        }
+        blend_buffer(&mut self.layers[lower].pixels, &upper, width, height, opacity, blend);
         self.layers.remove(index);
         if self.active == index {
             self.active = lower.min(self.layers.len() - 1);
@@ -582,6 +1064,7 @@ impl Document {
 
     /// Remembers the active layer's pixels so `end_stroke` can undo the dab run.
     pub fn begin_stroke(&mut self) -> bool {
+        self.cancel_filter_preview();
         if self.live.is_some() {
             return false;
         }
@@ -660,16 +1143,17 @@ impl Document {
         self.write_color(None, false, paint)
     }
 
-    /// Restores the open stroke's color outside the selection, limited to `bounds`.
+    /// Restores the open stroke's color outside the selection (and alpha when alpha-locked), limited to `bounds`.
     pub fn clip_open_color(&mut self, bounds: Option<(u32, u32, u32, u32)>) {
         let Some(live) = self.live.as_ref() else {
             return;
         };
         let index = live.index;
         self.clip_layer_to_selection(index, bounds);
+        self.enforce_alpha_lock(index, bounds);
     }
 
-    /// Writes the open layer, optionally restoring selection outside `bounds`.
+    /// Writes the open layer, optionally restoring selection outside `bounds` and enforcing alpha lock.
     fn write_color<F>(&mut self, bounds: Option<(u32, u32, u32, u32)>, clip: bool, paint: F) -> bool
     where
         F: FnOnce(&mut [u8], u32, u32),
@@ -686,6 +1170,7 @@ impl Document {
         paint(&mut self.layers[index].pixels, width, height);
         if clip {
             self.clip_layer_to_selection(index, bounds);
+            self.enforce_alpha_lock(index, bounds);
         }
         true
     }
@@ -857,6 +1342,8 @@ impl Document {
 
     /// Undoes one stroke or one structure edit.
     pub fn undo(&mut self) -> Option<UndoKind> {
+        self.cancel_filter_preview();
+        self.opacity_preview = None;
         if self.live.is_some() {
             return None;
         }
@@ -866,6 +1353,8 @@ impl Document {
 
     /// Replays the step undone most recently.
     pub fn redo(&mut self) -> Option<UndoKind> {
+        self.cancel_filter_preview();
+        self.opacity_preview = None;
         if self.live.is_some() {
             return None;
         }
@@ -1092,6 +1581,10 @@ impl Document {
                         Vec::new()
                     },
                     mask: if layer.kind == LayerKind::Paint { layer.mask } else { None },
+                    alpha_lock: false,
+                    clipping: false,
+                    reference: false,
+                    tag_color: 0,
                 }
             })
             .collect();
@@ -1104,11 +1597,15 @@ impl Document {
         self.clear_selection_outline();
         self.mask_editing = false;
         self.live = None;
+        self.filter_preview = None;
+        self.opacity_preview = None;
         Ok(())
     }
 
     /// Replaces the stack with one layer holding `bytes`. Used when a shell opens a flattened image.
     pub fn load_rgba(&mut self, bytes: &[u8]) -> bool {
+        self.cancel_filter_preview();
+        self.opacity_preview = None;
         if self.live.is_some() {
             return false;
         }
@@ -1124,6 +1621,10 @@ impl Document {
         self.layers[0].parent_id.clear();
         self.layers[0].blend = BlendMode::SourceOver;
         self.layers[0].mask = None;
+        self.layers[0].alpha_lock = false;
+        self.layers[0].clipping = false;
+        self.layers[0].reference = false;
+        self.layers[0].tag_color = 0;
         self.mask_editing = false;
         self.selection = None;
         self.clear_selection_outline();
@@ -1312,6 +1813,10 @@ impl Document {
             blend: BlendMode::SourceOver,
             pixels: vec![0; (self.width * self.height * 4) as usize],
             mask: None,
+            alpha_lock: false,
+            clipping: false,
+            reference: false,
+            tag_color: 0,
         }
     }
 
@@ -1327,6 +1832,10 @@ impl Document {
             blend: BlendMode::SourceOver,
             pixels: Vec::new(),
             mask: None,
+            alpha_lock: false,
+            clipping: false,
+            reference: false,
+            tag_color: 0,
         }
     }
 
@@ -1388,16 +1897,54 @@ impl Document {
         }
         let width = self.width;
         let height = self.height;
-        for layer in self.layers.iter().filter(|layer| layer.parent_id == parent_id) {
-            if !layer.visible || layer.opacity <= 0.0 {
-                continue;
-            }
-            if layer.kind == LayerKind::Group {
-                let mut child = vec![0; (width * height * 4) as usize];
-                self.blend_children(&mut child, &layer.id, depth + 1);
-                blend_buffer(dst, &child, width, height, layer.opacity, layer.blend);
+        let count = (width as usize) * (height as usize);
+        let siblings: Vec<&Layer> = self
+            .layers
+            .iter()
+            .filter(|layer| layer.parent_id == parent_id)
+            .collect();
+        let mut clip_base_alpha: Option<Vec<u8>> = None;
+        for (pos, layer) in siblings.iter().enumerate() {
+            let next_clips = siblings.get(pos + 1).is_some_and(|next| next.clipping);
+            if !layer.clipping {
+                if !layer.visible || layer.opacity <= 0.0 {
+                    clip_base_alpha = if next_clips { Some(vec![0; count]) } else { None };
+                    continue;
+                }
+                let src = if layer.kind == LayerKind::Group {
+                    let mut child = vec![0; count * 4];
+                    self.blend_children(&mut child, &layer.id, depth + 1);
+                    child
+                } else {
+                    masked_pixels(layer, width, height)
+                };
+                if next_clips {
+                    let op_u8 = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+                    let mut base_a = vec![0u8; count];
+                    for i in 0..count {
+                        base_a[i] = (u32::from(src[i * 4 + 3]) * op_u8 / 255) as u8;
+                    }
+                    clip_base_alpha = Some(base_a);
+                } else {
+                    clip_base_alpha = None;
+                }
+                blend_buffer(dst, &src, width, height, layer.opacity, layer.blend);
             } else {
-                let src = masked_pixels(layer, width, height);
+                if !layer.visible || layer.opacity <= 0.0 {
+                    continue;
+                }
+                let mut src = if layer.kind == LayerKind::Group {
+                    let mut child = vec![0; count * 4];
+                    self.blend_children(&mut child, &layer.id, depth + 1);
+                    child
+                } else {
+                    masked_pixels(layer, width, height)
+                };
+                if let Some(base_a) = clip_base_alpha.as_ref() {
+                    for i in 0..count {
+                        src[i * 4 + 3] = (u32::from(src[i * 4 + 3]) * u32::from(base_a[i]) / 255) as u8;
+                    }
+                }
                 blend_buffer(dst, &src, width, height, layer.opacity, layer.blend);
             }
         }
@@ -1408,16 +1955,76 @@ impl Document {
         if depth > 32 {
             return;
         }
-        for layer in self.layers.iter().filter(|layer| layer.parent_id == parent_id) {
-            if !layer.visible || layer.opacity <= 0.0 {
-                continue;
-            }
-            if layer.kind == LayerKind::Group {
-                let mut child = vec![0; (width * height * 4) as usize];
-                self.blend_children_rect(&mut child, &layer.id, depth + 1, ox, oy, width, height);
-                blend_buffer(dst, &child, width, height, layer.opacity, layer.blend);
+        let rect_count = (width as usize) * (height as usize);
+        let siblings: Vec<&Layer> = self
+            .layers
+            .iter()
+            .filter(|layer| layer.parent_id == parent_id)
+            .collect();
+        let mut clip_base_alpha: Option<Vec<u8>> = None;
+        for (pos, layer) in siblings.iter().enumerate() {
+            let next_clips = siblings.get(pos + 1).is_some_and(|next| next.clipping);
+            if !layer.clipping {
+                if !layer.visible || layer.opacity <= 0.0 {
+                    clip_base_alpha = if next_clips { Some(vec![0; rect_count]) } else { None };
+                    continue;
+                }
+                if layer.kind == LayerKind::Group {
+                    let mut child = vec![0; rect_count * 4];
+                    self.blend_children_rect(&mut child, &layer.id, depth + 1, ox, oy, width, height);
+                    if next_clips {
+                        let op_u8 = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+                        let mut base_a = vec![0u8; rect_count];
+                        for i in 0..rect_count {
+                            base_a[i] = (u32::from(child[i * 4 + 3]) * op_u8 / 255) as u8;
+                        }
+                        clip_base_alpha = Some(base_a);
+                    } else {
+                        clip_base_alpha = None;
+                    }
+                    blend_buffer(dst, &child, width, height, layer.opacity, layer.blend);
+                } else {
+                    if next_clips {
+                        clip_base_alpha = Some(extract_layer_rect_alpha(
+                            layer,
+                            self.width,
+                            self.height,
+                            ox,
+                            oy,
+                            width,
+                            height,
+                        ));
+                    } else {
+                        clip_base_alpha = None;
+                    }
+                    blend_layer_rect(dst, layer, self.width, self.height, ox, oy, width, height, None);
+                }
             } else {
-                blend_layer_rect(dst, layer, self.width, self.height, ox, oy, width, height);
+                if !layer.visible || layer.opacity <= 0.0 {
+                    continue;
+                }
+                if layer.kind == LayerKind::Group {
+                    let mut child = vec![0; rect_count * 4];
+                    self.blend_children_rect(&mut child, &layer.id, depth + 1, ox, oy, width, height);
+                    if let Some(base_a) = clip_base_alpha.as_ref() {
+                        for i in 0..rect_count {
+                            child[i * 4 + 3] = (u32::from(child[i * 4 + 3]) * u32::from(base_a[i]) / 255) as u8;
+                        }
+                    }
+                    blend_buffer(dst, &child, width, height, layer.opacity, layer.blend);
+                } else {
+                    blend_layer_rect(
+                        dst,
+                        layer,
+                        self.width,
+                        self.height,
+                        ox,
+                        oy,
+                        width,
+                        height,
+                        clip_base_alpha.as_deref(),
+                    );
+                }
             }
         }
     }
@@ -1546,6 +2153,37 @@ impl Document {
         }
     }
 
+    /// When the open layer has `alpha_lock`, preserves each pixel's pre-stroke alpha.
+    fn enforce_alpha_lock(&mut self, index: usize, bounds: Option<(u32, u32, u32, u32)>) {
+        if !self.layers[index].alpha_lock || self.writes_mask() {
+            return;
+        }
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
+        if live.index != index {
+            return;
+        }
+        let (x0, y0, x1, y1) = clip_span(bounds, self.width, self.height);
+        let width = self.width;
+        let base = &live.pixels;
+        let pixels = &mut self.layers[index].pixels;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let at = ((y * width + x) * 4) as usize;
+                if at + 4 > base.len() || at + 4 > pixels.len() {
+                    continue;
+                }
+                let orig_a = base[at + 3];
+                if orig_a == 0 {
+                    pixels[at..at + 4].fill(0);
+                } else {
+                    pixels[at + 3] = orig_a;
+                }
+            }
+        }
+    }
+
     /// After a mask paint callback, restores mask bytes outside the selection.
     fn clip_layer_mask_to_selection(&mut self, index: usize, bounds: Option<(u32, u32, u32, u32)>) {
         let Some(sel) = self.selection.as_ref() else {
@@ -1664,7 +2302,46 @@ fn masked_pixels(layer: &Layer, width: u32, height: u32) -> Vec<u8> {
     pixels
 }
 
+/// Extracts effective per-pixel alpha (including mask and opacity) for a clipping base rectangle.
+fn extract_layer_rect_alpha(
+    layer: &Layer,
+    doc_w: u32,
+    doc_h: u32,
+    ox: u32,
+    oy: u32,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    let opacity_u8 = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let mut out = vec![0u8; (width as usize) * (height as usize)];
+    for row in 0..height {
+        let sy = oy + row;
+        if sy >= doc_h {
+            break;
+        }
+        for col in 0..width {
+            let sx = ox + col;
+            if sx >= doc_w {
+                break;
+            }
+            let src_at = ((sy * doc_w + sx) * 4) as usize;
+            if src_at + 4 > layer.pixels.len() {
+                continue;
+            }
+            let mut a = u32::from(layer.pixels[src_at + 3]);
+            if let Some(mask) = &layer.mask {
+                let mask_at = (sy * doc_w + sx) as usize;
+                let cover = u32::from(mask.get(mask_at).copied().unwrap_or(255));
+                a = a * cover / 255;
+            }
+            out[(row * width + col) as usize] = (a * opacity_u8 / 255) as u8;
+        }
+    }
+    out
+}
+
 /// Blends the pixels of `layer` that fall inside the document rectangle onto `dst`.
+#[allow(clippy::too_many_arguments)]
 fn blend_layer_rect(
     dst: &mut [u8],
     layer: &Layer,
@@ -1674,6 +2351,7 @@ fn blend_layer_rect(
     oy: u32,
     width: u32,
     height: u32,
+    clip_alpha: Option<&[u8]>,
 ) {
     let opacity_u8 = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
     for row in 0..height {
@@ -1701,7 +2379,12 @@ fn blend_layer_rect(
                 let cover = mask.get(mask_at).copied().unwrap_or(255) as u32;
                 pixel[3] = (pixel[3] as u32 * cover / 255) as u8;
             }
-            let dst_at = ((row * width + col) * 4) as usize;
+            let rect_idx = (row * width + col) as usize;
+            if let Some(base_a) = clip_alpha {
+                let clip_cov = u32::from(base_a.get(rect_idx).copied().unwrap_or(0));
+                pixel[3] = (u32::from(pixel[3]) * clip_cov / 255) as u8;
+            }
+            let dst_at = rect_idx * 4;
             blend_pixel(&mut dst[dst_at..dst_at + 4], pixel, opacity_u8, layer.blend);
         }
     }
@@ -1855,5 +2538,110 @@ mod tests {
         let id = document.active_id().to_string();
         assert!(!document.delete_layer(&id));
         assert_eq!(document.layers().len(), 1);
+    }
+
+    #[test]
+    fn alpha_lock_keeps_transparent_pixels_empty_and_preserves_alpha() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        document.poke(&id, 1, 1, [200, 10, 10, 128]);
+        assert!(document.set_alpha_lock(&id, true));
+        assert!(document.begin_stroke());
+        document.paint(|pixels, w, _| {
+            let empty_at = 0;
+            pixels[empty_at..empty_at + 4].copy_from_slice(&[0, 255, 0, 255]);
+            let occupied_at = ((w + 1) * 4) as usize;
+            pixels[occupied_at..occupied_at + 4].copy_from_slice(&[0, 255, 0, 255]);
+        });
+        assert!(document.end_stroke());
+        assert_eq!(document.layer_pixel(&id, 0, 0), Some([0, 0, 0, 0]));
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([0, 255, 0, 128]));
+    }
+
+    #[test]
+    fn clipping_mask_clips_to_base_in_full_and_rect_composite_and_merge() {
+        let mut document = doc();
+        let base_id = document.active_id().to_string();
+        document.poke(&base_id, 1, 1, [200, 200, 200, 255]);
+        let top_id = document.add_layer("clip");
+        assert!(document.set_clipping(&top_id, true));
+        assert!(document.fill_layer(&top_id, [10, 20, 240, 255]));
+
+        let full = document.composite();
+        let rect = document.composite_rect(0, 0, 4, 4);
+        assert_eq!(full.bytes, rect, "full and rect composite must match under clipping mask");
+        // (0,0) has empty base -> stays white paper.
+        assert_eq!(&full.bytes[0..4], &[255, 255, 255, 255]);
+        // (1,1) has opaque base -> shows clipped blue layer.
+        let at11 = ((4 + 1) * 4) as usize;
+        assert_eq!(&full.bytes[at11..at11 + 4], &[10, 20, 240, 255]);
+
+        // Merging down preserves clipped appearance identically.
+        assert!(document.merge_down(&top_id));
+        assert_eq!(document.composite().bytes, full.bytes);
+    }
+
+    #[test]
+    fn duplicate_flip_invert_select_alpha_stamp_and_delete_hidden_work() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        document.poke(&id, 0, 0, [10, 20, 30, 255]);
+        let dup = document.duplicate_layer(&id).expect("duplicate");
+        assert_eq!(document.layer_pixel(&dup, 0, 0), Some([10, 20, 30, 255]));
+
+        assert!(document.flip_layer(&dup, true));
+        assert_eq!(document.layer_pixel(&dup, 3, 0), Some([10, 20, 30, 255]));
+        assert_eq!(document.layer_pixel(&dup, 0, 0), Some([0, 0, 0, 0]));
+
+        assert!(document.invert_layer(&dup));
+        assert_eq!(document.layer_pixel(&dup, 3, 0), Some([245, 235, 225, 255]));
+
+        assert!(document.select_layer_alpha(&dup));
+        assert_eq!(document.selection_bounds(), Some((3, 0, 1, 1)));
+        assert!(document.clear_selection());
+
+        let stamped = document.stamp_visible().expect("stamp");
+        assert_eq!(document.layer_pixel(&stamped, 0, 0), Some([10, 20, 30, 255]));
+        assert_eq!(document.layer_pixel(&stamped, 3, 0), Some([245, 235, 225, 255]));
+
+        assert!(document.set_visible(&dup, false));
+        assert!(document.delete_hidden_layers());
+        assert_eq!(document.layers().len(), 2);
+    }
+
+    #[test]
+    fn opacity_preview_and_filter_preview_undo_cleanly() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        document.poke(&id, 1, 1, [200, 0, 0, 255]);
+
+        // Opacity preview doesn't pollute undo; commit captures pre-preview value (1.0).
+        assert!(document.set_opacity_preview(&id, 0.4));
+        assert!(document.set_opacity(&id, 0.5));
+        assert_eq!(document.layers()[0].opacity, 0.5);
+        assert!(document.undo().is_some());
+        assert_eq!(document.layers()[0].opacity, 1.0);
+
+        // Filter preview cancel restores verbatim; commit records single pixel undo.
+        assert!(document.begin_filter_preview(&id));
+        assert!(document.update_filter_preview(FilterOp::Hsl {
+            hue: 120.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        }));
+        assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
+        assert!(document.cancel_filter_preview());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
+
+        assert!(document.begin_filter_preview(&id));
+        assert!(document.update_filter_preview(FilterOp::Hsl {
+            hue: 120.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        }));
+        assert!(document.commit_filter_preview("HSL 调整"));
+        assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
+        assert!(document.undo().is_some());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
     }
 }

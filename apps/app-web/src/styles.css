@@ -773,6 +773,94 @@ button.color-pair-slot.is-active {
   font-size: var(--ui-font-sm);
 }
 
+.layer-thumb-alpha-lock {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ui-bg);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+/* Color tag vertical bar on the left edge of a tagged row. */
+.layer-strip-row.has-tag {
+  position: relative;
+}
+
+.layer-tag-bar {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  width: 3px;
+  background: var(--layer-tag-color);
+  pointer-events: none;
+}
+
+/* Clipping mask indicator arrow before the thumbnail. */
+.layer-clip-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--ui-accent-strong);
+}
+
+.layer-clip-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.layer-strip-ref {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid var(--ui-accent-line);
+  background: var(--ui-accent-weak);
+  color: var(--ui-accent-strong);
+  font-size: var(--ui-font-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* Gear properties button pinned to the rightmost edge of every layer row. */
+.layer-settings-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-hit-pointer);
+  height: var(--ui-hit-pointer);
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+
+.layer-settings-btn:hover,
+.layer-settings-btn.is-open {
+  border-color: var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+}
+
+.layer-settings-btn.is-open {
+  border-color: var(--ui-accent-line);
+  color: var(--ui-accent-strong);
+}
+
+.layer-settings-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
 .layer-strip-meta {
   display: flex;
   flex: 1 1 auto;
@@ -825,32 +913,56 @@ button.color-pair-slot.is-active {
   opacity: 0.7;
 }
 
-/* Secondary menu: floats beside the preview; Vue Transition mounts it. */
+/* Layer properties popover: Sketchbook 4-col grid + Huashijie Pro drill-down subviews. */
 .layer-detail {
   position: fixed;
   z-index: var(--ui-z-sheet-float);
   display: flex;
   flex-direction: column;
-  width: 236px;
+  width: 276px;
+  max-width: calc(100vw - 16px);
+  max-height: min(82vh, 560px);
   padding: var(--ui-space-3);
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-line-strong);
   background: var(--ui-panel);
   color: var(--ui-text);
-  box-shadow: var(--ui-shadow-2);
+  box-shadow: var(--ui-shadow-3);
+  overflow: hidden;
 }
 
-.layer-detail-head {
+.layer-detail-head,
+.layer-detail-subhead {
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 0 0 8px;
 }
 
-.layer-detail-name {
-  display: block;
+.layer-detail-back {
+  display: inline-flex;
   flex: 1 1 auto;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  overflow: hidden;
+  padding: 2px 4px 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: var(--ui-font-md);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.layer-detail-back:hover {
+  color: var(--ui-accent-strong);
+}
+
+.layer-detail-name {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -858,9 +970,24 @@ button.color-pair-slot.is-active {
   font-size: var(--ui-font-md);
   font-weight: 700;
   text-align: left;
+  cursor: text;
+}
+
+.layer-detail-name-text {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: text;
+}
+
+.layer-detail-edit-hint {
+  flex: 0 0 auto;
+  color: var(--ui-muted);
+  opacity: 0.7;
+}
+
+.layer-detail-edit-icon svg {
+  width: 13px;
+  height: 13px;
 }
 
 .layer-detail-name:hover {
@@ -870,7 +997,7 @@ button.color-pair-slot.is-active {
 .layer-detail-index {
   flex: 0 0 auto;
   font-size: var(--ui-font-xs);
-  opacity: 0.6;
+  color: var(--ui-muted);
 }
 
 .layer-detail-dismiss {
@@ -878,8 +1005,8 @@ button.color-pair-slot.is-active {
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px solid var(--ui-line);
   background: var(--ui-panel-2);
@@ -891,14 +1018,15 @@ button.color-pair-slot.is-active {
   color: var(--ui-text);
 }
 
-.layer-detail-close-icon {
-  font-size: var(--ui-icon-sm);
+.layer-detail-close-icon svg {
+  width: 15px;
+  height: 15px;
 }
 
 .layer-detail-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 2px;
+  gap: 3px;
   margin: 0 0 8px;
 }
 
@@ -906,77 +1034,59 @@ button.color-pair-slot.is-active {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 7px 2px;
+  justify-content: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 6px 2px;
   border: 1px solid transparent;
-  background: transparent;
-  color: inherit;
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
   font-size: var(--ui-font-xs);
   line-height: 1.1;
   cursor: pointer;
 }
 
 .layer-detail-action:hover:not(:disabled) {
-  border-color: var(--ui-line);
-  background: var(--ui-panel-2);
+  border-color: var(--ui-line-strong);
+  background: var(--ui-panel-3);
 }
 
 .layer-detail-action:disabled {
-  opacity: 0.32;
+  opacity: 0.34;
   cursor: not-allowed;
 }
 
-/* Active state = the layer is currently locked / hidden. */
 .layer-detail-action.is-active {
-  color: var(--ui-warn);
+  border-color: var(--ui-accent-line);
+  background: var(--ui-accent-weak);
+  color: var(--ui-accent-strong);
 }
 
-.layer-detail-icon {
-  font-size: var(--ui-icon-md);
+.layer-detail-action.is-danger:hover:not(:disabled) {
+  border-color: var(--ui-danger);
+  background: var(--ui-danger-weak);
+  color: var(--ui-danger);
 }
 
-.layer-detail-opacity {
+.layer-detail-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Compact secondary action pills (select alpha, invert, mask, group, reorder). */
+.layer-detail-pills {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--ui-line);
-  font-size: var(--ui-font-xs);
-}
-
-.layer-detail-opacity-label {
-  flex: 0 0 auto;
-  opacity: 0.8;
-}
-
-.layer-detail-opacity input[type="range"] {
-  flex: 1 1 auto;
-  min-width: 0;
-  accent-color: var(--ui-accent);
-}
-
-.layer-detail-opacity-value {
-  flex: 0 0 auto;
-  width: 34px;
-  text-align: right;
-  opacity: 0.85;
-}
-
-/* Mask toggles: one row of equal buttons under the command grid. */
-.layer-detail-mask {
-  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin: 0 0 8px;
 }
 
-.layer-detail-mask-toggle {
+.layer-detail-pill {
   display: inline-flex;
-  flex: 1 1 0;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 0;
-  height: 30px;
+  gap: 3px;
+  height: 26px;
+  padding: 0 7px;
   border: 1px solid var(--ui-line);
   background: var(--ui-panel-2);
   color: var(--ui-text);
@@ -984,8 +1094,309 @@ button.color-pair-slot.is-active {
   cursor: pointer;
 }
 
-.layer-detail-mask-toggle:hover {
+.layer-detail-pill:hover:not(:disabled) {
   background: var(--ui-panel-3);
+}
+
+.layer-detail-pill:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.layer-detail-pill.is-active {
+  border-color: var(--ui-accent-line);
+  background: var(--ui-accent-weak);
+  color: var(--ui-accent-strong);
+}
+
+.layer-detail-pill-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.layer-detail-divider {
+  height: 1px;
+  margin: 2px 0 8px;
+  background: var(--ui-line);
+}
+
+.layer-detail-opacity-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 8px;
+  font-size: var(--ui-font-xs);
+}
+
+.layer-detail-opacity-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ui-muted);
+}
+
+.layer-detail-opacity-value {
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.layer-detail-slider {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+
+/* Bottom drill-down rows (Sketchbook style). */
+.layer-detail-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.layer-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font-size: var(--ui-font-sm);
+  cursor: pointer;
+}
+
+.layer-detail-row:hover:not(:disabled) {
+  border-color: var(--ui-line-strong);
+  background: var(--ui-panel-3);
+}
+
+.layer-detail-row:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.layer-detail-row-left,
+.layer-detail-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.layer-detail-row-val {
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  white-space: nowrap;
+}
+
+.layer-detail-row-icon svg,
+.layer-detail-row-arrow svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ui-muted);
+}
+
+.layer-tag-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid var(--ui-line-control);
+}
+
+.layer-tag-dot.is-empty {
+  background: transparent;
+}
+
+/* Scrollable drill-down list for Blend Modes & Tag Colors. */
+.layer-detail-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  max-height: 360px;
+  padding-right: 2px;
+}
+
+.layer-blend-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.layer-blend-group:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+
+.layer-blend-group-title {
+  padding: 2px 6px 4px;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  font-weight: 600;
+}
+
+.layer-sub-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: var(--ui-font-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.layer-sub-item:hover {
+  background: var(--ui-panel-2);
+}
+
+.layer-sub-item.is-selected {
+  border-color: var(--ui-accent-line);
+  background: var(--ui-accent-weak);
+  color: var(--ui-accent-strong);
+}
+
+.layer-sub-check-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.layer-tag-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.layer-tag-swatch {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ui-line-control);
+}
+
+.layer-tag-swatch.is-empty {
+  background: transparent;
+}
+
+/* Fx / Adjustments subview */
+.layer-fx-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  margin: 0 0 10px;
+}
+
+.layer-fx-tab {
+  height: 28px;
+  padding: 0 4px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  cursor: pointer;
+}
+
+.layer-fx-tab.is-active {
+  border-color: var(--ui-accent-line);
+  background: var(--ui-accent-weak);
+  color: var(--ui-accent-strong);
+  font-weight: 600;
+}
+
+.layer-fx-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.layer-fx-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--ui-font-xs);
+}
+
+.layer-fx-mode-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.layer-fx-mode-btn {
+  height: 28px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font-size: var(--ui-font-xs);
+  cursor: pointer;
+}
+
+.layer-fx-mode-btn.is-active {
+  border-color: var(--ui-accent-line);
+  background: var(--ui-accent-weak);
+  color: var(--ui-accent-strong);
+}
+
+.layer-fx-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.layer-fx-swatch-label {
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  margin-right: auto;
+}
+
+.layer-fx-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--ui-line-control);
+  cursor: pointer;
+}
+
+.layer-fx-swatch.is-active {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.layer-fx-footer {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.layer-fx-btn {
+  height: 30px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font-size: var(--ui-font-sm);
+  cursor: pointer;
+}
+
+.layer-fx-btn:hover {
+  background: var(--ui-panel-3);
+}
+
+.layer-fx-btn.is-primary {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font-weight: 600;
 }
 
 /* Active = mask attached / currently painting the mask. */

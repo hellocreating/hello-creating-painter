@@ -17,8 +17,9 @@ const MAGIC: &[u8; 4] = b"HCPD";
 /// - 1/2: dense RGBA layers + whole-layer undo steps.
 /// - 3: dense RGBA layers + rectangle undo steps.
 /// - 4: 64x64 sparse-tile RGBA layers & masks + rectangle undo steps.
-/// All earlier versions (1, 2, 3) still decode cleanly.
-const VERSION: u8 = 4;
+/// - 5: layer attribute flags (alpha_lock, clipping, reference, tag_color) + extended blend modes.
+/// All earlier versions (1..=4) still decode cleanly.
+const VERSION: u8 = 5;
 /// Edge length (in pixels) of one sparse tile in `HCPD` v4.
 const SPARSE_TILE: u32 = 64;
 /// Max undo/redo steps written to disk (memory may keep more).
@@ -63,7 +64,7 @@ fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     out
 }
 
-/// Replaces `doc` with the contents of an `HCPD` v1, v2, v3, or v4 blob.
+/// Replaces `doc` with the contents of an `HCPD` v1–v5 blob.
 pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if doc.live.is_some() {
         return Err("stroke open");
@@ -75,10 +76,8 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    // 1 and 2 wrote whole-layer undo steps, 3 added rectangle steps, 4 added
-    // sparse 64x64 tiles for layers and masks. Every tag self-describes so all
-    // four versions decode through one reader.
-    if !(1..=4).contains(&version) {
+    // Versions 1..=5 decode through one self-describing reader.
+    if !(1..=5).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -470,9 +469,24 @@ fn write_layer(out: &mut Vec<u8>, layer: &Layer, width: u32, height: u32) {
     if layer.kind == LayerKind::Group {
         flags |= 4;
     }
+    if layer.alpha_lock {
+        flags |= 8;
+    }
+    if layer.clipping {
+        flags |= 16;
+    }
+    if layer.reference {
+        flags |= 32;
+    }
+    if layer.tag_color > 0 {
+        flags |= 64;
+    }
     out.push(flags);
     out.extend_from_slice(&layer.opacity.to_le_bytes());
     out.push(blend_to_u8(layer.blend));
+    if layer.tag_color > 0 {
+        out.push(layer.tag_color.min(7));
+    }
     let px_expected = (width as usize) * (height as usize) * 4;
     if layer.kind == LayerKind::Paint && layer.pixels.len() == px_expected {
         write_paint_pixels(out, &layer.pixels, width, height);
@@ -540,6 +554,11 @@ fn read_layer(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Layer, &'
     cur.read_exact(&mut opacity_bytes)?;
     let opacity = f32::from_le_bytes(opacity_bytes);
     let blend = blend_from_u8(cur.read_u8()?);
+    let tag_color = if flags & 64 != 0 {
+        cur.read_u8()?.min(7)
+    } else {
+        0
+    };
     let kind = if flags & 4 != 0 {
         LayerKind::Group
     } else {
@@ -600,6 +619,10 @@ fn read_layer(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Layer, &'
         blend,
         pixels,
         mask,
+        alpha_lock: flags & 8 != 0,
+        clipping: flags & 16 != 0,
+        reference: flags & 32 != 0,
+        tag_color,
     })
 }
 
@@ -622,6 +645,10 @@ fn blend_to_u8(mode: BlendMode) -> u8 {
         BlendMode::Saturation => 13,
         BlendMode::Color => 14,
         BlendMode::Luminosity => 15,
+        BlendMode::LinearBurn => 16,
+        BlendMode::LinearDodge => 17,
+        BlendMode::DarkerColor => 18,
+        BlendMode::LighterColor => 19,
     }
 }
 
@@ -643,6 +670,10 @@ fn blend_from_u8(value: u8) -> BlendMode {
         13 => BlendMode::Saturation,
         14 => BlendMode::Color,
         15 => BlendMode::Luminosity,
+        16 => BlendMode::LinearBurn,
+        17 => BlendMode::LinearDodge,
+        18 => BlendMode::DarkerColor,
+        19 => BlendMode::LighterColor,
         _ => BlendMode::SourceOver,
     }
 }
@@ -882,7 +913,7 @@ mod tests {
         doc.layers[1].mask = Some(mask.clone());
 
         let blob = doc.export_state();
-        assert_eq!(blob[4], 4);
+        assert_eq!(blob[4], VERSION);
         let raw_two_layers = (w * h * 4 * 2 + w * h) as usize;
         assert!(
             blob.len() < raw_two_layers / 4,
@@ -934,5 +965,32 @@ mod tests {
         restored.import_state(&blob).expect("v3 dense must decode");
         assert_eq!(restored.layer_pixel("layer-1", 69, 69), Some([7, 8, 9, 255]));
         assert_eq!(restored.layer_pixel("layer-1", 0, 0), Some([0, 0, 0, 0]));
+    }
+
+    /// v5 persists alpha_lock, clipping, reference, tag_color, and extended blend modes cleanly.
+    #[test]
+    fn v5_layer_attributes_round_trip() {
+        let mut doc = Document::new(16, 16, [255, 255, 255, 255]).unwrap();
+        let base_id = doc.active_id().to_string();
+        assert!(doc.set_reference(&base_id, true));
+        assert!(doc.set_tag_color(&base_id, 5));
+        let top_id = doc.add_layer("shadow");
+        assert!(doc.set_alpha_lock(&top_id, true));
+        assert!(doc.set_clipping(&top_id, true));
+        assert!(doc.set_blend(&top_id, "linear-dodge"));
+        assert!(doc.set_tag_color(&top_id, 1));
+
+        let blob = doc.export_state();
+        assert_eq!(blob[4], 5);
+        let mut restored = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        restored.import_state(&blob).expect("import v5");
+        let layers = restored.layers();
+        assert_eq!(layers.len(), 2);
+        assert!(layers[0].reference);
+        assert_eq!(layers[0].tag_color, 5);
+        assert!(layers[1].alpha_lock);
+        assert!(layers[1].clipping);
+        assert_eq!(layers[1].blend, BlendMode::LinearDodge);
+        assert_eq!(layers[1].tag_color, 1);
     }
 }

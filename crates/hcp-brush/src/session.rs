@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use hcp_document::{Document, LayerView};
+use hcp_document::{Document, EdgeMode, FilterOp, LayerView};
 use hokusai::{Brush, BrushState, TiledSurface};
 use serde_json::{json, Value};
 
@@ -974,6 +974,42 @@ impl Session {
             "visible" => self.document.set_visible(id, command.get("value").and_then(Value::as_bool).unwrap_or(true)),
             "lock" => self.document.set_locked(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
             "opacity" => self.document.set_opacity(id, command.get("value").and_then(Value::as_f64).unwrap_or(1.0) as f32),
+            "opacityPreview" => self
+                .document
+                .set_opacity_preview(id, command.get("value").and_then(Value::as_f64).unwrap_or(1.0) as f32),
+            "alphaLock" => self
+                .document
+                .set_alpha_lock(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "clipping" => self
+                .document
+                .set_clipping(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "reference" => self
+                .document
+                .set_reference(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "tagColor" => self
+                .document
+                .set_tag_color(id, command.get("value").and_then(Value::as_u64).unwrap_or(0) as u8),
+            "duplicate" => self.document.duplicate_layer(id).is_some(),
+            "fill" => {
+                let rgba = parse_rgba_field(command.get("rgba"));
+                self.document.fill_layer(id, rgba)
+            }
+            "flipH" => self.document.flip_layer(id, true),
+            "flipV" => self.document.flip_layer(id, false),
+            "invert" => self.document.invert_layer(id),
+            "selectAlpha" => self.document.select_layer_alpha(id),
+            "stampVisible" => self.document.stamp_visible().is_some(),
+            "deleteHidden" => self.document.delete_hidden_layers(),
+            "filterBegin" => self.document.begin_filter_preview(id),
+            "filterPreview" => match parse_filter_op(&command) {
+                Some(filter_op) => self.document.update_filter_preview(filter_op),
+                None => return fail("bad_command"),
+            },
+            "filterCommit" => {
+                let label = command.get("label").and_then(Value::as_str).unwrap_or("图层滤镜");
+                self.document.commit_filter_preview(label)
+            }
+            "filterCancel" => self.document.cancel_filter_preview(),
             "rename" => self.document.rename(id, command.get("name").and_then(Value::as_str).unwrap_or("")),
             "move" => self.document.move_layer(id, command.get("delta").and_then(Value::as_i64).unwrap_or(0) as i32),
             "active" => self.document.set_active(id),
@@ -1327,11 +1363,60 @@ fn layer_json(layers: Vec<LayerView>) -> Value {
                     },
                     "parentId": layer.parent_id,
                     "blend": layer.blend.as_str(),
-                    "maskEnabled": layer.mask_enabled
+                    "maskEnabled": layer.mask_enabled,
+                    "alphaLock": layer.alpha_lock,
+                    "clipping": layer.clipping,
+                    "reference": layer.reference,
+                    "tagColor": layer.tag_color
                 })
             })
             .collect(),
     )
+}
+
+fn parse_rgba_field(value: Option<&Value>) -> [u8; 4] {
+    let Some(arr) = value.and_then(Value::as_array) else {
+        return [0, 0, 0, 255];
+    };
+    [
+        arr.first().and_then(Value::as_u64).unwrap_or(0).min(255) as u8,
+        arr.get(1).and_then(Value::as_u64).unwrap_or(0).min(255) as u8,
+        arr.get(2).and_then(Value::as_u64).unwrap_or(0).min(255) as u8,
+        arr.get(3).and_then(Value::as_u64).unwrap_or(255).min(255) as u8,
+    ]
+}
+
+fn parse_filter_op(command: &Value) -> Option<FilterOp> {
+    let kind = command.get("filter").and_then(Value::as_str)?;
+    match kind {
+        "hsl" => Some(FilterOp::Hsl {
+            hue: command.get("hue").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            saturation: command.get("saturation").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            lightness: command.get("lightness").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+        }),
+        "colorBalance" => Some(FilterOp::ColorBalance {
+            red: command.get("red").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            green: command.get("green").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            blue: command.get("blue").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+        }),
+        "blur" => Some(FilterOp::GaussianBlur {
+            radius: command.get("radius").and_then(Value::as_u64).unwrap_or(0) as u32,
+        }),
+        "edge" => {
+            let mode = match command.get("mode").and_then(Value::as_str).unwrap_or("watercolor") {
+                "stroke" => EdgeMode::Stroke,
+                _ => EdgeMode::Watercolor,
+            };
+            Some(FilterOp::EdgeEffect {
+                mode,
+                width: command.get("width").and_then(Value::as_u64).unwrap_or(3) as u32,
+                strength: command.get("strength").and_then(Value::as_f64).unwrap_or(0.5) as f32,
+                hardness: command.get("hardness").and_then(Value::as_f64).unwrap_or(0.4) as f32,
+                color: parse_rgba_field(command.get("color")),
+            })
+        }
+        _ => None,
+    }
 }
 
 fn fail(error: &str) -> String {

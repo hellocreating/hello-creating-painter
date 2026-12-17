@@ -11,11 +11,13 @@
 
 mod blend;
 mod document;
+mod filters;
 mod persist;
 mod view;
 
 pub use blend::BlendMode;
 pub use document::{Composite, Document, ImportedLayer, LayerKind, LayerView, UndoKind};
+pub use filters::{EdgeMode, FilterOp};
 pub use persist::PERSIST_UNDO_CAP;
 pub use view::{contain_layout, CanvasView, ViewFrame, ViewMetrics};
 

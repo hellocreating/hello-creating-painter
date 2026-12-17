@@ -57,16 +57,18 @@ pub fn mask_from_lasso(width: u32, height: u32, points: &[(f32, f32)]) -> Vec<u8
     mask
 }
 
-/// Magic-wand: flood-fills the composite under `(x, y)` into a selection mask.
+/// Magic-wand: flood-fills the reference layer (when active) or composite under `(x, y)` into a selection mask.
 /// `tolerance` is the largest per-channel distance that still counts as the same colour.
 pub fn mask_from_wand(document: &Document, x: f32, y: f32, tolerance: u8) -> Vec<u8> {
-    let frame = document.composite();
-    let width = frame.width;
-    let height = frame.height;
+    let width = document.width();
+    let height = document.height();
+    let source = document
+        .reference_layer_rgba()
+        .unwrap_or_else(|| document.composite().bytes);
     let mut mask = vec![0u8; (width * height) as usize];
     let px = pixel_index(x, width);
     let py = pixel_index(y, height);
-    let start = pixel_of(&frame.bytes, width, px, py);
+    let start = pixel_of(&source, width, px, py);
     let mut pending = vec![(px, py)];
     let mut seen = vec![false; (width * height) as usize];
     while let Some((cx, cy)) = pending.pop() {
@@ -75,7 +77,7 @@ pub fn mask_from_wand(document: &Document, x: f32, y: f32, tolerance: u8) -> Vec
             continue;
         }
         seen[key] = true;
-        let color = pixel_of(&frame.bytes, width, cx, cy);
+        let color = pixel_of(&source, width, cx, cy);
         if !colors_within(start, color, tolerance) {
             continue;
         }

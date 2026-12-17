@@ -42,6 +42,15 @@
   --ui-ok: #34d399;
   --ui-ok-weak: rgb(52 211 153 / 0.14);
 
+  /* 图层标记颜色（7 色组织标签，对齐画世界 Pro / Sketchbook） */
+  --ui-tag-red: #d9534f;
+  --ui-tag-orange: #d97843;
+  --ui-tag-yellow: #c89b3c;
+  --ui-tag-green: #588b52;
+  --ui-tag-cyan: #4a869b;
+  --ui-tag-blue: #4a68a8;
+  --ui-tag-purple: #78569c;
+
   /* 图层缩略图棋盘格：透明像素的替身 */
   --ui-checker: #dcdcdc;
   --ui-checker-bg: #ffffff;
@@ -151,6 +160,14 @@
   --ui-danger-weak: rgb(185 28 28 / 0.1);
   --ui-ok: #047857;
   --ui-ok-weak: rgb(4 120 87 / 0.1);
+
+  --ui-tag-red: #dc2626;
+  --ui-tag-orange: #ea580c;
+  --ui-tag-yellow: #ca8a04;
+  --ui-tag-green: #16a34a;
+  --ui-tag-cyan: #0891b2;
+  --ui-tag-blue: #2563eb;
+  --ui-tag-purple: #7c3aed;
 
   --ui-checker: #dcdcdc;
   --ui-checker-bg: #ffffff;

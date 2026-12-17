@@ -42,26 +42,44 @@ export type LayerBlendMode =
   | "hue"
   | "saturation"
   | "color"
-  | "luminosity";
+  | "luminosity"
+  | "linear-burn"
+  | "linear-dodge"
+  | "darker-color"
+  | "lighter-color";
 
-/** Blend modes offered by the UI, in menu order, with Chinese labels. */
-export const LAYER_BLEND_MODES: ReadonlyArray<{ id: LayerBlendMode; label: string }> = [
-  { id: "source-over", label: "正常" },
-  { id: "multiply", label: "正片叠底" },
-  { id: "screen", label: "滤色" },
-  { id: "overlay", label: "叠加" },
-  { id: "darken", label: "变暗" },
-  { id: "lighten", label: "变亮" },
-  { id: "color-dodge", label: "颜色减淡" },
-  { id: "color-burn", label: "颜色加深" },
-  { id: "hard-light", label: "强光" },
-  { id: "soft-light", label: "柔光" },
-  { id: "difference", label: "差值" },
-  { id: "exclusion", label: "排除" },
-  { id: "hue", label: "色相" },
-  { id: "saturation", label: "饱和度" },
-  { id: "color", label: "颜色" },
-  { id: "luminosity", label: "明度" },
+/** Blend mode category for grouped subpanels. */
+export type LayerBlendGroup = "normal" | "darken" | "lighten" | "contrast" | "compare" | "color";
+
+/** Organizational color tag id on a layer (`0` = none, `1..=7` = red..purple). */
+export type LayerTagColor = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+/** Blend modes offered by the UI, grouped for easy scanning, with Chinese labels. */
+export const LAYER_BLEND_MODES: ReadonlyArray<{
+  id: LayerBlendMode;
+  label: string;
+  group: LayerBlendGroup;
+}> = [
+  { id: "source-over", label: "正常", group: "normal" },
+  { id: "darken", label: "变暗", group: "darken" },
+  { id: "multiply", label: "正片叠底", group: "darken" },
+  { id: "color-burn", label: "颜色加深", group: "darken" },
+  { id: "linear-burn", label: "线性加深", group: "darken" },
+  { id: "darker-color", label: "深色", group: "darken" },
+  { id: "lighten", label: "变亮", group: "lighten" },
+  { id: "screen", label: "滤色", group: "lighten" },
+  { id: "color-dodge", label: "颜色减淡", group: "lighten" },
+  { id: "linear-dodge", label: "线性减淡 (发光)", group: "lighten" },
+  { id: "lighter-color", label: "浅色", group: "lighten" },
+  { id: "overlay", label: "叠加", group: "contrast" },
+  { id: "soft-light", label: "柔光", group: "contrast" },
+  { id: "hard-light", label: "强光", group: "contrast" },
+  { id: "difference", label: "差值", group: "compare" },
+  { id: "exclusion", label: "排除", group: "compare" },
+  { id: "hue", label: "色相", group: "color" },
+  { id: "saturation", label: "饱和度", group: "color" },
+  { id: "color", label: "颜色", group: "color" },
+  { id: "luminosity", label: "明度", group: "color" },
 ];
 
 /** Narrows an arbitrary string to a supported blend mode. */
@@ -155,6 +173,14 @@ export interface LayerInfo {
   blend: LayerBlendMode;
   /** Whether a paintable mask is attached (paint layers only). */
   maskEnabled: boolean;
+  /** Whether painting/fills preserve existing per-pixel alpha. */
+  alphaLock?: boolean;
+  /** Whether effective alpha is clipped to the nearest non-clipping layer below. */
+  clipping?: boolean;
+  /** Whether fill / magic-wand sample this layer as their boundary reference. */
+  reference?: boolean;
+  /** Organizational color tag (`0` = none, `1..=7` = red..purple). */
+  tagColor?: LayerTagColor;
 }
 
 /**
