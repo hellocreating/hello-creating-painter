@@ -221,6 +221,7 @@ html[data-chrome="dock"] body {
   height: 38px;
   padding: 0;
   border: 1px solid var(--ui-line-strong);
+  /* 色块用卡片档圆角；--ui-radius-control 在画布里是 0 */
   border-radius: var(--ui-radius-card);
   background: none;
   cursor: pointer;
