@@ -21,7 +21,8 @@ import type {
 } from "@hcp/brush-api";
 import { DEFAULT_BRUSH_PARAMS, isLayerBlendMode } from "@hcp/brush-api";
 import { initGalleryCore } from "@hcp/gallery";
-import { clampMappedPressure } from "../canvas/pressure-settings";
+import { PRESSURE_GAIN_MAX, clampMappedPressure } from "../canvas/pressure-settings";
+import type { EngineFeelConfig } from "../canvas/feel-settings";
 import { enginePresetId } from "../tools/tool-set";
 import {
   core_document_export,
@@ -38,6 +39,7 @@ import {
   core_open,
   core_paper_hex,
   core_set_brush,
+  core_set_feel,
   core_set_tolerance,
   core_picked,
   core_redo,
@@ -194,6 +196,16 @@ class CoreBrushEngine implements WebBrushEngine {
   private lastQueued: { x: number; y: number; time: number } | null = null;
   /** Preset id last accepted by `core_set_brush`, so a repeat selection is free. */
   private appliedPreset = "";
+  /** Feel config last pushed to `core_set_feel` (re-applied after session replace). */
+  private feelConfig: EngineFeelConfig = {
+    posSmoothing: 0,
+    pressureSmoothing: 0,
+    startTaper: 0,
+    endTaper: 0,
+  };
+  private feelApplied = false;
+  /** Last pressure sent during the open stroke, used as fallback on non-pen release. */
+  private lastStrokePressure = 0.5;
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
@@ -237,6 +249,7 @@ class CoreBrushEngine implements WebBrushEngine {
     });
     if (!opened) throw new Error("无法打开 Rust 画布");
     await this.pushTolerance(true);
+    if (this.feelApplied) await this.pushFeel(true);
     await this.refreshLayerCache();
     await this.refreshUndoLabel();
     await this.pullFrame();
@@ -255,7 +268,51 @@ class CoreBrushEngine implements WebBrushEngine {
       throw new Error("无法打开 Rust 画布");
     }
     this.pushTolerance();
+    if (this.feelApplied) void this.pushFeel();
     this.present();
+  }
+
+  /**
+   * Pushes stroke feel knobs (position smoothing, pressure smoothing, taper) into
+   * the Rust brush session. Values are normalized into `0..=1`.
+   */
+  setFeel(config: EngineFeelConfig): void {
+    const next: EngineFeelConfig = {
+      posSmoothing: clampUnit(config.posSmoothing),
+      pressureSmoothing: clampUnit(config.pressureSmoothing),
+      startTaper: clampUnit(config.startTaper),
+      endTaper: clampUnit(config.endTaper),
+    };
+    if (
+      this.feelApplied &&
+      next.posSmoothing === this.feelConfig.posSmoothing &&
+      next.pressureSmoothing === this.feelConfig.pressureSmoothing &&
+      next.startTaper === this.feelConfig.startTaper &&
+      next.endTaper === this.feelConfig.endTaper
+    ) {
+      return;
+    }
+    this.feelConfig = next;
+    this.feelApplied = true;
+    void this.pushFeel();
+  }
+
+  /** Sends the stored feel config to the live session (worker or main thread). */
+  private pushFeel(direct = false): Promise<void> {
+    const { posSmoothing, pressureSmoothing, startTaper, endTaper } = this.feelConfig;
+    if (!this.remote) {
+      core_set_feel(posSmoothing, pressureSmoothing, startTaper, endTaper);
+      return Promise.resolve();
+    }
+    const send = (): Promise<void> =>
+      this.post({
+        op: "setFeel",
+        posSmoothing,
+        pressureSmoothing,
+        startTaper,
+        endTaper,
+      }).then(() => undefined);
+    return direct ? send() : this.enqueue(send);
   }
 
   /**
@@ -513,6 +570,7 @@ class CoreBrushEngine implements WebBrushEngine {
     }
     this.usingBrush = tool === "brush" || tool === "eraser";
     this.lastMs = sample.time ?? performance.now();
+    this.lastStrokePressure = brushPressure(sample, false, 0.5);
     this.brushFrom = null;
     this.beginRecord(sample);
     this.painting = this.send(0, sample);
@@ -520,7 +578,7 @@ class CoreBrushEngine implements WebBrushEngine {
       this.brushFrom = {
         x: sample.x * this.width,
         y: sample.y * this.height,
-        pressure: brushPressure(sample),
+        pressure: this.lastStrokePressure,
         tiltX: tiltUnit(sample.tiltX),
         tiltY: tiltUnit(sample.tiltY),
         time: this.lastMs,
@@ -594,16 +652,19 @@ class CoreBrushEngine implements WebBrushEngine {
     const last = sample ?? { x: 0, y: 0 };
     if (this.painting) {
       if (this.usingBrush) {
-        this.queueBrushMove(last);
         this.flushBrushMoves();
+        const now = last.time ?? performance.now();
+        const fromTime = this.brushFrom?.time ?? this.lastMs;
+        const endDt = Math.max(0.001, Math.min(0.05, (now - fromTime) / 1000));
+        const endPressure = brushPressure(last, true, this.lastStrokePressure);
         this.sendCore(
           2,
           last.x,
           last.y,
-          brushPressure(last),
+          endPressure,
           tiltUnit(last.tiltX),
           tiltUnit(last.tiltY),
-          0.0001,
+          endDt,
         );
         this.flushPresent();
       } else {
@@ -1209,6 +1270,7 @@ class CoreBrushEngine implements WebBrushEngine {
    * the preset was installed on, so the next stroke would have no tip.
    */
   private reinstallBrush(): void {
+    if (this.feelApplied) void this.pushFeel();
     const preset = this.appliedPreset;
     if (!preset) return;
     this.appliedPreset = "";
@@ -1291,7 +1353,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private feedBrush(phase: number, sample: PointerSample): void {
     this.flushBrushMoves();
     const now = sample.time ?? performance.now();
-    const pressure = brushPressure(sample);
+    const pressure = brushPressure(sample, phase === 2, this.lastStrokePressure);
+    if (phase !== 2) this.lastStrokePressure = pressure;
     const tiltX = tiltUnit(sample.tiltX);
     const tiltY = tiltUnit(sample.tiltY);
     const from = this.brushFrom;
@@ -1327,9 +1390,11 @@ class CoreBrushEngine implements WebBrushEngine {
     if (this.moveCount >= MOVE_CAPACITY) this.flushBrushMoves();
     const i = this.moveCount;
     const o = i * 7;
+    const pressure = brushPressure(sample, false, this.lastStrokePressure);
+    this.lastStrokePressure = pressure;
     this.moveCoords[o] = sample.x;
     this.moveCoords[o + 1] = sample.y;
-    this.moveCoords[o + 2] = brushPressure(sample);
+    this.moveCoords[o + 2] = pressure;
     this.moveCoords[o + 3] = this.params.size;
     this.moveCoords[o + 4] = Math.max(0, (now - from) / 1000) || 0.0001;
     this.moveCoords[o + 5] = tiltUnit(sample.tiltX);
@@ -1349,7 +1414,7 @@ class CoreBrushEngine implements WebBrushEngine {
     this.brushFrom = {
       x: sample.x * this.width,
       y: sample.y * this.height,
-      pressure: brushPressure(sample),
+      pressure,
       tiltX: tiltUnit(sample.tiltX),
       tiltY: tiltUnit(sample.tiltY),
       time: now,
@@ -1766,9 +1831,22 @@ function clampDirty(rect: DirtyRect, width: number, height: number): DirtyRect |
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
-/** Missing pressure is a constant half press. Speed is not turned into pressure. */
-function brushPressure(sample: PointerSample): number {
-  return clampMappedPressure(sample.pressure ?? 0, 0.5);
+/** Clamps normalized feel knobs into `0..=1`. */
+function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}
+
+/**
+ * Resolves stroke pressure without faking pressure from speed.
+ * On stylus pen-up (`isEnd && pointerType === "pen"`), preserves `0` so the tail
+ * tapers instead of stamping a mid-pressure blob; non-pen devices keep `fallback`.
+ */
+function brushPressure(sample: PointerSample, isEnd = false, fallback = 0.5): number {
+  if (isEnd && sample.pointerType === "pen" && sample.pressure != null && Number.isFinite(sample.pressure)) {
+    return Math.min(PRESSURE_GAIN_MAX, Math.max(0, sample.pressure));
+  }
+  return clampMappedPressure(sample.pressure ?? 0, fallback);
 }
 
 /** Pointer Events tilt is degrees. libmypaint wants -1..1. */

@@ -10,7 +10,7 @@
 
 use std::sync::Mutex;
 
-use hcp_brush::{Phase, Sample, Session, Tool};
+use hcp_brush::{FeelConfig, Phase, Sample, Session, Tool};
 
 use super::{read_text, write_out, HCP_BAD_INPUT, HCP_OK, HCP_REJECTED};
 
@@ -53,6 +53,31 @@ pub unsafe extern "C" fn hcp_core_set_brush(ptr: *const u8, len: usize) -> i32 {
     match with_session(|session| session.set_brush(&id)) {
         Some(true) => HCP_OK,
         Some(false) => HCP_BAD_INPUT,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Updates stroke feel settings (position smoothing, pressure smoothing, taper),
+/// each clamped into 0.0..=1.0.
+///
+/// # Safety
+/// No pointers. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_set_feel(
+    pos_smoothing: f32,
+    pressure_smoothing: f32,
+    start_taper: f32,
+    end_taper: f32,
+) -> i32 {
+    match with_session(|session| {
+        session.set_feel(FeelConfig {
+            pos_smoothing,
+            pressure_smoothing,
+            start_taper,
+            end_taper,
+        });
+    }) {
+        Some(()) => HCP_OK,
         None => HCP_BAD_INPUT,
     }
 }

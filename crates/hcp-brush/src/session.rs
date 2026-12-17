@@ -17,6 +17,7 @@ use hcp_document::{Document, LayerView};
 use hokusai::{Brush, BrushState, TiledSurface};
 use serde_json::{json, Value};
 
+use crate::feel::{FeelConfig, StrokeFeel};
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
@@ -133,10 +134,17 @@ struct StrokeRuntime {
     style: Option<BrushStyle>,
     /// Opaque base from the loaded `.myb`, before the shell's alpha scales it.
     opaque_base: f32,
+    /// Preset dab densities before large-diameter capping.
+    dabs_actual_base: f32,
+    dabs_basic_base: f32,
     /// When set, replaces the preset hardness (soft vs hard eraser).
     hardness_override: Option<f32>,
     /// Union of every rectangle this stroke dirtied (for the undo rect).
     bounds: Option<DirtyRect>,
+    /// Per-stroke feel pipeline (position smoothing, pressure smoothing, taper).
+    feel: StrokeFeel,
+    /// True once at least one dab landed on the open surface during this stroke.
+    painted_any: bool,
 }
 
 impl StrokeRuntime {
@@ -144,6 +152,8 @@ impl StrokeRuntime {
     fn new() -> Self {
         let brush = load_default_brush();
         let opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
+        let dabs_actual_base = brush.get(hokusai::BrushSetting::DabsPerActualRadius).base_value;
+        let dabs_basic_base = brush.get(hokusai::BrushSetting::DabsPerBasicRadius).base_value;
         let mut preset_cache = HashMap::new();
         preset_cache.insert("classic/pen".to_string(), brush.clone());
         Self {
@@ -153,8 +163,12 @@ impl StrokeRuntime {
             surface: LayerTileSurface::new(),
             style: None,
             opaque_base,
+            dabs_actual_base,
+            dabs_basic_base,
             hardness_override: None,
             bounds: None,
+            feel: StrokeFeel::default(),
+            painted_any: false,
         }
     }
 
@@ -171,8 +185,11 @@ impl StrokeRuntime {
     /// Swaps in a freshly loaded preset and forgets dab state from the previous one.
     fn install(&mut self, brush: Brush) {
         self.opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
+        self.dabs_actual_base = brush.get(hokusai::BrushSetting::DabsPerActualRadius).base_value;
+        self.dabs_basic_base = brush.get(hokusai::BrushSetting::DabsPerBasicRadius).base_value;
         self.brush = brush;
         self.brush_state = BrushState::default();
+        self.feel.reset();
         self.style = None;
         self.hardness_override = None;
     }
@@ -189,33 +206,21 @@ impl StrokeRuntime {
             style.color,
             self.opaque_base,
             self.hardness_override,
+            self.dabs_actual_base,
+            self.dabs_basic_base,
         );
         self.style = Some(style);
     }
 
-    /// Runs hokusai for one sample with the atomic batch already open.
-    fn dab(&mut self, doc_width: u32, doc_height: u32, sample: &Sample, is_begin: bool) {
+    /// Runs hokusai for one filtered pixel-space sample with the atomic batch already open.
+    fn dab_px(&mut self, sample: &Sample, x: f32, y: f32, pressure: f32, dtime: f64) {
         self.sync_style(sample);
-        let x = sample.x.clamp(0.0, 1.0) * doc_width as f32;
-        let y = sample.y.clamp(0.0, 1.0) * doc_height as f32;
-        let pressure = if sample.pressure > 0.0 {
-            sample.pressure.min(1.0)
-        } else {
-            0.5
-        };
-        let dtime = if is_begin {
-            sample.dtime.max(5.001)
-        } else if sample.dtime <= 0.0 {
-            0.0001
-        } else {
-            sample.dtime
-        };
         self.brush.stroke_to(
             &mut self.brush_state,
             &mut self.surface,
             x,
             y,
-            pressure,
+            pressure.clamp(0.0, 1.0),
             sample.xtilt,
             sample.ytilt,
             dtime,
@@ -307,6 +312,16 @@ impl Session {
     /// Hardness base currently on the brush, after any eraser override.
     pub fn brush_hardness(&self) -> f32 {
         self.stroke.brush.get(hokusai::BrushSetting::Hardness).base_value
+    }
+
+    /// Updates stroke feel settings (position smoothing, pressure smoothing, taper).
+    pub fn set_feel(&mut self, config: FeelConfig) {
+        self.stroke.feel.set_config(config);
+    }
+
+    /// Current stroke feel configuration.
+    pub fn feel(&self) -> FeelConfig {
+        self.stroke.feel.config()
     }
 
     /// Opens a blank document. `paper` is opaque RGB; alpha is forced to 255.
@@ -411,6 +426,8 @@ impl Session {
         self.reports.clear();
         self.stroke.surface.clear();
         self.stroke.brush_state.reset();
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
         self.stroke.style = None;
         self.stroke.bounds = None;
         self.document.cancel_stroke();
@@ -486,6 +503,8 @@ impl Session {
         self.stroke.bounds = None;
         self.stroke.style = None;
         self.stroke.brush_state.reset();
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
         let erasing = sample.erase || matches!(sample.tool, Tool::Eraser);
         if self.document.writes_mask() {
             // Mask strokes ride the same dab pipeline as color strokes, so a
@@ -508,8 +527,17 @@ impl Session {
             self.stroke.surface.begin_color_stroke(pixels, width, height);
             self.painting_brush = true;
         }
+        let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+        let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+        let raw_p = if sample.pressure > 0.0 {
+            sample.pressure.min(1.0)
+        } else {
+            0.5
+        };
+        let begin_dt = sample.dtime.max(5.001);
+        let pt = self.stroke.feel.begin(x_px, y_px, raw_p, begin_dt);
         self.stroke.surface.begin_atomic();
-        self.stroke.dab(width, height, &sample, true);
+        self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
         self.stroke.surface.end_atomic();
         self.last = Some((sample.x, sample.y));
         true
@@ -538,8 +566,24 @@ impl Session {
         }
         if self.stroke.surface.dirty_tile_count() > 0 || self.painting_brush || self.surface_open() {
             let (width, height) = self.size();
+            let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+            let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+            let raw_p = if sample.pressure > 0.0 {
+                sample.pressure.min(1.0)
+            } else {
+                0.5
+            };
+            let dt = if sample.dtime <= 0.0 {
+                0.0001
+            } else {
+                sample.dtime
+            };
+            let pt = self
+                .stroke
+                .feel
+                .move_to(x_px, y_px, raw_p, sample.diameter, dt);
             self.stroke.surface.begin_atomic();
-            self.stroke.dab(width, height, &sample, false);
+            self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
             self.stroke.surface.end_atomic();
         }
         self.last = Some((sample.x, sample.y));
@@ -587,10 +631,30 @@ impl Session {
         }
         if self.painting_brush || self.stroke.surface.target() != crate::surface::SurfaceTarget::Color {
             let (width, height) = self.size();
+            let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+            let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+            // Preserve genuine stylus lift pressure == 0.0 so pen-up tapers cleanly
+            // instead of stamping a mid-pressure blob; only negative values fall back.
+            let end_p = if sample.pressure >= 0.0 {
+                sample.pressure.min(1.0)
+            } else {
+                0.5
+            };
+            let dt = if sample.dtime <= 0.0 {
+                0.004
+            } else {
+                sample.dtime
+            };
+            let steps = self
+                .stroke
+                .feel
+                .finish_steps(x_px, y_px, end_p, sample.diameter, dt);
             self.stroke.surface.begin_atomic();
-            self.stroke.dab(width, height, &sample, false);
+            for pt in steps {
+                self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
+            }
             self.stroke.surface.end_atomic();
-            self.finish_brush_stroke();
+            self.finish_brush_stroke(&sample);
         }
         self.painting_brush = false;
         // The gesture finished even when the last sample changed no pixel (a
@@ -600,8 +664,9 @@ impl Session {
         true
     }
 
-    /// Flushes deferred tiles, then finishes slow_tracking lag on pen-up.
-    fn finish_brush_stroke(&mut self) {
+    /// Flushes deferred tiles, catches up tracking lag, and stamps a tap dot if
+    /// the whole stroke travelled too little to emit any dab.
+    fn finish_brush_stroke(&mut self, sample: &Sample) {
         self.flush_pending_brush();
         self.stroke.surface.begin_atomic();
         self.stroke
@@ -609,8 +674,26 @@ impl Session {
             .finish_stroke(&mut self.stroke.brush_state, &mut self.stroke.surface);
         self.stroke.surface.end_atomic();
         self.flush_surface();
+        if !self.stroke.painted_any {
+            let (tap_x, tap_y, tap_p) = self.stroke.feel.tap_origin();
+            self.stroke.sync_style(sample);
+            self.stroke.surface.begin_atomic();
+            self.stroke.brush.stamp_dot(
+                &mut self.stroke.brush_state,
+                &mut self.stroke.surface,
+                tap_x,
+                tap_y,
+                tap_p,
+                sample.xtilt,
+                sample.ytilt,
+            );
+            self.stroke.surface.end_atomic();
+            self.flush_surface();
+        }
         self.stroke.surface.clear();
         self.stroke.brush_state.reset();
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
         self.stroke.style = None;
     }
 
@@ -662,6 +745,9 @@ impl Session {
                 painted
             }
         };
+        if !rects.is_empty() {
+            self.stroke.painted_any = true;
+        }
         for rect in rects {
             self.push_report(rect);
         }

@@ -127,7 +127,22 @@
         }, 
         "opaque": {
             "base_value": 1.0, 
-            "inputs": {}
+            "inputs": {
+                "pressure": [
+                    [
+                        0.0, 
+                        -0.45
+                    ], 
+                    [
+                        0.5, 
+                        -0.1
+                    ], 
+                    [
+                        1.0, 
+                        0.0
+                    ]
+                ]
+            }
         }, 
         "opaque_linearize": {
             "base_value": 0.9, 
@@ -159,6 +174,16 @@
         "radius_logarithmic": {
             "base_value": 2.48, 
             "inputs": {
+                "pressure": [
+                    [
+                        0.0, 
+                        0.0
+                    ], 
+                    [
+                        1.0, 
+                        0.37
+                    ]
+                ], 
                 "tilt_declination": [
                     [
                         20.0, 
@@ -180,7 +205,7 @@
             "inputs": {}
         }, 
         "slow_tracking": {
-            "base_value": 3.0, 
+            "base_value": 0.0, 
             "inputs": {}
         }, 
         "slow_tracking_per_dab": {

@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+mod feel;
 mod fill;
 mod mypaint_stroke;
 mod presets;
@@ -19,6 +20,7 @@ mod view_cmd;
 
 pub use view_cmd::view_command;
 
+pub use feel::FeelConfig;
 pub use fill::flood_fill;
 pub use presets::{load_preset, preset_eats};
 pub use session::{layer_command, Phase, Sample, Session, Tool};
@@ -69,7 +71,7 @@ pub fn stamp_disk(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hcp_document::{Document, UndoKind};
+    use hcp_document::Document;
 
     fn tiny() -> Document {
         Document::new(8, 8, [255, 255, 255, 255]).unwrap()
@@ -579,5 +581,331 @@ mod pressure {
             (full as i32 - 30).abs() <= 6,
             "full pressure should paint the dock diameter (30 px), got {full}"
         );
+    }
+}
+
+#[cfg(test)]
+mod feel_regression {
+    use super::*;
+
+    fn mk_sample(phase: Phase, x: f32, y: f32, pressure: f32, diameter: f32, dtime: f64) -> Sample {
+        Sample {
+            phase,
+            x,
+            y,
+            pressure,
+            diameter,
+            color: [10, 20, 30, 255],
+            color2: [255, 255, 255, 255],
+            erase: false,
+            tool: Tool::Brush,
+            filled: false,
+            dtime,
+            xtilt: 0.0,
+            ytilt: 0.0,
+        }
+    }
+
+    fn col_width(layer: &[u8], w: usize, h: usize, col: usize) -> usize {
+        (0..h)
+            .filter(|&y| layer[(y * w + col) * 4 + 3] > 96)
+            .count()
+    }
+
+    fn alpha_at(layer: &[u8], w: usize, x: usize, y: usize) -> u8 {
+        layer[(y * w + x) * 4 + 3]
+    }
+
+    fn ink_sum(layer: &[u8]) -> u64 {
+        layer.chunks(4).map(|px| px[3] as u64).sum()
+    }
+
+    /// Stationary tap (Begin == End, zero distance) must paint a dot under the
+    /// cursor even when stylus pointer-up reports pressure == 0, and must NOT
+    /// grow a flick tail when end_taper is enabled.
+    #[test]
+    fn zero_distance_tap_paints_visible_dot() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        session.set_feel(FeelConfig {
+            pos_smoothing: 0.0,
+            pressure_smoothing: 0.0,
+            start_taper: 0.0,
+            end_taper: 0.6,
+        });
+        let id = session.active_id().to_string();
+        assert!(session.stroke(mk_sample(Phase::Begin, 0.5, 0.5, 0.85, 18.0, 6.0)));
+        assert!(session.stroke(mk_sample(Phase::End, 0.5, 0.5, 0.0, 18.0, 0.016)));
+        let rects = session.take_dirty_rects();
+        assert!(!rects.is_empty(), "tap must report a dirty rect");
+        let layer = session.layer_rgba(&id).expect("layer");
+        assert!(
+            alpha_at(&layer, 128, 64, 64) > 128,
+            "tap center (64,64) must be visibly inked"
+        );
+        // Stationary tap must stay symmetric around x=64 (no tail past x=80).
+        let right_far: u64 = (82..128)
+            .map(|x| alpha_at(&layer, 128, x, 64) as u64)
+            .sum();
+        assert_eq!(right_far, 0, "stationary tap must not grow a flick tail");
+        assert!(session.undo());
+        assert_eq!(alpha_at(&session.layer_rgba(&id).unwrap(), 128, 64, 64), 0);
+    }
+
+    /// With zero smoothing, calibrated presets have no hidden slow_tracking lag
+    /// so a sharp 90° corner lands right on the vertex pixel.
+    #[test]
+    fn zero_smoothing_tracks_raw_corners() {
+        for preset in [
+            "classic/pen",
+            "classic/pencil",
+            "classic/marker",
+            "classic/calligraphy",
+            "classic/brush",
+        ] {
+            let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+            assert!(session.set_brush(preset), "load {preset}");
+            let id = session.active_id().to_string();
+            let steps = 10usize;
+            assert!(session.stroke(mk_sample(Phase::Begin, 0.2, 0.3, 0.9, 16.0, 6.0)));
+            for i in 1..=steps {
+                let x = 0.2 + 0.4 * (i as f32 / steps as f32);
+                assert!(session.stroke(mk_sample(Phase::Move, x, 0.3, 0.9, 16.0, 0.008)));
+            }
+            for i in 1..=steps {
+                let y = 0.3 + 0.4 * (i as f32 / steps as f32);
+                assert!(session.stroke(mk_sample(Phase::Move, 0.6, y, 0.9, 16.0, 0.008)));
+            }
+            assert!(session.stroke(mk_sample(Phase::End, 0.6, 0.7, 0.9, 16.0, 0.008)));
+            let layer = session.layer_rgba(&id).expect("layer");
+            let slice = layer.as_slice();
+            // Corner vertex is (0.6*128, 0.3*128) = (77, 38). Check 3×3 around vertex.
+            let max_corner_alpha = (76..=78)
+                .flat_map(|x| (37..=39).map(move |y| alpha_at(slice, 128, x, y)))
+                .max()
+                .unwrap_or(0);
+            assert!(
+                max_corner_alpha > 80,
+                "{preset} corner vertex must stay crisp (got alpha {max_corner_alpha})"
+            );
+        }
+    }
+
+    /// Calibrated classic/pen has a wide pressure dynamic range: 15% touch is
+    /// less than half the full-pressure width and rises strictly to 100%.
+    #[test]
+    fn default_pen_pressure_dynamic_range_is_wide() {
+        let measure = |p: f32| {
+            let mut session = Session::open(256, 256, [255, 255, 255]).unwrap();
+            let id = session.active_id().to_string();
+            session.stroke(mk_sample(Phase::Begin, 0.2, 0.5, p, 30.0, 6.0));
+            session.stroke(mk_sample(Phase::Move, 0.8, 0.5, p, 30.0, 0.02));
+            session.stroke(mk_sample(Phase::End, 0.8, 0.5, p, 30.0, 0.02));
+            let layer = session.layer_rgba(&id).unwrap();
+            col_width(&layer, 256, 256, 128)
+        };
+        let w15 = measure(0.15);
+        let w50 = measure(0.50);
+        let w100 = measure(1.00);
+        assert!(w15 > 0, "0.15 pressure must still leave ink");
+        assert!(w15 < w50 && w50 < w100, "monotonic width: {w15} < {w50} < {w100}");
+        assert!(
+            w15 * 2 < w100,
+            "15% pressure ({w15}px) should be less than half of full width ({w100}px)"
+        );
+    }
+
+    /// classic/speed narrows and thins out when moving quickly vs slowly.
+    #[test]
+    fn speed_preset_responds_to_stroke_speed() {
+        let run = |dt: f64| {
+            let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+            assert!(session.set_brush("classic/speed"));
+            let id = session.active_id().to_string();
+            session.stroke(mk_sample(Phase::Begin, 0.1, 0.5, 0.85, 24.0, 6.0));
+            for i in 1..=12 {
+                let x = 0.1 + 0.8 * (i as f32 / 12.0);
+                session.stroke(mk_sample(Phase::Move, x, 0.5, 0.85, 24.0, dt));
+            }
+            session.stroke(mk_sample(Phase::End, 0.9, 0.5, 0.85, 24.0, dt));
+            ink_sum(&session.layer_rgba(&id).unwrap())
+        };
+        let slow_ink = run(0.18);
+        let fast_ink = run(0.004);
+        assert!(slow_ink > 0 && fast_ink > 0);
+        assert!(
+            fast_ink < slow_ink,
+            "fast classic/speed stroke ({fast_ink}) must leave less ink than slow ({slow_ink})"
+        );
+    }
+
+    /// Stylus pen-up (pressure == 0.0) must taper cleanly instead of falling
+    /// back to 0.5 and clubbing the tail.
+    #[test]
+    fn pen_up_zero_pressure_tapers_instead_of_clubbing() {
+        let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        session.stroke(mk_sample(Phase::Begin, 0.15, 0.5, 0.95, 28.0, 6.0));
+        session.stroke(mk_sample(Phase::Move, 0.55, 0.5, 0.95, 28.0, 0.016));
+        session.stroke(mk_sample(Phase::Move, 0.72, 0.5, 0.25, 28.0, 0.016));
+        session.stroke(mk_sample(Phase::End, 0.85, 0.5, 0.0, 28.0, 0.016));
+        let layer = session.layer_rgba(&id).unwrap();
+        let body_w = col_width(&layer, 256, 128, 110);
+        let tail_w = col_width(&layer, 256, 128, 212);
+        assert!(body_w >= 14, "body width should be thick, got {body_w}");
+        assert!(
+            tail_w < body_w / 2,
+            "zero-pressure pen-up tail ({tail_w}px) must stay far narrower than body ({body_w}px)"
+        );
+    }
+
+    /// Velocity-driven end_taper extends a narrowing flick tail past pen-up.
+    #[test]
+    fn end_taper_narrows_fast_flick_tail() {
+        let run = |end_taper: f32| {
+            let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+            session.set_feel(FeelConfig {
+                pos_smoothing: 0.0,
+                pressure_smoothing: 0.0,
+                start_taper: 0.0,
+                end_taper,
+            });
+            let id = session.active_id().to_string();
+            session.stroke(mk_sample(Phase::Begin, 0.15, 0.5, 0.85, 24.0, 6.0));
+            for i in 1..=6 {
+                let x = 0.15 + 0.45 * (i as f32 / 6.0);
+                session.stroke(mk_sample(Phase::Move, x, 0.5, 0.85, 24.0, 0.008));
+            }
+            session.stroke(mk_sample(Phase::End, 0.60, 0.5, 0.0, 24.0, 0.008));
+            session.layer_rgba(&id).unwrap()
+        };
+        let off = run(0.0);
+        let on = run(0.8);
+        // Past x = 0.60 * 256 = 153.6, end_taper=0.8 should carry a narrowing tail further right.
+        let rightmost = |layer: &[u8]| {
+            (0..256usize)
+                .rev()
+                .find(|&x| alpha_at(layer, 256, x, 64) > 32)
+                .unwrap_or(0)
+        };
+        let r_off = rightmost(&off);
+        let r_on = rightmost(&on);
+        assert!(
+            r_on > r_off + 6,
+            "end_taper should extend flick tail further right ({r_on} vs {r_off})"
+        );
+        let body_w = col_width(&on, 256, 128, 100);
+        let tip_w = col_width(&on, 256, 128, r_on.saturating_sub(2));
+        assert!(
+            tip_w < body_w,
+            "flick tip ({tip_w}px) must be narrower than body ({body_w}px)"
+        );
+    }
+
+    /// Position stabilizer dampens high-frequency hand jitter and catches up to
+    /// the real pen-up endpoint.
+    #[test]
+    fn position_stabilizer_reduces_zigzag_and_catches_up() {
+        let run = |pos_smoothing: f32| {
+            let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+            session.set_feel(FeelConfig {
+                pos_smoothing,
+                pressure_smoothing: 0.0,
+                start_taper: 0.0,
+                end_taper: 0.0,
+            });
+            let id = session.active_id().to_string();
+            session.stroke(mk_sample(Phase::Begin, 0.15, 0.5, 0.9, 8.0, 6.0));
+            for i in 1..=24 {
+                let x = 0.15 + 0.70 * (i as f32 / 24.0);
+                let jitter = if i % 2 == 0 { 0.07 } else { -0.07 };
+                session.stroke(mk_sample(Phase::Move, x, 0.5 + jitter, 0.9, 8.0, 0.008));
+            }
+            session.stroke(mk_sample(Phase::End, 0.85, 0.5, 0.9, 8.0, 0.008));
+            session.layer_rgba(&id).unwrap()
+        };
+        let raw = run(0.0);
+        let smooth = run(0.8);
+        let y_span = |layer: &[u8]| {
+            let mut min_y = 128usize;
+            let mut max_y = 0usize;
+            for y in 0..128usize {
+                for x in 60..200usize {
+                    if alpha_at(layer, 256, x, y) > 96 {
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            max_y.saturating_sub(min_y)
+        };
+        let span_raw = y_span(&raw);
+        let span_smooth = y_span(&smooth);
+        assert!(
+            span_smooth + 4 < span_raw,
+            "stabilizer must shrink zigzag span ({span_smooth} vs {span_raw})"
+        );
+        // Must catch up to real pen-up x=0.85*256=217, y=64.
+        let end_ink = (213..=218)
+            .map(|x| alpha_at(&smooth, 256, x, 64))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            end_ink > 128,
+            "stabilizer must catch up to pen-up endpoint (got alpha {end_ink})"
+        );
+    }
+
+    /// Pressure smoothing dampens oscillating pressure without touching position.
+    #[test]
+    fn pressure_smoothing_decoupled_from_position() {
+        let mut raw = crate::feel::StrokeFeel::new(FeelConfig::default());
+        let mut smoothed = crate::feel::StrokeFeel::new(FeelConfig {
+            pos_smoothing: 0.0,
+            pressure_smoothing: 0.8,
+            start_taper: 0.0,
+            end_taper: 0.0,
+        });
+        raw.begin(10.0, 50.0, 0.5, 6.0);
+        smoothed.begin(10.0, 50.0, 0.5, 6.0);
+        let mut raw_delta_sum = 0.0f32;
+        let mut smooth_delta_sum = 0.0f32;
+        let mut prev_raw = 0.5f32;
+        let mut prev_smooth = 0.5f32;
+        for i in 1..=20 {
+            let x = 10.0 + i as f32 * 5.0;
+            let y = 50.0 + if i % 2 == 0 { 8.0 } else { -8.0 };
+            let p = if i % 2 == 0 { 0.9 } else { 0.2 };
+            let r = raw.move_to(x, y, p, 20.0, 0.008);
+            let s = smoothed.move_to(x, y, p, 20.0, 0.008);
+            assert_eq!(s.x, x, "pressure smoothing must not alter x");
+            assert_eq!(s.y, y, "pressure smoothing must not alter y");
+            raw_delta_sum += (r.pressure - prev_raw).abs();
+            smooth_delta_sum += (s.pressure - prev_smooth).abs();
+            prev_raw = r.pressure;
+            prev_smooth = s.pressure;
+        }
+        assert!(
+            smooth_delta_sum < raw_delta_sum * 0.5,
+            "pressure smoothing must reduce pressure jitter ({smooth_delta_sum} vs {raw_delta_sum})"
+        );
+    }
+
+    /// Large brushes (120px classic/brush) stay completely continuous along the
+    /// stroke centerline while keeping dab density bounded.
+    #[test]
+    fn large_brush_spacing_is_capped_and_continuous() {
+        let mut session = Session::open(256, 256, [255, 255, 255]).unwrap();
+        assert!(session.set_brush("classic/brush"));
+        let id = session.active_id().to_string();
+        session.stroke(mk_sample(Phase::Begin, 0.15, 0.5, 1.0, 120.0, 6.0));
+        session.stroke(mk_sample(Phase::Move, 0.85, 0.5, 1.0, 120.0, 0.032));
+        session.stroke(mk_sample(Phase::End, 0.85, 0.5, 1.0, 120.0, 0.016));
+        let layer = session.layer_rgba(&id).unwrap();
+        for x in 64..192 {
+            assert!(
+                alpha_at(&layer, 256, x, 128) > 220,
+                "120px brush centerline must stay continuous at x={x}"
+            );
+        }
     }
 }

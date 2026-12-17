@@ -130,7 +130,7 @@ mod bind {
         hcp_file::hcpd_to_psd(&session.export_draft()).unwrap_or_default()
     }
 
-    use hcp_brush::{Phase, Sample, Session};
+    use hcp_brush::{FeelConfig, Phase, Sample, Session};
     use std::sync::Mutex;
 
     static CORE: Mutex<Option<Session>> = Mutex::new(None);
@@ -172,6 +172,29 @@ mod bind {
             return false;
         };
         session.set_brush(preset_id)
+    }
+
+    /// Updates stroke feel knobs (all normalized 0..=1).
+    #[wasm_bindgen]
+    pub fn core_set_feel(
+        pos_smoothing: f32,
+        pressure_smoothing: f32,
+        start_taper: f32,
+        end_taper: f32,
+    ) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_feel(FeelConfig {
+            pos_smoothing,
+            pressure_smoothing,
+            start_taper,
+            end_taper,
+        });
+        true
     }
 
     /// Sets the shared fill and magic-wand tolerance (clamped to 1..=255).

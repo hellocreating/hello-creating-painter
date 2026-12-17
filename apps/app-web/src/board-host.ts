@@ -21,6 +21,7 @@ import {
 } from "./color";
 import { createEngineById } from "./engine-registry";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
+import { watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
@@ -139,8 +140,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     attachTileViewport?(vp: TileViewportHandle | null): void;
     fetchTiles?(rects: number[]): Promise<TileFetchResult>;
     syncFullCanvas?(): Promise<void>;
+    setFeel?(config: EngineFeelConfig): void;
   };
   const tiledCore = engine as TiledCoreEngine;
+  const unwatchFeel =
+    typeof tiledCore.setFeel === "function"
+      ? watchEngineFeel((cfg) => tiledCore.setFeel!(cfg))
+      : null;
   let tileViewport: TileViewportHandle | null = null;
   if (
     tileCanvas &&
@@ -2185,6 +2191,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     unwatchChrome();
+    unwatchFeel?.();
     canvas.removeEventListener("pointermove", onCursorMove);
     canvas.removeEventListener("pointerleave", onCursorLeave);
     tileCanvas?.removeEventListener("pointermove", onCursorMove);

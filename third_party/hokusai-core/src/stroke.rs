@@ -547,22 +547,25 @@ impl Brush {
             dab_inputs.set(BrushInput::GridmapY, gy.clamp(0.0, GRID_SIZE));
 
             let dab_sv = evaluate(self, &dab_inputs);
-            // Mirrors libmypaint's `print_inputs` debug hook (enable both
-            // sides with HOKUSAI_TRACE_INPUTS=1 and paste-diff the streams).
-            if std::env::var("HOKUSAI_TRACE_INPUTS").is_ok() {
-                eprintln!(
-                    "press={:6.3}, speed1={:7.4}\tspeed2={:7.4}\tstroke={:6.3}\tcustom={:6.3}\tdir={:6.3}\tdec={:6.3}\tasc={:6.3}\trand={:6.3}\tattack={:6.3}",
-                    dab_inputs.get(BrushInput::Pressure),
-                    dab_inputs.get(BrushInput::Speed1),
-                    dab_inputs.get(BrushInput::Speed2),
-                    dab_inputs.get(BrushInput::Stroke),
-                    dab_inputs.get(BrushInput::Custom),
-                    dab_inputs.get(BrushInput::Direction),
-                    dab_inputs.get(BrushInput::TiltDeclination),
-                    dab_inputs.get(BrushInput::TiltAscension),
-                    dab_inputs.get(BrushInput::Random),
-                    dab_inputs.get(BrushInput::AttackAngle),
-                );
+            // Mirrors libmypaint's `print_inputs` debug hook (native-only, cached once).
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                static TRACE_INPUTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if *TRACE_INPUTS.get_or_init(|| std::env::var("HOKUSAI_TRACE_INPUTS").is_ok()) {
+                    eprintln!(
+                        "press={:6.3}, speed1={:7.4}\tspeed2={:7.4}\tstroke={:6.3}\tcustom={:6.3}\tdir={:6.3}\tdec={:6.3}\tasc={:6.3}\trand={:6.3}\tattack={:6.3}",
+                        dab_inputs.get(BrushInput::Pressure),
+                        dab_inputs.get(BrushInput::Speed1),
+                        dab_inputs.get(BrushInput::Speed2),
+                        dab_inputs.get(BrushInput::Stroke),
+                        dab_inputs.get(BrushInput::Custom),
+                        dab_inputs.get(BrushInput::Direction),
+                        dab_inputs.get(BrushInput::TiltDeclination),
+                        dab_inputs.get(BrushInput::TiltAscension),
+                        dab_inputs.get(BrushInput::Random),
+                        dab_inputs.get(BrushInput::AttackAngle),
+                    );
+                }
             }
             let dab_radius = dab_sv.get(BrushSetting::Radius).exp().clamp(0.2, 1000.0);
             state.actual_radius = dab_radius;
@@ -959,6 +962,43 @@ impl Brush {
             }
         }
         painted
+    }
+
+    /// Emits a single dot centered at `(x, y)` for stationary tap gestures where
+    /// `Begin` and `End` share the same coordinate (`dist == 0`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn stamp_dot<S: TiledSurface>(
+        &self,
+        state: &mut BrushState,
+        surface: &mut S,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        xtilt: f32,
+        ytilt: f32,
+    ) -> bool {
+        let p = pressure.clamp(0.0, 1.0);
+        if !state.started {
+            self.stroke_to(state, surface, x, y, p, xtilt, ytilt, 5.001);
+        }
+        // Anchor state directly at `(x, y)` with `p` so an intervening zero-pressure
+        // pen-up never dilutes the tap dot, then prime the dab accumulator just below
+        // 1.0 and step slightly proportional to radius so one dab always lands cleanly.
+        state.actual_x = x;
+        state.actual_y = y;
+        state.last_event_x = x;
+        state.last_event_y = y;
+        state.actual_dab_x = x;
+        state.actual_dab_y = y;
+        state.last_pressure = p;
+        state.dist_past_dab = 0.9999;
+        let base_r = self
+            .get(BrushSetting::Radius)
+            .base_value
+            .exp()
+            .clamp(0.5, 1000.0);
+        let step = (base_r * 0.005).max(0.02);
+        self.stroke_to(state, surface, x + step, y, p, xtilt, ytilt, 0.016)
     }
 }
 

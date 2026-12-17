@@ -40,6 +40,30 @@ fn max_radius_gain(brush: &Brush) -> f32 {
     gain
 }
 
+/// Smoothly bounds combined dab density on large brushes (`>= 48 px`) so
+/// `96–128 px` strokes stay continuous without excessive per-pixel overdraw.
+fn cap_large_brush_dabs(
+    brush: &mut Brush,
+    diameter: f32,
+    dabs_actual_base: f32,
+    dabs_basic_base: f32,
+) {
+    let mut actual = dabs_actual_base.max(0.0);
+    let mut basic = dabs_basic_base.max(0.0);
+    if diameter > 48.0 {
+        let t = ((diameter - 48.0) / 80.0).clamp(0.0, 1.0);
+        let cap = 3.6 - 1.2 * t;
+        let total = actual + basic;
+        if total > cap && total > 0.0 {
+            let scale = cap / total;
+            actual *= scale;
+            basic *= scale;
+        }
+    }
+    brush.get_mut(BrushSetting::DabsPerActualRadius).base_value = actual;
+    brush.get_mut(BrushSetting::DabsPerBasicRadius).base_value = basic;
+}
+
 /// Applies diameter, color, stroke opacity, and an optional hardness override.
 ///
 /// `opaque_base` is the preset's own opaque base, captured when the brush was
@@ -58,10 +82,13 @@ pub fn apply_stroke_style(
     color: [u8; 4],
     opaque_base: f32,
     hardness: Option<f32>,
+    dabs_actual_base: f32,
+    dabs_basic_base: f32,
 ) {
     let radius = (diameter.max(1.0) * 0.5).max(0.5);
     let gain = max_radius_gain(brush);
     brush.get_mut(BrushSetting::Radius).base_value = radius.ln() - gain;
+    cap_large_brush_dabs(brush, diameter, dabs_actual_base, dabs_basic_base);
     let hsv = rgb_to_hsv(
         color[0] as f32 / 255.0,
         color[1] as f32 / 255.0,
@@ -94,7 +121,17 @@ mod tests {
 
         let mut styled = load_default_brush();
         let opaque = styled.get(BrushSetting::Opaque).base_value;
-        apply_stroke_style(&mut styled, 30.0, [0, 0, 0, 255], opaque, None);
+        let dabs_actual = styled.get(BrushSetting::DabsPerActualRadius).base_value;
+        let dabs_basic = styled.get(BrushSetting::DabsPerBasicRadius).base_value;
+        apply_stroke_style(
+            &mut styled,
+            30.0,
+            [0, 0, 0, 255],
+            opaque,
+            None,
+            dabs_actual,
+            dabs_basic,
+        );
         let base = styled.get(BrushSetting::Radius).base_value;
         let widest = (base + gain).exp();
         assert!(

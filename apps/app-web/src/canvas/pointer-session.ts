@@ -10,6 +10,7 @@
  */
 
 import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
+import { feelSettings } from "./feel-settings";
 import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
 import type { CanvasViewportHandle } from "./viewport";
@@ -41,6 +42,8 @@ const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
 const HOLD_PICK_MS = 700;
 /** Movement past this (CSS px) means the user is drawing, not sampling. */
 const HOLD_PICK_SLOP = 4;
+/** Tighter slop for stylus tips so short strokes start with minimal deadzone. */
+const HOLD_PICK_SLOP_PEN = 2;
 /** A drag smaller than this on either side stays a click-to-zoom. */
 const ZOOM_MARQUEE_MIN_PX = 8;
 
@@ -222,7 +225,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       pointerId: event.pointerId,
     };
     // Device pressure runs through the user's curve (or a full press when off).
-    if (event.pressure > 0) sample.pressure = mapPressure(event.pressure);
+    // Preserve explicit 0 on stylus pen-up so lifting the nib tapers cleanly.
+    if (event.pointerType === "pen") {
+      sample.pressure = event.pressure > 0 ? mapPressure(event.pressure) : 0;
+    } else if (event.pressure > 0) {
+      sample.pressure = mapPressure(event.pressure);
+    }
     if ("tiltX" in event) sample.tiltX = event.tiltX;
     if ("tiltY" in event) sample.tiltY = event.tiltY;
     if (Number.isFinite(event.timeStamp)) sample.time = event.timeStamp;
@@ -531,7 +539,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     event.preventDefault();
     capturePointer(event.currentTarget, event.pointerId);
     const tool = engine.getParams().tool;
-    if (LONG_PRESS_PICK_TOOLS.has(tool)) {
+    if (LONG_PRESS_PICK_TOOLS.has(tool) && feelSettings.longPressEyedropper) {
       // Delay the stroke so a still hold can sample colour instead of dotting.
       const sample = downSample;
       const pointerId = event.pointerId;
@@ -611,7 +619,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
       const tip = coalesced[coalesced.length - 1] ?? event;
       const moved = Math.hypot(tip.clientX - armed.x, tip.clientY - armed.y);
-      if (moved < HOLD_PICK_SLOP) {
+      const slop = event.pointerType === "pen" ? HOLD_PICK_SLOP_PEN : HOLD_PICK_SLOP;
+      if (moved < slop) {
         // Keep the samples that a later hold or a short tap should use.
         armed.samples.push(...incoming);
         return;
@@ -729,10 +738,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const samples = press.samples;
       const dot = samples[samples.length - 1];
       if (!dot) return;
+      const upSample = sampleFromEvent(event);
       drawing = true;
       if (samples.length > 1) drawSamples(samples);
       else engine.beginStroke(dot);
-      engine.endStroke(dot);
+      engine.endStroke(samples.length > 1 ? upSample : dot);
       drawing = false;
       deps.commitEdit();
       // Paint strokes already refresh undo via commitEdit; skip full syncToolbar
