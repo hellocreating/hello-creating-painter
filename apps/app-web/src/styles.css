@@ -4338,7 +4338,8 @@ html[data-layout-edit="1"] .corner-picker-backdrop {
 }
 
 /* Canvas corners filled from 设置 → 自定义布局.
- * Must beat `.room-screen button { border-radius: 0 }` or they stay square. */
+ * Must beat `.room-screen button { border-radius: 0 }` or they stay square.
+ * Glass fill so the paper shows through under the shortcuts. */
 .room-screen button.canvas-corner,
 .settings-modal button.canvas-corner,
 button.canvas-corner {
@@ -4352,9 +4353,11 @@ button.canvas-corner {
   padding: 0;
   border: 1px solid var(--ui-line-strong);
   border-radius: calc(var(--ui-radius-card) * 2);
-  background: var(--ui-panel-2);
+  background: var(--ui-panel-glass);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   cursor: pointer;
   touch-action: manipulation;
 }
