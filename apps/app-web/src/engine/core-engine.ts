@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Web shell for the Rust still-image core.
  * Pointer samples go to wasm; the canvas only receives the composited RGBA frame.

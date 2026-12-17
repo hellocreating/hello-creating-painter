@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # HCP 笔刷引擎改进提纲
 
 > **目标：** 在**脱离 inkmesh** 的前提下，把默认引擎做成可跨端的新架构（`engine=core` / `crates/hcp-brush` + hokusai），并优化手感与预设产品化。  

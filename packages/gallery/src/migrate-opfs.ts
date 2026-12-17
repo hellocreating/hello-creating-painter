@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * One-time copy of an old OPFS library into the byte store.
  * After this returns, daily saves do not call OPFS again.

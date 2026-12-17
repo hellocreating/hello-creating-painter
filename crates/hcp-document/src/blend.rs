@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! CPU blend of one straight-RGBA pixel onto another.
 //!
 //! `source-over` stays on the integer path the slice-2 tests lock in.

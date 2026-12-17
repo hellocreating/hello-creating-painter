@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Small OPFS helpers for reading/writing files and directories under the library root.
  * A SecurityError from the page thread is retried in a worker: that is the error

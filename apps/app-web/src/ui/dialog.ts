@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Shared modal chrome (design language §4.4, level L3) for every dialog.
  *

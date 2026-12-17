@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Imperative expand / collapse for chrome that is not Vue-owned.
  * Sets data-expand and kind classes; waits for leave transition before

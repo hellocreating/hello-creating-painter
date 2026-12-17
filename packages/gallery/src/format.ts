@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * JSON shapes the web shell sees after `hcp-file` decodes a package.
  * Which file is gzipped, and where layer PNGs sit, is decided in Rust.

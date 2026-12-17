@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 <script setup lang="ts">
 /**
  * Brush library panel as a Vue component: category column plus stroke-preview

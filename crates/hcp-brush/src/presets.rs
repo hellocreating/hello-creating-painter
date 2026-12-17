@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Built-in `.myb` presets. The shell picks one by id (`classic/pen`, …).
 //!
 //! `brush`, `charcoal`, `calligraphy`, and `marker_fat` are the hokusai example

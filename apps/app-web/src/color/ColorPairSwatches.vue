@@ -1,4 +1,10 @@
 <!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
   Vue port of color-pair-control.ts: Krita-style stacked fg/bg swatches with
   a swap arrow. Reads the pair snapshot from the bridge; both the dock and
   the mobile sheet render from the same state, so they cannot drift apart.

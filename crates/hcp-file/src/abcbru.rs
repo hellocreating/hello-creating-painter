@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! `.abcbru` v1: a readable JSON list of brush presets.
 //!
 //! A preset is `{ id, label, tool, presetId }`. `presetId` names the engine-side

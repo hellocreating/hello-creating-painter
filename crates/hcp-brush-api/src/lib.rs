@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Brush engine API skeleton (Rust).
 //!
 //! The Web MVP implements the live engine boundary in TypeScript

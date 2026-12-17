@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Legacy imperative theme flip helper. Prefer ThemeToggle.vue in settings.
  * Explicit dark/light only; system follow lives in platform.setThemePreference.

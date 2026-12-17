@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * IndexedDB backend for the web library. Database name `hcp`.
  * One store holds the index JSON. Another holds blobs keyed by the gallery keys.

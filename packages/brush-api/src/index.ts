@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Replaceable brush-engine contract for the Web MVP.
  * Hosts depend only on this package; concrete engines live elsewhere.

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Flood fill against the composited frame. The new color is written into the active layer.
 
 use hcp_document::Document;

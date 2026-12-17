@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Web 静图画板 + 图库 MVP — 跑法与验收
 
 对应方针阶段：**P0 → P1**（画板）与 **P2 / P2.5**（图库最小→完整）。当前 Web 画板/图库已迁到**同一 Rust 核心（WASM）**：文档、图库索引、`.hcpcan` 编解码都在 Rust；壳只负责界面与系统对话。插件（Pyawa 宿主）尚未接。本阶段不做动图、桌面壳、Pyawa 闭环。

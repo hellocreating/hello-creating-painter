@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Build document selection masks from rect, lasso, and magic-wand gestures.
 
 use hcp_document::Document;

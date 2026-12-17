@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Web entry. On `wasm32` this forwards to the domain crates.
 //! Host builds stay empty so `cargo test --workspace` does not need a browser.
 

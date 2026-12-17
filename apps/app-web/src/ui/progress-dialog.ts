@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Blocking progress modal for long main-thread work (save, leave board, encode).
  * Escape and backdrop clicks are ignored so the caller owns completion.

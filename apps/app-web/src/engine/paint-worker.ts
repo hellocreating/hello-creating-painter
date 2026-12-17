@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Dedicated worker that owns the painting `hcp-wasm` Session.
  * The UI thread only posts samples and blits dirty RGBA — dab work stays off-main.

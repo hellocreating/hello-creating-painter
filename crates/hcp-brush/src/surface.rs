@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Tile surface for hokusai dabs that flush into an open document layer.
 //!
 //! Tiles stay in fix15 premultiplied linear space during a stroke. Dirty tiles

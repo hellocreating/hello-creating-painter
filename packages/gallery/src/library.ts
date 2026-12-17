@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Gallery adapter. Index rules live in Rust. Bytes go through `GalleryByteStore`
  * under `doc/{id}/…` and `draft/{id}`. This class does not open OPFS itself.

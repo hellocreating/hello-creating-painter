@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! In-memory `.hcpcan`, `.psd` (import/export), `.abcbru`, and read-only `.abccan` codecs.
 //!
 //! Default save/export is `.hcpcan`. PSD is interchange only. Nothing here reads

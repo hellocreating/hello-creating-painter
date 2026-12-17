@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Tool rail model: groups (rail cells) own one or more entries (flyout items).
  * An entry is either a distinct engine tool or an engine preset of one tool,

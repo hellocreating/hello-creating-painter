@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Gzip via flate2's pure-Rust backend. Not the system zlib.
 
 use std::io::{Read, Write};

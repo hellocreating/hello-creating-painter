@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# SPDX-FileCopyrightText: 2026 baitang_bt
+#
+# SPDX-License-Identifier: MPL-2.0
+
 """Pull the rolling hcp GitHub release into the OpenResty site directory.
 
 The workflow in .github/workflows/deploy.yml publishes site.tar.gz on the

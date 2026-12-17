@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Pressure sensitivity switch and curve. One device-wide setting persisted in
  * localStorage; the pointer session maps every incoming pressure through it.

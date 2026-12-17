@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! One open document plus the stroke the shell is currently dragging.
 //!
 //! `hcp-wasm` and `hcp-ffi` both call these methods. Brush and eraser dabs come

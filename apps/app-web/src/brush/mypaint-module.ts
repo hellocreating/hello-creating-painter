@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Loads the Emscripten build of libmypaint and feeds it one stroke.
  * The layer bytes live in the module heap. Dirty rectangles go back to wasm.

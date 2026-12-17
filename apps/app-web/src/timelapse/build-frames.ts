@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Replays `.hcpcan` stroke lines onto an offscreen core engine and captures frames.
  */

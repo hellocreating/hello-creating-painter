@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Forwards gallery and package calls to `hcp-wasm`.
  * The wasm-bindgen exports call the same Rust functions as `hcp-ffi`.

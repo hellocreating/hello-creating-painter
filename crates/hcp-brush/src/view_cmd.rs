@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! JSON adapter for the document view. Wasm and the C ABI both call this.
 
 use hcp_document::{contain_layout, CanvasView, ViewMetrics};

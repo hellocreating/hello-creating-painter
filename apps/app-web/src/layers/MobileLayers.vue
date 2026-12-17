@@ -1,4 +1,10 @@
 <!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
   Vue port of layer-drawer.ts: floating layer sheet for float chrome.
   The trigger is BoardView's #cornerLayersBtn (studio cluster); there is no
   second mobile layers button. First tap opens immediately (transient; picking

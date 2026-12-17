@@ -1,3 +1,9 @@
+/*
+ * SPDX-FileCopyrightText: 2026 baitang_bt
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ */
+
 /* Shared expand / collapse motion (design language §2.6).
  * Kind modifiers pick duration/easing; data-expand toggles open/closed.
  * Prefer opacity + transform (or grid-rows for folds). Never transition: all. */

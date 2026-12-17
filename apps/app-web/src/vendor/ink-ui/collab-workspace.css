@@ -1,3 +1,9 @@
+/*
+ * SPDX-FileCopyrightText: 2026 baitang_bt
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ */
+
 /* Krita/Magma 式直角 dock 工作区
  * 色值与 --ws-* 别名统一由 ui-tokens.css 提供（规范 §2：十六进制只许出现在 token 文件）。 */
 

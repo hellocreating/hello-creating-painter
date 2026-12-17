@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! Layer stack and the undo log. Pixel bytes are straight RGBA8, row-major.
 
 use std::sync::Arc;

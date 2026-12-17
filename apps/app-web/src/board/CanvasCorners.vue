@@ -1,4 +1,10 @@
 <!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
   Three canvas corners (top-left, bottom-left, bottom-right) that the user
   fills from 设置 → 自定义布局. An empty corner stays hidden while painting.
   The top-left corner starts as undo.

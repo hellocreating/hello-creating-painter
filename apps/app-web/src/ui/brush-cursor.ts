@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Canvas brush cursor: a diameter ring that follows the pointer so the brush
  * size reads from the canvas itself instead of the dock slider.

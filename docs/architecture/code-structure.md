@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # HCP 代码结构说明
 
 > **更新时间：** 2026-12-16 22:19 +0800  

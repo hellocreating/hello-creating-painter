@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * While a stroke is down, fade a chrome group that the pointer is about to
  * draw through. The group returns when the pointer leaves that zone, or when

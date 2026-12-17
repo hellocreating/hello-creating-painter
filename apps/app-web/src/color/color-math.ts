@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 /**
  * Color conversion helpers ported from inkmesh ColorMath (HSV / HSL / hex).
  */

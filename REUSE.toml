@@ -1,0 +1,84 @@
+version = 1
+
+# First-party HCP (comment headers preferred; this is the fallback).
+[[annotations]]
+path = [
+  "apps/**",
+  "crates/**",
+  "packages/**",
+  "docs/**",
+  ".github/**",
+  ".cursor/**",
+  "deploy/**",
+  "scripts/**",
+  "*.md",
+  "*.toml",
+  "*.json",
+  "*.js",
+  "*.lock",
+  ".gitignore",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 baitang_bt"
+SPDX-License-Identifier = "MPL-2.0"
+
+# mypaint-brushes presets shipped with hcp-brush (CC0).
+[[annotations]]
+path = ["crates/hcp-brush/brushes/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "The MyPaint Team"
+SPDX-License-Identifier = "CC0-1.0"
+
+# Vendored hokusai (MIT OR Apache-2.0).
+[[annotations]]
+path = [
+  "third_party/hokusai/**",
+  "third_party/hokusai-brush/**",
+  "third_party/hokusai-core/**",
+  "third_party/hokusai-tile-mem/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "The hokusai Authors"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# Optional C libmypaint (ISC) — not in product WASM/FFI.
+[[annotations]]
+path = ["third_party/libmypaint/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "Martin Renold and contributors"
+SPDX-License-Identifier = "ISC"
+
+# Optional json-c (MIT).
+[[annotations]]
+path = ["third_party/json-c/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "Eric Haszlakiewicz and contributors"
+SPDX-License-Identifier = "MIT"
+
+# mypaint-brushes tree (CC0-1.0).
+[[annotations]]
+path = ["third_party/mypaint-brushes/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "The MyPaint Team"
+SPDX-License-Identifier = "CC0-1.0"
+
+# HCP glue around libmypaint (optional / not product path).
+[[annotations]]
+path = ["third_party/hcp-mypaint/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 baitang_bt"
+SPDX-License-Identifier = "MPL-2.0"
+
+# Generated libmypaint headers copied into the HCP glue tree.
+[[annotations]]
+path = ["third_party/hcp-mypaint/mypaint-config/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "Martin Renold and contributors"
+SPDX-License-Identifier = "ISC"
+
+# Notices describing third-party use (project docs).
+[[annotations]]
+path = ["third_party/NOTICES.md"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 baitang_bt"
+SPDX-License-Identifier = "MPL-2.0"

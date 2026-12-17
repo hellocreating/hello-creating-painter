@@ -1,4 +1,10 @@
 <!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!--
   Vue port of chrome-layout.ts: the flexible chrome buttons between the tool
   rail and the docks. Brush and eraser stay on the rail; everything else can
   sit on the rail or inside the shelf, and that choice plus the order is

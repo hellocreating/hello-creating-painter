@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # HCP Web UI 设计语言规范
 
 > 版本：v1.3（2026-12-13）

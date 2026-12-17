@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Attribution — inkmesh UI chrome
 
 Workspace look (dock layout, tool rail, layer panel chrome) adapted from

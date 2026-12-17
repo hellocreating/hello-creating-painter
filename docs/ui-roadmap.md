@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # HCP UI 路线图
 
 > 目标：把 HCP 的界面从「沿用 inkmesh 的可用壳」提升到「有明确设计语言、桌面与移动各自顺手」的产品级 UI。

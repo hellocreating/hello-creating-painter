@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
 //! `.hcpcan` operation log.
 //!
 //! A zip of `manifest.json` (rewritten) and `ops.jsonl` (append-only).
