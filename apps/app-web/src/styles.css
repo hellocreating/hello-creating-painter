@@ -448,7 +448,8 @@ button.color-pair-slot.is-active {
   /* Match dock/cluster frost; TR + BL corners round toward the canvas. */
   background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
   border: 1px solid var(--ui-line);
-  border-radius: 0 var(--ui-radius-card) 0 var(--ui-radius-card);
+  /* Square against the rail; round the two corners facing the canvas. */
+  border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
   box-shadow: var(--ui-shadow-2);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
@@ -3967,7 +3968,7 @@ html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
   width: min(196px, calc(100vw - 16px));
   padding: 8px;
   background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
-  border-radius: 0 var(--ui-radius-card) 0 var(--ui-radius-card);
+  border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
 }
