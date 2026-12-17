@@ -215,18 +215,23 @@ html[data-chrome="dock"] body {
   height: 58px;
 }
 
-.color-pair-slot {
+/*
+ * 必须压过 collab-workspace 的 `.room-screen button { border-radius: 0;
+ * box-shadow: none }`（(0,1,1)），否则色块会一直算成直角。
+ */
+.room-screen button.color-pair-slot,
+.settings-modal button.color-pair-slot,
+.room-panel-modal button.color-pair-slot,
+button.color-pair-slot {
   position: absolute;
   width: 38px;
   height: 38px;
   padding: 0;
   border: 1px solid var(--ui-line-strong);
-  /* 6px 卡片圆角在 38 色块上几乎看不出；加倍成明显圆角块 */
   border-radius: calc(var(--ui-radius-card) * 2);
   background: none;
   cursor: pointer;
   overflow: hidden;
-  /* 分离环用 box-shadow（跟圆角），不用 outline（易显成直角外框） */
   box-shadow: 0 0 0 2px var(--ui-panel);
 }
 
@@ -245,8 +250,16 @@ html[data-chrome="dock"] body {
   border-color: var(--ui-line-control);
 }
 
-.color-pair-slot:active,
-.color-pair-slot.is-active {
+.room-screen button.color-pair-slot:active,
+.room-screen button.color-pair-slot.is-active,
+.room-screen button.color-pair-slot:focus,
+.room-screen button.color-pair-slot:focus-visible,
+.settings-modal button.color-pair-slot:active,
+.settings-modal button.color-pair-slot.is-active,
+.room-panel-modal button.color-pair-slot:active,
+.room-panel-modal button.color-pair-slot.is-active,
+button.color-pair-slot:active,
+button.color-pair-slot.is-active {
   border-color: var(--ui-accent);
   box-shadow:
     0 0 0 2px var(--ui-panel),
