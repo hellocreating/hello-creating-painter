@@ -348,11 +348,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const topbarMoreMenu = root.querySelector<HTMLElement>("#topbarMoreMenu");
   const topbarMoreBtn = root.querySelector<HTMLButtonElement>("#topbarMoreBtn");
 
-  /** Opens or closes the settings gear menu with popover expand motion. */
+  /** Opens or closes the settings gear menu with a top-down sheet motion. */
   function setTopbarMoreOpen(open: boolean): void {
     topbarMore?.classList.toggle("is-open", open);
     topbarMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
-    if (topbarMoreMenu) setExpandOpen(topbarMoreMenu, open, "popover");
+    if (topbarMoreMenu) setExpandOpen(topbarMoreMenu, open, "sheet");
   }
   const sizePreviewStrips = Array.from(root.querySelectorAll<HTMLElement>("[data-size-preview]"));
 

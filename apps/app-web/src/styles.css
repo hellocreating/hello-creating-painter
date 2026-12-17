@@ -3096,7 +3096,8 @@ html[data-debug="1"] .engine-switch {
   display: inline-flex;
 }
 
-/* Expand motion (data-expand) owns show/hide; keep flex layout always. */
+/* Expand motion (data-expand) owns show/hide; keep flex layout always.
+ * Square top (seats under the cluster), rounded bottom corners (card). */
 .topbar-more-menu {
   display: flex;
   position: absolute;
@@ -3109,8 +3110,9 @@ html[data-debug="1"] .engine-switch {
   padding: 8px;
   background: var(--ui-panel);
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control, 8px);
+  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
   box-shadow: var(--ui-shadow-2);
+  transform-origin: top right;
 }
 
 /* 设置浮窗：左侧分类 + 右侧内容。 */
