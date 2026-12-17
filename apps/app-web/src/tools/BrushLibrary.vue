@@ -45,12 +45,29 @@ const picked = ref<string[]>([]);
 /** Bumped by refresh() so cards remount and repaint their previews. */
 const renderTick = ref(0);
 const panelEl = ref<HTMLElement | null>(null);
-const panelStyle = ref<{ left: string; top: string; width: string; maxHeight: string }>({
+const panelStyle = ref<{
+  left: string;
+  top: string;
+  width: string;
+  maxHeight: string;
+  height?: string;
+}>({
   left: "64px",
   top: "52px",
   width: "380px",
   maxHeight: "calc(100svh - 64px)",
 });
+
+const PLACE_GAP_PX = 8;
+
+/** True when an element is laid out with a non-empty box. */
+function isLaidOut(el: HTMLElement | null | undefined): boolean {
+  if (!el) return false;
+  const style = getComputedStyle(el);
+  if (style.display === "none" || style.visibility === "hidden") return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width >= 1 && rect.height >= 1;
+}
 
 /** Every brush entry, including ones imported after startup. */
 const entries = computed<ToolEntry[]>(() => {
@@ -91,27 +108,70 @@ const visibleEntries = computed<ToolEntry[]>(() => {
 const sizeLabel = computed(() => `${Math.round(props.bridge.ui.brushSize)}`);
 
 /**
- * Places the panel beside the tool dock and caps its height to the visible
- * viewport. iPad Safari's 100vh includes the address bar, so the cap uses
- * visualViewport and stays inside the screen. Content shorter than that
- * shrinks; the list scrolls once the cap is hit.
+ * Places the brush library in the open chrome.
+ * Float (phone): stretch between the left rail, screen right, under the colour
+ * puck, and down to the screen bottom — or to the top of any bottom shortcuts.
+ * Dock (desktop): keep a compact panel beside the tool dock.
  */
 function place(): void {
+  const gap = PLACE_GAP_PX;
+  const vv = window.visualViewport;
+  const viewLeft = vv?.offsetLeft ?? 0;
+  const viewTop = vv?.offsetTop ?? 0;
+  const viewWidth = vv?.width ?? window.innerWidth;
+  const viewHeight = vv?.height ?? window.innerHeight;
+  const viewRight = viewLeft + viewWidth;
+  const viewBottom = viewTop + viewHeight;
+  const float = document.documentElement.dataset.chrome === "float";
+
   const dock = document.getElementById("dockLeft");
-  const rect = dock?.getBoundingClientRect();
-  const width = Math.min(380, window.innerWidth - 16);
-  const dockOpen = Boolean(rect && rect.width > 40);
-  let left = (dockOpen ? rect!.right : 56) + 8;
-  if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
-  const scale = shellScale();
-  const visible = (window.visualViewport?.height ?? window.innerHeight) / scale;
-  const top = 52;
-  const maxHeight = Math.max(160, Math.floor(visible - top - 12));
+  const dockRect = dock?.getBoundingClientRect();
+  const dockOpen = Boolean(dock && isLaidOut(dock) && (dockRect?.width ?? 0) > 1);
+  const left = (dockOpen ? dockRect!.right : viewLeft + 56) + gap;
+
+  if (!float) {
+    // Desktop: fixed-width sheet beside the dock, height capped to the viewport.
+    const width = Math.min(380, Math.max(160, viewWidth - left - gap));
+    const scale = shellScale();
+    const visible = viewHeight / scale;
+    const top = viewTop + 52;
+    const maxHeight = Math.max(160, Math.floor(visible - (top - viewTop) - gap));
+    panelStyle.value = {
+      left: `${Math.round(left)}px`,
+      top: `${Math.round(top)}px`,
+      width: `${Math.round(width)}px`,
+      maxHeight: `${maxHeight}px`,
+      height: undefined,
+    };
+    return;
+  }
+
+  // Phone / float: fill the canvas band around chrome.
+  const right = viewRight - gap;
+  const puck = document.querySelector<HTMLElement>("#mobilePalettePuck, .mobile-palette-puck");
+  const cluster = document.querySelector<HTMLElement>(".studio-cluster");
+  let top = viewTop + gap;
+  if (isLaidOut(puck)) top = puck!.getBoundingClientRect().bottom + gap;
+  else if (isLaidOut(cluster)) top = cluster!.getBoundingClientRect().bottom + gap;
+
+  let bottom = viewBottom - gap;
+  let shortcutTop = Infinity;
+  for (const el of document.querySelectorAll<HTMLElement>(
+    ".canvas-corner.is-bottom-left, .canvas-corner.is-bottom-right, #mobileCornerLeft",
+  )) {
+    if (!isLaidOut(el)) continue;
+    shortcutTop = Math.min(shortcutTop, el.getBoundingClientRect().top);
+  }
+  if (Number.isFinite(shortcutTop)) bottom = Math.min(bottom, shortcutTop - gap);
+
+  const width = Math.max(160, right - left);
+  const height = Math.max(160, bottom - top);
   panelStyle.value = {
     left: `${Math.round(left)}px`,
-    top: `${top}px`,
-    width: `${width}px`,
-    maxHeight: `${maxHeight}px`,
+    top: `${Math.round(top)}px`,
+    width: `${Math.round(width)}px`,
+    maxHeight: `${Math.round(height)}px`,
+    height: `${Math.round(height)}px`,
   };
 }
 
