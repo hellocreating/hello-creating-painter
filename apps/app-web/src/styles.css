@@ -3468,9 +3468,12 @@ html[data-debug="1"] .engine-switch {
   padding: 0 10px;
   border: 1px solid var(--ui-line-strong);
   border-radius: 8px;
-  background: #2a2a2a;
-  color: #fff;
+  /* Same glass as layer / palette sheets. */
+  background: var(--ui-panel-glass);
+  color: var(--ui-text);
   box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   font-size: 13px;
   user-select: none;
 }
