@@ -97,15 +97,29 @@ function applyStudio(workspace: HTMLElement, state: StillStudio): void {
   );
 }
 
+/** Stage box before a fold, so the host can keep the paper on the same screen pixels. */
+export type DockToggleBefore = {
+  stage: DOMRect;
+};
+
+/** Reads the canvas stage box used to compensate pan after a dock fold. */
+function readStageBox(workspace: HTMLElement): DOMRect {
+  const stage = workspace.querySelector<HTMLElement>("#dockCenter");
+  return (stage ?? workspace).getBoundingClientRect();
+}
+
 /**
  * Applies the remembered fold and toggles it from the dock buttons.
- * `onToggle` runs after a user click so the canvas can measure the new stage.
+ * `onToggle` receives the pre-fold stage rect so the canvas can stay screen-fixed.
  */
-export function mountDockCollapse(workspace: HTMLElement, onToggle: () => void): () => void {
+export function mountDockCollapse(
+  workspace: HTMLElement,
+  onToggle: (before: DockToggleBefore) => void,
+): () => void {
   let state = readStudio();
   applyStudio(workspace, state);
 
-  /** Flips the dock named on the clicked button and asks the host to refit. */
+  /** Flips the dock named on the clicked button and asks the host to relayout. */
   const onClick = (event: MouseEvent): void => {
     const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>(
       "[data-dock-collapse]",
@@ -118,15 +132,26 @@ export function mountDockCollapse(workspace: HTMLElement, onToggle: () => void):
       state = { ...state, leftCollapsed: !state.leftCollapsed };
     } else if (side === "right") state = { ...state, rightCollapsed: !state.rightCollapsed };
     else return;
+    const before = { stage: readStageBox(workspace) };
     writeStudio(state);
     applyStudio(workspace, state);
-    onToggle();
+    onToggle(before);
   };
 
-  /** Re-applies fold when chrome switches into or out of handset mode. */
+  /**
+   * Re-applies fold when chrome switches into or out of handset mode.
+   * Skips the canvas callback when the fold attributes did not change so a
+   * normal window resize is not double-handled with the host's resize path.
+   */
   const onChrome = (): void => {
+    const prevLeft = workspace.dataset.dockLeft;
+    const prevRight = workspace.dataset.dockRight;
+    const before = { stage: readStageBox(workspace) };
     applyStudio(workspace, state);
-    onToggle();
+    if (workspace.dataset.dockLeft === prevLeft && workspace.dataset.dockRight === prevRight) {
+      return;
+    }
+    onToggle(before);
   };
   window.addEventListener("resize", onChrome, true);
 

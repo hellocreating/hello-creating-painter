@@ -216,13 +216,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let pendingSizeUi: number | null = null;
   let sizeUiRaf = 0;
 
-  // Folding a dock changes the stage size; refreshBase keeps an absolute zoom.
-  const unmountDocks = mountDockCollapse(workspace, () => {
+  // Folding a dock changes the stage size; keep zoom and hold the paper on screen.
+  const unmountDocks = mountDockCollapse(workspace, (before) => {
     bridge.apis.rail?.close();
     requestAnimationFrame(() => {
       lastResizeKey = "";
       engine.resizeToStage(stage);
-      viewport.refreshBase();
+      viewport.relayoutPreservingScreen(before.stage);
       tileViewport?.invalidateLayout();
     });
   });
@@ -1571,10 +1571,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */
   function applySize(raw: string): void {
-    const size = Math.min(128, Math.max(1, Number(raw)));
-    if (!Number.isFinite(size)) return;
+    const parsed = Number(raw);
+    const size = Number.isFinite(parsed) ? Math.min(128, Math.max(1, Math.round(parsed))) : 1;
     const current = engine.getParams().size;
-    if (current === size && bridge.ui.brushSize === size && pendingSizeUi == null) return;
+    if (current === size && bridge.ui.brushSize === size && pendingSizeUi == null) {
+      syncSizeInputs(size);
+      return;
+    }
     engine.setParams({ size });
     // Cursor / Vue / mirrored inputs coalesce to one frame so S-drags stay smooth.
     pendingSizeUi = size;
