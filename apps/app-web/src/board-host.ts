@@ -8,7 +8,14 @@
 
 import type { BrushEngineId, DocumentSnapshot, DocumentView } from "@hcp/brush-api";
 import type { GalleryLibrary } from "@hcp/gallery";
-import { abcbruBlob, base64ToBytes, createAbcbruPackage, hcpcan, readAbcbruFile } from "@hcp/gallery";
+import {
+  abcbruBlob,
+  base64ToBytes,
+  createAbcbruPackage,
+  hcpcan,
+  putHcpcanDocumentBytes,
+  readAbcbruFile,
+} from "@hcp/gallery";
 import {
   ColorPairState,
   RecentColors,
@@ -20,6 +27,7 @@ import {
   type ColorSlot,
 } from "./color";
 import { createEngineById } from "./engine-registry";
+import { PersistBridge } from "./engine/persist-bridge";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
@@ -129,20 +137,51 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const surface = surfaceEl;
   const tileCanvas = root.querySelector<HTMLCanvasElement>("#tileViewportCanvas");
 
-  const engine = await createEngineById(engineId, {
-    canvas,
-    width,
-    height,
-    background: "#ffffff",
-  });
+  // Overlap engine/worker boot with IDB read so opening an existing document
+  // neither waits serially nor pulls a throwaway blank white frame first.
+  const openStatePromise = options.openExisting
+    ? library.loadOpenState(documentId)
+    : Promise.resolve(null);
+  const [engine, openState] = await Promise.all([
+    createEngineById(engineId, {
+      canvas,
+      width,
+      height,
+      background: "#ffffff",
+      deferInitialFrame: Boolean(options.openExisting),
+    }),
+    openStatePromise,
+  ]);
 
   type TiledCoreEngine = typeof engine & {
     attachTileViewport?(vp: TileViewportHandle | null): void;
     fetchTiles?(rects: number[]): Promise<TileFetchResult>;
     syncFullCanvas?(): Promise<void>;
     setFeel?(config: EngineFeelConfig): void;
+    exportProjectBytes?(): Promise<{
+      width: number;
+      height: number;
+      background: string;
+      bytes: Uint8Array;
+    }>;
+    exportThumbBlob?(maxEdge?: number): Promise<Blob>;
+    importHcpcanBytes?(zipBytes: Uint8Array): Promise<void>;
   };
   const tiledCore = engine as TiledCoreEngine;
+  /** Shared off-main `.hcpcan` zipper used by both manual save and autosave. */
+  let persistBridge: PersistBridge | null = null;
+  let persistInitAttempted = false;
+  function getPersistBridge(): PersistBridge | null {
+    if (!persistInitAttempted) {
+      persistInitAttempted = true;
+      persistBridge = PersistBridge.create();
+    }
+    return persistBridge;
+  }
+  function dropPersistBridge(): void {
+    persistBridge?.destroy();
+    persistBridge = null;
+  }
   const unwatchFeel =
     typeof tiledCore.setFeel === "function"
       ? watchEngineFeel((cfg) => tiledCore.setFeel!(cfg))
@@ -256,50 +295,87 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   if (options.openExisting) {
-    const bundle = await library.loadDocumentBundle(documentId);
-    let packageSavedAt = "";
-    if (bundle?.kind === "v1") {
-      docTitle = bundle.pack.manifest.title || docTitle;
-      packageSavedAt = bundle.pack.manifest.savedAt;
-      rememberView(bundle.pack.document);
-      if (engine.importSnapshot) {
-        await engine.importSnapshot(bundle.pack.document as DocumentSnapshot);
-      } else if (bundle.pack.composite) {
-        await engine.importComposite(bundle.pack.composite);
+    const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");
+    if (openState?.kind === "hcpcan") {
+      docTitle = openState.title || docTitle;
+      if (titleEl) titleEl.textContent = docTitle;
+      const canImportBinary = typeof tiledCore.importHcpcanBytes === "function";
+      const hasNewerDraft = Boolean(
+        openState.draftZip &&
+          openState.draftZip.length > 0 &&
+          (canImportBinary || engine.importSnapshot) &&
+          (!openState.projectZip.length ||
+            (openState.draftSavedAt && openState.draftSavedAt > openState.projectSavedAt)),
+      );
+      let restoredFromDraft = false;
+      if (hasNewerDraft && openState.draftZip) {
+        const restore = await confirmAction({
+          title: "发现未保存的修改",
+          message: "上次离开时还有比已保存版本更新的自动保存内容。恢复它，还是丢弃？",
+          confirmLabel: "恢复",
+          cancelLabel: "丢弃",
+        });
+        if (restore) {
+          rememberView(openState.draftView ? { view: openState.draftView } : null);
+          if (canImportBinary) {
+            await tiledCore.importHcpcanBytes!(openState.draftZip);
+          } else {
+            const draft = await library.readDraft(documentId);
+            if (draft) await engine.importSnapshot?.(draft.document as DocumentSnapshot);
+          }
+          // Restored draft is newer than the package until the user saves.
+          packageDirty = true;
+          restoredFromDraft = true;
+        } else {
+          void library.clearDraft(documentId).catch(() => {
+            /* best-effort draft cleanup */
+          });
+        }
       }
-      await library.touchRecent(documentId);
-    } else if (bundle?.kind === "v0") {
-      docTitle = bundle.pack.manifest.title || docTitle;
-      packageSavedAt = bundle.pack.manifest.savedAt;
-      await engine.importComposite(bundle.pack.composite);
-      await library.touchRecent(documentId);
+      if (!restoredFromDraft) {
+        rememberView(openState.projectView ? { view: openState.projectView } : null);
+        if (openState.projectZip.length > 0) {
+          if (canImportBinary) {
+            await tiledCore.importHcpcanBytes!(openState.projectZip);
+          } else {
+            const bundle = await library.loadDocumentBundle(documentId);
+            if (bundle?.kind === "v1" && engine.importSnapshot) {
+              await engine.importSnapshot(bundle.pack.document as DocumentSnapshot);
+            } else if (bundle?.kind === "v1" && bundle.pack.composite) {
+              await engine.importComposite(bundle.pack.composite);
+            }
+          }
+        } else {
+          // Brand-new doc with no saved project yet: present blank paper once.
+          await tiledCore.syncFullCanvas?.();
+        }
+      }
+      // Updating recent order does not need to block the first painted frame.
+      void library.touchRecent(documentId).catch(() => {
+        /* best-effort recent list update */
+      });
+    } else if (openState?.kind === "v1") {
+      docTitle = openState.pack.manifest.title || docTitle;
+      if (titleEl) titleEl.textContent = docTitle;
+      rememberView(openState.pack.document);
+      if (engine.importSnapshot) {
+        await engine.importSnapshot(openState.pack.document as DocumentSnapshot);
+      } else if (openState.pack.composite) {
+        await engine.importComposite(openState.pack.composite);
+      }
+      void library.touchRecent(documentId).catch(() => {});
+    } else if (openState?.kind === "v0") {
+      docTitle = openState.pack.manifest.title || docTitle;
+      if (titleEl) titleEl.textContent = docTitle;
+      await engine.importComposite(openState.pack.composite);
+      void library.touchRecent(documentId).catch(() => {});
       // v0 only ever stored a flattened PNG; say so instead of pretending
       // the layer stack came back.
       notify("这是 v0 旧格式作品，只恢复了合成图（没有图层与笔画）", "info");
-    }
-    const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");
-    if (titleEl) titleEl.textContent = docTitle;
-
-    // A draft newer than the package means the tab died before a manual save.
-    // Only engines with snapshots can restore it; bitmap-only engines skip.
-    const draft = engine.importSnapshot ? await library.readDraft(documentId) : null;
-    if (draft && draft.manifest.savedAt > packageSavedAt) {
-      const restore = await confirmAction({
-        title: "发现未保存的修改",
-        message: "上次离开时还有比已保存版本更新的自动保存内容。恢复它，还是丢弃？",
-        confirmLabel: "恢复",
-        cancelLabel: "丢弃",
-      });
-      if (restore) {
-        docTitle = draft.manifest.title || docTitle;
-        if (titleEl) titleEl.textContent = docTitle;
-        rememberView(draft.document);
-        await engine.importSnapshot?.(draft.document as DocumentSnapshot);
-        // Restored draft is newer than the package until the user saves.
-        packageDirty = true;
-      } else {
-        await library.clearDraft(documentId);
-      }
+    } else {
+      if (titleEl) titleEl.textContent = docTitle;
+      // Document exists in index without stored bytes yet: show blank paper.
+      await tiledCore.syncFullCanvas?.();
     }
   }
 
@@ -313,6 +389,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     // stall the main thread under the user's finger.
     isDrawing: () => (canvasPointer?.isDrawing() ?? false) || (edgeSliders?.isDragging() ?? false),
     onState: setAutosaveState,
+    getPersistBridge,
+    onPersistBridgeError: dropPersistBridge,
   });
 
   type PendingHistoryLine = {
@@ -1785,11 +1863,90 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
-   * Saves the current document under `doc/{id}/psd` and refreshes the thumbnail.
-   * This does not rewrite the project on every stroke.
+   * Saves the current document under `doc/{id}/hcpcan` and refreshes the 256px thumbnail.
+   * Uses the zero-base64 binary pipeline + off-main PersistBridge when available.
    */
   async function saveDocument(): Promise<void> {
     await flushPendingHistory();
+    if (
+      typeof tiledCore.exportProjectBytes === "function" &&
+      typeof tiledCore.exportThumbBlob === "function"
+    ) {
+      const [exported, thumbBlob, saveCtx] = await Promise.all([
+        tiledCore.exportProjectBytes(),
+        tiledCore.exportThumbBlob(256),
+        library.readProjectSaveContext(documentId),
+      ]);
+      const savedAt = new Date().toISOString();
+      const view = viewport.state();
+      const hcpdBytes = exported.bytes;
+
+      let packed: { zip: Uint8Array; docSha256: string } | null = null;
+      const worker = getPersistBridge();
+      if (worker) {
+        try {
+          // Keep a copy only if we need fallback; transfer on the happy path.
+          packed = await worker.putProjectZip({
+            existingZip: saveCtx.existingZip,
+            docId: documentId,
+            width: exported.width,
+            height: exported.height,
+            background: exported.background,
+            savedAt,
+            head: saveCtx.head,
+            hcpd: hcpdBytes,
+          });
+        } catch {
+          dropPersistBridge();
+          // Re-export once only if worker failed mid-transfer.
+          const retry = await tiledCore.exportProjectBytes();
+          const retryCtx = await library.readProjectSaveContext(documentId);
+          packed = putHcpcanDocumentBytes({
+            existingZip: retryCtx.existingZip,
+            docId: documentId,
+            width: retry.width,
+            height: retry.height,
+            background: retry.background,
+            savedAt,
+            head: retryCtx.head,
+            hcpdBytes: retry.bytes,
+          });
+        }
+      } else {
+        packed = putHcpcanDocumentBytes({
+          existingZip: saveCtx.existingZip,
+          docId: documentId,
+          width: exported.width,
+          height: exported.height,
+          background: exported.background,
+          savedAt,
+          head: saveCtx.head,
+          hcpdBytes,
+        });
+      }
+
+      const thumbBytes = new Uint8Array(await thumbBlob.arrayBuffer());
+      const saved = await library.saveDocumentFast({
+        docId: documentId,
+        title: docTitle,
+        width: exported.width,
+        height: exported.height,
+        background: exported.background,
+        zipBytes: packed.zip,
+        docSha256: packed.docSha256,
+        view,
+        thumbBytes,
+        savedAt,
+      });
+      docTitle = saved.title;
+      const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");
+      if (titleEl) titleEl.textContent = docTitle;
+      if (statusEl) setStatus(`已保存 ${docTitle} · ${new Date(saved.updatedAt).toLocaleString("zh-CN")}`);
+      await autosave.discard({ alreadyCleared: true });
+      packageDirty = false;
+      return;
+    }
+
     const composite = await engine.exportComposite();
     const snapshot = engine.exportSnapshot ? await engine.exportSnapshot() : null;
     if (snapshot) snapshot.view = viewport.state();
@@ -2220,6 +2377,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     colorPair.persistNow();
     delete document.documentElement.dataset.layoutEdit;
     autosave.destroy();
+    dropPersistBridge();
     for (const preview of sizePreviews) preview.destroy();
     engine.destroy();
   };

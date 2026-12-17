@@ -17,9 +17,12 @@ import {
   encodePackageV1,
   hcpcan,
   initGalleryCore,
-  psdToHcpd,
   loadGallery,
+  psdToHcpd,
+  putHcpcanDocumentBytes,
   queryGallery,
+  readHcpcanDocumentBytes,
+  readHcpcanManifest,
 } from "./core";
 import { ALLOW_CROSS_FOLDER_COVER } from "./features";
 import type { AbccanDocumentV1, AbccanManifestV1, AbccanPackageV0, AbccanPackageV1 } from "./format";
@@ -35,7 +38,9 @@ import {
   projectKey,
   projectViewKey,
   thumbKey,
+  type BatchBlobOp,
   type GalleryByteStore,
+  type StoredBytes,
 } from "./store";
 import {
   TRASH_FOLDER_ID,
@@ -53,6 +58,24 @@ export type HcpcanHistoryLine = {
   timelapse: boolean;
   payload: object;
 };
+
+/** Fast binary open payload returned by `GalleryLibrary.loadOpenState`. */
+export type DocumentOpenState =
+  | {
+      kind: "hcpcan";
+      title: string;
+      width: number;
+      height: number;
+      background: string;
+      projectZip: Uint8Array;
+      projectSavedAt: string;
+      projectView?: AbccanDocumentV1["view"];
+      draftZip: Uint8Array | null;
+      draftSavedAt: string;
+      draftView?: AbccanDocumentV1["view"];
+    }
+  | { kind: "v1"; pack: AbccanPackageV1 }
+  | { kind: "v0"; pack: AbccanPackageV0; flat: true };
 
 type ByteEffect = { op: "deleteBytes"; documentId: string };
 
@@ -152,6 +175,11 @@ export class GalleryLibrary {
   private historyChain: Promise<void> = Promise.resolve();
   /** Cached oplog tail state per document so appending lines avoids O(N²) JSON re-parses. */
   private oplogCache = new Map<string, { lastRev: number; headRev: number }>();
+  /**
+   * Last observed blob revisions by key, preserving the strict `rev + 1` cloud-sync
+   * contract without re-reading multi-MB blobs before every write.
+   */
+  private blobRevCache = new Map<string, number>();
   private makeThumb: ThumbMaker | null;
 
   private constructor(
@@ -322,6 +350,178 @@ export class GalleryLibrary {
   }
 
   /**
+   * Reads existing project zip + oplog head in a single IDB transaction, priming
+   * `blobRevCache` for project, view, and thumb keys before a fast off-main save.
+   */
+  async readProjectSaveContext(docId: string): Promise<{ existingZip: Uint8Array | null; head: number | null }> {
+    const pKey = projectKey(docId);
+    const vKey = projectViewKey(docId);
+    const tKey = thumbKey(docId);
+    const hKey = oplogHeadKey(docId);
+    const rows = await this.readBlobs([pKey, vKey, tKey, hKey]);
+    const proj = rows[pKey];
+    const headRow = rows[hKey];
+    let head: number | null = this.oplogCache.get(docId)?.headRev ?? null;
+    if (head == null && headRow) {
+      const parsed = Number(new TextDecoder().decode(headRow.bytes).trim());
+      if (Number.isFinite(parsed)) head = parsed;
+    }
+    const existingZip =
+      proj && proj.bytes.length >= 2 && proj.bytes[0] === 0x50 && proj.bytes[1] === 0x4b
+        ? proj.bytes
+        : null;
+    return { existingZip, head };
+  }
+
+  /**
+   * Fast binary save: stores a pre-packed `.hcpcan` zip, view sidecar, and 256px
+   * thumbnail PNG in ONE batched IDB transaction (preserving strict `rev + 1`),
+   * deletes stale drafts/legacy abccan, records a `checkpoint` with matching
+   * `docSha256`, and updates the index.
+   */
+  async saveDocumentFast(options: {
+    docId: string;
+    title?: string;
+    width: number;
+    height: number;
+    background: string;
+    zipBytes: Uint8Array;
+    docSha256: string;
+    view?: AbccanDocumentV1["view"];
+    thumbBytes?: Uint8Array | null;
+    savedAt: string;
+  }): Promise<GalleryDocument> {
+    const doc = this.getDocument(options.docId);
+    if (!doc || doc.folderId === TRASH_FOLDER_ID) {
+      throw new Error(`document not found: ${options.docId}`);
+    }
+    const viewBytes = encodeViewBytes(options.view);
+    const ops: Array<{ op: "write"; key: string; bytes: Uint8Array } | { op: "delete"; key: string }> = [
+      { op: "write", key: projectKey(doc.id), bytes: options.zipBytes },
+      viewBytes
+        ? { op: "write", key: projectViewKey(doc.id), bytes: viewBytes }
+        : { op: "delete", key: projectViewKey(doc.id) },
+      { op: "delete", key: draftKey(doc.id) },
+      { op: "delete", key: draftViewKey(doc.id) },
+      // RELEASE: remove abccan auto-purge before public launch
+      { op: "delete", key: legacyAbccanKey(doc.id) },
+    ];
+    if (options.thumbBytes && options.thumbBytes.length > 0) {
+      ops.push({ op: "write", key: thumbKey(doc.id), bytes: options.thumbBytes });
+    }
+    await this.applyBlobBatch(ops);
+    const docSha = options.docSha256 || (await sha256Hex(options.zipBytes));
+    await this.appendHistory(doc.id, "checkpoint", { docSha256: docSha }, false);
+    const title = options.title?.trim() || doc.title;
+    const result = await this.transition({
+      op: "updateDocument",
+      docId: doc.id,
+      title,
+      width: options.width,
+      height: options.height,
+      now: options.savedAt,
+      touchRecent: true,
+    });
+    if (!result.document) throw new Error(`document not found: ${options.docId}`);
+    return result.document;
+  }
+
+  /**
+   * Fast binary open: reads project zip, view, draft zip, and draft view in ONE
+   * IDB transaction and parses ONLY `manifest.json` (~200 bytes) on the main thread.
+   * `document.hcpd` stays untouched so `paint-worker` can inflate and import it off-main.
+   * Falls back to legacy `.abccan` migration when no `.hcpcan` exists yet.
+   */
+  async loadOpenState(docId: string): Promise<DocumentOpenState | null> {
+    const doc = this.getDocument(docId);
+    if (!doc) return null;
+    const pKey = projectKey(doc.id);
+    const pvKey = projectViewKey(doc.id);
+    const dKey = draftKey(doc.id);
+    const dvKey = draftViewKey(doc.id);
+    const rows = await this.readBlobs([pKey, pvKey, dKey, dvKey]);
+    const projStored = rows[pKey];
+    const draftStored = rows[dKey];
+    const projectView = decodeViewBytes(rows[pvKey]?.bytes);
+    const draftView = decodeViewBytes(rows[dvKey]?.bytes);
+
+    let draftZip: Uint8Array | null = null;
+    let draftSavedAt = "";
+    if (draftStored && isZipBytes(draftStored.bytes)) {
+      const draftMeta = parseManifestMeta(draftStored.bytes);
+      if (draftMeta) {
+        draftZip = draftStored.bytes;
+        draftSavedAt = draftMeta.savedAt || "";
+      }
+    }
+
+    if (projStored && isZipBytes(projStored.bytes)) {
+      const projMeta = parseManifestMeta(projStored.bytes);
+      if (projMeta) {
+        return {
+          kind: "hcpcan",
+          title: doc.title,
+          width: projMeta.width || doc.width,
+          height: projMeta.height || doc.height,
+          background: projMeta.background || "#ffffff",
+          projectZip: projStored.bytes,
+          projectSavedAt: projMeta.savedAt || doc.updatedAt || "",
+          projectView,
+          draftZip,
+          draftSavedAt,
+          draftView,
+        };
+      }
+    }
+
+    // RELEASE: remove abccan auto-purge before public launch
+    const legacy = await this.loadBundleAt(legacyAbccanKey(doc.id));
+    if (legacy) {
+      await this.migrateLegacyAbccan(doc.id, legacy);
+      const migrated = await this.readBlob(pKey);
+      if (migrated && isZipBytes(migrated.bytes)) {
+        const meta = parseManifestMeta(migrated.bytes);
+        if (meta) {
+          return {
+            kind: "hcpcan",
+            title: doc.title,
+            width: meta.width || doc.width,
+            height: meta.height || doc.height,
+            background: meta.background || "#ffffff",
+            projectZip: migrated.bytes,
+            projectSavedAt: meta.savedAt || doc.updatedAt || "",
+            projectView,
+            draftZip,
+            draftSavedAt,
+            draftView,
+          };
+        }
+      }
+      return legacy;
+    }
+
+    // Never manually saved yet, but an autosave draft exists from an interrupted session.
+    if (draftZip) {
+      const draftMeta = parseManifestMeta(draftZip);
+      return {
+        kind: "hcpcan",
+        title: doc.title,
+        width: draftMeta?.width || doc.width,
+        height: draftMeta?.height || doc.height,
+        background: draftMeta?.background || "#ffffff",
+        projectZip: new Uint8Array(),
+        projectSavedAt: "",
+        projectView,
+        draftZip,
+        draftSavedAt,
+        draftView,
+      };
+    }
+
+    return null;
+  }
+
+  /**
    * Default save: writes `.hcpcan` with `document.hcpd` from the core snapshot.
    * Stops writing `.abccan`. Optional composite becomes the thumb only.
    */
@@ -339,38 +539,35 @@ export class GalleryLibrary {
     if (!doc || doc.folderId === TRASH_FOLDER_ID) {
       throw new Error(`document not found: ${options.docId}`);
     }
-    const hcpd = hcpdBase64FromDocument(options.document);
-    if (!hcpd) throw new Error("snapshot missing core-history-v1");
-    const zipBase64 = await this.writeProjectDocument(
-      doc.id,
-      options.width,
-      options.height,
-      options.background,
-      hcpd,
-    );
-    await this.writeView(projectViewKey(doc.id), options.document.view);
-    const stored = base64ToBytes(zipBase64);
-    const docSha = await sha256Hex(stored);
-    await this.appendHistory(doc.id, "checkpoint", { docSha256: docSha }, false);
-    if (options.composite) {
-      const thumb = await this.thumbOf(options.composite);
-      await this.putBytes(thumbKey(doc.id), new Uint8Array(await thumb.arrayBuffer()));
-    }
-    // RELEASE: remove abccan auto-purge before public launch
-    await this.store.delete(legacyAbccanKey(doc.id));
+    const hcpdB64 = hcpdBase64FromDocument(options.document);
+    if (!hcpdB64) throw new Error("snapshot missing core-history-v1");
     const savedAt = new Date().toISOString();
-    const title = options.title?.trim() || doc.title;
-    const result = await this.transition({
-      op: "updateDocument",
+    const ctx = await this.readProjectSaveContext(doc.id);
+    const packed = putHcpcanDocumentBytes({
+      existingZip: ctx.existingZip,
       docId: doc.id,
-      title,
       width: options.width,
       height: options.height,
-      now: savedAt,
-      touchRecent: true,
+      background: options.background,
+      savedAt,
+      head: ctx.head,
+      hcpdBytes: base64ToBytes(hcpdB64),
     });
-    if (!result.document) throw new Error(`document not found: ${options.docId}`);
-    return result.document;
+    const thumbBytes = options.composite
+      ? new Uint8Array(await (await this.thumbOf(options.composite)).arrayBuffer())
+      : null;
+    return this.saveDocumentFast({
+      docId: doc.id,
+      title: options.title,
+      width: options.width,
+      height: options.height,
+      background: options.background,
+      zipBytes: packed.zip,
+      docSha256: packed.docSha256,
+      view: options.document.view,
+      thumbBytes,
+      savedAt,
+    });
   }
 
   /**
@@ -414,10 +611,16 @@ export class GalleryLibrary {
       options.document.height,
       options.document.background,
       base64ToBytes(hcpd),
+      options.savedAt,
     );
     if (!zipBytes.length) throw new Error("草稿打包失败");
-    await this.putBytes(draftKey(docId), zipBytes);
-    await this.writeView(draftViewKey(docId), options.document.view);
+    const viewBytes = encodeViewBytes(options.document.view);
+    await this.applyBlobBatch([
+      { op: "write", key: draftKey(docId), bytes: zipBytes },
+      viewBytes
+        ? { op: "write", key: draftViewKey(docId), bytes: viewBytes }
+        : { op: "delete", key: draftViewKey(docId) },
+    ]);
   }
 
   /**
@@ -430,20 +633,34 @@ export class GalleryLibrary {
       width: number;
       height: number;
       background: string;
+      savedAt?: string;
       hcpdBytes?: Uint8Array;
       zipBytes?: Uint8Array;
       view?: AbccanDocumentV1["view"];
     },
   ): Promise<void> {
+    const savedAt = options.savedAt || new Date().toISOString();
     const zipBytes =
       options.zipBytes && options.zipBytes.length > 0
         ? options.zipBytes
         : options.hcpdBytes && options.hcpdBytes.length > 0
-          ? createHcpcanDraft(docId, options.width, options.height, options.background, options.hcpdBytes)
+          ? createHcpcanDraft(
+              docId,
+              options.width,
+              options.height,
+              options.background,
+              options.hcpdBytes,
+              savedAt,
+            )
           : null;
     if (!zipBytes || !zipBytes.length) throw new Error("草稿打包失败");
-    await this.putBytes(draftKey(docId), zipBytes);
-    await this.writeView(draftViewKey(docId), options.view);
+    const viewBytes = encodeViewBytes(options.view);
+    await this.applyBlobBatch([
+      { op: "write", key: draftKey(docId), bytes: zipBytes },
+      viewBytes
+        ? { op: "write", key: draftViewKey(docId), bytes: viewBytes }
+        : { op: "delete", key: draftViewKey(docId) },
+    ]);
   }
 
   /** Reads the draft left by an interrupted session, if any. */
@@ -582,7 +799,8 @@ export class GalleryLibrary {
     } else {
       nextBytes = tailBytes;
     }
-    await this.store.write(key, nextBytes, current?.rev ?? 0);
+    const nextRev = await this.store.write(key, nextBytes, current?.rev ?? 0);
+    this.blobRevCache.set(key, nextRev);
     await this.putBytes(oplogHeadKey(docId), encoder.encode(String(rev)));
     cached.lastRev = rev;
     cached.headRev = rev;
@@ -590,7 +808,7 @@ export class GalleryLibrary {
 
   /** Reads the oplog head. Missing means “follow every stored line”. */
   private async readOplogHead(docId: string): Promise<number | null> {
-    const stored = await this.store.read(oplogHeadKey(docId));
+    const stored = await this.readBlob(oplogHeadKey(docId));
     if (!stored) return null;
     const text = new TextDecoder().decode(stored.bytes).trim();
     const value = Number(text);
@@ -621,24 +839,6 @@ export class GalleryLibrary {
     await this.putBytes(key, base64ToBytes(stepped.zipBase64));
   }
 
-  /**
-   * Stores pan, zoom, and rotation next to an archive.
-   * The `.hcpcan` zip only keeps pixels, so the view has its own key.
-   */
-  private async writeView(key: string, view: AbccanDocumentV1["view"]): Promise<void> {
-    if (!view || !Number.isFinite(view.scale)) {
-      await this.store.delete(key);
-      return;
-    }
-    const payload = JSON.stringify({
-      scale: view.scale,
-      panX: Number.isFinite(view.panX) ? view.panX : 0,
-      panY: Number.isFinite(view.panY) ? view.panY : 0,
-      rotation: Number.isFinite(view.rotation) ? view.rotation : 0,
-    });
-    await this.putBytes(key, new TextEncoder().encode(payload));
-  }
-
   /** Puts a stored view onto a loaded package when the sidecar is valid. */
   private async attachView(pack: AbccanPackageV1, key: string): Promise<void> {
     const stored = await this.store.read(key);
@@ -653,17 +853,39 @@ export class GalleryLibrary {
 
   /** Drops a draft after a successful save or an explicit discard. */
   async clearDraft(docId: string): Promise<void> {
-    await this.store.delete(draftKey(docId));
-    await this.store.delete(draftViewKey(docId));
+    await this.applyBlobBatch([
+      { op: "delete", key: draftKey(docId) },
+      { op: "delete", key: draftViewKey(docId) },
+    ]);
   }
 
   /** Object URL for the stored thumbnail (revoke when done). */
   async thumbObjectUrl(doc: GalleryDocument): Promise<string | null> {
-    const stored = await this.store.read(thumbKey(doc.id));
+    const stored = await this.readBlob(thumbKey(doc.id));
     if (!stored) return null;
     const buffer = new ArrayBuffer(stored.bytes.byteLength);
     new Uint8Array(buffer).set(stored.bytes);
     return URL.createObjectURL(new Blob([buffer], { type: "image/png" }));
+  }
+
+  /**
+   * Batch-reads unique thumbnail PNGs in ONE IDB transaction and returns
+   * `docId -> objectURL`. Callers must revoke each unique URL when refreshing.
+   */
+  async readThumbUrls(docIds: string[]): Promise<Record<string, string>> {
+    const unique = [...new Set(docIds)];
+    if (!unique.length) return {};
+    const keys = unique.map((id) => thumbKey(id));
+    const rows = await this.readBlobs(keys);
+    const out: Record<string, string> = {};
+    for (const id of unique) {
+      const stored = rows[thumbKey(id)];
+      if (!stored || !stored.bytes.byteLength) continue;
+      const buffer = new ArrayBuffer(stored.bytes.byteLength);
+      new Uint8Array(buffer).set(stored.bytes);
+      out[id] = URL.createObjectURL(new Blob([buffer], { type: "image/png" }));
+    }
+    return out;
   }
 
   /** Soft-deletes documents. Their bytes stay until a permanent delete. */
@@ -774,23 +996,17 @@ export class GalleryLibrary {
     if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
       throw new Error("这个文件不是 .hcpcan 工程");
     }
-    let read: { ok?: boolean; error?: string; manifest?: string; documentBase64?: string };
-    try {
-      read = JSON.parse(
-        hcpcan(JSON.stringify({ op: "read", zipBase64: bytesToBase64(bytes) })),
-      ) as typeof read;
-    } catch (error) {
-      throw new Error(`打不开这个 .hcpcan：${error instanceof Error ? error.message : String(error)}`);
-    }
-    if (!read.ok || !read.manifest) throw new Error(read.error || "打不开这个 .hcpcan");
-    if (!read.documentBase64) throw new Error("这个工程里没有图层数据");
+    const manifestText = readHcpcanManifest(bytes);
+    if (!manifestText) throw new Error("打不开这个 .hcpcan");
+    const hcpdBytes = readHcpcanDocumentBytes(bytes);
+    if (!hcpdBytes.length) throw new Error("这个工程里没有图层数据");
     let manifest: { canvas?: { width?: number; height?: number } };
     try {
-      manifest = JSON.parse(read.manifest) as typeof manifest;
+      manifest = JSON.parse(manifestText) as typeof manifest;
     } catch {
       throw new Error("工程清单损坏");
     }
-    const fromHeader = hcpdPixelSize(read.documentBase64);
+    const fromHeader = hcpdPixelSizeBytes(hcpdBytes);
     const width = manifest.canvas?.width || fromHeader?.width || 0;
     const height = manifest.canvas?.height || fromHeader?.height || 0;
     if (width < 1 || height < 1) throw new Error("工程尺寸无效");
@@ -824,7 +1040,7 @@ export class GalleryLibrary {
     } catch (error) {
       throw new Error(psdOpenError(error));
     }
-    const size = hcpdPixelSize(bytesToBase64(hcpd));
+    const size = hcpdPixelSizeBytes(hcpd);
     if (!size) throw new Error("这个 PSD 里没有可用的图层");
     const doc = await this.createDocument({
       folderId: options.folderId,
@@ -832,20 +1048,16 @@ export class GalleryLibrary {
       width: size.width,
       height: size.height,
     });
-    const created = JSON.parse(
-      hcpcan(JSON.stringify({
-        op: "create",
-        documentId: doc.id,
-        width: size.width,
-        height: size.height,
-        background: "#ffffff",
-        documentBase64: bytesToBase64(hcpd),
-      })),
-    ) as { ok?: boolean; error?: string; zipBase64?: string };
-    if (!created.ok || !created.zipBase64) {
-      throw new Error(created.error || "写不进工程文件");
-    }
-    await this.putBytes(projectKey(doc.id), base64ToBytes(created.zipBase64));
+    const packed = putHcpcanDocumentBytes({
+      docId: doc.id,
+      width: size.width,
+      height: size.height,
+      background: "#ffffff",
+      savedAt: doc.updatedAt,
+      head: 0,
+      hcpdBytes: hcpd,
+    });
+    await this.putBytes(projectKey(doc.id), packed.zip);
     return doc;
   }
 
@@ -885,13 +1097,15 @@ export class GalleryLibrary {
 
   /** Removes the project, legacy abccan, thumbnail, and draft for one document. */
   private async deleteDocumentBytes(documentId: string): Promise<void> {
-    await this.store.delete(projectKey(documentId));
-    // RELEASE: remove abccan auto-purge before public launch
-    await this.store.delete(legacyAbccanKey(documentId));
-    await this.store.delete(thumbKey(documentId));
-    await this.store.delete(draftKey(documentId));
-    await this.store.delete(draftViewKey(documentId));
-    await this.store.delete(projectViewKey(documentId));
+    await this.applyBlobBatch([
+      { op: "delete", key: projectKey(documentId) },
+      // RELEASE: remove abccan auto-purge before public launch
+      { op: "delete", key: legacyAbccanKey(documentId) },
+      { op: "delete", key: thumbKey(documentId) },
+      { op: "delete", key: draftKey(documentId) },
+      { op: "delete", key: draftViewKey(documentId) },
+      { op: "delete", key: projectViewKey(documentId) },
+    ]);
   }
 
   /** Persists the index JSON and bumps its revision. */
@@ -1016,10 +1230,79 @@ export class GalleryLibrary {
     };
   }
 
-  /** Writes bytes and stores the revision the backend returns. */
-  private async putBytes(key: string, bytes: Uint8Array): Promise<void> {
-    const current = await this.store.read(key);
-    await this.store.write(key, bytes, current?.rev ?? 0);
+  /** Reads one blob and records its revision in `blobRevCache`. */
+  private async readBlob(key: string): Promise<StoredBytes | null> {
+    const stored = await this.store.read(key);
+    if (stored) this.blobRevCache.set(key, stored.rev);
+    else this.blobRevCache.delete(key);
+    return stored;
+  }
+
+  /** Reads several blobs in one IDB transaction when supported and primes `blobRevCache`. */
+  private async readBlobs(keys: string[]): Promise<Record<string, StoredBytes | null>> {
+    const unique = [...new Set(keys)];
+    if (!unique.length) return {};
+    const out = this.store.readMany
+      ? await this.store.readMany(unique)
+      : Object.fromEntries(await Promise.all(unique.map(async (k) => [k, await this.store.read(k)])));
+    for (const key of unique) {
+      const row = out[key] ?? null;
+      if (row) this.blobRevCache.set(key, row.rev);
+      else this.blobRevCache.delete(key);
+    }
+    return out;
+  }
+
+  /** Writes bytes using cached revision when known, keeping strict `rev + 1` without re-reading MB blobs. */
+  private async putBytes(key: string, bytes: Uint8Array, knownRev?: number): Promise<void> {
+    let rev = knownRev ?? this.blobRevCache.get(key);
+    if (rev == null) {
+      const current = await this.store.read(key);
+      rev = current?.rev ?? 0;
+    }
+    const next = await this.store.write(key, bytes, rev);
+    this.blobRevCache.set(key, next);
+  }
+
+  /**
+   * Executes multiple blob writes/deletes in a single IDB transaction when supported,
+   * fetching any uncached revisions first so `rev` remains strictly monotonic.
+   */
+  private async applyBlobBatch(
+    ops: Array<{ op: "write"; key: string; bytes: Uint8Array } | { op: "delete"; key: string }>,
+  ): Promise<void> {
+    if (!ops.length) return;
+    const missingRevKeys: string[] = [];
+    for (const op of ops) {
+      if (op.op === "write" && !this.blobRevCache.has(op.key)) {
+        missingRevKeys.push(op.key);
+      }
+    }
+    if (missingRevKeys.length > 0) {
+      await this.readBlobs(missingRevKeys);
+    }
+    const resolved: BatchBlobOp[] = ops.map((op) =>
+      op.op === "delete"
+        ? op
+        : { op: "write", key: op.key, bytes: op.bytes, rev: this.blobRevCache.get(op.key) ?? 0 },
+    );
+    if (this.store.writeBatch) {
+      const nextRevs = await this.store.writeBatch(resolved);
+      for (const op of resolved) {
+        if (op.op === "delete") this.blobRevCache.delete(op.key);
+        else if (nextRevs[op.key] != null) this.blobRevCache.set(op.key, nextRevs[op.key]!);
+      }
+      return;
+    }
+    for (const op of resolved) {
+      if (op.op === "delete") {
+        await this.store.delete(op.key);
+        this.blobRevCache.delete(op.key);
+      } else {
+        const next = await this.store.write(op.key, op.bytes, op.rev);
+        this.blobRevCache.set(op.key, next);
+      }
+    }
   }
 
   /** Creates an empty `.hcpcan` when the project archive is missing. */
@@ -1074,38 +1357,20 @@ export class GalleryLibrary {
    * carry `core-history-v1` from `document.hcpd`.
    */
   private async loadHcpcanAsPackage(key: string, docId: string): Promise<AbccanPackageV1 | null> {
-    const stored = await this.store.read(key);
+    const stored = await this.readBlob(key);
     if (!stored) return null;
     // Legacy abccan was JSON `{ files: [...] }`; hcpcan is a raw zip.
     if (stored.bytes.length >= 2 && stored.bytes[0] === 0x7b) {
       return null;
     }
-    let read: {
-      ok?: boolean;
-      manifest?: string;
-      documentBase64?: string;
-      head?: number;
-    };
-    try {
-      read = JSON.parse(
-        hcpcan(JSON.stringify({ op: "read", zipBase64: bytesToBase64(stored.bytes) })),
-      ) as typeof read;
-    } catch {
-      return null;
-    }
-    if (!read.ok || !read.manifest || !read.documentBase64) return null;
-    let manifestJson: {
-      canvas?: { width?: number; height?: number; background?: string };
-      documentId?: string;
-    };
-    try {
-      manifestJson = JSON.parse(read.manifest) as typeof manifestJson;
-    } catch {
-      return null;
-    }
-    const width = manifestJson.canvas?.width ?? 0;
-    const height = manifestJson.canvas?.height ?? 0;
-    const background = manifestJson.canvas?.background ?? "#ffffff";
+    const meta = parseManifestMeta(stored.bytes);
+    if (!meta) return null;
+    const hcpdBytes = readHcpcanDocumentBytes(stored.bytes);
+    if (!hcpdBytes.length) return null;
+    const doc = this.getDocument(docId);
+    const width = meta.width || doc?.width || 0;
+    const height = meta.height || doc?.height || 0;
+    const background = meta.background || "#ffffff";
     const document: AbccanDocumentV1 = {
       version: 1,
       width,
@@ -1113,23 +1378,22 @@ export class GalleryLibrary {
       background,
       activeLayerId: "",
       layers: [],
-      strokes: [{ kind: "core-history-v1", data: read.documentBase64 }],
+      strokes: [{ kind: "core-history-v1", data: bytesToBase64(hcpdBytes) }],
     };
-    const thumbStored = await this.store.read(thumbKey(docId));
     return {
       manifest: {
         format: "abccan",
         version: 1,
         width,
         height,
-        title: this.getDocument(docId)?.title ?? "",
+        title: doc?.title ?? "",
         background,
-        savedAt: new Date().toISOString(),
+        savedAt: meta.savedAt || doc?.updatedAt || "",
         documentFile: "document.hcpd",
       },
       document,
       composite: null,
-      thumb: thumbStored ? blobFromBytes(thumbStored.bytes) : null,
+      thumb: null,
     };
   }
 
@@ -1192,12 +1456,60 @@ function psdOpenError(error: unknown): string {
   return "打不开这个 PSD";
 }
 
-/**
- * Reads width and height from an HCPD blob when the zip manifest omitted them.
- * Layout is magic, version byte, then two little-endian u32s.
- */
-function hcpdPixelSize(documentBase64: string): { width: number; height: number } | null {
-  const bytes = base64ToBytes(documentBase64);
+/** Checks the 2-byte PKZIP local header signature. */
+function isZipBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+}
+
+/** Reads ONLY `manifest.json` from a `.hcpcan` archive (sub-millisecond, no `document.hcpd` inflate). */
+function parseManifestMeta(
+  zipBytes: Uint8Array,
+): { width: number; height: number; background: string; savedAt: string } | null {
+  const raw = readHcpcanManifest(zipBytes);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as {
+      canvas?: { width?: number; height?: number; background?: string };
+      savedAt?: string;
+    };
+    return {
+      width: Number(parsed.canvas?.width) || 0,
+      height: Number(parsed.canvas?.height) || 0,
+      background: typeof parsed.canvas?.background === "string" ? parsed.canvas.background : "#ffffff",
+      savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Encodes a viewport sidecar into UTF-8 JSON bytes, or null when invalid. */
+function encodeViewBytes(view: AbccanDocumentV1["view"]): Uint8Array | null {
+  if (!view || !Number.isFinite(view.scale)) return null;
+  return new TextEncoder().encode(
+    JSON.stringify({
+      scale: view.scale,
+      panX: Number.isFinite(view.panX) ? view.panX : 0,
+      panY: Number.isFinite(view.panY) ? view.panY : 0,
+      rotation: Number.isFinite(view.rotation) ? view.rotation : 0,
+    }),
+  );
+}
+
+/** Decodes a stored viewport sidecar, returning undefined when absent or malformed. */
+function decodeViewBytes(bytes: Uint8Array | undefined): AbccanDocumentV1["view"] | undefined {
+  if (!bytes || !bytes.length) return undefined;
+  try {
+    const view = JSON.parse(new TextDecoder().decode(bytes)) as AbccanDocumentV1["view"];
+    if (view && Number.isFinite(view.scale)) return view;
+  } catch {
+    // Ignore malformed sidecars and fall back to fitted view.
+  }
+  return undefined;
+}
+
+/** Reads width and height directly from raw HCPD bytes. */
+function hcpdPixelSizeBytes(bytes: Uint8Array): { width: number; height: number } | null {
   if (bytes.length < 13) return null;
   if (bytes[0] !== 0x48 || bytes[1] !== 0x43 || bytes[2] !== 0x50 || bytes[3] !== 0x44) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -1240,13 +1552,6 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 function documentIdFromKey(key: string): string | null {
   const match = /^doc\/([^/]+)\/(hcpcan|psd)$/.exec(key);
   return match?.[1] ?? null;
-}
-
-/** Copies bytes into a PNG blob for thumbnails. */
-function blobFromBytes(bytes: Uint8Array): Blob {
-  const buffer = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(buffer).set(bytes);
-  return new Blob([buffer], { type: "image/png" });
 }
 
 /** Turns a data URL into PNG bytes. Unusable URLs are skipped. */

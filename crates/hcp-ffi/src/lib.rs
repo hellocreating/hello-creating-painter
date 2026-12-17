@@ -10,7 +10,11 @@
 
 mod core;
 
+use std::sync::Mutex;
+
 use serde_json::Value;
+
+static HCPCAN_SHA256: Mutex<String> = Mutex::new(String::new());
 
 /// The output fit in the caller buffer.
 pub const HCP_OK: i32 = 0;
@@ -51,6 +55,17 @@ unsafe fn read_text(ptr: *const u8, len: usize) -> Option<String> {
     }
     let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
     String::from_utf8(slice.to_vec()).ok()
+}
+
+/// Reads a raw byte span. A null pointer with length 0 is an empty slice.
+///
+/// # Safety
+/// `ptr` must be readable for `len` bytes when non-null.
+unsafe fn read_bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
+    if ptr.is_null() {
+        return if len == 0 { Some(&[]) } else { None };
+    }
+    Some(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
 fn gallery_status(body: &str, written: i32) -> i32 {
@@ -246,6 +261,154 @@ pub unsafe extern "C" fn hcp_file_hcpcan(
     forward_file(request_ptr, request_len, out_ptr, out_len, needed, hcp_file::hcpcan_json)
 }
 
+/// Builds a draft `.hcpcan` zip directly from raw `HCPD` bytes (symmetric with wasm `file_hcpcan_create_draft`).
+///
+/// # Safety
+/// Input spans must be readable. `out` / `needed` follow `write_out`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn hcp_file_hcpcan_create_draft(
+    document_id_ptr: *const u8,
+    document_id_len: usize,
+    width: u32,
+    height: u32,
+    background_ptr: *const u8,
+    background_len: usize,
+    saved_at_ptr: *const u8,
+    saved_at_len: usize,
+    doc_ptr: *const u8,
+    doc_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let (Some(document_id), Some(background), Some(saved_at), Some(doc)) = (
+        unsafe { read_text(document_id_ptr, document_id_len) },
+        unsafe { read_text(background_ptr, background_len) },
+        unsafe { read_text(saved_at_ptr, saved_at_len) },
+        unsafe { read_bytes(doc_ptr, doc_len) },
+    ) else {
+        return HCP_BAD_INPUT;
+    };
+    let Ok(zip) = hcp_file::create_draft_zip_bytes(&document_id, width, height, &background, &saved_at, doc)
+    else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&zip, out_ptr, out_len, needed) }
+}
+
+/// Binary project save: updates `manifest.json` + replaces `document.hcpd` without base64.
+/// Pass `head < 0` to keep the existing manifest head; read [`hcp_file_hcpcan_last_sha256`] for the hash.
+///
+/// # Safety
+/// Input spans must be readable. `out` / `needed` follow `write_out`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn hcp_file_hcpcan_put_document_bytes(
+    existing_zip_ptr: *const u8,
+    existing_zip_len: usize,
+    document_id_ptr: *const u8,
+    document_id_len: usize,
+    width: u32,
+    height: u32,
+    background_ptr: *const u8,
+    background_len: usize,
+    saved_at_ptr: *const u8,
+    saved_at_len: usize,
+    head: i64,
+    doc_ptr: *const u8,
+    doc_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let (Some(existing_zip), Some(document_id), Some(background), Some(saved_at), Some(doc)) = (
+        unsafe { read_bytes(existing_zip_ptr, existing_zip_len) },
+        unsafe { read_text(document_id_ptr, document_id_len) },
+        unsafe { read_text(background_ptr, background_len) },
+        unsafe { read_text(saved_at_ptr, saved_at_len) },
+        unsafe { read_bytes(doc_ptr, doc_len) },
+    ) else {
+        return HCP_BAD_INPUT;
+    };
+    let head_override = if head >= 0 { Some(head as u64) } else { None };
+    let Ok((zip, sha256)) = hcp_file::put_document_bytes(
+        existing_zip,
+        &document_id,
+        width,
+        height,
+        &background,
+        &saved_at,
+        head_override,
+        doc,
+    ) else {
+        if let Ok(mut slot) = HCPCAN_SHA256.lock() {
+            slot.clear();
+        }
+        return HCP_BAD_INPUT;
+    };
+    if let Ok(mut slot) = HCPCAN_SHA256.lock() {
+        *slot = sha256;
+    }
+    unsafe { write_out(&zip, out_ptr, out_len, needed) }
+}
+
+/// Writes the UTF-8 hex SHA-256 of `document.hcpd` from the last [`hcp_file_hcpcan_put_document_bytes`].
+///
+/// # Safety
+/// `out` / `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_file_hcpcan_last_sha256(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let hash = HCPCAN_SHA256.lock().map(|slot| slot.clone()).unwrap_or_default();
+    unsafe { write_out(hash.as_bytes(), out_ptr, out_len, needed) }
+}
+
+/// Inflates ONLY `document.hcpd` from a `.hcpcan` archive.
+///
+/// # Safety
+/// Input span must be readable. `out` / `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_file_hcpcan_read_document_bytes(
+    zip_ptr: *const u8,
+    zip_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(zip) = (unsafe { read_bytes(zip_ptr, zip_len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let Ok(doc) = hcp_file::read_document_bytes(zip) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&doc, out_ptr, out_len, needed) }
+}
+
+/// Inflates ONLY `manifest.json` from a `.hcpcan` archive.
+///
+/// # Safety
+/// Input span must be readable. `out` / `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_file_hcpcan_read_manifest(
+    zip_ptr: *const u8,
+    zip_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(zip) = (unsafe { read_bytes(zip_ptr, zip_len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let Ok(manifest) = hcp_file::read_manifest_json(zip) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(manifest.as_bytes(), out_ptr, out_len, needed) }
+}
+
 /// Encodes or decodes a PSD subset for import/export (not default save).
 ///
 /// # Safety
@@ -337,5 +500,140 @@ mod tests {
             )
         };
         assert_eq!(status, HCP_REJECTED);
+    }
+
+    #[test]
+    fn binary_hcpcan_and_frame_thumb_c_abi_round_trip() {
+        let doc_id = "ffi-doc";
+        let bg = "#ffffff";
+        let saved_at = "2026-12-17T14:00:00.000Z";
+        let payload = b"HCPD-ffi-payload";
+
+        let mut needed = 0usize;
+        let st = unsafe {
+            hcp_file_hcpcan_put_document_bytes(
+                std::ptr::null(),
+                0,
+                doc_id.as_ptr(),
+                doc_id.len(),
+                100,
+                50,
+                bg.as_ptr(),
+                bg.len(),
+                saved_at.as_ptr(),
+                saved_at.len(),
+                7,
+                payload.as_ptr(),
+                payload.len(),
+                std::ptr::null_mut(),
+                0,
+                &mut needed,
+            )
+        };
+        assert_eq!(st, HCP_BUFFER_TOO_SMALL);
+        let mut zip = vec![0u8; needed];
+        let st = unsafe {
+            hcp_file_hcpcan_put_document_bytes(
+                std::ptr::null(),
+                0,
+                doc_id.as_ptr(),
+                doc_id.len(),
+                100,
+                50,
+                bg.as_ptr(),
+                bg.len(),
+                saved_at.as_ptr(),
+                saved_at.len(),
+                7,
+                payload.as_ptr(),
+                payload.len(),
+                zip.as_mut_ptr(),
+                zip.len(),
+                &mut needed,
+            )
+        };
+        assert_eq!(st, HCP_OK);
+
+        let mut sha = vec![0u8; 64];
+        let mut sha_len = 0usize;
+        assert_eq!(
+            unsafe { hcp_file_hcpcan_last_sha256(sha.as_mut_ptr(), sha.len(), &mut sha_len) },
+            HCP_OK
+        );
+        assert_eq!(sha_len, 64);
+
+        let mut out_doc = vec![0u8; 64];
+        let mut out_doc_len = 0usize;
+        assert_eq!(
+            unsafe {
+                hcp_file_hcpcan_read_document_bytes(
+                    zip.as_ptr(),
+                    zip.len(),
+                    out_doc.as_mut_ptr(),
+                    out_doc.len(),
+                    &mut out_doc_len,
+                )
+            },
+            HCP_OK
+        );
+        assert_eq!(&out_doc[..out_doc_len], payload);
+
+        let mut manifest_buf = vec![0u8; 512];
+        let mut manifest_len = 0usize;
+        assert_eq!(
+            unsafe {
+                hcp_file_hcpcan_read_manifest(
+                    zip.as_ptr(),
+                    zip.len(),
+                    manifest_buf.as_mut_ptr(),
+                    manifest_buf.len(),
+                    &mut manifest_len,
+                )
+            },
+            HCP_OK
+        );
+        let manifest: Value = serde_json::from_slice(&manifest_buf[..manifest_len]).unwrap();
+        assert_eq!(manifest["savedAt"], saved_at);
+        assert_eq!(manifest["head"], 7);
+
+        let mut draft_needed = 0usize;
+        assert_eq!(
+            unsafe {
+                hcp_file_hcpcan_create_draft(
+                    doc_id.as_ptr(),
+                    doc_id.len(),
+                    100,
+                    50,
+                    bg.as_ptr(),
+                    bg.len(),
+                    saved_at.as_ptr(),
+                    saved_at.len(),
+                    payload.as_ptr(),
+                    payload.len(),
+                    std::ptr::null_mut(),
+                    0,
+                    &mut draft_needed,
+                )
+            },
+            HCP_BUFFER_TOO_SMALL
+        );
+        assert!(draft_needed > 0);
+
+        // Verify frame thumb C ABI.
+        assert_eq!(unsafe { core::hcp_core_open(64, 32, 255, 255, 255) }, HCP_OK);
+        let mut thumb_needed = 0usize;
+        assert_eq!(
+            unsafe { core::hcp_core_frame_thumb(16, std::ptr::null_mut(), 0, &mut thumb_needed) },
+            HCP_BUFFER_TOO_SMALL
+        );
+        assert_eq!(thumb_needed, 8 + 16 * 8 * 4);
+        let mut thumb = vec![0u8; thumb_needed];
+        assert_eq!(
+            unsafe { core::hcp_core_frame_thumb(16, thumb.as_mut_ptr(), thumb.len(), &mut thumb_needed) },
+            HCP_OK
+        );
+        assert_eq!(u32::from_le_bytes(thumb[0..4].try_into().unwrap()), 16);
+        assert_eq!(u32::from_le_bytes(thumb[4..8].try_into().unwrap()), 8);
+        assert_eq!(&thumb[8..12], &[255, 255, 255, 255]);
     }
 }

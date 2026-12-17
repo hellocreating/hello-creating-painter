@@ -57,15 +57,17 @@ const allVisibleSelected = computed(() => {
   return ids.length > 0 && ids.every((id) => selectedIds.value.includes(id));
 });
 
-/** Revokes every outstanding object URL. */
+/** Revokes every outstanding object URL (deduplicated when shared across cards/recents/covers). */
 function clearUrls(): void {
-  for (const url of Object.values(thumbs.value)) URL.revokeObjectURL(url);
-  for (const url of Object.values(covers.value)) URL.revokeObjectURL(url);
+  const seen = new Set<string>();
+  for (const url of Object.values(thumbs.value)) seen.add(url);
+  for (const url of Object.values(covers.value)) seen.add(url);
+  for (const url of seen) URL.revokeObjectURL(url);
   thumbs.value = {};
   covers.value = {};
 }
 
-/** Reloads folders, documents, recents and their thumbnails. */
+/** Reloads folders, documents, recents and their thumbnails in one batched IDB read. */
 async function refresh(): Promise<void> {
   clearUrls();
   const folderList = props.library.listFolders();
@@ -75,24 +77,33 @@ async function refresh(): Promise<void> {
     : props.library.listDocuments(currentFolderId.value);
   recent.value = props.library.listRecent();
 
+  const coverDocs = folderList.map((folder) => ({
+    folderId: folder.id,
+    cover: props.library.folderCover(folder.id),
+  }));
+  const neededIds: string[] = [];
+  for (const doc of docs.value) neededIds.push(doc.id);
+  for (const doc of recent.value) neededIds.push(doc.id);
+  for (const entry of coverDocs) {
+    if (entry.cover) neededIds.push(entry.cover.id);
+  }
+
+  const byDocId = await props.library.readThumbUrls(neededIds);
   const nextThumbs: Record<string, string> = {};
   const nextCovers: Record<string, string> = {};
-  await Promise.all([
-    ...docs.value.map(async (doc) => {
-      const url = await props.library.thumbObjectUrl(doc);
-      if (url) nextThumbs[doc.id] = url;
-    }),
-    ...recent.value.map(async (doc) => {
-      const url = await props.library.thumbObjectUrl(doc);
-      if (url) nextThumbs[`recent-${doc.id}`] = url;
-    }),
-    ...folderList.map(async (folder) => {
-      const cover = props.library.folderCover(folder.id);
-      if (!cover) return;
-      const url = await props.library.thumbObjectUrl(cover);
-      if (url) nextCovers[folder.id] = url;
-    }),
-  ]);
+  for (const doc of docs.value) {
+    const url = byDocId[doc.id];
+    if (url) nextThumbs[doc.id] = url;
+  }
+  for (const doc of recent.value) {
+    const url = byDocId[doc.id];
+    if (url) nextThumbs[`recent-${doc.id}`] = url;
+  }
+  for (const entry of coverDocs) {
+    if (!entry.cover) continue;
+    const url = byDocId[entry.cover.id];
+    if (url) nextCovers[entry.folderId] = url;
+  }
   thumbs.value = nextThumbs;
   covers.value = nextCovers;
 }

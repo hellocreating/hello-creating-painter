@@ -10,10 +10,21 @@
 import type { PersistRequest, PersistResponse } from "./persist-worker";
 import wasmUrl from "../../../../packages/gallery/src/wasm/hcp_wasm_bg.wasm?url";
 
+type PersistResult = {
+  zip: Uint8Array;
+  docSha256?: string;
+};
+
 type Waiter = {
-  resolve: (zip: Uint8Array) => void;
+  resolve: (result: PersistResult) => void;
   reject: (err: Error) => void;
 };
+
+function ownedBytes(bytes: Uint8Array): Uint8Array {
+  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes
+    : bytes.slice();
+}
 
 export class PersistBridge {
   private readonly worker: Worker;
@@ -28,7 +39,7 @@ export class PersistBridge {
       const waiter = this.pending.get(msg.id);
       if (!waiter) return;
       this.pending.delete(msg.id);
-      if (msg.ok) waiter.resolve(msg.zip ?? new Uint8Array());
+      if (msg.ok) waiter.resolve({ zip: msg.zip ?? new Uint8Array(), docSha256: msg.docSha256 });
       else waiter.reject(new Error(msg.error));
     };
     this.worker.onerror = (event) => {
@@ -39,7 +50,7 @@ export class PersistBridge {
     this.ready = this.send({ id: 0, op: "init", wasmUrl }).then(() => undefined);
   }
 
-  /** Spawns the draft worker; returns null if the environment blocks module workers. */
+  /** Spawns the persist worker; returns null if the environment blocks module workers. */
   static create(): PersistBridge | null {
     if (typeof Worker === "undefined") return null;
     try {
@@ -52,7 +63,7 @@ export class PersistBridge {
     }
   }
 
-  private send(body: PersistRequest, transfer?: Transferable[]): Promise<Uint8Array> {
+  private send(body: PersistRequest, transfer?: Transferable[]): Promise<PersistResult> {
     const id = this.nextId++;
     const message = { ...body, id } as PersistRequest;
     return new Promise((resolve, reject) => {
@@ -68,15 +79,12 @@ export class PersistBridge {
     width: number;
     height: number;
     background: string;
+    savedAt: string;
     hcpd: Uint8Array;
   }): Promise<Uint8Array> {
     await this.ready;
-    // Transfer an owned buffer so zero bytes are copied on the main thread.
-    const owned =
-      options.hcpd.byteOffset === 0 && options.hcpd.byteLength === options.hcpd.buffer.byteLength
-        ? options.hcpd
-        : options.hcpd.slice();
-    return this.send(
+    const owned = ownedBytes(options.hcpd);
+    const result = await this.send(
       {
         id: 0,
         op: "createDraft",
@@ -84,15 +92,53 @@ export class PersistBridge {
         width: options.width,
         height: options.height,
         background: options.background,
+        savedAt: options.savedAt,
         hcpd: owned,
       },
       [owned.buffer as ArrayBuffer],
     );
+    return result.zip;
+  }
+
+  /** Updates `manifest.json` + replaces `document.hcpd` in a `.hcpcan` zip off the main thread. */
+  async putProjectZip(options: {
+    existingZip?: Uint8Array | null;
+    docId: string;
+    width: number;
+    height: number;
+    background: string;
+    savedAt: string;
+    head?: number | null;
+    hcpd: Uint8Array;
+  }): Promise<{ zip: Uint8Array; docSha256: string }> {
+    await this.ready;
+    const ownedHcpd = ownedBytes(options.hcpd);
+    const ownedExisting = options.existingZip ? ownedBytes(options.existingZip) : new Uint8Array();
+    const transfer: Transferable[] = [ownedHcpd.buffer as ArrayBuffer];
+    if (ownedExisting.byteLength > 0 && ownedExisting.buffer !== ownedHcpd.buffer) {
+      transfer.push(ownedExisting.buffer as ArrayBuffer);
+    }
+    const result = await this.send(
+      {
+        id: 0,
+        op: "putProject",
+        existingZip: ownedExisting,
+        docId: options.docId,
+        width: options.width,
+        height: options.height,
+        background: options.background,
+        savedAt: options.savedAt,
+        head: options.head != null && options.head >= 0 ? options.head : -1,
+        hcpd: ownedHcpd,
+      },
+      transfer,
+    );
+    return { zip: result.zip, docSha256: result.docSha256 ?? "" };
   }
 
   destroy(): void {
     this.worker.terminate();
-    for (const waiter of this.pending.values()) waiter.reject(new Error("草稿后台已关闭"));
+    for (const waiter of this.pending.values()) waiter.reject(new Error("后台已关闭"));
     this.pending.clear();
   }
 }

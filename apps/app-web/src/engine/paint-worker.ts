@@ -15,6 +15,7 @@ import init, {
   core_export_psd,
   core_frame,
   core_frame_rect,
+  core_frame_thumb,
   core_last_dirty,
   core_selection_info,
   core_set_brush,
@@ -36,6 +37,7 @@ import init, {
   core_stroke_batch,
   core_undo,
   core_undo_label,
+  file_hcpcan_read_document_bytes,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 
@@ -72,6 +74,7 @@ export type WorkerRequest =
   | { id: number; op: "lastDirty" }
   | { id: number; op: "frame" }
   | { id: number; op: "frameRect"; x: number; y: number; width: number; height: number }
+  | { id: number; op: "frameThumb"; maxSize: number }
   | { id: number; op: "frameTiles"; rects: number[] }
   | { id: number; op: "layer"; command: string }
   | { id: number; op: "undo" }
@@ -81,6 +84,7 @@ export type WorkerRequest =
   | { id: number; op: "paperHex" }
   | { id: number; op: "documentExport" }
   | { id: number; op: "documentImport"; bytes: Uint8Array }
+  | { id: number; op: "documentImportHcpcan"; zipBytes: Uint8Array }
   | { id: number; op: "loadRgba"; bytes: Uint8Array }
   | { id: number; op: "layerRgba"; idKey: string }
   | { id: number; op: "layerThumb"; idKey: string; maxSize: number }
@@ -259,6 +263,10 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         const copy = Uint8Array.from(core_frame_rect(msg.x, msg.y, msg.width, msg.height));
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
+      case "frameThumb": {
+        const copy = Uint8Array.from(core_frame_thumb(msg.maxSize));
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
       case "frameTiles": {
         const packed = packTiles(msg.rects);
         return {
@@ -286,6 +294,21 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "documentImport":
         return { id: msg.id, ok: true, result: core_document_import(msg.bytes) };
+      case "documentImportHcpcan": {
+        const hcpd = file_hcpcan_read_document_bytes(msg.zipBytes);
+        if (!hcpd.length) {
+          return { id: msg.id, ok: false, error: "工程包缺少文档快照" };
+        }
+        let width = 0;
+        let height = 0;
+        if (hcpd.byteLength >= 13) {
+          const view = new DataView(hcpd.buffer, hcpd.byteOffset, hcpd.byteLength);
+          width = view.getUint32(5, true);
+          height = view.getUint32(9, true);
+        }
+        const ok = core_document_import(hcpd);
+        return { id: msg.id, ok: true, result: { ok, width, height } };
+      }
       case "loadRgba":
         return { id: msg.id, ok: true, result: core_load_rgba(msg.bytes) };
       case "layerRgba": {

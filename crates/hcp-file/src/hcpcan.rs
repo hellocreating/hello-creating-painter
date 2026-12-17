@@ -28,12 +28,13 @@ pub fn create_draft_zip_bytes(
     width: u32,
     height: u32,
     background: &str,
+    saved_at: &str,
     document: &[u8],
 ) -> Result<Vec<u8>, String> {
     if document_id.is_empty() {
         return Err("missing_documentId".to_string());
     }
-    let manifest = json!({
+    let mut manifest = json!({
         "format": "hcpcan",
         "version": 1,
         "documentId": document_id,
@@ -41,7 +42,82 @@ pub fn create_draft_zip_bytes(
         "head": 0,
         "saved": { "rev": 0, "docSha256": sha256_hex(document) }
     });
-    encode_zip_with_compression(&manifest.to_string(), b"", Some(document), Compression::fast())
+    if !saved_at.is_empty() {
+        manifest["savedAt"] = json!(saved_at);
+    }
+    encode_zip_with_compression(&manifest.to_string(), OpsPayload::Plain(b""), Some(document), Compression::fast())
+}
+
+/// Binary project save: updates `manifest.json` + replaces `document.hcpd` with fast deflate
+/// while copying any existing `ops.jsonl` member verbatim (no base64, no inflating old `document.hcpd`).
+/// Returns `(zip_bytes, doc_sha256)`.
+#[allow(clippy::too_many_arguments)]
+pub fn put_document_bytes(
+    existing_zip: &[u8],
+    document_id: &str,
+    width: u32,
+    height: u32,
+    background: &str,
+    saved_at: &str,
+    head_override: Option<u64>,
+    document: &[u8],
+) -> Result<(Vec<u8>, String), String> {
+    if document_id.is_empty() {
+        return Err("missing_documentId".to_string());
+    }
+    let (mut manifest, raw_ops) = if existing_zip.is_empty() {
+        (
+            json!({
+                "format": "hcpcan",
+                "version": 1,
+                "documentId": document_id,
+                "canvas": { "width": width, "height": height, "background": background },
+                "head": head_override.unwrap_or(0)
+            }),
+            None,
+        )
+    } else {
+        let members = scan_zip_members(existing_zip)?;
+        let manifest_raw = members.manifest.ok_or_else(|| "missing_manifest".to_string())?;
+        let manifest_bytes = inflate(manifest_raw.method, manifest_raw.stored, manifest_raw.uncomp_size)?;
+        let manifest_text = String::from_utf8(manifest_bytes).map_err(|err| err.to_string())?;
+        let manifest = serde_json::from_str::<Value>(&manifest_text).map_err(|err| err.to_string())?;
+        (manifest, members.ops)
+    };
+
+    let head = head_override.unwrap_or_else(|| manifest.get("head").and_then(Value::as_u64).unwrap_or(0));
+    let hash = sha256_hex(document);
+    manifest["format"] = json!("hcpcan");
+    manifest["version"] = json!(1);
+    manifest["documentId"] = json!(document_id);
+    manifest["canvas"] = json!({ "width": width, "height": height, "background": background });
+    manifest["head"] = json!(head);
+    manifest["saved"] = json!({ "rev": head, "docSha256": hash });
+    if !saved_at.is_empty() {
+        manifest["savedAt"] = json!(saved_at);
+    }
+
+    let ops_payload = match raw_ops {
+        Some(raw) => OpsPayload::Raw(raw),
+        None => OpsPayload::Plain(b""),
+    };
+    let zip = encode_zip_with_compression(&manifest.to_string(), ops_payload, Some(document), Compression::fast())?;
+    Ok((zip, hash))
+}
+
+/// Extracts and inflates ONLY `document.hcpd` from a `.hcpcan` archive.
+pub fn read_document_bytes(zip: &[u8]) -> Result<Vec<u8>, String> {
+    let members = scan_zip_members(zip)?;
+    let doc = members.document.ok_or_else(|| "missing_document".to_string())?;
+    inflate(doc.method, doc.stored, doc.uncomp_size)
+}
+
+/// Extracts and inflates ONLY `manifest.json` from a `.hcpcan` archive.
+pub fn read_manifest_json(zip: &[u8]) -> Result<String, String> {
+    let members = scan_zip_members(zip)?;
+    let manifest = members.manifest.ok_or_else(|| "missing_manifest".to_string())?;
+    let bytes = inflate(manifest.method, manifest.stored, manifest.uncomp_size)?;
+    String::from_utf8(bytes).map_err(|err| err.to_string())
 }
 
 /// Runs one history command and returns a JSON envelope. `zipBase64` is the new archive.
@@ -204,16 +280,23 @@ fn read_archive(value: &Value) -> Result<Value, String> {
     Ok(body)
 }
 
-/// Rewrites `document.hcpd` without appending an op. Used by save / autosave.
+/// Rewrites `document.hcpd` without appending an op or inflating the previous snapshot.
 fn put_document(value: &Value) -> Result<Value, String> {
     let zip = decode_field(value, "zipBase64")?;
-    let (manifest_text, ops, _) = decode_zip(&zip)?;
+    let members = scan_zip_members(&zip)?;
+    let manifest_raw = members.manifest.ok_or_else(|| "missing_manifest".to_string())?;
+    let manifest_bytes = inflate(manifest_raw.method, manifest_raw.stored, manifest_raw.uncomp_size)?;
+    let manifest_text = String::from_utf8(manifest_bytes).map_err(|err| err.to_string())?;
     let mut manifest = serde_json::from_str::<Value>(&manifest_text).map_err(|err| err.to_string())?;
     let document = optional_document(value)?.ok_or_else(|| "missing_documentBase64".to_string())?;
     let head = manifest.get("head").and_then(Value::as_u64).unwrap_or(0);
     let hash = sha256_hex(&document);
     manifest["saved"] = json!({ "rev": head, "docSha256": hash });
-    let zip = encode_zip(&manifest.to_string(), &ops, Some(&document))?;
+    let ops_payload = match members.ops {
+        Some(raw) => OpsPayload::Raw(raw),
+        None => OpsPayload::Plain(b""),
+    };
+    let zip = encode_zip_with_compression(&manifest.to_string(), ops_payload, Some(&document), Compression::fast())?;
     Ok(json!({
         "ok": true,
         "zipBase64": STANDARD.encode(zip),
@@ -303,15 +386,36 @@ fn fail(error: &str) -> String {
     json!({ "ok": false, "error": error }).to_string()
 }
 
+/// Raw zip member slice captured without inflating.
+struct RawMember<'a> {
+    method: u16,
+    crc: u32,
+    uncomp_size: usize,
+    stored: &'a [u8],
+}
+
+/// Locators for the three known `.hcpcan` members inside a zip slice.
+struct ScannedMembers<'a> {
+    manifest: Option<RawMember<'a>>,
+    ops: Option<RawMember<'a>>,
+    document: Option<RawMember<'a>>,
+}
+
+/// Either uncompressed `ops.jsonl` bytes to deflate, or an existing zip member copied verbatim.
+enum OpsPayload<'a> {
+    Plain(&'a [u8]),
+    Raw(RawMember<'a>),
+}
+
 /// Writes manifest, ops, and optional document snapshot. `ops` keeps its newlines.
 fn encode_zip(manifest: &str, ops: &[u8], document: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    encode_zip_with_compression(manifest, ops, document, Compression::default())
+    encode_zip_with_compression(manifest, OpsPayload::Plain(ops), document, Compression::fast())
 }
 
 /// Writes a `.hcpcan` zip using the caller-selected deflate compression level.
 fn encode_zip_with_compression(
     manifest: &str,
-    ops: &[u8],
+    ops: OpsPayload<'_>,
     document: Option<&[u8]>,
     level: Compression,
 ) -> Result<Vec<u8>, String> {
@@ -319,7 +423,14 @@ fn encode_zip_with_compression(
     let mut central = Vec::new();
     let mut count = 0u16;
     write_member(&mut out, &mut central, &mut count, MANIFEST_NAME, manifest.as_bytes(), level)?;
-    write_member(&mut out, &mut central, &mut count, OPS_NAME, ops, level)?;
+    match ops {
+        OpsPayload::Plain(bytes) => {
+            write_member(&mut out, &mut central, &mut count, OPS_NAME, bytes, level)?;
+        }
+        OpsPayload::Raw(raw) => {
+            write_raw_member(&mut out, &mut central, &mut count, OPS_NAME, raw);
+        }
+    }
     if let Some(bytes) = document {
         write_member(&mut out, &mut central, &mut count, DOCUMENT_NAME, bytes, level)?;
     }
@@ -335,6 +446,51 @@ fn encode_zip_with_compression(
     push_u32(&mut out, central_offset);
     push_u16(&mut out, 0);
     Ok(out)
+}
+
+/// Appends an already-compressed zip member verbatim without decompressing or recompressing.
+fn write_raw_member(
+    out: &mut Vec<u8>,
+    central: &mut Vec<u8>,
+    count: &mut u16,
+    name: &str,
+    raw: RawMember<'_>,
+) {
+    let offset = out.len() as u32;
+    let name_bytes = name.as_bytes();
+    push_u32(out, 0x0403_4b50);
+    push_u16(out, 20);
+    push_u16(out, 0);
+    push_u16(out, raw.method);
+    push_u16(out, 0);
+    push_u16(out, 0);
+    push_u32(out, raw.crc);
+    push_u32(out, raw.stored.len() as u32);
+    push_u32(out, raw.uncomp_size as u32);
+    push_u16(out, name_bytes.len() as u16);
+    push_u16(out, 0);
+    out.extend_from_slice(name_bytes);
+    out.extend_from_slice(raw.stored);
+
+    push_u32(central, 0x0201_4b50);
+    push_u16(central, 20);
+    push_u16(central, 20);
+    push_u16(central, 0);
+    push_u16(central, raw.method);
+    push_u16(central, 0);
+    push_u16(central, 0);
+    push_u32(central, raw.crc);
+    push_u32(central, raw.stored.len() as u32);
+    push_u32(central, raw.uncomp_size as u32);
+    push_u16(central, name_bytes.len() as u16);
+    push_u16(central, 0);
+    push_u16(central, 0);
+    push_u16(central, 0);
+    push_u16(central, 0);
+    push_u32(central, 0);
+    push_u32(central, offset);
+    central.extend_from_slice(name_bytes);
+    *count += 1;
 }
 
 /// Appends one local file and its central-directory entry.
@@ -398,11 +554,11 @@ fn compress(bytes: &[u8], level: Compression) -> Result<(u16, Vec<u8>), String> 
     }
 }
 
-/// Reads `manifest.json`, `ops.jsonl`, and optional `document.hcpd`. Extra members are ignored.
-fn decode_zip(zip: &[u8]) -> Result<(String, Vec<u8>, Option<Vec<u8>>), String> {
-    let mut manifest: Option<Vec<u8>> = None;
-    let mut ops: Option<Vec<u8>> = None;
-    let mut document: Option<Vec<u8>> = None;
+/// Scans zip local file headers without inflating any member payloads.
+fn scan_zip_members(zip: &[u8]) -> Result<ScannedMembers<'_>, String> {
+    let mut manifest = None;
+    let mut ops = None;
+    let mut document = None;
     let mut offset = 0usize;
     while offset + 4 <= zip.len() {
         let sig = u32::from_le_bytes(zip[offset..offset + 4].try_into().unwrap());
@@ -413,6 +569,7 @@ fn decode_zip(zip: &[u8]) -> Result<(String, Vec<u8>, Option<Vec<u8>>), String> 
             return Err("truncated_zip".to_string());
         }
         let method = u16::from_le_bytes(zip[offset + 8..offset + 10].try_into().unwrap());
+        let crc = u32::from_le_bytes(zip[offset + 14..offset + 18].try_into().unwrap());
         let comp_size = u32::from_le_bytes(zip[offset + 18..offset + 22].try_into().unwrap()) as usize;
         let uncomp_size = u32::from_le_bytes(zip[offset + 22..offset + 26].try_into().unwrap()) as usize;
         let name_len = u16::from_le_bytes(zip[offset + 26..offset + 28].try_into().unwrap()) as usize;
@@ -424,19 +581,35 @@ fn decode_zip(zip: &[u8]) -> Result<(String, Vec<u8>, Option<Vec<u8>>), String> 
             return Err("truncated_zip".to_string());
         }
         let name = std::str::from_utf8(&zip[name_at..name_at + name_len]).map_err(|err| err.to_string())?;
-        let stored = &zip[data_at..data_end];
-        let bytes = inflate(method, stored, uncomp_size)?;
+        let member = RawMember {
+            method,
+            crc,
+            uncomp_size,
+            stored: &zip[data_at..data_end],
+        };
         if name == MANIFEST_NAME {
-            manifest = Some(bytes);
+            manifest = Some(member);
         } else if name == OPS_NAME {
-            ops = Some(bytes);
+            ops = Some(member);
         } else if name == DOCUMENT_NAME {
-            document = Some(bytes);
+            document = Some(member);
         }
         offset = data_end;
     }
-    let manifest = manifest.ok_or_else(|| "missing_manifest".to_string())?;
-    let ops = ops.ok_or_else(|| "missing_ops".to_string())?;
+    Ok(ScannedMembers { manifest, ops, document })
+}
+
+/// Reads `manifest.json`, `ops.jsonl`, and optional `document.hcpd`. Extra members are ignored.
+fn decode_zip(zip: &[u8]) -> Result<(String, Vec<u8>, Option<Vec<u8>>), String> {
+    let members = scan_zip_members(zip)?;
+    let manifest_raw = members.manifest.ok_or_else(|| "missing_manifest".to_string())?;
+    let ops_raw = members.ops.ok_or_else(|| "missing_ops".to_string())?;
+    let manifest = inflate(manifest_raw.method, manifest_raw.stored, manifest_raw.uncomp_size)?;
+    let ops = inflate(ops_raw.method, ops_raw.stored, ops_raw.uncomp_size)?;
+    let document = match members.document {
+        Some(doc) => Some(inflate(doc.method, doc.stored, doc.uncomp_size)?),
+        None => None,
+    };
     let text = String::from_utf8(manifest).map_err(|err| err.to_string())?;
     Ok((text, ops, document))
 }
@@ -611,14 +784,66 @@ mod tests {
     #[test]
     fn create_draft_zip_bytes_round_trips_through_read() {
         let doc = vec![0x42u8; 4096];
-        let zip = create_draft_zip_bytes("draft-doc", 640, 480, "#ffffff", &doc).unwrap();
+        let zip = create_draft_zip_bytes("draft-doc", 640, 480, "#ffffff", "2026-12-17T12:00:00.000Z", &doc).unwrap();
+        let got = read_document_bytes(&zip).unwrap();
+        assert_eq!(got, doc);
+        let manifest: Value = serde_json::from_str(&read_manifest_json(&zip).unwrap()).unwrap();
+        assert_eq!(manifest["savedAt"], "2026-12-17T12:00:00.000Z");
+        assert_eq!(manifest["documentId"], "draft-doc");
+    }
+
+    #[test]
+    fn put_document_bytes_preserves_ops_and_updates_manifest_without_base64() {
+        let base_zip = STANDARD.decode(zip_of(&create())).unwrap();
+        let with_op_zip = STANDARD
+            .decode(zip_of(&hcpcan_json(&json!({
+                "op": "append",
+                "zipBase64": STANDARD.encode(&base_zip),
+                "kind": "stroke",
+                "timelapse": true,
+                "payload": { "tool": "pen" }
+            }).to_string())))
+            .unwrap();
+        let hcpd = b"HCPD-v4-binary-payload";
+        let (saved_zip, hash) = put_document_bytes(
+            &with_op_zip,
+            "doc-1",
+            1920,
+            1080,
+            "#ffffff",
+            "2026-12-17T13:30:00.000Z",
+            Some(5),
+            hcpd,
+        )
+        .unwrap();
+        assert_eq!(hash.len(), 64);
+        assert_eq!(read_document_bytes(&saved_zip).unwrap(), hcpd);
+        let manifest: Value = serde_json::from_str(&read_manifest_json(&saved_zip).unwrap()).unwrap();
+        assert_eq!(manifest["head"], 5);
+        assert_eq!(manifest["saved"]["rev"], 5);
+        assert_eq!(manifest["saved"]["docSha256"], hash);
+        assert_eq!(manifest["savedAt"], "2026-12-17T13:30:00.000Z");
+        // Verify original ops.jsonl survived verbatim.
         let read = hcpcan_json(&json!({
             "op": "read",
-            "zipBase64": STANDARD.encode(&zip)
+            "zipBase64": STANDARD.encode(&saved_zip)
         }).to_string());
-        let value: Value = serde_json::from_str(&read).unwrap();
-        assert_eq!(value["ok"], true);
-        let got = STANDARD.decode(value["documentBase64"].as_str().unwrap()).unwrap();
-        assert_eq!(got, doc);
+        let val: Value = serde_json::from_str(&read).unwrap();
+        assert!(val["ops"].as_str().unwrap().contains("\"tool\":\"pen\""));
+
+        // Fresh save from empty existing_zip also works cleanly.
+        let (fresh_zip, fresh_hash) = put_document_bytes(
+            &[],
+            "doc-2",
+            800,
+            600,
+            "#000000",
+            "2026-12-17T13:31:00.000Z",
+            None,
+            hcpd,
+        )
+        .unwrap();
+        assert_eq!(fresh_hash, hash);
+        assert_eq!(read_document_bytes(&fresh_zip).unwrap(), hcpd);
     }
 }

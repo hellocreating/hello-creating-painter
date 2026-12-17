@@ -427,6 +427,36 @@ pub unsafe extern "C" fn hcp_core_frame_rect(
     unsafe { write_out(&bytes, out_ptr, out_len, needed) }
 }
 
+/// Writes a downsampled composited RGBA thumbnail fitting within `max_size`:
+/// `[width_u32_le, height_u32_le, rgba...]`. Matches wasm `core_frame_thumb`.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_frame_thumb(
+    max_size: u32,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| {
+        let Some((w, h, rgba)) = session.frame_thumb_rgba(max_size) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(8 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        out
+    }) else {
+        return HCP_BAD_INPUT;
+    };
+    if bytes.is_empty() {
+        return HCP_BAD_INPUT;
+    }
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
 /// Writes the undo label for the next undo, or empty when the stack is empty.
 ///
 /// # Safety

@@ -232,6 +232,8 @@ export interface BrushEngineOptions {
 /** Web shell options. `canvas` is the only place a DOM node enters construction. */
 export interface WebBrushEngineOptions extends BrushEngineOptions {
   canvas: HTMLCanvasElement;
+  /** Skip presenting the initial blank paper frame when an existing project will be imported immediately. */
+  deferInitialFrame?: boolean;
 }
 
 /**

@@ -16,7 +16,14 @@ export {
   type AbcbruPackageV1,
 } from "./abcbru";
 export { base64ToBytes } from "./bytes";
-export { createHcpcanDraft, hcpcan, initGalleryCore } from "./core";
+export {
+  createHcpcanDraft,
+  hcpcan,
+  initGalleryCore,
+  putHcpcanDocumentBytes,
+  readHcpcanDocumentBytes,
+  readHcpcanManifest,
+} from "./core";
 export { ALLOW_CROSS_FOLDER_COVER } from "./features";
 export type {
   AbccanDocumentV1,
@@ -25,7 +32,7 @@ export type {
   AbccanPackageV0,
   AbccanPackageV1,
 } from "./format";
-export { GalleryLibrary, type HcpcanHistoryLine } from "./library";
+export { GalleryLibrary, type DocumentOpenState, type HcpcanHistoryLine } from "./library";
 export {
   DEFAULT_FOLDER_ID,
   LIBRARY_INDEX_VERSION,

@@ -78,10 +78,69 @@ mod bind {
         width: u32,
         height: u32,
         background: &str,
+        saved_at: &str,
         document: &[u8],
     ) -> Vec<u8> {
-        hcp_file::create_draft_zip_bytes(document_id, width, height, background, document)
+        hcp_file::create_draft_zip_bytes(document_id, width, height, background, saved_at, document)
             .unwrap_or_default()
+    }
+
+    /// Binary project save: updates `manifest.json` + replaces `document.hcpd` without base64.
+    /// Pass `head < 0` to keep the existing manifest head; read [`file_hcpcan_last_sha256`] for the hash.
+    #[wasm_bindgen]
+    #[allow(clippy::too_many_arguments)]
+    pub fn file_hcpcan_put_document_bytes(
+        existing_zip: &[u8],
+        document_id: &str,
+        width: u32,
+        height: u32,
+        background: &str,
+        saved_at: &str,
+        head: i64,
+        document: &[u8],
+    ) -> Vec<u8> {
+        let head_override = if head >= 0 { Some(head as u64) } else { None };
+        match hcp_file::put_document_bytes(
+            existing_zip,
+            document_id,
+            width,
+            height,
+            background,
+            saved_at,
+            head_override,
+            document,
+        ) {
+            Ok((zip, sha256)) => {
+                if let Ok(mut slot) = HCPCAN_SHA256.lock() {
+                    *slot = sha256;
+                }
+                zip
+            }
+            Err(_) => {
+                if let Ok(mut slot) = HCPCAN_SHA256.lock() {
+                    slot.clear();
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// SHA-256 hex digest of `document.hcpd` from the last [`file_hcpcan_put_document_bytes`].
+    #[wasm_bindgen]
+    pub fn file_hcpcan_last_sha256() -> String {
+        HCPCAN_SHA256.lock().map(|slot| slot.clone()).unwrap_or_default()
+    }
+
+    /// Inflates ONLY `document.hcpd` from a `.hcpcan` archive.
+    #[wasm_bindgen]
+    pub fn file_hcpcan_read_document_bytes(zip: &[u8]) -> Vec<u8> {
+        hcp_file::read_document_bytes(zip).unwrap_or_default()
+    }
+
+    /// Inflates ONLY `manifest.json` from a `.hcpcan` archive.
+    #[wasm_bindgen]
+    pub fn file_hcpcan_read_manifest(zip: &[u8]) -> String {
+        hcp_file::read_manifest_json(zip).unwrap_or_default()
     }
 
     /// Encodes or decodes a PSD subset for import/export (not default save).
@@ -135,6 +194,7 @@ mod bind {
 
     static CORE: Mutex<Option<Session>> = Mutex::new(None);
     static PSD_ERROR: Mutex<String> = Mutex::new(String::new());
+    static HCPCAN_SHA256: Mutex<String> = Mutex::new(String::new());
 
     fn phase_of(phase: u32) -> Option<Phase> {
         match phase {
@@ -517,6 +577,26 @@ mod bind {
             return Vec::new();
         };
         let Some((w, h, rgba)) = session.layer_thumb_rgba(id, max_size) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(8 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        out
+    }
+
+    /// Downsampled composited RGBA thumbnail of the whole document:
+    /// `[width_u32_le, height_u32_le, rgba...]`. Empty when no session is open.
+    #[wasm_bindgen]
+    pub fn core_frame_thumb(max_size: u32) -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let Some((w, h, rgba)) = session.frame_thumb_rgba(max_size) else {
             return Vec::new();
         };
         let mut out = Vec::with_capacity(8 + rgba.len());

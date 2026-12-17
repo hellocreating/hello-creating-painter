@@ -32,6 +32,7 @@ import {
   core_dirty_rects,
   core_frame,
   core_frame_rect,
+  core_frame_thumb,
   core_layer,
   core_layer_rgba,
   core_layer_thumb,
@@ -52,6 +53,7 @@ import {
   core_stroke_batch,
   core_undo,
   core_undo_label,
+  file_hcpcan_read_document_bytes,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 import { PaintBridge } from "./paint-bridge";
@@ -112,10 +114,10 @@ export async function createCoreBrushEngine(options: WebBrushEngineOptions): Pro
   const engine = new CoreBrushEngine(options, bridge);
   if (bridge) {
     try {
-      await engine.bootRemote();
+      await engine.bootRemote(Boolean(options.deferInitialFrame));
     } catch {
       bridge.destroy();
-      engine.useMainThread();
+      engine.useMainThread(Boolean(options.deferInitialFrame));
     }
   }
   return engine;
@@ -234,7 +236,7 @@ class CoreBrushEngine implements WebBrushEngine {
         throw new Error("无法打开 Rust 画布");
       }
       this.pushTolerance();
-      this.present();
+      if (!options.deferInitialFrame) this.present();
     }
   }
 
@@ -242,7 +244,7 @@ class CoreBrushEngine implements WebBrushEngine {
    * Opens the worker document after the factory has a live bridge.
    * Main-thread wasm is not given a second Session.
    */
-  async bootRemote(): Promise<void> {
+  async bootRemote(deferInitialFrame = false): Promise<void> {
     const opened = await this.post({
       op: "open",
       width: this.width,
@@ -256,7 +258,7 @@ class CoreBrushEngine implements WebBrushEngine {
     if (this.feelApplied) await this.pushFeel(true);
     await this.refreshLayerCache();
     await this.refreshUndoLabel();
-    await this.pullFrame();
+    if (!deferInitialFrame) await this.pullFrame();
   }
 
   /** Remembers the worker undo name so the toolbar does not read the empty main Session. */
@@ -265,7 +267,7 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /** Drops a failed worker and opens the document on the main-thread Session. */
-  useMainThread(): void {
+  useMainThread(deferInitialFrame = false): void {
     this.remote = null;
     this.runtimeNote = "主线程";
     if (!core_open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2])) {
@@ -273,7 +275,7 @@ class CoreBrushEngine implements WebBrushEngine {
     }
     this.pushTolerance();
     if (this.feelApplied) void this.pushFeel();
-    this.present();
+    if (!deferInitialFrame) this.present();
   }
 
   /**
@@ -354,9 +356,9 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /** One RPC. Callers that must stay ordered go through `enqueue`. */
-  private post(body: object): Promise<unknown> {
+  private post(body: object, transfer?: Transferable[]): Promise<unknown> {
     if (!this.remote) return Promise.reject(new Error("绘画后台没有启动"));
-    return this.remote.request(body as never);
+    return this.remote.request(body as never, transfer);
   }
 
   /** Stores the worker's layer list for synchronous panel reads. */
@@ -1163,6 +1165,120 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
+   * Fast binary project export (full `HCPD` including capped undo/redo) for manual save.
+   * Zero base64, zero JSON, zero full-res layer PNGs.
+   */
+  async exportProjectBytes(): Promise<{
+    width: number;
+    height: number;
+    background: string;
+    bytes: Uint8Array;
+  }> {
+    const run = async () => {
+      const bytes = this.remote
+        ? ((await this.post({ op: "documentExport" })) as Uint8Array)
+        : new Uint8Array(core_document_export());
+      if (!bytes?.length) {
+        throw new Error(`文档导出为空 (${this.remote ? "后台" : "主线程"})`);
+      }
+      const background = this.remote
+        ? String((await this.post({ op: "paperHex" })) ?? "") || "#ffffff"
+        : core_paper_hex() || "#ffffff";
+      return { width: this.width, height: this.height, background, bytes };
+    };
+    if (this.remote) return this.enqueue(run);
+    this.flushPresent();
+    await yieldToUi();
+    return run();
+  }
+
+  /**
+   * Produces a gallery thumbnail PNG blob directly from Rust's downsampled `core_frame_thumb`
+   * (no full-resolution frame pull or full-res PNG encode, works in tiled high-zoom mode).
+   */
+  async exportThumbBlob(maxEdge = 256): Promise<Blob> {
+    const packed = this.remote
+      ? await this.enqueue(
+          async () => (await this.post({ op: "frameThumb", maxSize: maxEdge })) as Uint8Array,
+        )
+      : (() => {
+          this.flushPresent();
+          return new Uint8Array(core_frame_thumb(maxEdge));
+        })();
+    if (!packed || packed.byteLength < 8) {
+      throw new Error("缩略图生成失败");
+    }
+    const view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
+    const tw = view.getUint32(0, true);
+    const th = view.getUint32(4, true);
+    const expected = tw * th * 4;
+    if (tw <= 0 || th <= 0 || packed.byteLength < 8 + expected) {
+      throw new Error("缩略图尺寸异常");
+    }
+    const scratch = document.createElement("canvas");
+    scratch.width = tw;
+    scratch.height = th;
+    const ctx = scratch.getContext("2d");
+    if (!ctx) throw new Error("2d context unavailable");
+    const rgba = new Uint8ClampedArray(packed.buffer as ArrayBuffer, packed.byteOffset + 8, expected);
+    ctx.putImageData(new ImageData(rgba, tw, th), 0, 0);
+    return new Promise((resolve, reject) => {
+      scratch.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("thumb toBlob failed"))), "image/png");
+    });
+  }
+
+  /**
+   * Direct zero-copy binary import of a `.hcpcan` archive into the Rust Session.
+   * Inflates ONLY `document.hcpd` inside `paint-worker` (zero base64, zero main-thread inflate).
+   */
+  async importHcpcanBytes(zipBytes: Uint8Array): Promise<void> {
+    this.cancelStroke();
+    const syncDimensions = (width: number, height: number): void => {
+      if (width > 0 && height > 0 && (width !== this.width || height !== this.height)) {
+        this.width = width;
+        this.height = height;
+        this.canvas.width = width;
+        this.canvas.height = height;
+        this.frameImage = null;
+        this.frameScratch = null;
+        this.tileViewport?.onDocumentResized();
+      }
+    };
+    if (this.remote) {
+      const owned =
+        zipBytes.byteOffset === 0 && zipBytes.byteLength === zipBytes.buffer.byteLength
+          ? zipBytes
+          : zipBytes.slice();
+      await this.enqueue(async () => {
+        const res = (await this.post(
+          { op: "documentImportHcpcan", zipBytes: owned },
+          [owned.buffer as ArrayBuffer],
+        )) as { ok?: boolean; width?: number; height?: number } | null;
+        if (!res?.ok) throw new Error("无法恢复文档快照");
+        syncDimensions(res.width ?? 0, res.height ?? 0);
+        await this.refreshLayerCache();
+        await this.refreshUndoLabel();
+        await this.refreshSelection();
+        await this.pullFrame();
+      });
+      this.reinstallBrush();
+      return;
+    }
+    const hcpd = file_hcpcan_read_document_bytes(zipBytes);
+    if (!hcpd.length) throw new Error("工程包缺少文档快照");
+    if (hcpd.byteLength >= 13) {
+      const view = new DataView(hcpd.buffer, hcpd.byteOffset, hcpd.byteLength);
+      syncDimensions(view.getUint32(5, true), view.getUint32(9, true));
+    }
+    if (!core_document_import(hcpd)) {
+      throw new Error("无法恢复文档快照");
+    }
+    this.selectionCache = selectionInfo();
+    this.present();
+    this.reinstallBrush();
+  }
+
+  /**
    * Serializes layers and capped undo/redo for package / draft saves.
    * History rides in `strokes` as `core-history-v1` so board-host needs no fork.
    */
@@ -1246,8 +1362,11 @@ class CoreBrushEngine implements WebBrushEngine {
       const bytes = base64ToBytes(history.data);
       if (this.remote) {
         await this.enqueue(async () => {
-          if (!await this.post({ op: "documentImport", bytes })) throw new Error("无法恢复文档快照");
+          if (!await this.post({ op: "documentImport", bytes }, [bytes.buffer as ArrayBuffer])) {
+            throw new Error("无法恢复文档快照");
+          }
           await this.refreshLayerCache();
+          await this.refreshUndoLabel();
           await this.pullFrame();
         });
         this.reinstallBrush();

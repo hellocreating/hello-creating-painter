@@ -42,6 +42,10 @@ export type AutosaveOptions = {
   onState?: (state: AutosaveState, detail?: string) => void;
   /** Quiet period after the last edit before writing. */
   delayMs?: number;
+  /** Optional shared off-main persist worker owned by the host. */
+  getPersistBridge?: () => PersistBridge | null;
+  /** Called if the shared persist worker errors so the host can drop it. */
+  onPersistBridgeError?: () => void;
 };
 
 export type AutosaveHandle = {
@@ -50,7 +54,7 @@ export type AutosaveHandle = {
   /** Writes now (no-op while drawing, so the stroke is never cut in half). */
   flush(): Promise<void>;
   /** Drops pending work and deletes the draft (after a manual save). */
-  discard(): Promise<void>;
+  discard(opts?: { alreadyCleared?: boolean }): Promise<void>;
   /** Removes listeners, worker, and the pending timer. */
   destroy(): void;
 };
@@ -92,6 +96,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
 
   /** Lazily spawns the off-main draft zipper on first binary autosave. */
   function getPersistBridge(): PersistBridge | null {
+    if (options.getPersistBridge) return options.getPersistBridge();
     if (!persistInitAttempted) {
       persistInitAttempted = true;
       persistBridge = PersistBridge.create();
@@ -109,6 +114,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
       if (token !== epoch) return false;
       const view = options.getView?.();
       if (token !== epoch) return false;
+      const savedAt = new Date().toISOString();
 
       let zipBytes: Uint8Array | undefined;
       const worker = getPersistBridge();
@@ -119,12 +125,17 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
             width: draft.width,
             height: draft.height,
             background: draft.background,
+            savedAt,
             hcpd: draft.bytes,
           });
         } catch {
           // Worker crashed or was blocked; fall back to binary wasm below.
-          worker.destroy();
-          persistBridge = null;
+          if (options.onPersistBridgeError) {
+            options.onPersistBridgeError();
+          } else {
+            worker.destroy();
+            persistBridge = null;
+          }
         }
       }
       if (token !== epoch) return false;
@@ -132,6 +143,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
         width: draft.width,
         height: draft.height,
         background: draft.background,
+        savedAt,
         hcpdBytes: zipBytes ? undefined : draft.bytes,
         zipBytes,
         view,
@@ -219,13 +231,16 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
     }, delayMs);
   }
 
-  async function discard(): Promise<void> {
+  async function discard(opts?: { alreadyCleared?: boolean }): Promise<void> {
     epoch += 1;
     clearTimer();
     dirty = false;
     failing = false;
+    const hadRunning = running !== null;
     if (running) await running;
-    await options.library.clearDraft(options.docId);
+    if (!opts?.alreadyCleared || hadRunning) {
+      await options.library.clearDraft(options.docId);
+    }
     emit("idle");
   }
 

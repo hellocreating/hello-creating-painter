@@ -1129,6 +1129,62 @@ impl Session {
         Some((tw, th, out))
     }
 
+    /// Downsampled composited RGBA thumbnail of the whole document, fitting within `max_size`.
+    /// Uses box-filter area averaging so thin strokes stay visible in gallery cards, and keeps
+    /// Rust as the sole pixel authority across all 7 platform shells.
+    pub fn frame_thumb_rgba(&self, max_size: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h) = self.size();
+        if w == 0 || h == 0 || max_size == 0 {
+            return None;
+        }
+        let rgba = self.frame();
+        if rgba.len() != (w as usize) * (h as usize) * 4 {
+            return None;
+        }
+        let scale = (max_size as f32 / w.max(h) as f32).min(1.0);
+        let tw = ((w as f32 * scale).round() as u32).max(1);
+        let th = ((h as f32 * scale).round() as u32).max(1);
+        if tw == w && th == h {
+            return Some((tw, th, rgba));
+        }
+        let mut out = vec![0u8; (tw as usize) * (th as usize) * 4];
+        let w_us = w as usize;
+        let h_us = h as usize;
+        let tw_us = tw as usize;
+        let th_us = th as usize;
+        for ty in 0..th_us {
+            let y0 = (ty * h_us) / th_us;
+            let y1 = (((ty + 1) * h_us) / th_us).max(y0 + 1).min(h_us);
+            for tx in 0..tw_us {
+                let x0 = (tx * w_us) / tw_us;
+                let x1 = (((tx + 1) * w_us) / tw_us).max(x0 + 1).min(w_us);
+                let mut r_sum = 0u64;
+                let mut g_sum = 0u64;
+                let mut b_sum = 0u64;
+                let mut a_sum = 0u64;
+                let mut count = 0u64;
+                for sy in y0..y1 {
+                    let row = sy * w_us;
+                    for sx in x0..x1 {
+                        let off = (row + sx) * 4;
+                        r_sum += u64::from(rgba[off]);
+                        g_sum += u64::from(rgba[off + 1]);
+                        b_sum += u64::from(rgba[off + 2]);
+                        a_sum += u64::from(rgba[off + 3]);
+                        count += 1;
+                    }
+                }
+                let dst = (ty * tw_us + tx) * 4;
+                let half = count / 2;
+                out[dst] = ((r_sum + half) / count) as u8;
+                out[dst + 1] = ((g_sum + half) / count) as u8;
+                out[dst + 2] = ((b_sum + half) / count) as u8;
+                out[dst + 3] = ((a_sum + half) / count) as u8;
+            }
+        }
+        Some((tw, th, out))
+    }
+
     /// Active layer id.
     pub fn active_id(&self) -> &str {
         self.document.active_id()

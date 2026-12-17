@@ -31,6 +31,7 @@ const bootError = ref("");
 const mode = ref<"gallery" | "board">("gallery");
 const boardTitle = ref("未命名");
 const boardView = ref<InstanceType<typeof BoardView> | null>(null);
+const galleryView = ref<InstanceType<typeof GalleryView> | null>(null);
 const bridge = shallowRef<BoardBridge | null>(null);
 const library = shallowRef<GalleryLibrary | null>(null);
 
@@ -39,14 +40,22 @@ let disposeBoard: (() => void) | null = null;
 let openSeq = 0;
 
 /**
- * Leaves the board by reloading the gallery URL.
- * A soft switch keeps the in-memory library, so thumbs and titles stay stale
- * until the next full load. Save and discard finish before this runs.
+ * Leaves the board cleanly without reloading the page: tears down the board
+ * session, cleans `?doc=` from the URL, switches back to the kept-alive gallery,
+ * and refreshes thumbnails/titles/recent order from the live in-memory library.
  */
 function returnToGallery(): void {
+  openSeq += 1;
+  if (disposeBoard) {
+    disposeBoard();
+    disposeBoard = null;
+  }
+  bridge.value = null;
   const url = new URL(window.location.href);
   url.searchParams.delete("doc");
-  window.location.replace(url.toString());
+  window.history.replaceState({}, "", url);
+  mode.value = "gallery";
+  void galleryView.value?.refresh();
 }
 
 /** Opens the still board for a new or existing gallery document. */
@@ -172,7 +181,7 @@ onMounted(() => {
     <button type="button" class="boot-retry" @click="reloadApp">重新加载</button>
   </div>
   <template v-else-if="ready && library">
-    <GalleryView v-show="mode === 'gallery'" :library="library" @open-board="openBoard" />
+    <GalleryView ref="galleryView" v-show="mode === 'gallery'" :library="library" @open-board="openBoard" />
     <BoardView
       v-if="mode === 'board' && bridge"
       ref="boardView"
