@@ -3973,6 +3973,14 @@ html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
 }
 
+.brush-library {
+  /* Same 95% frost as tool flyouts; round the canvas-facing right edge. */
+  background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
+  border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+}
+
 /* Pro S/O capsules replace Sketchbook edge tabs (desktop dock + roomy float). */
 html[data-slider-skin="pro"] .edge-sliders {
   display: none;
@@ -4182,7 +4190,6 @@ html[data-layout-edit="1"] .edge-sliders {
   height: auto;
   /* Small viewport: stays above Safari's address bar. place() tightens this to visualViewport. */
   max-height: calc(100svh - 52px - 12px - env(safe-area-inset-bottom, 0px));
-  background: var(--ui-panel);
   color: var(--ui-text);
   border-color: var(--ui-line);
 }
