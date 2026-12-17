@@ -60,7 +60,10 @@ const panelStyle = ref<{
   maxHeight: "calc(100svh - 64px)",
 });
 
+/** Float chrome: tight inset from screen / puck / shortcuts. */
 const PLACE_GAP_PX = 8;
+/** Desktop dock: leave a clear strip of canvas between the left rail and the sheet. */
+const PLACE_DOCK_GAP_PX = 16;
 let placeRaf = 0;
 
 /** Returns an element's box when it is visibly laid out, avoiding duplicate rect reads. */
@@ -129,7 +132,9 @@ function place(): void {
 
   const dock = document.getElementById("dockLeft");
   const dockRect = laidOutRect(dock);
-  const left = (dockRect ? dockRect.right : viewLeft + 56) + gap;
+  // Desktop needs a wider gap so the sheet does not read as glued to the rail.
+  const edgeGap = float ? gap : PLACE_DOCK_GAP_PX;
+  const left = (dockRect ? dockRect.right : viewLeft + 56) + edgeGap;
 
   if (!float) {
     // Desktop: fixed-width sheet beside the dock, height capped to the viewport.
