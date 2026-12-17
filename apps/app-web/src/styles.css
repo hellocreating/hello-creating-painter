@@ -442,12 +442,19 @@ button.color-pair-slot.is-active {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 1px;
-  padding: 1px;
+  gap: 0;
+  padding: 0;
   width: 156px;
-  background: var(--ui-line);
+  /* Match dock/cluster frost; TR + BL corners round toward the canvas. */
+  background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
+  border: 1px solid var(--ui-line);
+  border-radius: 0 var(--ui-radius-card) 0 var(--ui-radius-card);
+  box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   /* Desktop flyout sits beside the rail; on touch it must stay under 55% (§9.3). */
   max-height: min(70vh, 480px);
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -461,8 +468,13 @@ button.color-pair-slot.is-active {
   height: 34px;
   padding: 0 8px;
   border: none;
-  border-radius: var(--ui-radius-control);
+  border-radius: 0;
+  background: transparent;
   text-align: left;
+}
+
+.tool-rail-flyout.is-column .tool-rail-flyout-item + .tool-rail-flyout-item {
+  border-top: 1px solid var(--ui-line);
 }
 
 /* Focus ring is suppressed for room-screen buttons; restore the active accent. */
@@ -3954,6 +3966,10 @@ html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
   z-index: var(--ui-z-sheet-float);
   width: min(196px, calc(100vw - 16px));
   padding: 8px;
+  background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
+  border-radius: 0 var(--ui-radius-card) 0 var(--ui-radius-card);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
 }
 
 /* Pro S/O capsules replace Sketchbook edge tabs (desktop dock + roomy float). */
