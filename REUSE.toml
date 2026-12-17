@@ -17,6 +17,7 @@ path = [
   "*.js",
   "*.lock",
   ".gitignore",
+  "DCO",
 ]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 baitang_bt"

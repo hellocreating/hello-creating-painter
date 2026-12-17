@@ -41,6 +41,10 @@ npm run build && npm run smoke:boot   # 生产包启动冒烟（无「启动失�
 
 PR / `main` 上会跑 [Quality](.github/workflows/quality.yml)。在 `mount*` 等长生命周期初始化里，把会被早路径用到的 `let`/`const` 写在函数体靠前位置，避免真机上的 TDZ。Agent 约定见 `.cursor/rules/hcp-web-quality.mdc`。
 
+## 贡献
+
+欢迎开 PR。请先读 [`CONTRIBUTING.md`](CONTRIBUTING.md)：提交须带 `Signed-off-by`（`git commit -s`），即同意 [`DCO`](DCO)（Developer Certificate of Origin 1.1）。从 `main` 拉 `feature/…`，经 PR 合入。
+
 ## 许可证
 
 自有代码采用 [Mozilla Public License 2.0](LICENSE)（`MPL-2.0`），版权人为 baitang_bt。仓库按 [REUSE](https://reuse.software/) 标注：见 [`LICENSES/`](LICENSES/)、[`REUSE.toml`](REUSE.toml)。第三方与素材见 [`ATTRIBUTION.md`](ATTRIBUTION.md)、[`third_party/NOTICES.md`](third_party/NOTICES.md)。

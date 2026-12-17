@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 baitang_bt
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Fail the PR if any commit in the range lacks a Signed-off-by trailer (DCO 1.1).
+name: DCO
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: dco-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: signed-off-by
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require Signed-off-by on each commit
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          missing=0
+          while IFS= read -r sha; do
+            [ -n "$sha" ] || continue
+            body="$(git log -1 --format=%B "$sha")"
+            if ! grep -qiE '^Signed-off-by: .+ <.+@.+>$' <<<"$body"; then
+              echo "::error::Commit ${sha:0:7} is missing a Signed-off-by line. Use: git commit -s"
+              git log -1 --oneline "$sha"
+              missing=1
+            fi
+          done < <(git rev-list --reverse "${BASE_SHA}..${HEAD_SHA}")
+          if [ "$missing" -ne 0 ]; then
+            echo "DCO failed. Amend or rebase with: git commit -s / git rebase -i and re-sign."
+            echo "See CONTRIBUTING.md and DCO."
+            exit 1
+          fi
+          echo "All commits in this PR have Signed-off-by."
