@@ -3761,8 +3761,10 @@ html[data-handset="1"] #dockLeft {
   border: 1px solid var(--ui-line);
   border-left: none;
   border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
-  background: color-mix(in srgb, var(--ui-panel) 94%, transparent);
+  background: var(--ui-panel-glass);
   box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
 }
 
 html[data-chrome="float"] #dockLeft.is-pro-sliders,
