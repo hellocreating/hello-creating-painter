@@ -3611,8 +3611,8 @@ html[data-chrome="float"] .tolerance-bar.is-on {
   height: 36px;
   padding: 0 2px;
   overflow: hidden;
-  /* Match layer-sheet glass (not the lighter canvas-corner chips). */
-  background: var(--ui-panel-glass);
+  /* Denser frost than sheet glass — same mix as #dockLeft. */
+  background: color-mix(in srgb, var(--ui-panel) 92%, transparent);
   /* Seat into the top-right frame: no top/right border (avoids a 1px seam gap). */
   border: 1px solid var(--ui-line);
   border-top: none;
@@ -3764,7 +3764,7 @@ html[data-handset="1"] #dockLeft {
   border: 1px solid var(--ui-line);
   border-left: none;
   border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
-  background: var(--ui-panel-glass);
+  background: color-mix(in srgb, var(--ui-panel) 92%, transparent);
   box-shadow: var(--ui-shadow-2);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
