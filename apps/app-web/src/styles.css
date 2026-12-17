@@ -1067,6 +1067,7 @@ button.color-pair-slot.is-active {
 
 .canvas-stage.is-tiled-viewport .canvas-stage-surface {
   background: transparent !important;
+  box-shadow: none !important;
   pointer-events: none;
   z-index: 2;
 }

@@ -137,6 +137,9 @@ struct StrokeRuntime {
     /// Preset dab densities before large-diameter capping.
     dabs_actual_base: f32,
     dabs_basic_base: f32,
+    /// Preset anti-aliasing & radius curves before tiny-diameter clamping.
+    aa_base: f32,
+    radius_inputs_base: Vec<hokusai::InputMapping>,
     /// When set, replaces the preset hardness (soft vs hard eraser).
     hardness_override: Option<f32>,
     /// Union of every rectangle this stroke dirtied (for the undo rect).
@@ -154,6 +157,8 @@ impl StrokeRuntime {
         let opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
         let dabs_actual_base = brush.get(hokusai::BrushSetting::DabsPerActualRadius).base_value;
         let dabs_basic_base = brush.get(hokusai::BrushSetting::DabsPerBasicRadius).base_value;
+        let aa_base = brush.get(hokusai::BrushSetting::AntiAliasing).base_value;
+        let radius_inputs_base = brush.get(hokusai::BrushSetting::Radius).inputs.clone();
         let mut preset_cache = HashMap::new();
         preset_cache.insert("classic/pen".to_string(), brush.clone());
         Self {
@@ -165,6 +170,8 @@ impl StrokeRuntime {
             opaque_base,
             dabs_actual_base,
             dabs_basic_base,
+            aa_base,
+            radius_inputs_base,
             hardness_override: None,
             bounds: None,
             feel: StrokeFeel::default(),
@@ -187,6 +194,8 @@ impl StrokeRuntime {
         self.opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
         self.dabs_actual_base = brush.get(hokusai::BrushSetting::DabsPerActualRadius).base_value;
         self.dabs_basic_base = brush.get(hokusai::BrushSetting::DabsPerBasicRadius).base_value;
+        self.aa_base = brush.get(hokusai::BrushSetting::AntiAliasing).base_value;
+        self.radius_inputs_base = brush.get(hokusai::BrushSetting::Radius).inputs.clone();
         self.brush = brush;
         self.brush_state = BrushState::default();
         self.feel.reset();
@@ -208,6 +217,8 @@ impl StrokeRuntime {
             self.hardness_override,
             self.dabs_actual_base,
             self.dabs_basic_base,
+            self.aa_base,
+            &self.radius_inputs_base,
         );
         self.style = Some(style);
     }
@@ -839,14 +850,14 @@ impl Session {
         self.push_report(bounds);
     }
 
-    /// Commits the final shape. Gradients repaint the full ramp here because the
-    /// drag only previewed the axis line; every other shape already left its
-    /// last preview in the layer.
+    /// Commits the final shape at `sample`. Always repaints the final endpoint
+    /// so coalesced fast drags (line/rect/ellipse) land exactly on pen-up.
     fn finish_shape(&mut self, sample: Sample) {
         let Some(shape) = self.shape.as_ref() else {
             return;
         };
         if !matches!(shape.tool, Tool::Gradient) {
+            self.draw_shape(sample.x, sample.y);
             self.shape = None;
             return;
         }

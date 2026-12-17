@@ -908,4 +908,56 @@ mod feel_regression {
             );
         }
     }
+
+    /// Minimum size (1 px, or a clamped 0 px input) must paint visible ink at
+    /// mouse pressure (0.5) across every built-in preset instead of getting
+    /// dropped by anti-aliasing hardness underflow.
+    #[test]
+    fn min_size_one_px_paints_visible_ink_for_all_presets() {
+        for preset in [
+            "classic/pen",
+            "classic/pencil",
+            "classic/marker",
+            "classic/calligraphy",
+            "classic/brush",
+            "classic/speed",
+            "classic/tilt",
+        ] {
+            for diameter in [1.0_f32, 0.0_f32] {
+                let mut session = Session::open(128, 64, [255, 255, 255]).unwrap();
+                assert!(session.set_brush(preset), "load {preset}");
+                let id = session.active_id().to_string();
+                assert!(session.stroke(mk_sample(Phase::Begin, 0.15, 0.5, 0.5, diameter, 6.0)));
+                for i in 1..=8 {
+                    let x = 0.15 + 0.7 * (i as f32 / 8.0);
+                    assert!(session.stroke(mk_sample(Phase::Move, x, 0.5, 0.5, diameter, 0.016)));
+                }
+                assert!(session.stroke(mk_sample(Phase::End, 0.85, 0.5, 0.5, diameter, 0.016)));
+                let ink = ink_sum(&session.layer_rgba(&id).unwrap());
+                assert!(
+                    ink > 200,
+                    "{preset} at diameter={diameter} must leave visible ink (got {ink})"
+                );
+            }
+        }
+    }
+
+    /// Fast coalesced line strokes where Phase::End moves beyond the last preview
+    /// must still commit the complete segment to the final pen-up endpoint.
+    #[test]
+    fn line_tool_commits_final_endpoint_without_intermediate_move() {
+        let mut session = Session::open(128, 64, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        let mut start = mk_sample(Phase::Begin, 0.1, 0.5, 1.0, 4.0, 6.0);
+        start.tool = Tool::Line;
+        assert!(session.stroke(start));
+        let mut end = start;
+        end.phase = Phase::End;
+        end.x = 0.9;
+        end.dtime = 0.016;
+        assert!(session.stroke(end));
+        let layer = session.layer_rgba(&id).unwrap();
+        assert!(alpha_at(&layer, 128, 64, 32) > 200, "midpoint of line must be painted");
+        assert!(alpha_at(&layer, 128, 112, 32) > 200, "near-end of line must be painted");
+    }
 }

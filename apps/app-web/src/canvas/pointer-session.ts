@@ -27,13 +27,10 @@ const PAINT_DODGE_TOOLS = new Set<BrushTool>([
 ]);
 
 /** Paint tools that yield to a still long-press and sample a colour instead. */
-const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
-  "brush",
-  "eraser",
-  "line",
-  "rect",
-  "ellipse",
-]);
+const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>(["brush", "eraser"]);
+
+/** Drag-preview shape tools whose intermediate coalesced samples can collapse to the tip. */
+const SHAPE_PREVIEW_TOOLS = new Set<BrushTool>(["line", "rect", "ellipse", "gradient"]);
 /**
  * Still hold that becomes an eyedropper instead of a dot.
  * Long enough, and tight enough, that a pause at the start of a stroke
@@ -638,6 +635,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (toolPicking || engine.getParams().tool === "eyedropper") {
       // Keep resampling under the tip. The eyedropper does not paint a stroke.
       sampleColor(sampleFromEvent(event));
+      return;
+    }
+    const activeTool = engine.getParams().tool;
+    if (SHAPE_PREVIEW_TOOLS.has(activeTool)) {
+      // Shapes only depend on start + latest endpoint; skip expanding coalesced sub-events.
+      engine.addSample(sampleFromEvent(event));
+      trackPaintDodge(event);
       return;
     }
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);

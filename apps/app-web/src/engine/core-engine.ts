@@ -194,6 +194,10 @@ class CoreBrushEngine implements WebBrushEngine {
   private moveCount = 0;
   /** Last queued sample, so a duplicate point costs no wasm work. */
   private lastQueued: { x: number; y: number; time: number } | null = null;
+  /** Latest un-sent drag-preview endpoint for line/rect/ellipse/gradient (latest-wins). */
+  private pendingShapeMove: PointerSample | null = null;
+  /** True while one remote shape-preview RPC is in flight in the paint worker. */
+  private shapeMoveInFlight = false;
   /** Preset id last accepted by `core_set_brush`, so a repeat selection is free. */
   private appliedPreset = "";
   /** Feel config last pushed to `core_set_feel` (re-applied after session replace). */
@@ -518,9 +522,11 @@ class CoreBrushEngine implements WebBrushEngine {
   setParams(params: Partial<BrushParams>): void {
     const resolved = enginePresetId(params.presetId);
     const tolerance = params.tolerance == null ? undefined : clampTolerance(params.tolerance);
+    const size = params.size == null ? undefined : clampBrushSize(params.size);
     this.params = {
       ...this.params,
       ...params,
+      ...(size == null ? {} : { size }),
       ...(tolerance == null ? {} : { tolerance }),
       ...(params.presetId ? { presetId: resolved ?? params.presetId } : {}),
     };
@@ -569,6 +575,7 @@ class CoreBrushEngine implements WebBrushEngine {
       this.ensureVisiblePaintLayer();
     }
     this.usingBrush = tool === "brush" || tool === "eraser";
+    this.pendingShapeMove = null;
     this.lastMs = sample.time ?? performance.now();
     this.lastStrokePressure = brushPressure(sample, false, 0.5);
     this.brushFrom = null;
@@ -637,8 +644,13 @@ class CoreBrushEngine implements WebBrushEngine {
   addSample(sample: PointerSample): void {
     if (!this.painting) return;
     this.capture(sample);
-    if (this.usingBrush) this.queueBrushMove(sample);
-    else {
+    if (this.usingBrush) {
+      this.queueBrushMove(sample);
+    } else if (isShapeTool(this.params.tool)) {
+      // Shape previews only care about the latest endpoint; coalescing keeps
+      // high-frequency line/rect/ellipse drags from flooding the worker queue.
+      this.pendingShapeMove = sample;
+    } else {
       this.flushBrushMoves();
       this.send(1, sample);
     }
@@ -668,6 +680,8 @@ class CoreBrushEngine implements WebBrushEngine {
         );
         this.flushPresent();
       } else {
+        // Drop any stale un-sent shape preview; Phase::End repaints the exact final endpoint.
+        this.pendingShapeMove = null;
         this.flushBrushMoves();
         this.send(2, last);
         this.flushPresent();
@@ -683,6 +697,7 @@ class CoreBrushEngine implements WebBrushEngine {
     this.brushFrom = null;
     this.moveCount = 0;
     this.lastQueued = null;
+    this.pendingShapeMove = null;
     this.openSamples = null;
     this.pendingRects = [];
     this.cancelPresent();
@@ -1485,8 +1500,59 @@ class CoreBrushEngine implements WebBrushEngine {
    * still repaint fully — but because the core said so, not because the shell
    * guesses from a dirty area.
    */
+  /** Dispatches at most one in-flight shape preview RPC (latest-wins pacing). */
+  private flushShapeMove(): void {
+    if (!this.painting || !this.pendingShapeMove) return;
+    if (this.remote && this.shapeMoveInFlight) return;
+    const sample = this.pendingShapeMove;
+    this.pendingShapeMove = null;
+    if (!this.remote) {
+      this.send(1, sample);
+      return;
+    }
+    const now = sample.time ?? performance.now();
+    const dtime = Math.max(0, (now - this.lastMs) / 1000);
+    this.lastMs = now;
+    const rgba = this.rgba();
+    const rgba2 = this.rgba2();
+    const tool = toolCode(this.params.tool);
+    const filled = this.params.filled;
+    const diameter = this.params.size;
+    const pressure = pressureOf(sample);
+    const xtilt = tiltUnit(sample.tiltX);
+    const ytilt = tiltUnit(sample.tiltY);
+    this.shapeMoveInFlight = true;
+    void this.enqueue(async () => {
+      try {
+        const presented = (await this.post({
+          op: "stroke",
+          phase: 1,
+          x: sample.x,
+          y: sample.y,
+          pressure,
+          diameter,
+          rgba,
+          rgba2,
+          erase: false,
+          tool,
+          filled,
+          dtime,
+          xtilt,
+          ytilt,
+        })) as Presented;
+        this.queueBlit(presented);
+      } finally {
+        this.shapeMoveInFlight = false;
+        if (this.painting && this.pendingShapeMove) {
+          this.flushShapeMove();
+        }
+      }
+    });
+  }
+
   private publish(): void {
     this.flushBrushMoves();
+    this.flushShapeMove();
     if (this.remote) return;
     this.collectDirty();
     const rects = this.pendingRects;
@@ -1793,10 +1859,21 @@ function selectionInfo(): SelectionInfo {
   }
 }
 
+/** Clamps brush diameter into the engine's valid 1..=128 px range. */
+function clampBrushSize(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(128, Math.max(1, value));
+}
+
 /** Clamps fill / wand tolerance into the slider range. */
 function clampTolerance(value: number): number {
   if (!Number.isFinite(value)) return 32;
   return Math.min(255, Math.max(1, Math.round(value)));
+}
+
+/** True for drag-preview shape tools whose intermediate moves are latest-wins. */
+function isShapeTool(tool: BrushTool): boolean {
+  return tool === "line" || tool === "rect" || tool === "ellipse" || tool === "gradient";
 }
 
 /** Lets the browser paint / handle input before the next sync wasm chunk. */
