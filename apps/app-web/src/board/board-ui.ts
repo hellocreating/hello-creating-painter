@@ -38,6 +38,16 @@ export type LibraryApi = {
   refresh(): void;
 };
 
+/** Imperative surface of the Vue brush parameter panel. */
+export type BrushParamsApi = {
+  open(): void;
+  close(): void;
+  toggle(): void;
+  isOpen(): boolean;
+  /** Re-measures placement when the brush library opens or closes. */
+  reposition(): void;
+};
+
 /** Imperative surface of one Vue layer strip (dock pane or mobile drawer). */
 export type LayerStripApi = {
   /** Closes the floating layer menu, e.g. when its drawer collapses. */
@@ -109,6 +119,10 @@ export function createBoardBridge() {
     ) as Record<string, string>,
     /** Brush diameter in px; the dock slider writes, the engine reads. */
     brushSize: 8,
+    /** Brush stroke opacity in 0.01–1; mirrored between O slider, params panel, and engine. */
+    brushOpacity: 1,
+    /** Whether the brush parameter panel is currently visible. */
+    brushParamsOpen: false,
     /** Fill and magic-wand colour distance, 1–255. */
     tolerance: 32,
     /** Bumped when `.abcbru` presets register, so rail/library re-derive. */
@@ -144,6 +158,8 @@ export function createBoardBridge() {
   const actions = reactive({
     selectEntry: undefined as ((entryId: string) => void) | undefined,
     applySize: undefined as ((size: number) => void) | undefined,
+    /** Writes brush stroke opacity (0.01–1) into the engine and edge slider. */
+    applyOpacity: undefined as ((opacity: number) => void) | undefined,
     /** Writes fill / wand tolerance (1–255) into the engine. */
     applyTolerance: undefined as ((tolerance: number) => void) | undefined,
     /** Undoes one step. Used by the customizable canvas corners. */
@@ -166,6 +182,8 @@ export function createBoardBridge() {
   const apis = reactive({
     rail: undefined as RailApi | undefined,
     library: undefined as LibraryApi | undefined,
+    /** Floating brush parameter panel; registered by BrushParamsPanel.vue. */
+    brushParams: undefined as BrushParamsApi | undefined,
     /** Every mounted layer strip; both detail menus close together. */
     layerStrips: [] as LayerStripApi[],
     /** Right-click radial palette; registered by PopupPalette.vue. */

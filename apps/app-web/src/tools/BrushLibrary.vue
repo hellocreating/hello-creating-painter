@@ -203,6 +203,7 @@ function open(): void {
   place();
   mountedOnce.value = true;
   isOpen.value = true;
+  requestAnimationFrame(() => props.bridge.apis.brushParams?.reposition());
 }
 
 /** Hides the panel and leaves export mode. */
@@ -211,6 +212,12 @@ function close(): void {
   isOpen.value = false;
   exportMode.value = false;
   picked.value = [];
+  requestAnimationFrame(() => props.bridge.apis.brushParams?.reposition());
+}
+
+/** Toggles the floating brush parameter panel for the active brush. */
+function toggleBrushParams(): void {
+  props.bridge.apis.brushParams?.toggle();
 }
 
 /** Opens when closed and closes when open. */
@@ -269,6 +276,7 @@ function onDocPointer(event: PointerEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
   if (panelEl.value?.contains(target)) return;
+  if (target.closest(".brush-params-panel")) return;
   if (target.closest("[data-chrome-id='library']")) return;
   if (target.closest('.tool-rail-group[data-group="brush"]')) return;
   close();
@@ -317,9 +325,24 @@ onBeforeUnmount(() => {
     >
       <div class="brush-library-head">
         <strong>{{ exportMode ? "导出笔刷" : "笔刷库" }}</strong>
-        <button type="button" class="brush-library-close" aria-label="关闭笔刷库" @click="close">
-          <span v-html="iconHtml('close')"></span>
-        </button>
+        <div class="brush-library-head-actions">
+          <button
+            v-if="!exportMode"
+            type="button"
+            class="brush-library-tune"
+            :class="{ 'is-active': bridge.ui.brushParamsOpen }"
+            data-brush-params-toggle
+            aria-label="笔刷参数"
+            title="笔刷参数"
+            :aria-expanded="bridge.ui.brushParamsOpen ? 'true' : 'false'"
+            @click="toggleBrushParams"
+          >
+            <span v-html="iconHtml('tune')"></span>
+          </button>
+          <button type="button" class="brush-library-close" aria-label="关闭笔刷库" @click="close">
+            <span v-html="iconHtml('close')"></span>
+          </button>
+        </div>
       </div>
       <input
         v-model="query"

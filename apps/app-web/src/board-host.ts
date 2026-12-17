@@ -1286,6 +1286,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // the components that were mounted before it.
   bridge.actions.selectEntry = (entryId) => applyEntry(entryId);
   bridge.actions.applySize = (size) => applySize(String(size));
+  bridge.actions.applyOpacity = (opacity) => applyOpacity(opacity);
   bridge.actions.applyTolerance = (tolerance) => applyTolerance(tolerance);
   bridge.actions.undo = () => performUndo();
   bridge.actions.redo = () => performRedo();
@@ -1315,11 +1316,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     getSize: () => engine.getParams().size,
     setSize: (size) => applySize(String(size)),
     getOpacity: () => engine.getParams().opacity ?? 1,
-    setOpacity: (opacity) => {
-      const current = engine.getParams().opacity ?? 1;
-      if (Math.round(current * 100) === Math.round(opacity * 100)) return;
-      engine.setParams({ opacity });
-    },
+    setOpacity: (opacity) => applyOpacity(opacity),
   });
 
   // Restore the remembered brush preset so the rail icon matches the engine.
@@ -1366,6 +1363,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (filledInput) filledInput.checked = params.filled;
     bridge.ui.brushSize = params.size;
+    bridge.ui.brushOpacity = params.opacity ?? 1;
     bridge.ui.tolerance = params.tolerance;
     pendingSizeUi = null;
     if (sizeUiRaf) {
@@ -1783,6 +1781,22 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const tolerance = Math.min(255, Math.max(1, Math.round(raw)));
     engine.setParams({ tolerance });
     bridge.ui.tolerance = tolerance;
+  }
+
+  /** Applies brush stroke opacity (0.01–1) from the O slider or brush params panel. */
+  function applyOpacity(raw: number): void {
+    const parsed = Number(raw);
+    const opacity = Number.isFinite(parsed)
+      ? Math.min(1, Math.max(0.01, Math.round(parsed * 100) / 100))
+      : 1;
+    const current = engine.getParams().opacity ?? 1;
+    if (Math.round(current * 100) !== Math.round(opacity * 100)) {
+      engine.setParams({ opacity });
+    }
+    if (Math.round(bridge.ui.brushOpacity * 100) !== Math.round(opacity * 100)) {
+      bridge.ui.brushOpacity = opacity;
+    }
+    if (!edgeSliders?.isDragging()) edgeSliders?.sync();
   }
 
   /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */
@@ -2270,7 +2284,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (document.documentElement.dataset.toolMenu !== "open") return;
     if (document.documentElement.dataset.layoutEdit === "1") return;
-    if (target instanceof Element && target.closest(".tool-rail-flyout, .brush-library, .chrome-popover")) return;
+    if (
+      target instanceof Element &&
+      target.closest(".tool-rail-flyout, .brush-library, .brush-params-panel, .chrome-popover")
+    ) {
+      return;
+    }
     const dockLeft = document.getElementById("dockLeft");
     if (dockLeft?.contains(target) || mobileToolBtn?.contains(target)) return;
     setToolMenu(false);

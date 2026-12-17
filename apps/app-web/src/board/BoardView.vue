@@ -14,6 +14,7 @@ import { computed, ref } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
+import BrushParamsPanel from "../tools/BrushParamsPanel.vue";
 import LayerStrip from "../layers/LayerStrip.vue";
 import MobileLayers from "../layers/MobileLayers.vue";
 import ChromeShelf from "../chrome/ChromeShelf.vue";
@@ -358,6 +359,7 @@ defineExpose({ rootEl });
       <span class="ui-restore-icon" v-html="iconHtml('fullscreen_exit')"></span><span>显示界面</span>
     </button>
     <BrushLibrary :bridge="bridge" />
+    <BrushParamsPanel :bridge="bridge" />
     <PopupPalette :bridge="bridge" />
   </div>
 </template>
