@@ -364,13 +364,15 @@ body.is-dock-split-dragging * {
   flex-direction: row; padding-top: 0; padding-bottom: 0;
   position: relative;
 }
-/* Shelf also expands a menu — same corner cue as group mains. */
-.chrome-shelf-btn {
+/* Shelf + multi-entry chrome tools expand a menu — same corner cue as group mains. */
+.chrome-shelf-btn,
+.chrome-btn.has-flyout {
   position: relative;
 }
 /* 4px corner mark: the whole button is the hit target. */
 .tool-rail-group-main::after,
-.chrome-shelf-btn::after {
+.chrome-shelf-btn::after,
+.chrome-btn.has-flyout::after {
   content: "";
   position: absolute;
   right: 4px;
