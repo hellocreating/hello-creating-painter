@@ -4,6 +4,7 @@
 > **硬要求：** 笔刷与像素权威必须走新架构；inkmesh（`brush-engine-ink` / vendor / DrawingBoard / perfect-freehand）只可作历史对照或临时调试，不得再当产品默认或跨端真相。  
 > **MyPaint / Krita：** 只作**参照**（算法模型、预设结构、可学交互），不是竞品对标文。  
 > **上位：** [`portable-core.md`](./portable-core.md)（七端同一 Rust、图层 RGBA 为像素权威；Inkmesh 退出权威）。  
+> **手感对照：** [`brush-feel.md`](./brush-feel.md)（用户「手感好」五轴、社区证据、改动手感优先序）。  
 > **快照：** 2026-12-14（以当时 `hcp-brush` 代码为准）。
 
 ## 目录
