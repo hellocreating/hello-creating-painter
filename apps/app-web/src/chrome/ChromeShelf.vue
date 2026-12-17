@@ -311,9 +311,24 @@ function onShelfClick(event: MouseEvent): void {
 watch(shelfOpen, (open) => {
   if (open) void placePopover();
 });
-/** Entering edit mode opens the shelf so items can be dragged out of it. */
+
+/**
+ * True if the shelf was already open when layout edit began. Leaving edit
+ * closes the popover only when it was forced open for editing.
+ */
+let shelfWasOpenBeforeEdit = false;
+
+/**
+ * Entering edit opens the shelf so items can be dragged out of it.
+ * Leaving edit restores the prior open state (closes if it was closed).
+ */
 watch(editing, (on) => {
-  if (on && showShelfBtn.value) openShelf();
+  if (on) {
+    shelfWasOpenBeforeEdit = shelfOpen.value;
+    if (showShelfBtn.value) openShelf();
+    return;
+  }
+  if (!shelfWasOpenBeforeEdit) shelfOpen.value = false;
 });
 /** The shelf button vanishes when nothing is shelved outside edit mode. */
 watch(showShelfBtn, (show) => {
