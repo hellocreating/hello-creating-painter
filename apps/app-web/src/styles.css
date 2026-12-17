@@ -181,8 +181,8 @@ html[data-chrome="dock"] body {
   background: var(--ui-panel-3);
 }
 
-/* —— 前景 / 背景色对（§3.4「双层用切角区分」）——
- * Krita / Photoshop 的叠放式色块：前面是当前编辑的槽，后面是另一槽；
+/* —— 前景 / 背景色对 ——
+ * 叠放式圆角色块：前面是当前编辑的槽，后面是另一槽；
  * 点后景色块把该色换到前面并选中，点前景色块只选中前景。 */
 .color-top-row {
   display: flex;
@@ -221,8 +221,10 @@ html[data-chrome="dock"] body {
   height: 38px;
   padding: 0;
   border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-card);
   background: none;
   cursor: pointer;
+  overflow: hidden;
   /* 面板色分离环把前后两层分开：同色相邻时不至于糊成一整块（outline 不占布局） */
   outline: 2px solid var(--ui-panel);
 }
@@ -236,8 +238,6 @@ html[data-chrome="dock"] body {
 .color-pair-slot[data-slot="bg"] {
   left: 20px;
   top: 20px;
-  /* 切角：后层读作「另一块」，而不是前层的延伸 */
-  clip-path: polygon(12px 0, 100% 0, 100% 100%, 0 100%, 0 12px);
 }
 
 .color-pair-slot:hover {
@@ -2008,7 +2008,6 @@ html[data-chrome="float"] .gallery-selection-bar {
   .color-pair-slot[data-slot="bg"] {
     left: 22px;
     top: 22px;
-    clip-path: polygon(14px 0, 100% 0, 100% 100%, 0 100%, 0 14px);
   }
 
   .mobile-palette-close {
