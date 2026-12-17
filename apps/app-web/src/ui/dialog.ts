@@ -8,6 +8,7 @@
  * focus-restore come from `ui/dialog-shell.ts`, shared with SettingsDialog.
  */
 import { attachDialogShell, DIALOG_FOCUSABLE } from "./dialog-shell";
+import { mountExpandOpen, setExpandOpen } from "./expand-motion";
 
 export type DialogButton = {
   label: string;
@@ -62,6 +63,7 @@ export function openDialog(options: DialogOptions): DialogHandle {
   dialog.className = options.className ? `ui-dialog ${options.className}` : "ui-dialog";
   dialog.setAttribute("role", options.role ?? "dialog");
   dialog.setAttribute("aria-modal", "true");
+  // Kind classes applied in mountExpandOpen / setExpandOpen.
 
   const titleId = `ui-dialog-title-${Date.now()}`;
   dialog.setAttribute("aria-labelledby", titleId);
@@ -117,13 +119,18 @@ export function openDialog(options: DialogOptions): DialogHandle {
     finish(value);
   }
 
-  /** Tears the dialog down, restores focus and resolves exactly once. */
+  /** Tears the dialog down after the leave motion, then resolves once. */
   function finish(value: string | null): void {
     if (settled) return;
     settled = true;
     shell.release();
-    backdrop.remove();
-    settle(value);
+    setExpandOpen(dialog, false, "modal");
+    setExpandOpen(backdrop, false, "scrim", {
+      afterClosed: () => {
+        backdrop.remove();
+        settle(value);
+      },
+    });
   }
 
   backdrop.addEventListener("click", (event) => {
@@ -131,6 +138,8 @@ export function openDialog(options: DialogOptions): DialogHandle {
   });
 
   document.body.append(backdrop);
+  mountExpandOpen(backdrop, "scrim");
+  mountExpandOpen(dialog, "modal");
   shell = attachDialogShell({
     dialog,
     onDismiss: () => finish(null),

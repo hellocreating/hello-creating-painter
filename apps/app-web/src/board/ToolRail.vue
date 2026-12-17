@@ -213,30 +213,32 @@ onBeforeUnmount(() => {
     </template>
 
     <Teleport to="body">
-      <div
-        v-if="flyoutGroup"
-        ref="flyoutEl"
-        class="tool-rail-flyout is-column"
-        role="menu"
-        :aria-label="flyoutGroup.label"
-        :style="{ ...flyoutStyle, position: 'fixed', zIndex: 2000 }"
-      >
-        <button
-          v-for="entry in flyoutGroup.entries"
-          :key="entry.id"
-          type="button"
-          class="tool-rail-flyout-item has-label"
-          :class="{ 'is-active': entry.id === bridge.ui.groupEntries[flyoutGroup.id] }"
-          :data-entry="entry.id"
-          role="menuitem"
-          :aria-label="entry.label"
-          :data-tooltip="entry.label"
-          @click.stop="onPick(entry)"
+      <Transition name="ui-expand-popover">
+        <div
+          v-if="flyoutGroup"
+          ref="flyoutEl"
+          class="tool-rail-flyout is-column"
+          role="menu"
+          :aria-label="flyoutGroup.label"
+          :style="{ ...flyoutStyle, position: 'fixed', zIndex: 2000 }"
         >
-          <span class="tool-rail-flyout-icon-wrap" v-html="toolIconHtml(entry, 'tool-rail-flyout-icon')"></span>
-          <span class="tool-rail-flyout-label">{{ entry.label }}</span>
-        </button>
-      </div>
+          <button
+            v-for="entry in flyoutGroup.entries"
+            :key="entry.id"
+            type="button"
+            class="tool-rail-flyout-item has-label"
+            :class="{ 'is-active': entry.id === bridge.ui.groupEntries[flyoutGroup.id] }"
+            :data-entry="entry.id"
+            role="menuitem"
+            :aria-label="entry.label"
+            :data-tooltip="entry.label"
+            @click.stop="onPick(entry)"
+          >
+            <span class="tool-rail-flyout-icon-wrap" v-html="toolIconHtml(entry, 'tool-rail-flyout-icon')"></span>
+            <span class="tool-rail-flyout-label">{{ entry.label }}</span>
+          </button>
+        </div>
+      </Transition>
     </Teleport>
   </div>
 </template>

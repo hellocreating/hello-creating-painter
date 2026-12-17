@@ -181,10 +181,11 @@ onBeforeUnmount(() => {
     <div
       id="mobileLayersSheet"
       ref="sheetEl"
-      class="mobile-layers-sheet"
+      class="mobile-layers-sheet ui-expand is-sheet is-from-right"
       role="dialog"
       aria-label="图层"
       :aria-hidden="!open"
+      :data-expand="open ? 'open' : 'closed'"
       :style="sheetPos"
       @click.stop
     >

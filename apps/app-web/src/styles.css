@@ -3,6 +3,12 @@
 @import "./vendor/ink-ui/ui-tokens.css";
 @import "./vendor/ink-ui/collab-workspace.css";
 @import "./vendor/ink-ui/drawing-board.css";
+@import "./ui/expand-motion.css";
+
+/* Dock collapse: animate column widths (content still toggles display). */
+#collabWorkspace {
+  transition: grid-template-columns var(--ui-dur) var(--ui-ease);
+}
 
 /* App shell: fill viewport like inkmesh room-screen. */
 html,
@@ -619,6 +625,7 @@ html[data-chrome="dock"] body {
 
 .layer-fold-icon {
   font-size: var(--ui-icon-sm);
+  transition: transform var(--ui-dur) var(--ui-ease);
 }
 
 /* Folder glyph inside the preview square (groups have no pixels to show). */
@@ -815,11 +822,11 @@ html[data-chrome="dock"] body {
   opacity: 0.7;
 }
 
-/* Secondary menu: floats beside the preview it was opened from. */
+/* Secondary menu: floats beside the preview; Vue Transition mounts it. */
 .layer-detail {
   position: fixed;
   z-index: var(--ui-z-sheet-float);
-  display: none;
+  display: flex;
   flex-direction: column;
   width: 236px;
   padding: var(--ui-space-3);
@@ -827,10 +834,6 @@ html[data-chrome="dock"] body {
   background: var(--ui-panel);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-2);
-}
-
-.layer-detail.is-open {
-  display: flex;
 }
 
 .layer-detail-head {
@@ -1253,14 +1256,14 @@ html[data-chrome="float"] {
     opacity: 1;
   }
 
-  /* Opens under the puck so the card stays in the top-right corner. */
+  /* Opens under the puck; expand motion owns show/hide (no display toggle). */
   .mobile-palette-sheet {
     position: absolute;
     top: calc(36px + 8px + 46px + 8px);
     right: 8px;
     bottom: auto;
     z-index: var(--ui-z-sheet);
-    display: none;
+    display: flex;
     flex-direction: column;
     gap: var(--ui-space-2);
     /* Bigger than the old 300×55vh card; must fit without sheet scrolling. */
@@ -1275,10 +1278,6 @@ html[data-chrome="float"] {
     backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
     -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
     box-shadow: var(--ui-shadow-2);
-  }
-
-  .mobile-palette.is-open .mobile-palette-sheet {
-    display: flex;
   }
 
   .mobile-palette-head {
@@ -1496,10 +1495,11 @@ html[data-chrome="float"] {
     z-index: var(--ui-z-sheet);
   }
 
+  /* Expand motion owns show/hide (data-expand); keep flex layout always. */
   .mobile-layers-sheet {
     position: fixed;
     z-index: calc(var(--ui-z-tooltip) - 1);
-    display: none;
+    display: flex;
     flex-direction: column;
     width: min(272px, calc(100vw - 24px));
     /* §9.3: floating sheets stay under 55% of the viewport height. */
@@ -1510,10 +1510,6 @@ html[data-chrome="float"] {
     backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
     -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
     box-shadow: var(--ui-shadow-2);
-  }
-
-  .mobile-panel-rail.is-open .mobile-layers-sheet {
-    display: flex;
   }
 
   .mobile-layers-head {
@@ -3094,8 +3090,9 @@ html[data-debug="1"] .engine-switch {
   display: inline-flex;
 }
 
+/* Expand motion (data-expand) owns show/hide; keep flex layout always. */
 .topbar-more-menu {
-  display: none;
+  display: flex;
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
@@ -3108,10 +3105,6 @@ html[data-debug="1"] .engine-switch {
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control, 8px);
   box-shadow: var(--ui-shadow-2);
-}
-
-.topbar-more.is-open .topbar-more-menu {
-  display: flex;
 }
 
 /* 设置浮窗：左侧分类 + 右侧内容。 */
@@ -3514,8 +3507,11 @@ html[data-chrome="float"] .tolerance-bar.is-on {
   height: 16px;
 }
 
-.tolerance-bar.is-collapsed .tolerance-slider {
-  display: none;
+/* Fold motion owns the slider height; keep the value chip always visible. */
+.tolerance-fold-slot {
+  flex: none;
+  align-self: stretch;
+  display: grid;
 }
 
 .tolerance-bar-label {

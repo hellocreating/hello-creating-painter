@@ -198,6 +198,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
+    <Transition name="ui-expand-popover">
     <div v-if="open" id="popupPalette" class="popup-palette">
       <div class="popup-palette-backdrop" @click="close"></div>
       <div
@@ -295,5 +296,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+    </Transition>
   </Teleport>
 </template>

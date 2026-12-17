@@ -214,6 +214,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
+    <Transition name="ui-expand-popover">
     <div
       v-if="isOpen"
       ref="panelEl"
@@ -301,5 +302,6 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </div>
+    </Transition>
   </Teleport>
 </template>

@@ -37,6 +37,7 @@ import { shellScale } from "./shell-scale";
 import type { BoardBridge } from "./board/board-ui";
 import { openExportFormatDialog, type ExportFormat } from "./board/export-dialog";
 import { mountDockCollapse } from "./ui/dock-collapse";
+import { setExpandOpen } from "./ui/expand-motion";
 import { createBrushCursor } from "./ui/brush-cursor";
 import { createBrushSizePreview } from "./ui/brush-size-preview";
 import { watchChrome } from "./platform";
@@ -340,7 +341,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const mobileToolBtn = root.querySelector<HTMLButtonElement>("#mobileToolBtn");
   const dockRight = root.querySelector<HTMLElement>("#dockRight");
   const topbarMore = root.querySelector<HTMLElement>(".topbar-more");
+  const topbarMoreMenu = root.querySelector<HTMLElement>("#topbarMoreMenu");
   const topbarMoreBtn = root.querySelector<HTMLButtonElement>("#topbarMoreBtn");
+
+  /** Opens or closes the settings gear menu with popover expand motion. */
+  function setTopbarMoreOpen(open: boolean): void {
+    topbarMore?.classList.toggle("is-open", open);
+    topbarMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+    if (topbarMoreMenu) setExpandOpen(topbarMoreMenu, open, "popover");
+  }
   const sizePreviewStrips = Array.from(root.querySelectorAll<HTMLElement>("[data-size-preview]"));
 
   // The dock size controls are Vue (bridge.ui.brushSize); the mobile sheet and
@@ -1793,19 +1802,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     // The shelf rows, fold buttons, and edit bar all render from this flag.
     bridge.ui.layoutEdit = on;
-    topbarMore?.classList.remove("is-open");
-    topbarMoreBtn?.setAttribute("aria-expanded", "false");
+    setTopbarMoreOpen(false);
   }
 
   // 自定义布局的入口在设置窗口「布局」页（bridge.actions.chrome.setLayoutEdit）。
   // Opening the settings window folds the topbar menu on the same click.
   root.querySelector("#settingsBtn")?.addEventListener("click", () => {
-    topbarMore?.classList.remove("is-open");
-    topbarMoreBtn?.setAttribute("aria-expanded", "false");
+    setTopbarMoreOpen(false);
   });
   root.querySelector("#exportBtn")?.addEventListener("click", () => {
-    topbarMore?.classList.remove("is-open");
-    topbarMoreBtn?.setAttribute("aria-expanded", "false");
+    setTopbarMoreOpen(false);
     void openExportFormatDialog()
       .then((format) => (format ? exportDocumentFile(format) : undefined))
       .catch((err) => {
@@ -1813,8 +1819,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
   });
   root.querySelector("#timelapseExportBtn")?.addEventListener("click", () => {
-    topbarMore?.classList.remove("is-open");
-    topbarMoreBtn?.setAttribute("aria-expanded", "false");
+    setTopbarMoreOpen(false);
     void exportTimelapse().catch((err) => {
       notify(`延时摄影失败：${err instanceof Error ? err.message : String(err)}`, "error");
     });
@@ -1824,8 +1829,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Opens the float topbar menu that holds theme, fullscreen, and layout edit. */
   topbarMoreBtn?.addEventListener("click", (event) => {
     event.stopPropagation();
-    const open = topbarMore?.classList.toggle("is-open") ?? false;
-    topbarMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    setTopbarMoreOpen(!(topbarMore?.classList.contains("is-open") ?? false));
   });
 
   /**
@@ -1836,8 +1840,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const target = event.target;
     if (!(target instanceof Node)) return;
     if (topbarMore?.classList.contains("is-open") && !topbarMore.contains(target)) {
-      topbarMore.classList.remove("is-open");
-      topbarMoreBtn?.setAttribute("aria-expanded", "false");
+      setTopbarMoreOpen(false);
     }
     if (document.documentElement.dataset.toolMenu !== "open") return;
     if (document.documentElement.dataset.layoutEdit === "1") return;

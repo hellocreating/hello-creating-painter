@@ -111,10 +111,11 @@ onBeforeUnmount(() => {
     <div
       id="mobilePaletteSheet"
       ref="sheetEl"
-      class="mobile-palette-sheet"
+      class="mobile-palette-sheet ui-expand is-sheet"
       role="dialog"
       aria-label="调色板"
       :aria-hidden="!open"
+      :data-expand="open ? 'open' : 'closed'"
       @click.stop
     >
       <header class="mobile-palette-head">

@@ -845,10 +845,11 @@ onBeforeUnmount(() => {
     </div>
 
     <Teleport to="body">
+      <Transition name="ui-expand-popover">
       <div
         v-if="detailView"
         ref="detailEl"
-        class="layer-detail is-open"
+        class="layer-detail"
         role="dialog"
         aria-label="图层设置"
         :style="{ ...detailStyle, position: 'fixed' }"
@@ -936,6 +937,7 @@ onBeforeUnmount(() => {
           <span class="layer-detail-opacity-value">{{ Math.round(opacityDraft) }}%</span>
         </label>
       </div>
+      </Transition>
     </Teleport>
   </div>
 </template>

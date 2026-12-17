@@ -1,0 +1,196 @@
+/* Shared expand / collapse motion (design language §2.6).
+ * Kind modifiers pick duration/easing; data-expand toggles open/closed.
+ * Prefer opacity + transform (or grid-rows for folds). Never transition: all. */
+
+.ui-expand {
+  box-sizing: border-box;
+}
+
+/* --- Sheet / drawer: spring, axial slide --- */
+.ui-expand.is-sheet {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring),
+    visibility var(--ui-spring);
+  transform-origin: top center;
+}
+
+.ui-expand.is-sheet[data-expand="closed"],
+.ui-expand.is-sheet:not([data-expand="open"]) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, -6px, 0);
+}
+
+.ui-expand.is-sheet[data-expand="open"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0);
+}
+
+/* Sheet that opens from the right edge (layer drawer). */
+.ui-expand.is-sheet.is-from-right[data-expand="closed"],
+.ui-expand.is-sheet.is-from-right:not([data-expand="open"]) {
+  transform: translate3d(8px, 0, 0);
+}
+
+.ui-expand.is-sheet.is-from-right[data-expand="open"] {
+  transform: translate3d(0, 0, 0);
+}
+
+/* --- Popover / flyout: fast opacity + 2px --- */
+.ui-expand.is-popover {
+  transition:
+    opacity var(--ui-dur-fast) var(--ui-ease),
+    transform var(--ui-dur-fast) var(--ui-ease),
+    visibility var(--ui-dur-fast) var(--ui-ease);
+}
+
+.ui-expand.is-popover[data-expand="closed"],
+.ui-expand.is-popover:not([data-expand="open"]) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, 2px, 0);
+}
+
+.ui-expand.is-popover[data-expand="open"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0);
+}
+
+/* --- Fold: height via grid rows --- */
+.ui-expand.is-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--ui-dur) var(--ui-ease);
+}
+
+.ui-expand.is-fold[data-expand="open"] {
+  grid-template-rows: 1fr;
+}
+
+.ui-expand.is-fold > .ui-expand-fold-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* --- Modal panel: spring; scrim uses is-scrim --- */
+.ui-expand.is-modal {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring),
+    visibility var(--ui-spring);
+}
+
+.ui-expand.is-modal[data-expand="closed"],
+.ui-expand.is-modal:not([data-expand="open"]) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, 6px, 0);
+}
+
+.ui-expand.is-modal[data-expand="open"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0);
+}
+
+.ui-expand.is-scrim {
+  transition:
+    opacity var(--ui-dur) var(--ui-ease),
+    visibility var(--ui-dur) var(--ui-ease);
+}
+
+.ui-expand.is-scrim[data-expand="closed"],
+.ui-expand.is-scrim:not([data-expand="open"]) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.ui-expand.is-scrim[data-expand="open"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* Vue <Transition> class hooks — same timings as data-expand kinds. */
+.ui-expand-sheet-enter-active,
+.ui-expand-sheet-leave-active {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring);
+}
+
+.ui-expand-sheet-enter-from,
+.ui-expand-sheet-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+}
+
+.ui-expand-sheet-from-right-enter-from,
+.ui-expand-sheet-from-right-leave-to {
+  opacity: 0;
+  transform: translate3d(8px, 0, 0);
+}
+
+.ui-expand-popover-enter-active,
+.ui-expand-popover-leave-active {
+  transition:
+    opacity var(--ui-dur-fast) var(--ui-ease),
+    transform var(--ui-dur-fast) var(--ui-ease);
+}
+
+.ui-expand-popover-enter-from,
+.ui-expand-popover-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 2px, 0);
+}
+
+.ui-expand-modal-enter-active,
+.ui-expand-modal-leave-active {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring);
+}
+
+.ui-expand-modal-enter-from,
+.ui-expand-modal-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+
+.ui-expand-scrim-enter-active,
+.ui-expand-scrim-leave-active {
+  transition: opacity var(--ui-dur) var(--ui-ease);
+}
+
+.ui-expand-scrim-enter-from,
+.ui-expand-scrim-leave-to {
+  opacity: 0;
+}
+
+/* Settings / modal panel rides inside a scrim Transition. */
+.ui-expand-scrim-enter-active .ui-expand-modal-panel,
+.ui-expand-scrim-leave-active .ui-expand-modal-panel,
+.ui-expand-scrim-enter-active .ui-dialog,
+.ui-expand-scrim-leave-active .ui-dialog {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring);
+}
+
+.ui-expand-scrim-enter-from .ui-expand-modal-panel,
+.ui-expand-scrim-leave-to .ui-expand-modal-panel,
+.ui-expand-scrim-enter-from .ui-dialog,
+.ui-expand-scrim-leave-to .ui-dialog {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}

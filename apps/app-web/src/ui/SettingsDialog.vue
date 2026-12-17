@@ -117,8 +117,9 @@ onBeforeUnmount(() => {
     <span class="ws-btn-icon" v-html="iconHtml('settings_applications')"></span><span>设置</span>
   </button>
   <Teleport to="body">
+    <Transition name="ui-expand-scrim">
     <div v-if="open" class="settings-backdrop" @click="hide">
-      <div ref="dialogEl" class="settings-dialog" role="dialog" aria-modal="true" aria-label="设置" @click.stop>
+      <div ref="dialogEl" class="settings-dialog ui-expand-modal-panel" role="dialog" aria-modal="true" aria-label="设置" @click.stop>
         <header class="settings-head">
           <span class="settings-title">设置</span>
           <button type="button" class="ui-btn is-icon" aria-label="关闭设置" @click="hide">
@@ -203,5 +204,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+    </Transition>
   </Teleport>
 </template>

@@ -622,6 +622,7 @@ function cleanupTouchDrag(): void {
 
   <!-- Shelf popover: shelved rows with labels, teleported beside the button. -->
   <Teleport to="body">
+    <Transition name="ui-expand-popover">
     <div
       v-if="shelfOpen && showShelfBtn"
       ref="popoverEl"
@@ -669,5 +670,6 @@ function cleanupTouchDrag(): void {
         </div>
       </div>
     </div>
+    </Transition>
   </Teleport>
 </template>
