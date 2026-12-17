@@ -4353,9 +4353,10 @@ button.canvas-corner {
   padding: 0;
   border: 1px solid var(--ui-line-strong);
   border-radius: calc(var(--ui-radius-card) * 2);
-  background: var(--ui-panel-glass);
+  /* Lighter than --ui-panel-glass (0.82): corner chips sit on the paper. */
+  background: color-mix(in srgb, var(--ui-panel) 55%, transparent);
   color: var(--ui-text);
-  box-shadow: var(--ui-shadow-2);
+  box-shadow: var(--ui-shadow-1);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   cursor: pointer;
