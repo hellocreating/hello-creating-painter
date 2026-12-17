@@ -183,7 +183,7 @@ html[data-chrome="dock"] body {
 
 /* —— 前景 / 背景色对（§3.4「双层用切角区分」）——
  * Krita / Photoshop 的叠放式色块：前面是当前编辑的槽，后面是另一槽；
- * 右上角小箭头交换两色，点任一色块切换编辑目标。 */
+ * 点后景色块把该色换到前面并选中，点前景色块只选中前景。 */
 .color-top-row {
   display: flex;
   align-items: center;
@@ -211,7 +211,7 @@ html[data-chrome="dock"] body {
 
 .color-pair {
   position: relative;
-  width: 62px;
+  width: 58px;
   height: 58px;
 }
 
@@ -254,42 +254,6 @@ html[data-chrome="dock"] body {
   position: absolute;
   inset: 0;
   display: block;
-}
-
-.color-pair-swap {
-  position: absolute;
-  left: 42px;
-  top: 0;
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-panel-2);
-  color: var(--ui-muted);
-  cursor: pointer;
-}
-
-/* 视觉 20px，命中区撑到 32px（§3.1 指针下限）；不占额外布局空间 */
-.color-pair-swap::after {
-  content: "";
-  position: absolute;
-  inset: -6px;
-}
-
-.color-pair-swap:hover {
-  background: var(--ui-panel-3);
-  color: var(--ui-text);
-}
-
-.color-pair-swap:active {
-  box-shadow: inset 0 0 0 1px var(--ui-accent);
-}
-
-.color-pair-swap-icon {
-  font-size: var(--ui-icon-sm);
 }
 
 /* 最近颜色：色带式小色块（Krita 的 palette strip），比大格子省一半高度 */
@@ -1353,12 +1317,6 @@ html[data-chrome="float"] {
     top: 22px;
   }
 
-  .mobile-palette-hero-pair .color-pair-swap {
-    left: 50px;
-    width: 24px;
-    height: 24px;
-  }
-
   .mobile-palette-hero-side {
     display: flex;
     flex-direction: column;
@@ -2036,9 +1994,9 @@ html[data-chrome="float"] .gallery-selection-bar {
     min-height: var(--ui-hit-touch);
   }
 
-  /* 触控下色块与交换键一起长到 44，叠放关系保持不变。 */
+  /* 触控下色块长到 44，叠放关系保持不变。 */
   .color-pair {
-    width: 76px;
+    width: 66px;
     height: 66px;
   }
 
@@ -2051,17 +2009,6 @@ html[data-chrome="float"] .gallery-selection-bar {
     left: 22px;
     top: 22px;
     clip-path: polygon(14px 0, 100% 0, 100% 100%, 0 100%, 0 14px);
-  }
-
-  .color-pair-swap {
-    left: 48px;
-    width: 28px;
-    height: 28px;
-  }
-
-  /* 28px 视觉 + 8px 外扩 = 44px 命中区 */
-  .color-pair-swap::after {
-    inset: -8px;
   }
 
   .mobile-palette-close {
