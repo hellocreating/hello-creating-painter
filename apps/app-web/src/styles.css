@@ -221,13 +221,13 @@ html[data-chrome="dock"] body {
   height: 38px;
   padding: 0;
   border: 1px solid var(--ui-line-strong);
-  /* 色块用卡片档圆角；--ui-radius-control 在画布里是 0 */
-  border-radius: var(--ui-radius-card);
+  /* 6px 卡片圆角在 38 色块上几乎看不出；加倍成明显圆角块 */
+  border-radius: calc(var(--ui-radius-card) * 2);
   background: none;
   cursor: pointer;
   overflow: hidden;
-  /* 面板色分离环把前后两层分开：同色相邻时不至于糊成一整块（outline 不占布局） */
-  outline: 2px solid var(--ui-panel);
+  /* 分离环用 box-shadow（跟圆角），不用 outline（易显成直角外框） */
+  box-shadow: 0 0 0 2px var(--ui-panel);
 }
 
 .color-pair-slot[data-slot="fg"] {
@@ -248,13 +248,16 @@ html[data-chrome="dock"] body {
 .color-pair-slot:active,
 .color-pair-slot.is-active {
   border-color: var(--ui-accent);
-  box-shadow: inset 0 0 0 1px var(--ui-accent);
+  box-shadow:
+    0 0 0 2px var(--ui-panel),
+    inset 0 0 0 1px var(--ui-accent);
 }
 
 .color-pair-fill {
   position: absolute;
   inset: 0;
   display: block;
+  border-radius: inherit;
 }
 
 /* 最近颜色：色带式小色块（Krita 的 palette strip），比大格子省一半高度 */
