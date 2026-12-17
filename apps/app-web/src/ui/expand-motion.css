@@ -6,7 +6,9 @@
 
 /* Shared expand / collapse motion (design language §2.6).
  * Kind modifiers pick duration/easing; data-expand toggles open/closed.
- * Prefer opacity + transform (or grid-rows for folds). Never transition: all. */
+ * Prefer opacity + transform (or grid-rows for folds). Never transition: all.
+ * Enter and leave are a pair — do not ship open-only motion without a matching
+ * retract (and do not clip overflow on an ancestor until leave finishes). */
 
 .ui-expand {
   box-sizing: border-box;

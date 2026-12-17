@@ -348,11 +348,29 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const topbarMoreMenu = root.querySelector<HTMLElement>("#topbarMoreMenu");
   const topbarMoreBtn = root.querySelector<HTMLButtonElement>("#topbarMoreBtn");
 
-  /** Opens or closes the settings gear menu with a top-down sheet motion. */
+  /**
+   * Opens or closes the settings gear menu with matching open/close sheet motion.
+   * Keeps `.is-open` (overflow:visible) until the leave transition finishes so
+   * the cluster does not clip the retract animation.
+   */
   function setTopbarMoreOpen(open: boolean): void {
-    topbarMore?.classList.toggle("is-open", open);
     topbarMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
-    if (topbarMoreMenu) setExpandOpen(topbarMoreMenu, open, "sheet");
+    if (open) {
+      topbarMore?.classList.add("is-open");
+      if (topbarMoreMenu) setExpandOpen(topbarMoreMenu, true, "sheet");
+      return;
+    }
+    if (!topbarMoreMenu) {
+      topbarMore?.classList.remove("is-open");
+      return;
+    }
+    setExpandOpen(topbarMoreMenu, false, "sheet", {
+      afterClosed: () => {
+        // Re-opened during leave — leave the cluster unclipped.
+        if (topbarMoreMenu.dataset.expand === "open") return;
+        topbarMore?.classList.remove("is-open");
+      },
+    });
   }
   const sizePreviewStrips = Array.from(root.querySelectorAll<HTMLElement>("[data-size-preview]"));
 

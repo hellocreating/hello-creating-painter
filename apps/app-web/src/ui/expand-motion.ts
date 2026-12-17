@@ -6,6 +6,10 @@
  * Imperative expand / collapse for chrome that is not Vue-owned.
  * Sets data-expand and kind classes; waits for leave transition before
  * optional hide / unmount so display:none never kills the animation.
+ *
+ * Open and close are a pair: whenever you add an enter motion, also wire the
+ * matching leave (CSS closed state + keep parents from clipping until
+ * `afterClosed`), unless a product note explicitly asks for open-only.
  */
 
 export type ExpandKind = "sheet" | "popover" | "fold" | "modal" | "scrim";
