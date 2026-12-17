@@ -1,0 +1,747 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
+/**
+ * High-zoom tiled viewport renderer for mobile and large canvases.
+ *
+ * When the canvas is zoomed in heavily, CSS-transforming a full-document
+ * `<canvas>` by 16x–32x forces mobile WebKit/Chromium to allocate massive
+ * compositor tiles and stalls panning. This renderer switches to a
+ * screen-sized viewport canvas that draws only visible `256×256` document
+ * tiles plus a 1-tile prefetch ring biased along the user's pan direction.
+ */
+
+import type { CanvasViewState } from "./viewport";
+
+/** Document-pixel edge length of one cached tile. */
+export const TILE_PX = 256;
+
+/** Upper bound on cached tiles (36 × 256×256×4 ≈ 9 MB). */
+const MAX_CACHED_TILES = 36;
+
+/** Maximum edge length of the low-res overview fallback canvas. */
+const OVERVIEW_MAX_PX = 512;
+
+/** Maximum tiles requested in one batched worker RPC. */
+const MAX_BATCH_TILES = 12;
+
+export type TileCoord = { tx: number; ty: number };
+
+export type TileFetchResult = {
+  rects: number[];
+  pixels: Uint8Array;
+};
+
+export type TilePixelSource = {
+  /** Fetches multiple document rectangles in one batched RPC. */
+  fetchTiles(rects: number[]): Promise<TileFetchResult>;
+  /** Synchronizes `#drawCanvas` from the authoritative Rust document before exiting tiled mode. */
+  syncFullCanvas(): Promise<void>;
+};
+
+export type TileViewportOptions = {
+  stage: HTMLElement;
+  surface: HTMLElement;
+  sourceCanvas: HTMLCanvasElement;
+  tileCanvas: HTMLCanvasElement;
+  source: TilePixelSource;
+};
+
+export type TileViewportHandle = {
+  /** True while the screen-sized tiled canvas owns presentation. */
+  isActive(): boolean;
+  /** Updates mode + renders visible tiles for the latest view state (synchronous). */
+  syncView(view: CanvasViewState): void;
+  /**
+   * Patches cached tiles from worker/core dirty rectangles.
+   * Returns true when tiled mode handled the update (caller skips full `#drawCanvas` blit).
+   */
+  applyDirtyRects(rects: number[], pixels: Uint8Array): boolean;
+  /**
+   * Drops cached tiles after a full-document mutation (undo, layer op, import).
+   * Returns true when tiled mode will refresh only visible tiles instead of pulling a full frame.
+   */
+  invalidateAll(): boolean;
+  /** Resets cached layout sizes after stage resize or chrome change. */
+  invalidateLayout(): void;
+  /** Drops caches after document dimensions change. */
+  onDocumentResized(): void;
+  /** Restores `#drawCanvas` and releases pooled canvases. */
+  destroy(): void;
+};
+
+type TileEntry = {
+  key: string;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  lastUsed: number;
+};
+
+/** Pure helper: decides whether tiled mode should be active (with hysteresis). */
+export function shouldUseTiledViewport(
+  docW: number,
+  docH: number,
+  scale: number,
+  currentlyActive: boolean,
+): boolean {
+  if (docW <= TILE_PX && docH <= TILE_PX) return false;
+  const maxScaled = Math.max(docW * scale, docH * scale);
+  if (!currentlyActive) {
+    return (maxScaled >= 2048 && scale >= 1.5) || scale >= 2.5;
+  }
+  return maxScaled >= 1792 || scale >= 2.0;
+}
+
+/**
+ * Pure helper: computes the document-space visible tile range and prefetch
+ * queue (1-tile ring around visible + 1-tile lookahead along pan direction).
+ */
+export function computeTilePlan(params: {
+  docW: number;
+  docH: number;
+  stageW: number;
+  stageH: number;
+  view: CanvasViewState;
+  panDx: number;
+  panDy: number;
+  tileSize?: number;
+}): {
+  visible: TileCoord[];
+  prefetch: TileCoord[];
+} {
+  const tileSize = params.tileSize ?? TILE_PX;
+  const { docW, docH, stageW, stageH, view, panDx, panDy } = params;
+  if (docW <= 0 || docH <= 0 || stageW <= 0 || stageH <= 0 || view.scale <= 0) {
+    return { visible: [], prefetch: [] };
+  }
+
+  const cos = Math.cos(-view.rotation);
+  const sin = Math.sin(-view.rotation);
+  const halfStageW = stageW * 0.5;
+  const halfStageH = stageH * 0.5;
+  const invScale = 1 / view.scale;
+
+  // Map the four stage corners into document pixel space.
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const corners: [number, number][] = [
+    [-halfStageW, -halfStageH],
+    [halfStageW, -halfStageH],
+    [halfStageW, halfStageH],
+    [-halfStageW, halfStageH],
+  ];
+  for (const [cx, cy] of corners) {
+    const dx = cx - view.panX;
+    const dy = cy - view.panY;
+    const lx = dx * cos - dy * sin;
+    const ly = dx * sin + dy * cos;
+    const docX = docW * 0.5 + lx * invScale;
+    const docY = docH * 0.5 + ly * invScale;
+    if (docX < minX) minX = docX;
+    if (docY < minY) minY = docY;
+    if (docX > maxX) maxX = docX;
+    if (docY > maxY) maxY = docY;
+  }
+
+  const cols = Math.ceil(docW / tileSize);
+  const rows = Math.ceil(docH / tileSize);
+  const tx0 = Math.max(0, Math.floor(minX / tileSize));
+  const ty0 = Math.max(0, Math.floor(minY / tileSize));
+  const tx1 = Math.min(cols - 1, Math.floor(Math.max(0, maxX - 1e-3) / tileSize));
+  const ty1 = Math.min(rows - 1, Math.floor(Math.max(0, maxY - 1e-3) / tileSize));
+
+  if (tx1 < tx0 || ty1 < ty0) {
+    return { visible: [], prefetch: [] };
+  }
+
+  const visible: TileCoord[] = [];
+  const seen = new Set<string>();
+  for (let ty = ty0; ty <= ty1; ty += 1) {
+    for (let tx = tx0; tx <= tx1; tx += 1) {
+      visible.push({ tx, ty });
+      seen.add(`${tx},${ty}`);
+    }
+  }
+
+  // Panning right (panDx > 0) reveals the LEFT side of the document (negative doc X).
+  // Rotate the screen pan delta into document space so velocity prefetch works at any angle.
+  const docRevealX = -(panDx * cos - panDy * sin);
+  const docRevealY = -(panDx * sin + panDy * cos);
+  const leadX = Math.abs(docRevealX) > 2 ? Math.sign(docRevealX) : 0;
+  const leadY = Math.abs(docRevealY) > 2 ? Math.sign(docRevealY) : 0;
+
+  const pTx0 = Math.max(0, tx0 - 1 + Math.min(0, leadX));
+  const pTy0 = Math.max(0, ty0 - 1 + Math.min(0, leadY));
+  const pTx1 = Math.min(cols - 1, tx1 + 1 + Math.max(0, leadX));
+  const pTy1 = Math.min(rows - 1, ty1 + 1 + Math.max(0, leadY));
+
+  const prefetch: TileCoord[] = [];
+  // Prioritize tiles in the reveal direction first, then the surrounding 1-tile ring.
+  const pushPrefetch = (tx: number, ty: number) => {
+    const key = `${tx},${ty}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    prefetch.push({ tx, ty });
+  };
+
+  if (leadX !== 0) {
+    const edgeTx = leadX > 0 ? Math.min(cols - 1, tx1 + 1) : Math.max(0, tx0 - 1);
+    for (let ty = Math.max(0, ty0 - 1); ty <= Math.min(rows - 1, ty1 + 1); ty += 1) {
+      pushPrefetch(edgeTx, ty);
+    }
+  }
+  if (leadY !== 0) {
+    const edgeTy = leadY > 0 ? Math.min(rows - 1, ty1 + 1) : Math.max(0, ty0 - 1);
+    for (let tx = Math.max(0, tx0 - 1); tx <= Math.min(cols - 1, tx1 + 1); tx += 1) {
+      pushPrefetch(tx, edgeTy);
+    }
+  }
+  for (let ty = pTy0; ty <= pTy1; ty += 1) {
+    for (let tx = pTx0; tx <= pTx1; tx += 1) {
+      pushPrefetch(tx, ty);
+    }
+  }
+
+  return { visible, prefetch };
+}
+
+/** Creates the high-zoom tiled viewport renderer for one board session. */
+export function createTileViewport(options: TileViewportOptions): TileViewportHandle {
+  const { stage, sourceCanvas, tileCanvas, source } = options;
+  const tileCtx = tileCanvas.getContext("2d");
+  if (!tileCtx) {
+    throw new Error("tile viewport requires a 2d canvas context");
+  }
+
+  let active = false;
+  let fullCanvasStale = false;
+  let exitSyncing = false;
+  let stageW = 0;
+  let stageH = 0;
+  let lastView: CanvasViewState = { scale: 1, panX: 0, panY: 0, rotation: 0 };
+  let panDx = 0;
+  let panDy = 0;
+  let useTick = 0;
+  let generation = 0;
+  let fetchInFlight = false;
+  let renderRaf = 0;
+
+  const cache = new Map<string, TileEntry>();
+  const freePool: HTMLCanvasElement[] = [];
+  const inFlightKeys = new Set<string>();
+  let pendingFetchCoords: TileCoord[] = [];
+
+  /** Low-res overview bitmap drawn underneath tiles to eliminate blank flashes and rotated seams. */
+  let overviewCanvas: HTMLCanvasElement | null = null;
+  let overviewCtx: CanvasRenderingContext2D | null = null;
+  let overviewReady = false;
+
+  /** Reusable upload buffer for tile RGBA patching (max 256×256). */
+  let patchImage: ImageData | null = null;
+  let patchScratch: Uint8ClampedArray | null = null;
+  let patchCapW = 0;
+  let patchCapH = 0;
+
+  function tileKey(tx: number, ty: number): string {
+    return `${tx},${ty}`;
+  }
+
+  function ensureStageSize(): void {
+    const nextW = stage.clientWidth;
+    const nextH = stage.clientHeight;
+    if (nextW < 1 || nextH < 1) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const backingW = Math.max(1, Math.round(nextW * dpr));
+    const backingH = Math.max(1, Math.round(nextH * dpr));
+    stageW = nextW;
+    stageH = nextH;
+    if (tileCanvas.width !== backingW) tileCanvas.width = backingW;
+    if (tileCanvas.height !== backingH) tileCanvas.height = backingH;
+  }
+
+  function ensurePatchBuffer(w: number, h: number): void {
+    const capW = Math.min(TILE_PX, Math.max(patchCapW, w));
+    const capH = Math.min(TILE_PX, Math.max(patchCapH, h));
+    if (patchImage && patchCapW === capW && patchCapH === capH) return;
+    patchImage = new ImageData(capW, capH);
+    patchScratch = patchImage.data;
+    patchCapW = capW;
+    patchCapH = capH;
+  }
+
+  function allocTileCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+    const canvas = freePool.pop() ?? document.createElement("canvas");
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("tile cache requires 2d context");
+    return { canvas, ctx };
+  }
+
+  function releaseEntry(entry: TileEntry): void {
+    if (freePool.length < MAX_CACHED_TILES) {
+      freePool.push(entry.canvas);
+    }
+  }
+
+  function clearCache(): void {
+    for (const entry of cache.values()) releaseEntry(entry);
+    cache.clear();
+    inFlightKeys.clear();
+    pendingFetchCoords = [];
+  }
+
+  /** Captures a lightweight ≤512px overview from `#drawCanvas` once on entry. */
+  function captureOverviewFromSource(): void {
+    const docW = sourceCanvas.width;
+    const docH = sourceCanvas.height;
+    if (docW < 1 || docH < 1) return;
+    const ratio = Math.min(1, OVERVIEW_MAX_PX / Math.max(docW, docH));
+    const ovW = Math.max(1, Math.round(docW * ratio));
+    const ovH = Math.max(1, Math.round(docH * ratio));
+    if (!overviewCanvas) overviewCanvas = document.createElement("canvas");
+    if (overviewCanvas.width !== ovW) overviewCanvas.width = ovW;
+    if (overviewCanvas.height !== ovH) overviewCanvas.height = ovH;
+    overviewCtx = overviewCanvas.getContext("2d");
+    if (!overviewCtx) return;
+    overviewCtx.clearRect(0, 0, ovW, ovH);
+    overviewCtx.drawImage(sourceCanvas, 0, 0, ovW, ovH);
+    overviewReady = true;
+  }
+
+  /** Mirrors one updated tile onto the low-res overview so panning stays coherent. */
+  function syncOverviewTile(entry: TileEntry): void {
+    if (!overviewReady || !overviewCanvas || !overviewCtx) return;
+    const docW = sourceCanvas.width;
+    const docH = sourceCanvas.height;
+    if (docW < 1 || docH < 1) return;
+    const sx = overviewCanvas.width / docW;
+    const sy = overviewCanvas.height / docH;
+    overviewCtx.drawImage(
+      entry.canvas,
+      0,
+      0,
+      entry.width,
+      entry.height,
+      entry.x * sx,
+      entry.y * sy,
+      entry.width * sx,
+      entry.height * sy,
+    );
+  }
+
+  /**
+   * Slices one tile synchronously from `#drawCanvas` when `#drawCanvas` is still
+   * authoritative (no strokes/edits have occurred yet while in tiled mode).
+   */
+  function sliceFromSourceCanvas(tx: number, ty: number): TileEntry | null {
+    const docW = sourceCanvas.width;
+    const docH = sourceCanvas.height;
+    const x = tx * TILE_PX;
+    const y = ty * TILE_PX;
+    const w = Math.min(TILE_PX, docW - x);
+    const h = Math.min(TILE_PX, docH - y);
+    if (w <= 0 || h <= 0) return null;
+    const key = tileKey(tx, ty);
+    const { canvas, ctx } = allocTileCanvas(w, h);
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(sourceCanvas, x, y, w, h, 0, 0, w, h);
+    const entry: TileEntry = {
+      key,
+      tx,
+      ty,
+      x,
+      y,
+      width: w,
+      height: h,
+      canvas,
+      ctx,
+      lastUsed: ++useTick,
+    };
+    cache.set(key, entry);
+    return entry;
+  }
+
+  /** Writes one fetched tile RGBA buffer into cache. */
+  function storeFetchedTile(x: number, y: number, w: number, h: number, rgba: Uint8Array): void {
+    const tx = Math.floor(x / TILE_PX);
+    const ty = Math.floor(y / TILE_PX);
+    const key = tileKey(tx, ty);
+    let entry = cache.get(key);
+    if (!entry) {
+      const alloc = allocTileCanvas(w, h);
+      entry = {
+        key,
+        tx,
+        ty,
+        x,
+        y,
+        width: w,
+        height: h,
+        canvas: alloc.canvas,
+        ctx: alloc.ctx,
+        lastUsed: ++useTick,
+      };
+      cache.set(key, entry);
+    } else {
+      entry.lastUsed = ++useTick;
+    }
+    ensurePatchBuffer(w, h);
+    const stride = patchCapW * 4;
+    const rowBytes = w * 4;
+    const scratch = patchScratch!;
+    for (let row = 0; row < h; row += 1) {
+      scratch.set(rgba.subarray(row * rowBytes, (row + 1) * rowBytes), row * stride);
+    }
+    entry.ctx.putImageData(patchImage!, 0, 0, 0, 0, w, h);
+    syncOverviewTile(entry);
+  }
+
+  /** Evicts least-recently-used off-screen tiles once cache exceeds `MAX_CACHED_TILES`. */
+  function evictExcess(protectedKeys: Set<string>): void {
+    if (cache.size <= MAX_CACHED_TILES) return;
+    const candidates: TileEntry[] = [];
+    for (const entry of cache.values()) {
+      if (!protectedKeys.has(entry.key)) candidates.push(entry);
+    }
+    candidates.sort((a, b) => a.lastUsed - b.lastUsed);
+    let over = cache.size - MAX_CACHED_TILES;
+    for (const victim of candidates) {
+      if (over <= 0) break;
+      cache.delete(victim.key);
+      releaseEntry(victim);
+      over -= 1;
+    }
+  }
+
+  /** Drains pending missing tiles in batches from the worker (latest view wins). */
+  function drainFetchQueue(): void {
+    if (!active || fetchInFlight || pendingFetchCoords.length === 0) return;
+    const docW = sourceCanvas.width;
+    const docH = sourceCanvas.height;
+    const batchRects: number[] = [];
+    const batchKeys: string[] = [];
+    while (pendingFetchCoords.length > 0 && batchKeys.length < MAX_BATCH_TILES) {
+      const coord = pendingFetchCoords.shift()!;
+      const key = tileKey(coord.tx, coord.ty);
+      if (cache.has(key) || inFlightKeys.has(key)) continue;
+      const x = coord.tx * TILE_PX;
+      const y = coord.ty * TILE_PX;
+      const w = Math.min(TILE_PX, docW - x);
+      const h = Math.min(TILE_PX, docH - y);
+      if (w <= 0 || h <= 0) continue;
+      inFlightKeys.add(key);
+      batchKeys.push(key);
+      batchRects.push(x, y, w, h);
+    }
+    if (batchRects.length === 0) return;
+
+    const myGen = generation;
+    fetchInFlight = true;
+    void source
+      .fetchTiles(batchRects)
+      .then((result) => {
+        for (const key of batchKeys) inFlightKeys.delete(key);
+        fetchInFlight = false;
+        if (!active || myGen !== generation) {
+          drainFetchQueue();
+          return;
+        }
+        const rects = result.rects;
+        const pixels = result.pixels;
+        let offset = 0;
+        let paintedAny = false;
+        for (let i = 0; i + 3 < rects.length; i += 4) {
+          const rx = rects[i]!;
+          const ry = rects[i + 1]!;
+          const rw = rects[i + 2]!;
+          const rh = rects[i + 3]!;
+          const area = rw * rh * 4;
+          if (area <= 0 || offset + area > pixels.length) break;
+          storeFetchedTile(rx, ry, rw, rh, pixels.subarray(offset, offset + area));
+          offset += area;
+          paintedAny = true;
+        }
+        if (paintedAny) scheduleRender();
+        drainFetchQueue();
+      })
+      .catch(() => {
+        for (const key of batchKeys) inFlightKeys.delete(key);
+        fetchInFlight = false;
+      });
+  }
+
+  function scheduleRender(): void {
+    if (renderRaf || !active) return;
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      if (active) renderNow();
+    });
+  }
+
+  /** Paints the screen-sized viewport canvas from cached visible tiles (+ overview backdrop). */
+  function renderNow(): void {
+    if (!active) return;
+    if (stageW < 1 || stageH < 1) ensureStageSize();
+    if (stageW < 1 || stageH < 1) return;
+    const docW = sourceCanvas.width;
+    const docH = sourceCanvas.height;
+    if (docW < 1 || docH < 1) return;
+
+    const dpr = tileCanvas.width / stageW;
+    const view = lastView;
+
+    const { visible, prefetch } = computeTilePlan({
+      docW,
+      docH,
+      stageW,
+      stageH,
+      view,
+      panDx,
+      panDy,
+    });
+
+    const missingVisible: TileCoord[] = [];
+    const missingPrefetch: TileCoord[] = [];
+    const keepKeys = new Set<string>();
+
+    for (const coord of visible) {
+      const key = tileKey(coord.tx, coord.ty);
+      keepKeys.add(key);
+      let entry = cache.get(key);
+      if (!entry && !fullCanvasStale) {
+        entry = sliceFromSourceCanvas(coord.tx, coord.ty) ?? undefined;
+      }
+      if (entry) entry.lastUsed = ++useTick;
+      else missingVisible.push(coord);
+    }
+
+    for (const coord of prefetch) {
+      const key = tileKey(coord.tx, coord.ty);
+      keepKeys.add(key);
+      const entry = cache.get(key);
+      if (entry) {
+        entry.lastUsed = ++useTick;
+      } else if (!fullCanvasStale) {
+        // Slice at most 4 prefetch tiles synchronously per frame when sourceCanvas is clean.
+        if (missingPrefetch.length < 4) {
+          sliceFromSourceCanvas(coord.tx, coord.ty);
+          missingPrefetch.push(coord);
+        }
+      } else {
+        missingPrefetch.push(coord);
+      }
+    }
+
+    evictExcess(keepKeys);
+
+    // Draw stage frame: exact inverse of `viewport.screenToCanvas`.
+    tileCtx!.setTransform(dpr, 0, 0, dpr, 0, 0);
+    tileCtx!.clearRect(0, 0, stageW, stageH);
+
+    tileCtx!.save();
+    tileCtx!.translate(stageW * 0.5 + view.panX, stageH * 0.5 + view.panY);
+    tileCtx!.rotate(view.rotation);
+    tileCtx!.scale(view.scale, view.scale);
+    tileCtx!.translate(-docW * 0.5, -docH * 0.5);
+
+    // Clip to document bounds and draw overview backdrop first (prevents both
+    // blank flashes during fast flings and 0.5px rotated seams between tiles).
+    tileCtx!.beginPath();
+    tileCtx!.rect(0, 0, docW, docH);
+    tileCtx!.clip();
+
+    tileCtx!.imageSmoothingEnabled = view.scale < 2.5;
+    if (overviewReady && overviewCanvas) {
+      tileCtx!.drawImage(overviewCanvas, 0, 0, docW, docH);
+    } else {
+      tileCtx!.fillStyle = "#ffffff";
+      tileCtx!.fillRect(0, 0, docW, docH);
+    }
+
+    for (const coord of visible) {
+      const entry = cache.get(tileKey(coord.tx, coord.ty));
+      if (!entry) continue;
+      tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
+    }
+
+    tileCtx!.restore();
+
+    // Queue missing visible tiles ahead of prefetch tiles; discard obsolete queue from prior pan.
+    if (fullCanvasStale) {
+      pendingFetchCoords = [...missingVisible, ...missingPrefetch];
+      drainFetchQueue();
+    }
+  }
+
+  function enterTiledMode(): void {
+    if (active) return;
+    ensureStageSize();
+    if (!fullCanvasStale) captureOverviewFromSource();
+    active = true;
+    exitSyncing = false;
+    stage.classList.add("is-tiled-viewport");
+    tileCanvas.hidden = false;
+    renderNow();
+  }
+
+  function finishExitTiledMode(): void {
+    active = false;
+    exitSyncing = false;
+    pendingFetchCoords = [];
+    tileCanvas.hidden = true;
+    stage.classList.remove("is-tiled-viewport");
+  }
+
+  function exitTiledMode(): void {
+    if (!active || exitSyncing) return;
+    if (!fullCanvasStale) {
+      finishExitTiledMode();
+      return;
+    }
+    exitSyncing = true;
+    void source
+      .syncFullCanvas()
+      .then(() => {
+        fullCanvasStale = false;
+        if (exitSyncing) finishExitTiledMode();
+      })
+      .catch(() => {
+        if (exitSyncing) finishExitTiledMode();
+      });
+  }
+
+  return {
+    isActive(): boolean {
+      return active;
+    },
+
+    syncView(view: CanvasViewState): void {
+      panDx = view.panX - lastView.panX;
+      panDy = view.panY - lastView.panY;
+      lastView = { ...view };
+
+      const docW = sourceCanvas.width;
+      const docH = sourceCanvas.height;
+      const wantTiled = shouldUseTiledViewport(docW, docH, view.scale, active);
+
+      if (wantTiled && !active) {
+        enterTiledMode();
+        return;
+      }
+      if (!wantTiled && active) {
+        exitTiledMode();
+        // Keep rendering the tiled canvas until the exit sync lands so nothing flickers.
+        if (active) renderNow();
+        return;
+      }
+      if (active) {
+        if (exitSyncing) exitSyncing = false;
+        renderNow();
+      }
+    },
+
+    applyDirtyRects(rects: number[], pixels: Uint8Array): boolean {
+      if (!active) return false;
+      fullCanvasStale = true;
+      let offset = 0;
+      let touchedVisible = false;
+      for (let i = 0; i + 3 < rects.length; i += 4) {
+        const rx = rects[i]!;
+        const ry = rects[i + 1]!;
+        const rw = rects[i + 2]!;
+        const rh = rects[i + 3]!;
+        const area = rw * rh * 4;
+        if (area <= 0 || offset + area > pixels.length) break;
+        const rectBytes = pixels.subarray(offset, offset + area);
+        offset += area;
+
+        const tx0 = Math.floor(rx / TILE_PX);
+        const ty0 = Math.floor(ry / TILE_PX);
+        const tx1 = Math.floor((rx + rw - 1) / TILE_PX);
+        const ty1 = Math.floor((ry + rh - 1) / TILE_PX);
+
+        for (let ty = ty0; ty <= ty1; ty += 1) {
+          for (let tx = tx0; tx <= tx1; tx += 1) {
+            const entry = cache.get(tileKey(tx, ty));
+            if (!entry) continue;
+            const ix0 = Math.max(rx, entry.x);
+            const iy0 = Math.max(ry, entry.y);
+            const ix1 = Math.min(rx + rw, entry.x + entry.width);
+            const iy1 = Math.min(ry + rh, entry.y + entry.height);
+            const iw = ix1 - ix0;
+            const ih = iy1 - iy0;
+            if (iw <= 0 || ih <= 0) continue;
+
+            ensurePatchBuffer(iw, ih);
+            const dstStride = patchCapW * 4;
+            const srcStride = rw * 4;
+            const copyBytes = iw * 4;
+            const scratch = patchScratch!;
+            for (let row = 0; row < ih; row += 1) {
+              const srcStart = (iy0 - ry + row) * srcStride + (ix0 - rx) * 4;
+              scratch.set(rectBytes.subarray(srcStart, srcStart + copyBytes), row * dstStride);
+            }
+            entry.ctx.putImageData(patchImage!, ix0 - entry.x, iy0 - entry.y, 0, 0, iw, ih);
+            entry.lastUsed = ++useTick;
+            syncOverviewTile(entry);
+            touchedVisible = true;
+          }
+        }
+      }
+      if (touchedVisible) scheduleRender();
+      return true;
+    },
+
+    invalidateAll(): boolean {
+      generation += 1;
+      clearCache();
+      if (!active) {
+        overviewReady = false;
+        fullCanvasStale = false;
+        return false;
+      }
+      fullCanvasStale = true;
+      renderNow();
+      return true;
+    },
+
+    invalidateLayout(): void {
+      stageW = 0;
+      stageH = 0;
+      if (active) {
+        ensureStageSize();
+        renderNow();
+      }
+    },
+
+    onDocumentResized(): void {
+      generation += 1;
+      clearCache();
+      overviewReady = false;
+      fullCanvasStale = false;
+      if (active) finishExitTiledMode();
+    },
+
+    destroy(): void {
+      if (renderRaf) cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+      generation += 1;
+      clearCache();
+      freePool.length = 0;
+      overviewCanvas = null;
+      overviewCtx = null;
+      overviewReady = false;
+      finishExitTiledMode();
+    },
+  };
+}

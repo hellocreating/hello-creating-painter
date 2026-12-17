@@ -10,6 +10,7 @@
 import init, {
   file_decode_abcbru,
   file_hcpcan,
+  file_hcpcan_create_draft,
   file_psd,
   file_psd_last_error,
   file_psd_to_hcpd,
@@ -108,6 +109,18 @@ export function decodeAbcbru(text: string): string {
 export function hcpcan(requestJson: string): string {
   assertReady();
   return file_hcpcan(requestJson);
+}
+
+/** Creates a draft `.hcpcan` zip directly from raw `HCPD` bytes without base64/JSON. */
+export function createHcpcanDraft(
+  docId: string,
+  width: number,
+  height: number,
+  background: string,
+  hcpdBytes: Uint8Array,
+): Uint8Array {
+  assertReady();
+  return file_hcpcan_create_draft(docId, width, height, background, hcpdBytes);
 }
 
 /** Encodes or decodes a PSD subset for import/export (not default save). */

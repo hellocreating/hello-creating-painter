@@ -72,6 +72,8 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   let outline: { x: number; y: number }[] | null = null;
   let docW = 0;
   let docH = 0;
+  let cachedSurfaceW = 0;
+  let cachedSurfaceH = 0;
 
   /** Hides the overlay and drops the last bounds. */
   function clear(): void {
@@ -120,8 +122,10 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   function placeBar(): void {
     if (!outline || outline.length === 0 || docW <= 0 || docH <= 0) return;
     const { ratio, rotation } = readSurfaceSpin();
-    const width = surface.clientWidth || 1;
-    const height = surface.clientHeight || 1;
+    const width = cachedSurfaceW || surface.clientWidth || 1;
+    const height = cachedSurfaceH || surface.clientHeight || 1;
+    cachedSurfaceW = width;
+    cachedSurfaceH = height;
     let anchor = outline[0]!;
     let best = -Infinity;
     for (const point of outline) {
@@ -174,6 +178,8 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     bounds = nextBounds;
     docW = size.width;
     docH = size.height;
+    cachedSurfaceW = surface.clientWidth || 0;
+    cachedSurfaceH = surface.clientHeight || 0;
     outline = engine.selectionPolygon?.() ?? engine.selectionQuad?.() ?? boundsOutline(bounds);
     root.hidden = false;
     placeAnts(outline);

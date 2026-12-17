@@ -16,7 +16,7 @@ export {
   type AbcbruPackageV1,
 } from "./abcbru";
 export { base64ToBytes } from "./bytes";
-export { hcpcan, initGalleryCore } from "./core";
+export { createHcpcanDraft, hcpcan, initGalleryCore } from "./core";
 export { ALLOW_CROSS_FOLDER_COVER } from "./features";
 export type {
   AbccanDocumentV1,

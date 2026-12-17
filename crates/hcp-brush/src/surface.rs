@@ -187,6 +187,11 @@ impl LayerTileSurface {
         if target != SurfaceTarget::Mask {
             self.reveal = false;
         }
+        // Erase tiles accumulate coverage on empty tiles and never seed from `base`.
+        if target == SurfaceTarget::Erase {
+            self.base = Arc::new(Vec::new());
+            return;
+        }
         let needed = (width as usize).saturating_mul(height as usize).saturating_mul(self.base_bpp);
         self.base = if source.len() >= needed {
             source
@@ -232,15 +237,28 @@ impl LayerTileSurface {
     /// Returns the rectangles that changed, merged per tile row so a stroke
     /// reports a handful of bands instead of one rect per tile.
     pub fn flush_color_into(&mut self, pixels: &mut [u8], width: u32) -> Vec<DirtyRect> {
-        let rects = self.flush_rects();
-        for rect in &rects {
-            for wy in rect.y..rect.y + rect.height {
-                for wx in rect.x..rect.x + rect.width {
-                    let Some(px) = self.tile_pixel(wx, wy) else {
-                        continue;
-                    };
+        let (tiles, rects) = self.drain_dirty_tiles();
+        let ts = TILE_SIZE as i32;
+        for (tx, ty) in tiles {
+            let Some(tile) = self.tiles.get(&(tx, ty)) else {
+                continue;
+            };
+            let x0 = (tx * ts).max(0) as u32;
+            let y0 = (ty * ts).max(0) as u32;
+            let x1 = (((tx + 1) * ts).max(0) as u32).min(self.width);
+            let y1 = (((ty + 1) * ts).max(0) as u32).min(self.height);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let base_lx = (x0 as i32 - tx * ts) as usize;
+            let base_ly = (y0 as i32 - ty * ts) as usize;
+            for wy in y0..y1 {
+                let row = &tile[base_ly + (wy - y0) as usize];
+                let row_offset = (wy * width) as usize;
+                for wx in x0..x1 {
+                    let px = row[base_lx + (wx - x0) as usize];
                     let out = fix15_premul_to_srgb8(px);
-                    let index = ((wy * width + wx) * 4) as usize;
+                    let index = (row_offset + wx as usize) * 4;
                     if index + 4 <= pixels.len() {
                         pixels[index..index + 4].copy_from_slice(&out);
                     }
@@ -257,15 +275,28 @@ impl LayerTileSurface {
     /// 255 reveals it when erasing. Tiles were seeded from that same base, but
     /// blending from `base` keeps repeated flush passes idempotent.
     pub fn flush_mask_into(&mut self, mask: &mut [u8], width: u32) -> Vec<DirtyRect> {
-        let rects = self.flush_rects();
+        let (tiles, rects) = self.drain_dirty_tiles();
         let target: f32 = if self.reveal { 255.0 } else { 0.0 };
-        for rect in &rects {
-            for wy in rect.y..rect.y + rect.height {
-                for wx in rect.x..rect.x + rect.width {
-                    let Some(px) = self.tile_pixel(wx, wy) else {
-                        continue;
-                    };
-                    let index = (wy * width + wx) as usize;
+        let ts = TILE_SIZE as i32;
+        for (tx, ty) in tiles {
+            let Some(tile) = self.tiles.get(&(tx, ty)) else {
+                continue;
+            };
+            let x0 = (tx * ts).max(0) as u32;
+            let y0 = (ty * ts).max(0) as u32;
+            let x1 = (((tx + 1) * ts).max(0) as u32).min(self.width);
+            let y1 = (((ty + 1) * ts).max(0) as u32).min(self.height);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let base_lx = (x0 as i32 - tx * ts) as usize;
+            let base_ly = (y0 as i32 - ty * ts) as usize;
+            for wy in y0..y1 {
+                let row = &tile[base_ly + (wy - y0) as usize];
+                let row_offset = (wy * width) as usize;
+                for wx in x0..x1 {
+                    let px = row[base_lx + (wx - x0) as usize];
+                    let index = row_offset + wx as usize;
                     if index >= mask.len() {
                         continue;
                     }
@@ -286,14 +317,27 @@ impl LayerTileSurface {
     /// pixel loses `coverage` of its alpha, and lost-alpha pixels go fully
     /// transparent so no stale color is left behind.
     pub fn flush_erase_into(&mut self, pixels: &mut [u8], width: u32) -> Vec<DirtyRect> {
-        let rects = self.flush_rects();
-        for rect in &rects {
-            for wy in rect.y..rect.y + rect.height {
-                for wx in rect.x..rect.x + rect.width {
-                    let Some(px) = self.tile_pixel(wx, wy) else {
-                        continue;
-                    };
-                    let index = ((wy * width + wx) * 4) as usize;
+        let (tiles, rects) = self.drain_dirty_tiles();
+        let ts = TILE_SIZE as i32;
+        for (tx, ty) in tiles {
+            let Some(tile) = self.tiles.get(&(tx, ty)) else {
+                continue;
+            };
+            let x0 = (tx * ts).max(0) as u32;
+            let y0 = (ty * ts).max(0) as u32;
+            let x1 = (((tx + 1) * ts).max(0) as u32).min(self.width);
+            let y1 = (((ty + 1) * ts).max(0) as u32).min(self.height);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let base_lx = (x0 as i32 - tx * ts) as usize;
+            let base_ly = (y0 as i32 - ty * ts) as usize;
+            for wy in y0..y1 {
+                let row = &tile[base_ly + (wy - y0) as usize];
+                let row_offset = (wy * width) as usize;
+                for wx in x0..x1 {
+                    let px = row[base_lx + (wx - x0) as usize];
+                    let index = (row_offset + wx as usize) * 4;
                     if index + 4 > pixels.len() {
                         continue;
                     }
@@ -316,33 +360,23 @@ impl LayerTileSurface {
         rects
     }
 
-    /// Reads one pixel out of the tile grid, or `None` when that tile is clean.
-    fn tile_pixel(&self, wx: u32, wy: u32) -> Option<[u16; 4]> {
-        let ts = TILE_SIZE as i32;
-        let tx = (wx as i32).div_euclid(ts);
-        let ty = (wy as i32).div_euclid(ts);
-        let tile = self.tiles.get(&(tx, ty))?;
-        let lx = (wx as i32).rem_euclid(ts) as usize;
-        let ly = (wy as i32).rem_euclid(ts) as usize;
-        Some(tile[ly][lx])
-    }
-
-    /// Drains dirty tiles into merged document rectangles.
-    fn flush_rects(&mut self) -> Vec<DirtyRect> {
+    /// Drains dirty tiles in row-major `(ty, tx)` order and merges adjacent
+    /// horizontal tiles into per-row bands.
+    fn drain_dirty_tiles(&mut self) -> (Vec<(i32, i32)>, Vec<DirtyRect>) {
         if self.dirty.is_empty() {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         let ts = TILE_SIZE as i32;
         let mut tiles: Vec<(i32, i32)> = self.dirty.drain(..).collect();
         self.dirty_set.clear();
         self.bounds = None;
         if self.width == 0 || self.height == 0 {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
-        tiles.sort_unstable();
+        tiles.sort_unstable_by_key(|&(tx, ty)| (ty, tx));
         let mut rects: Vec<DirtyRect> = Vec::new();
         let mut row: Option<DirtyRect> = None;
-        for (tx, ty) in tiles {
+        for &(tx, ty) in &tiles {
             let x0 = (tx * ts).max(0) as u32;
             let y0 = (ty * ts).max(0) as u32;
             let x1 = (((tx + 1) * ts).max(0) as u32).min(self.width);
@@ -369,7 +403,7 @@ impl LayerTileSurface {
         if let Some(last) = row {
             rects.push(last);
         }
-        rects
+        (tiles, rects)
     }
 
     /// Records one dirty tile and grows the incremental bounds.
@@ -618,5 +652,31 @@ mod tests {
         );
         assert!(surface.flush_color_into(&mut layer, TILE_SIZE as u32).is_empty());
         assert!(surface.dirty_bounds().is_none());
+    }
+
+    #[test]
+    fn erase_stroke_does_not_allocate_full_layer_base() {
+        let mut surface = LayerTileSurface::new();
+        surface.begin_erase_stroke(2048, 2048);
+        assert!(surface.base.is_empty());
+    }
+
+    #[test]
+    fn multi_row_tiles_merge_horizontally_per_row() {
+        let w = TILE_SIZE as u32 * 2;
+        let h = TILE_SIZE as u32 * 2;
+        let mut layer = vec![0u8; (w * h * 4) as usize];
+        let mut surface = LayerTileSurface::new();
+        surface.begin_color_stroke(Arc::new(layer.clone()), w, h);
+        surface.tile_request_start(1, 1);
+        surface.tile_request_start(0, 0);
+        surface.tile_request_start(0, 1);
+        surface.tile_request_start(1, 0);
+        let rects = surface.flush_color_into(&mut layer, w);
+        assert_eq!(rects.len(), 2);
+        assert_eq!(rects[0].y, 0);
+        assert_eq!(rects[0].width, w);
+        assert_eq!(rects[1].y, TILE_SIZE as u32);
+        assert_eq!(rects[1].width, w);
     }
 }

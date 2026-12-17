@@ -1041,6 +1041,52 @@ button.color-pair-slot.is-active {
   outline-offset: -2px;
 }
 
+/* High-zoom tiled viewport canvas: screen-sized surface that replaces the
+ * CSS-scaled `#drawCanvas` layer at extreme zoom so mobile compositors never
+ * rasterize 20x–32x scaled full-document textures. */
+.tile-viewport-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  display: block;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.tile-viewport-canvas[hidden] {
+  display: none;
+}
+
+.canvas-stage.is-tiled-viewport #drawCanvas {
+  display: none !important;
+}
+
+.canvas-stage.is-tiled-viewport .canvas-stage-surface {
+  background: transparent !important;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.canvas-stage.is-tiled-viewport .selection-actions-bar {
+  pointer-events: auto;
+}
+
+.canvas-stage.has-brush-cursor .tile-viewport-canvas {
+  cursor: none;
+}
+
+.canvas-stage.is-pan-ready .tile-viewport-canvas {
+  cursor: grab;
+}
+
+.canvas-stage.is-pan-ready.is-panning .tile-viewport-canvas {
+  cursor: grabbing;
+}
+
 /* —— 画布优先（P1）：手机和平板的左下撤销 / 重做与隐藏界面 ——
  * 浮窗布局把「撤销 / 重做」放到拇指区；顶栏那一对藏起来，只留一处。
  * 隐藏界面时 chrome 淡出、网格塌缩，画布拿到整宽，恢复角标是唯一出口。 */

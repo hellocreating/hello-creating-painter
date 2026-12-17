@@ -6,6 +6,9 @@
  * While a stroke is down, fade a chrome group that the pointer is about to
  * draw through. The group returns when the pointer leaves that zone, or when
  * the stroke ends.
+ *
+ * Chrome bounding boxes are snapshotted once at stroke start so pointer moves
+ * run pure numeric hit-tests with zero per-frame DOM queries or layout reflows.
  */
 
 /** How close the pointer must be before a group fades. */
@@ -29,7 +32,15 @@ const GROUP_SELECTORS = [
   ".mobile-panel-rail",
 ];
 
+const SELECTOR_QUERY = GROUP_SELECTORS.join(",");
+
 type Zone = { left: number; top: number; right: number; bottom: number };
+
+type CachedGroup = {
+  el: HTMLElement;
+  hideZone: Zone;
+  showZone: Zone;
+};
 
 export type PaintDodge = {
   /** Pointer moved during a paint stroke. Client pixels. */
@@ -65,10 +76,8 @@ function contentBox(el: HTMLElement): Zone | null {
   return { left, top, right, bottom };
 }
 
-/** Box around a chrome group, grown by `margin` on every side. */
-function expanded(el: HTMLElement, margin: number): Zone | null {
-  const box = contentBox(el);
-  if (!box) return null;
+/** Expands a box by `margin` on every side. */
+function grow(box: Zone, margin: number): Zone {
   return {
     left: box.left - margin,
     top: box.top - margin,
@@ -82,42 +91,58 @@ function expanded(el: HTMLElement, margin: number): Zone | null {
  * a stroke runs into. Does nothing while the whole shell is already hidden.
  */
 export function createPaintDodge(root: ParentNode): PaintDodge {
-  const hidden = new Map<HTMLElement, Zone>();
+  const hidden = new Set<HTMLElement>();
+  let cachedGroups: CachedGroup[] | null = null;
+  let shellHidden = false;
   let raf = 0;
   let pending: { x: number; y: number } | null = null;
 
-  /** Fades one group and remembers the zone that keeps it hidden. */
-  function hide(el: HTMLElement, zone: Zone): void {
+  /** Captures visible chrome boxes once per stroke before any dodge mutations. */
+  function snapshotGroups(): void {
+    const shell = root.querySelector<HTMLElement>(".hcp-shell");
+    shellHidden = shell?.dataset.uiHidden === "true";
+    if (shellHidden) {
+      cachedGroups = [];
+      return;
+    }
+    const groups: CachedGroup[] = [];
+    const nodes = root.querySelectorAll<HTMLElement>(SELECTOR_QUERY);
+    for (const el of nodes) {
+      const box = contentBox(el);
+      if (!box) continue;
+      groups.push({
+        el,
+        hideZone: grow(box, HIDE_MARGIN),
+        showZone: grow(box, SHOW_MARGIN),
+      });
+    }
+    cachedGroups = groups;
+  }
+
+  /** Fades one group. */
+  function hide(el: HTMLElement): void {
+    if (hidden.has(el)) return;
     el.dataset.paintDodge = "1";
-    hidden.set(el, zone);
+    hidden.add(el);
   }
 
   /** Shows one group that this stroke had faded. */
   function show(el: HTMLElement): void {
+    if (!hidden.has(el)) return;
     delete el.dataset.paintDodge;
     hidden.delete(el);
   }
 
-  /** Applies the latest pointer position to every chrome group. */
+  /** Applies the latest pointer position against the cached chrome boxes. */
   function apply(x: number, y: number): void {
-    const shell = root.querySelector<HTMLElement>(".hcp-shell");
-    if (shell?.dataset.uiHidden === "true") return;
-    const nodes = root.querySelectorAll<HTMLElement>(GROUP_SELECTORS.join(","));
-    const seen = new Set<HTMLElement>();
-    for (const el of nodes) {
-      seen.add(el);
-      const stay = hidden.get(el);
-      if (stay) {
-        if (!contains(stay, x, y)) show(el);
-        continue;
+    if (!cachedGroups) snapshotGroups();
+    if (shellHidden || !cachedGroups) return;
+    for (const group of cachedGroups) {
+      if (hidden.has(group.el)) {
+        if (!contains(group.showZone, x, y)) show(group.el);
+      } else if (contains(group.hideZone, x, y)) {
+        hide(group.el);
       }
-      const near = expanded(el, HIDE_MARGIN);
-      if (!near || !contains(near, x, y)) continue;
-      const keep = expanded(el, SHOW_MARGIN) ?? near;
-      hide(el, keep);
-    }
-    for (const el of hidden.keys()) {
-      if (!seen.has(el)) show(el);
     }
   }
 
@@ -134,9 +159,11 @@ export function createPaintDodge(root: ParentNode): PaintDodge {
     },
     end(): void {
       pending = null;
+      cachedGroups = null;
+      shellHidden = false;
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
-      for (const el of [...hidden.keys()]) show(el);
+      for (const el of [...hidden]) show(el);
     },
   };
 }

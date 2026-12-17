@@ -58,6 +58,8 @@ type ArmedPress = {
 
 export type CanvasPointerDeps = {
   canvas: HTMLCanvasElement;
+  /** Optional high-zoom tiled viewport canvas sharing the same pointer pipeline. */
+  tileCanvas?: HTMLCanvasElement | null;
   stage: HTMLElement;
   viewport: CanvasViewportHandle;
   engine: BrushEngine;
@@ -102,7 +104,8 @@ export type CanvasPointerHandle = {
  * Attaches canvas pointer listeners and returns the session the host can cancel.
  */
 export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandle {
-  const { canvas, stage, viewport, engine } = deps;
+  const { canvas, tileCanvas, stage, viewport, engine } = deps;
+  const hitTargets: HTMLCanvasElement[] = tileCanvas ? [canvas, tileCanvas] : [canvas];
 
   let drawing = false;
   let activePointerId: number | null = null;
@@ -138,8 +141,22 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     raf: number;
   } | null = null;
   let zoomMarquee: HTMLElement | null = null;
-  /** Dedupes coalesced pointer events per frame on sparse devices. */
-  const seenSamples = new Set<string>();
+  /**
+   * Ring buffer of recent numeric samples to dedupe `pointerrawupdate` vs `pointermove`
+   * without allocating per-sample strings at 120–240 Hz.
+   */
+  const SEEN_CAP = 32;
+  const seenT = new Float64Array(SEEN_CAP);
+  const seenX = new Float32Array(SEEN_CAP);
+  const seenY = new Float32Array(SEEN_CAP);
+  const seenP = new Float32Array(SEEN_CAP);
+  let seenCount = 0;
+  let seenCursor = 0;
+
+  function resetSeenSamples(): void {
+    seenCount = 0;
+    seenCursor = 0;
+  }
   /**
    * Toolbar eyedropper drag, with no long-press arm.
    * A temporary long-press pick uses `armed.picking` instead.
@@ -246,9 +263,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    * Capture throws if the pointer is already gone (or the event is synthetic);
    * the stroke still starts, it just won't be tracked outside the canvas.
    */
-  function capturePointer(pointerId: number): void {
+  function capturePointer(target: EventTarget | null, pointerId: number): void {
+    const el = target instanceof Element ? target : canvas;
     try {
-      canvas.setPointerCapture(pointerId);
+      el.setPointerCapture(pointerId);
     } catch {
       // No capture: pointermove still arrives while the pointer is over the canvas.
     }
@@ -447,7 +465,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    */
   function onPointerDown(event: PointerEvent): void {
     if (deps.isPinching()) return;
-    seenSamples.clear();
+    resetSeenSamples();
     deps.dismissTransientUi();
     // The highlighted brush is what the user is holding. A pick can leave the
     // engine on the eyedropper while the rail still shows the brush, and then
@@ -468,7 +486,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         return;
       }
       zoomDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
-      capturePointer(event.pointerId);
+      capturePointer(event.currentTarget, event.pointerId);
       return;
     }
 
@@ -481,7 +499,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       stage.classList.add("is-panning");
       viewport.beginGesture();
       deps.hideCursor();
-      capturePointer(event.pointerId);
+      capturePointer(event.currentTarget, event.pointerId);
       return;
     }
 
@@ -491,20 +509,31 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       event.preventDefault();
       selectDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
       queueSelectMarquee(event.clientX, event.clientY);
-      capturePointer(event.pointerId);
+      capturePointer(event.currentTarget, event.pointerId);
       return;
     }
 
     // Primary contact only. Touch/pen often report button 0; ignore barrel/eraser tips.
     if (event.button !== 0) return;
+
+    // On the full-stage tiled canvas, ignore paint taps outside the document paper.
+    const downSample = sampleFromEvent(event);
+    if (
+      tileCanvas &&
+      event.currentTarget === tileCanvas &&
+      (downSample.x < 0 || downSample.x > 1 || downSample.y < 0 || downSample.y > 1)
+    ) {
+      return;
+    }
+
     // Tablets (esp. iPadOS) cancel the pointer for scroll/zoom unless the down
     // is marked handled — touch-action alone is not always enough with capture.
     event.preventDefault();
-    capturePointer(event.pointerId);
+    capturePointer(event.currentTarget, event.pointerId);
     const tool = engine.getParams().tool;
     if (LONG_PRESS_PICK_TOOLS.has(tool)) {
       // Delay the stroke so a still hold can sample colour instead of dotting.
-      const sample = sampleFromEvent(event);
+      const sample = downSample;
       const pointerId = event.pointerId;
       armed = {
         pointerId,
@@ -525,13 +554,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
     if (tool === "eyedropper") {
       // Sidebar eyedropper: sample immediately; no long-press gate.
-      startToolPick(event, sampleFromEvent(event));
+      startToolPick(event, downSample);
       return;
     }
     activePointerId = event.pointerId;
     drawing = true;
     if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
-    engine.beginStroke(sampleFromEvent(event));
+    engine.beginStroke(downSample);
     trackPaintDodge(event);
   }
 
@@ -608,14 +637,35 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /**
    * Drops samples already queued. `pointerrawupdate` and the later `pointermove`
-   * can both carry the same coalesced points, including ones that are not the latest.
+   * can both carry the same coalesced points; compares numerically in a small
+   * fixed ring buffer so high-rate pens allocate zero dedupe strings.
    */
   function freshSamples(samples: PointerSample[]): PointerSample[] {
     const fresh: PointerSample[] = [];
     for (const sample of samples) {
-      const id = `${sample.time ?? "x"}|${sample.x.toFixed(5)}|${sample.y.toFixed(5)}|${sample.pressure ?? ""}`;
-      if (seenSamples.has(id)) continue;
-      seenSamples.add(id);
+      const t = sample.time ?? -1;
+      const x = sample.x;
+      const y = sample.y;
+      const p = sample.pressure ?? -1;
+      let dup = false;
+      for (let i = 0; i < seenCount; i += 1) {
+        if (
+          seenT[i] === t &&
+          Math.abs(seenX[i]! - x) < 1e-5 &&
+          Math.abs(seenY[i]! - y) < 1e-5 &&
+          seenP[i] === p
+        ) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) continue;
+      seenT[seenCursor] = t;
+      seenX[seenCursor] = x;
+      seenY[seenCursor] = y;
+      seenP[seenCursor] = p;
+      seenCursor = (seenCursor + 1) % SEEN_CAP;
+      if (seenCount < SEEN_CAP) seenCount += 1;
       fresh.push(sample);
     }
     return fresh;
@@ -697,7 +747,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const cancelled = event.type === "pointercancel";
       if (!cancelled) sampleColor(sampleFromEvent(event));
       toolPicking = false;
-      seenSamples.clear();
+      resetSeenSamples();
       activePointerId = null;
       drawing = false;
       void whenPickSettled().then(() => {
@@ -708,18 +758,20 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
     engine.endStroke(sampleFromEvent(event));
-    seenSamples.clear();
+    resetSeenSamples();
     activePointerId = null;
     drawing = false;
     deps.commitEdit();
   }
 
   // passive:false so preventDefault on down actually sticks on touch browsers.
-  canvas.addEventListener("pointerdown", onPointerDown, { passive: false });
-  canvas.addEventListener("pointermove", onPointerMove, { passive: false });
-  canvas.addEventListener("pointerrawupdate", onPointerRaw);
-  canvas.addEventListener("pointerup", onPointerUp);
-  canvas.addEventListener("pointercancel", onPointerUp);
+  for (const target of hitTargets) {
+    target.addEventListener("pointerdown", onPointerDown, { passive: false });
+    target.addEventListener("pointermove", onPointerMove, { passive: false });
+    target.addEventListener("pointerrawupdate", onPointerRaw);
+    target.addEventListener("pointerup", onPointerUp);
+    target.addEventListener("pointercancel", onPointerUp);
+  }
   // Capture can fail (the pointer already ended). Without this, a long-press
   // that releases off the canvas leaves the engine on the eyedropper.
   window.addEventListener("pointerup", onPointerUp);
@@ -743,7 +795,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         clearZoomMarquee();
       }
       if (activePointerId != null) engine.cancelStroke();
-      seenSamples.clear();
+      resetSeenSamples();
       activePointerId = null;
       drawing = false;
       clearPaintDodge();
@@ -758,11 +810,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       clearSelectMarquee();
       clearLassoPreview();
       clearPaintDodge();
-      canvas.removeEventListener("pointerdown", onPointerDown);
-      canvas.removeEventListener("pointermove", onPointerMove);
-      canvas.removeEventListener("pointerrawupdate", onPointerRaw);
-      canvas.removeEventListener("pointerup", onPointerUp);
-      canvas.removeEventListener("pointercancel", onPointerUp);
+      for (const target of hitTargets) {
+        target.removeEventListener("pointerdown", onPointerDown);
+        target.removeEventListener("pointermove", onPointerMove);
+        target.removeEventListener("pointerrawupdate", onPointerRaw);
+        target.removeEventListener("pointerup", onPointerUp);
+        target.removeEventListener("pointercancel", onPointerUp);
+      }
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
     },

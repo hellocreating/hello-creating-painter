@@ -24,6 +24,11 @@ import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
+import {
+  createTileViewport,
+  type TileFetchResult,
+  type TileViewportHandle,
+} from "./canvas/tile-viewport";
 import { createCanvasViewport } from "./canvas/viewport";
 import type { LayerAction, LayerView } from "./layers/layer-types";
 import {
@@ -121,6 +126,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const canvas = canvasEl;
   const stage = stageEl;
   const surface = surfaceEl;
+  const tileCanvas = root.querySelector<HTMLCanvasElement>("#tileViewportCanvas");
 
   const engine = await createEngineById(engineId, {
     canvas,
@@ -128,6 +134,40 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     height,
     background: "#ffffff",
   });
+
+  type TiledCoreEngine = typeof engine & {
+    attachTileViewport?(vp: TileViewportHandle | null): void;
+    fetchTiles?(rects: number[]): Promise<TileFetchResult>;
+    syncFullCanvas?(): Promise<void>;
+  };
+  const tiledCore = engine as TiledCoreEngine;
+  let tileViewport: TileViewportHandle | null = null;
+  if (
+    tileCanvas &&
+    typeof tiledCore.attachTileViewport === "function" &&
+    typeof tiledCore.fetchTiles === "function" &&
+    typeof tiledCore.syncFullCanvas === "function"
+  ) {
+    tileViewport = createTileViewport({
+      stage,
+      surface,
+      sourceCanvas: canvas,
+      tileCanvas,
+      source: {
+        fetchTiles: (rects) => tiledCore.fetchTiles!(rects),
+        syncFullCanvas: () => tiledCore.syncFullCanvas!(),
+      },
+    });
+    tiledCore.attachTileViewport(tileViewport);
+  }
+
+  /** True when canvas pixels changed and the layer strip thumbnail needs rebuilding. */
+  let layerPixelsDirty = true;
+  /** Short grace window right after foreground resume so non-critical work yields. */
+  let resumeQuietUntil = 0;
+  /** Coalesced window resize frame handle + last measured stage/chrome signature. */
+  let resizeRaf = 0;
+  let lastResizeKey = "";
 
   const zoomBadge = root.querySelector<HTMLElement>("[data-zoom-badge]");
   /** Shows while strokes are being written into the active layer's mask. */
@@ -141,6 +181,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     stage,
     surface,
     canvas,
+    onTransform: (state) => {
+      tileViewport?.syncView(state);
+    },
     onChange: (state) => {
       if (zoomBadge) {
         const percent = Math.round(state.scale * 100);
@@ -171,8 +214,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const unmountDocks = mountDockCollapse(workspace, () => {
     bridge.apis.rail?.close();
     requestAnimationFrame(() => {
+      lastResizeKey = "";
       engine.resizeToStage(stage);
       viewport.refreshBase();
+      tileViewport?.invalidateLayout();
     });
   });
 
@@ -311,6 +356,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   function noteEdit(): void {
     packageDirty = true;
+    layerPixelsDirty = true;
     const history = engine as typeof engine & {
       takeStrokeRecord?: () => object | null;
       takeLayerRecords?: () => object[];
@@ -461,16 +507,30 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     layerThumbIdle = 0;
   }
 
+  /** True when a layer strip is currently visible on screen. */
+  function isLayerStripVisible(): boolean {
+    if (document.documentElement.dataset.chrome === "float") {
+      return Boolean(bridge.apis.layerDrawer?.isOpen());
+    }
+    return workspace?.dataset.dockRight !== "collapsed";
+  }
+
   /**
-   * Rebuilds layer preview PNGs only when the strip is idle and not mid-stroke.
-   * Skips work when structure fingerprint already matches the last thumbed push.
+   * Rebuilds layer preview PNGs only when pixels changed, the strip is visible,
+   * and the user is neither mid-stroke nor in the foreground resume grace window.
    */
   function scheduleLayerThumbs(): void {
-    if (layerThumbIdle) return;
+    if (layerThumbIdle || !layerPixelsDirty) return;
+    if (!isLayerStripVisible()) return;
     const run = () => {
       layerThumbIdle = 0;
-      if (canvasPointer?.isDrawing() || edgeSliders?.isDragging()) {
-        scheduleLayerThumbs();
+      if (!layerPixelsDirty || !isLayerStripVisible()) return;
+      if (
+        canvasPointer?.isDrawing() ||
+        edgeSliders?.isDragging() ||
+        performance.now() < resumeQuietUntil
+      ) {
+        layerThumbIdle = window.setTimeout(run, 260);
         return;
       }
       const preview = (engine as { previewLayer?: (id: string, max: number) => Promise<string | null> }).previewLayer;
@@ -479,6 +539,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           const id = engine.activeLayerId();
           if (id) await preview.call(engine, id, 96);
         }
+        layerPixelsDirty = false;
         renderLayers({ thumbs: true });
       })();
     };
@@ -487,7 +548,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }).requestIdleCallback;
     layerThumbIdle = requestIdle
       ? requestIdle(run, { timeout: 900 })
-      : window.setTimeout(run, 120);
+      : window.setTimeout(run, 220);
   }
 
   /** Applies mask badge + stage flag from the current active layer view. */
@@ -514,8 +575,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const structureFp = layersFingerprint(structureViews, active, maskEditing, layerCaps);
 
     if (!thumbs) {
-      // Structure fingerprint ignores pixels; clear so idle thumbs rebuild after paint.
-      lastThumbedStructureFp = "";
+      // Only clear the thumbed fingerprint when pixels/structure actually changed.
+      if (layerPixelsDirty || structureFp !== lastLayersFp) {
+        lastThumbedStructureFp = "";
+      }
       if (structureFp !== lastLayersFp) {
         lastLayersFp = structureFp;
         bridge.ui.layers = structureViews;
@@ -524,7 +587,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         bridge.ui.layerCaps = layerCaps;
       }
       syncMaskChrome(structureViews, active, maskEditing);
-      scheduleLayerThumbs();
+      if (layerPixelsDirty) scheduleLayerThumbs();
       return;
     }
 
@@ -760,6 +823,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (isOpen) {
       bridge.apis.mobilePalette?.close();
       setToolMenu(false);
+      if (layerPixelsDirty) scheduleLayerThumbs();
     } else closeLayerDetails();
   };
 
@@ -859,18 +923,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * cleanup path for older callers that still toggle `data-tool-menu`.
    */
   function setToolMenu(open: boolean): void {
+    const wasOpen = document.documentElement.dataset.toolMenu === "open";
     if (document.documentElement.dataset.handset === "1") {
-      delete document.documentElement.dataset.toolMenu;
+      if (wasOpen) delete document.documentElement.dataset.toolMenu;
       mobileToolBtn?.setAttribute("aria-expanded", "false");
       if (!open) bridge.apis.rail?.close();
-      requestAnimationFrame(() => edgeSliders?.place());
+      if (wasOpen) requestAnimationFrame(() => edgeSliders?.place());
       return;
     }
     if (open) document.documentElement.dataset.toolMenu = "open";
-    else delete document.documentElement.dataset.toolMenu;
+    else if (wasOpen) delete document.documentElement.dataset.toolMenu;
     mobileToolBtn?.setAttribute("aria-expanded", open ? "true" : "false");
     if (!open) bridge.apis.rail?.close();
-    requestAnimationFrame(() => edgeSliders?.place());
+    if (wasOpen !== open) requestAnimationFrame(() => edgeSliders?.place());
   }
 
   /**
@@ -894,25 +959,39 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
-   * Coalesced full toolbar sync after tool switches. Declared before
-   * `applyEntry` — that path runs during mount and must not hit the TDZ of a
-   * later `let` (minified as "Cannot access 'et' before initialization").
+   * Coalesced lightweight sync after tool/brush switches. Declared before
+   * `applyEntry` — that path runs during mount and must not hit TDZ.
    */
   let toolbarSyncRaf = 0;
+  let toolSwitchSyncRaf = 0;
 
-  /** Runs one deferred full toolbar push on the next animation frame. */
-  function scheduleToolbarSync(): void {
-    if (toolbarSyncRaf) return;
-    toolbarSyncRaf = requestAnimationFrame(() => {
-      toolbarSyncRaf = 0;
-      syncToolbarFromEngine();
+  /** Light refresh for brush/tool switches: avoids colorPair churn and layer thumb work. */
+  function syncAfterToolSwitch(): void {
+    const params = engine.getParams();
+    if (filledInput) filledInput.checked = params.filled;
+    syncSizePreview();
+    if (statusEl) {
+      const caps = engine.capabilities();
+      const entry = findEntry(activeEntryId);
+      const group = findGroupByEntry(activeEntryId);
+      const toolLabel = [group?.label, entry?.label].filter(Boolean).join(" · ") || params.tool;
+      const where = (engine as { runtimeNote?: string }).runtimeNote;
+      setStatus(`引擎 ${engine.id}${where ? ` · ${where}` : ""} · ${toolLabel} · 压感 ${caps.pressure ? "开" : "关"}`);
+    }
+  }
+
+  /** Coalesces lightweight tool-switch chrome updates to one frame. */
+  function scheduleToolSwitchSync(): void {
+    if (toolSwitchSyncRaf) return;
+    toolSwitchSyncRaf = requestAnimationFrame(() => {
+      toolSwitchSyncRaf = 0;
+      syncAfterToolSwitch();
     });
   }
 
   /**
-   * Applies a rail / flyout entry: engine params + immediate chrome for the new
-   * tool. Heavy toolbar/layer sync is deferred one frame so the next pointer
-   * event can start without waiting on Vue + wasm list/thumbnail work.
+   * Applies a rail / flyout / library entry: engine params + immediate chrome.
+   * Skips colour-pair object recreation, edge-slider reflow, and layer thumbnail work.
    */
   function applyEntry(entryId: string): void {
     if (document.documentElement.dataset.layoutEdit === "1") return;
@@ -921,16 +1000,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     activeEntryId = entry.id;
     rememberEntry(entry.id);
     // The Vue rail and brush library highlight off the bridge.
-    bridge.ui.activeEntryId = entry.id;
+    if (bridge.ui.activeEntryId !== entry.id) bridge.ui.activeEntryId = entry.id;
     const group = findGroupByEntry(entry.id);
-    if (group) bridge.ui.groupEntries[group.id] = entry.id;
+    if (group && bridge.ui.groupEntries[group.id] !== entry.id) {
+      bridge.ui.groupEntries[group.id] = entry.id;
+    }
+    let maskChanged = false;
     if (entry.viewportTool) {
       // Viewport entries steer the stage, not the brush engine; the painting
       // tool stays whatever it was so switching back needs no re-selection.
-      stage.dataset.tool = entry.viewportTool;
+      if (stage.dataset.tool !== entry.viewportTool) stage.dataset.tool = entry.viewportTool;
       brushCursor.setVisible(false);
     } else if (entry.tool) {
-      delete stage.dataset.tool;
+      if ("tool" in stage.dataset) delete stage.dataset.tool;
       engine.setParams({
         tool: entry.tool,
         filled: entry.filled != null ? entry.filled : engine.getParams().filled,
@@ -940,19 +1022,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       // instead of silently painting the layer while the badge says otherwise.
       if (isMaskEditing() && (entry.tool === "fill" || entry.tool === "gradient")) {
         engine.setMaskEditing?.(false);
+        maskChanged = true;
       }
     }
     // Immediate: dock context + cursor/size ring so the tool feels selected now.
-    // Visibility stays with pointermove (touch keeps the ring hidden).
     const params = engine.getParams();
     const context = dockContext();
-    if (dockRight) dockRight.dataset.context = context;
+    if (dockRight && dockRight.dataset.context !== context) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
     if (filledInput && entry.tool) filledInput.checked = params.filled;
     brushCursor.setTool(params.tool);
     brushCursor.setSize(params.size);
     setToolMenu(false);
-    scheduleToolbarSync();
+    if (maskChanged) renderLayers({ thumbs: false });
+    scheduleToolSwitchSync();
   }
 
   // Initial push: engine colours and the saved recent ring onto the bridge.
@@ -1046,8 +1129,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       colorUiRaf = 0;
     }
     pendingColorSnap = null;
-    bridge.ui.colorPair = colorPair.getSnapshot();
-    engine.setParams({ color: colorPair.foreground, color2: colorPair.background });
+    const nextPair = colorPair.getSnapshot();
+    const curPair = bridge.ui.colorPair;
+    if (
+      curPair.foreground !== nextPair.foreground ||
+      curPair.background !== nextPair.background ||
+      curPair.activeSlot !== nextPair.activeSlot ||
+      curPair.activeColor !== nextPair.activeColor
+    ) {
+      bridge.ui.colorPair = nextPair;
+    }
+    if (params.color !== colorPair.foreground || params.color2 !== colorPair.background) {
+      engine.setParams({ color: colorPair.foreground, color2: colorPair.background });
+    }
     if (filledInput) filledInput.checked = params.filled;
     bridge.ui.brushSize = params.size;
     bridge.ui.tolerance = params.tolerance;
@@ -1168,6 +1262,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     }
     autosave.schedule();
+    layerPixelsDirty = true;
     renderLayers({ thumbs: false });
     selectionOverlay?.sync();
   }
@@ -1226,8 +1321,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       if (icon) setIcon(icon, hidden ? "fullscreen_exit" : "fullscreen");
     }
     requestAnimationFrame(() => {
+      lastResizeKey = "";
       engine.resizeToStage(stage);
       viewport.refreshBase();
+      tileViewport?.invalidateLayout();
     });
   }
 
@@ -1292,6 +1389,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   canvasPointer = createCanvasPointer({
     canvas,
+    tileCanvas,
     stage,
     viewport,
     engine,
@@ -1382,6 +1480,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   canvas.addEventListener("pointermove", onCursorMove);
   canvas.addEventListener("pointerleave", onCursorLeave);
+  tileCanvas?.addEventListener("pointermove", onCursorMove);
+  tileCanvas?.addEventListener("pointerleave", onCursorLeave);
   stage.addEventListener("wheel", onWheel, { passive: false });
   zoomBadge?.addEventListener("dblclick", () => {
     fit();
@@ -2031,21 +2131,48 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onBlur);
 
-  // Window resizes refit the layout; the viewport keeps the absolute zoom so a
-  // resize never silently zooms the artwork out from under the user.
-  const onResize = () => {
+  // Window resizes refit the layout; coalesced to one rAF and skipped when stage
+  // dimensions and chrome did not actually change (prevents resume double work).
+  const applyResize = () => {
+    resizeRaf = 0;
+    const key = `${stage.clientWidth}x${stage.clientHeight}|${document.documentElement.dataset.chrome ?? ""}`;
+    if (key === lastResizeKey) return;
+    lastResizeKey = key;
     engine.resizeToStage(stage);
     viewport.refreshBase();
+    tileViewport?.invalidateLayout();
     edgeSliders?.place();
     selectionOverlay?.sync();
   };
+  const onResize = () => {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(applyResize);
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      cancelLayerThumbIdle();
+      if (pendingHistory.length > 0) {
+        void flushPendingHistory().catch(() => {
+          /* best-effort flush before mobile suspend */
+        });
+      }
+      return;
+    }
+    // Foreground resume: let the first frames stay interactive before idle jobs run.
+    resumeQuietUntil = performance.now() + 250;
+    if (tileViewport?.isActive()) {
+      tileViewport.invalidateLayout();
+    }
+  };
   window.addEventListener("resize", onResize);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   // Crossing the narrow threshold changes the stage width without a second resize.
   const unwatchChrome = watchChrome(() => onResize());
 
   syncToolbarFromEngine();
   fit();
   if (savedView) viewport.restore(savedView);
+  lastResizeKey = `${stage.clientWidth}x${stage.clientHeight}|${document.documentElement.dataset.chrome ?? ""}`;
 
   return () => {
     paintDodge.end();
@@ -2056,20 +2183,29 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("blur", onBlur);
     window.removeEventListener("resize", onResize);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     unwatchChrome();
     canvas.removeEventListener("pointermove", onCursorMove);
     canvas.removeEventListener("pointerleave", onCursorLeave);
+    tileCanvas?.removeEventListener("pointermove", onCursorMove);
+    tileCanvas?.removeEventListener("pointerleave", onCursorLeave);
     stage.removeEventListener("wheel", onWheel);
     gestures.destroy();
     brushCursor.destroy();
     viewport.destroy();
+    tileViewport?.destroy();
+    tiledCore.attachTileViewport?.(null);
     edgeSliders?.close();
+    if (resizeRaf) cancelAnimationFrame(resizeRaf);
+    resizeRaf = 0;
     if (sizeUiRaf) cancelAnimationFrame(sizeUiRaf);
     pendingSizeUi = null;
     if (colorUiRaf) cancelAnimationFrame(colorUiRaf);
     pendingColorSnap = null;
     if (toolbarSyncRaf) cancelAnimationFrame(toolbarSyncRaf);
     toolbarSyncRaf = 0;
+    if (toolSwitchSyncRaf) cancelAnimationFrame(toolSwitchSyncRaf);
+    toolSwitchSyncRaf = 0;
     cancelLayerThumbIdle();
     colorPair.persistNow();
     delete document.documentElement.dataset.layoutEdit;

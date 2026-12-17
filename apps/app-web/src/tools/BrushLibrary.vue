@@ -11,7 +11,7 @@ SPDX-License-Identifier: MPL-2.0
  * tool's second click and from the chrome "笔刷库" button. An export mode
  * turns card clicks into a multi-select whose picks go to `exportBrushes`.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { iconHtml } from "../icons";
 import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "../board/board-ui";
@@ -38,6 +38,8 @@ const CATEGORIES: BrushCategory[] = [
 ];
 
 const isOpen = ref(false);
+/** Stays true after first open so reopening reuses DOM instead of remounting cards. */
+const mountedOnce = ref(false);
 const categoryId = ref("all");
 const query = ref("");
 const exportMode = ref(false);
@@ -59,14 +61,15 @@ const panelStyle = ref<{
 });
 
 const PLACE_GAP_PX = 8;
+let placeRaf = 0;
 
-/** True when an element is laid out with a non-empty box. */
-function isLaidOut(el: HTMLElement | null | undefined): boolean {
-  if (!el) return false;
-  const style = getComputedStyle(el);
-  if (style.display === "none" || style.visibility === "hidden") return false;
+/** Returns an element's box when it is visibly laid out, avoiding duplicate rect reads. */
+function laidOutRect(el: HTMLElement | null | undefined): DOMRect | null {
+  if (!el) return null;
   const rect = el.getBoundingClientRect();
-  return rect.width >= 1 && rect.height >= 1;
+  if (rect.width < 1 || rect.height < 1) return null;
+  if (getComputedStyle(el).visibility === "hidden") return null;
+  return rect;
 }
 
 /** Every brush entry, including ones imported after startup. */
@@ -125,9 +128,8 @@ function place(): void {
   const float = document.documentElement.dataset.chrome === "float";
 
   const dock = document.getElementById("dockLeft");
-  const dockRect = dock?.getBoundingClientRect();
-  const dockOpen = Boolean(dock && isLaidOut(dock) && (dockRect?.width ?? 0) > 1);
-  const left = (dockOpen ? dockRect!.right : viewLeft + 56) + gap;
+  const dockRect = laidOutRect(dock);
+  const left = (dockRect ? dockRect.right : viewLeft + 56) + gap;
 
   if (!float) {
     // Desktop: fixed-width sheet beside the dock, height capped to the viewport.
@@ -148,19 +150,24 @@ function place(): void {
 
   // Phone / float: fill the canvas band around chrome.
   const right = viewRight - gap;
-  const puck = document.querySelector<HTMLElement>("#mobilePalettePuck, .mobile-palette-puck");
-  const cluster = document.querySelector<HTMLElement>(".studio-cluster");
+  const puckRect = laidOutRect(
+    document.querySelector<HTMLElement>("#mobilePalettePuck, .mobile-palette-puck"),
+  );
+  const clusterRect = puckRect
+    ? null
+    : laidOutRect(document.querySelector<HTMLElement>(".studio-cluster"));
   let top = viewTop + gap;
-  if (isLaidOut(puck)) top = puck!.getBoundingClientRect().bottom + gap;
-  else if (isLaidOut(cluster)) top = cluster!.getBoundingClientRect().bottom + gap;
+  if (puckRect) top = puckRect.bottom + gap;
+  else if (clusterRect) top = clusterRect.bottom + gap;
 
   let bottom = viewBottom - gap;
   let shortcutTop = Infinity;
   for (const el of document.querySelectorAll<HTMLElement>(
     ".canvas-corner.is-bottom-left, .canvas-corner.is-bottom-right, #mobileCornerLeft",
   )) {
-    if (!isLaidOut(el)) continue;
-    shortcutTop = Math.min(shortcutTop, el.getBoundingClientRect().top);
+    const rect = laidOutRect(el);
+    if (!rect) continue;
+    shortcutTop = Math.min(shortcutTop, rect.top);
   }
   if (Number.isFinite(shortcutTop)) bottom = Math.min(bottom, shortcutTop - gap);
 
@@ -175,11 +182,22 @@ function place(): void {
   };
 }
 
-/** Shows the panel; category state survives a close/open cycle. */
+/** Coalesces viewport resizes while the library is open; skips work when closed. */
+function onViewportPlace(): void {
+  if (!isOpen.value) return;
+  if (placeRaf) return;
+  placeRaf = requestAnimationFrame(() => {
+    placeRaf = 0;
+    if (isOpen.value) place();
+  });
+}
+
+/** Shows the panel; computes placement before reveal to avoid double-layout jump. */
 function open(): void {
   if (isOpen.value) return;
+  place();
+  mountedOnce.value = true;
   isOpen.value = true;
-  void nextTick(place);
 }
 
 /** Hides the panel and leaves export mode. */
@@ -262,18 +280,20 @@ function onDocKey(event: KeyboardEvent): void {
 onMounted(() => {
   document.addEventListener("pointerdown", onDocPointer, true);
   document.addEventListener("keydown", onDocKey, true);
-  window.addEventListener("resize", place);
-  window.visualViewport?.addEventListener("resize", place);
-  window.visualViewport?.addEventListener("scroll", place);
+  window.addEventListener("resize", onViewportPlace);
+  window.visualViewport?.addEventListener("resize", onViewportPlace);
+  window.visualViewport?.addEventListener("scroll", onViewportPlace);
   props.bridge.apis.library = { open, close, toggle, startExport, refresh };
 });
 
 onBeforeUnmount(() => {
+  if (placeRaf) cancelAnimationFrame(placeRaf);
+  placeRaf = 0;
   document.removeEventListener("pointerdown", onDocPointer, true);
   document.removeEventListener("keydown", onDocKey, true);
-  window.removeEventListener("resize", place);
-  window.visualViewport?.removeEventListener("resize", place);
-  window.visualViewport?.removeEventListener("scroll", place);
+  window.removeEventListener("resize", onViewportPlace);
+  window.visualViewport?.removeEventListener("resize", onViewportPlace);
+  window.visualViewport?.removeEventListener("scroll", onViewportPlace);
   if (props.bridge.apis.library) props.bridge.apis.library = undefined;
 });
 </script>
@@ -282,7 +302,8 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <Transition name="ui-expand-popover">
     <div
-      v-if="isOpen"
+      v-if="mountedOnce"
+      v-show="isOpen"
       ref="panelEl"
       class="brush-library"
       role="dialog"

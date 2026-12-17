@@ -41,7 +41,9 @@ export type CanvasViewportOptions = {
   surface: HTMLElement;
   /** Canvas whose backing-store size defines the document size. */
   canvas: HTMLCanvasElement;
-  /** Called after every transform change with a copy of the state. */
+  /** Called synchronously right after writing the surface transform (same frame). */
+  onTransform?: (state: CanvasViewState) => void;
+  /** Called after every transform change with a copy of the state (coalesced to rAF). */
   onChange?: (state: CanvasViewState) => void;
   minScale?: number;
   maxScale?: number;
@@ -281,6 +283,7 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
       `translate3d(${view.panX}px, ${view.panY}px, 0) ` +
       `rotate(${view.rotation}rad) scale(${next.ratio})`;
     syncClip();
+    options.onTransform?.(view);
     // Coalesce chrome updates (zoom badge / brush ring) to one frame.
     pendingNotify = { ...view };
     if (!notifyRaf) {

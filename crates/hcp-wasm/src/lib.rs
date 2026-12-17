@@ -71,6 +71,19 @@ mod bind {
         hcp_file::hcpcan_json(request_json)
     }
 
+    /// Creates a draft `.hcpcan` zip directly from raw `HCPD` bytes (no base64/JSON).
+    #[wasm_bindgen]
+    pub fn file_hcpcan_create_draft(
+        document_id: &str,
+        width: u32,
+        height: u32,
+        background: &str,
+        document: &[u8],
+    ) -> Vec<u8> {
+        hcp_file::create_draft_zip_bytes(document_id, width, height, background, document)
+            .unwrap_or_default()
+    }
+
     /// Encodes or decodes a PSD subset for import/export (not default save).
     #[wasm_bindgen]
     pub fn file_psd(request_json: &str) -> String {
@@ -468,6 +481,26 @@ mod bind {
             return Vec::new();
         };
         session.layer_rgba(id).unwrap_or_default()
+    }
+
+    /// Downsampled straight RGBA thumbnail of one paint layer:
+    /// `[width_u32_le, height_u32_le, rgba...]`. Empty when missing or a group.
+    #[wasm_bindgen]
+    pub fn core_layer_thumb(id: &str, max_size: u32) -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let Some((w, h, rgba)) = session.layer_thumb_rgba(id, max_size) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(8 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        out
     }
 
     /// Paper color as `#rrggbb`. Empty when no session is open.
