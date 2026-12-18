@@ -60,6 +60,12 @@ const showTolerance = computed(() => {
   return tool === "fill" || tool === "selectWand";
 });
 
+/** Rectangle and ellipse share the fill checkbox, placed with the other canvas bars. */
+const showFilled = computed(() => {
+  const tool = findEntry(props.bridge.ui.activeEntryId)?.tool;
+  return tool === "rect" || tool === "ellipse";
+});
+
 /** Thumb position for the current tolerance, as a percent of the track. */
 const toleranceFill = computed(() => `${((props.bridge.ui.tolerance - 1) / 254) * 100}%`);
 
@@ -241,16 +247,11 @@ defineExpose({ rootEl });
           </div>
           <MobilePalette :bridge="bridge" />
           <SelectionBar :bridge="bridge" />
+          <label class="filled-bar" :class="{ 'is-on': showFilled }">
+            <input id="filledInput" type="checkbox" checked />
+            <span>矩形 / 圆形填充</span>
+          </label>
           <div class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }">
-            <button
-              type="button"
-              class="tolerance-fold"
-              :aria-expanded="!toleranceCollapsed"
-              :aria-label="toleranceCollapsed ? '展开容差' : '收起容差'"
-              @click="toggleToleranceFold"
-            >
-              <span v-html="iconHtml(toleranceCollapsed ? 'chevron_left' : 'chevron_right')"></span>
-            </button>
             <span class="tolerance-bar-label">容差</span>
             <div
               class="tolerance-fold-slot ui-expand is-fold"
@@ -286,6 +287,15 @@ defineExpose({ rootEl });
               @click="toggleSampleMode"
             >
               <span v-html="iconHtml(sampleModeIcon)"></span>
+            </button>
+            <button
+              type="button"
+              class="tolerance-fold"
+              :aria-expanded="!toleranceCollapsed"
+              :aria-label="toleranceCollapsed ? '展开容差' : '收起容差'"
+              @click="toggleToleranceFold"
+            >
+              <span v-html="iconHtml(toleranceCollapsed ? 'chevron_right' : 'chevron_left')"></span>
             </button>
           </div>
           <div class="canvas-column">
@@ -328,12 +338,6 @@ defineExpose({ rootEl });
               </div>
               <div id="colorPickerMount"><ColorPickerPanel :bridge="bridge" /></div>
               <!-- Recent colors live in the artistic picker history strip; size is the S edge slider. -->
-              <div class="tool-opts">
-                <label class="brush-size-row filled-row">
-                  <input id="filledInput" type="checkbox" checked />
-                  <span>矩形 / 圆形填充</span>
-                </label>
-              </div>
               <details class="brush-pack">
                 <summary class="brush-pack-summary">笔刷包</summary>
                 <div class="brush-pack-row">

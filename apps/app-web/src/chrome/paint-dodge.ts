@@ -25,6 +25,7 @@ const GROUP_SELECTORS = [
   ".mobile-palette",
   ".mobile-palette-puck",
   ".tolerance-bar.is-on",
+  ".filled-bar.is-on",
   ".canvas-corner",
   ".canvas-zoom-badge",
   ".mobile-corner-left",
