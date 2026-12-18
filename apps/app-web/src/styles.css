@@ -3644,9 +3644,10 @@ html[data-debug="1"] .engine-switch {
 .settings-dialog {
   display: flex;
   flex-direction: column;
-  width: 720px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 64px);
+  /* Fixed card size. Divide by --shell-scale because this dialog is teleported
+     into the scaled body, while vw/dvh stay in unscaled viewport pixels. */
+  width: min(720px, calc((100vw - 32px) / var(--shell-scale, 1)));
+  height: min(640px, calc((100dvh - 48px) / var(--shell-scale, 1)));
   background: var(--ui-panel);
   color: var(--ui-text);
   border: 1px solid var(--ui-line-strong);
@@ -3670,7 +3671,8 @@ html[data-debug="1"] .engine-switch {
 
 .settings-main {
   display: flex;
-  min-height: 320px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -3681,6 +3683,7 @@ html[data-debug="1"] .engine-switch {
   width: 128px;
   padding: 10px 8px;
   border-right: 1px solid var(--ui-line);
+  overflow: auto;
 }
 
 .settings-nav-item {
