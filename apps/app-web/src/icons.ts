@@ -407,6 +407,9 @@ const MATERIAL_SVG: Record<string, string> = {
   tag: lucideSvgHtml(
     `<rect width="18" height="18" x="3" y="3" rx="3"/>`,
   ),
+  keyboard: lucideSvgHtml(
+    `<rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.001"/><path d="M10 8h.001"/><path d="M14 8h.001"/><path d="M18 8h.001"/><path d="M8 12h.001"/><path d="M12 12h.001"/><path d="M16 12h.001"/><path d="M7 16h10"/>`,
+  ),
   spray_can: SVG_SPRAY_CAN,
   droplet: SVG_DROPLET,
   /** Droplet over one sheet — fill / wand sampling the current layer only. */

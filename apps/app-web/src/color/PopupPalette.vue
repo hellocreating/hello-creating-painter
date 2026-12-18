@@ -5,7 +5,7 @@ SPDX-License-Identifier: MPL-2.0
 -->
 
 <!--
-  Vue port of popup-palette.ts: the right-click radial palette over the canvas
+  Vue port of popup-palette.ts: the radial palette over the canvas
   stage — tool ring, recent-color ring, fg/bg swatches, and a compact picker
   surface at the center. Everything renders from the bridge, so no manual
   refresh calls are needed; the controller steers it via bridge.apis.popup.
@@ -167,22 +167,18 @@ const onDocKey = (event: KeyboardEvent): void => {
   close();
 };
 
-/** Any document contextmenu closes an open palette. */
+/**
+ * A contextmenu outside the canvas closes an open palette.
+ * A right-click on the canvas is handled by the shortcut dispatcher, which
+ * moves the palette; stopping that event here would close it and never reopen.
+ */
 const onDocContext = (event: MouseEvent): void => {
   if (!open.value) return;
+  const stage = document.getElementById("canvasStage");
+  if (stage?.contains(event.target as Node)) return;
   event.preventDefault();
   event.stopPropagation();
   close();
-};
-
-/** A right-click on the canvas stage opens the palette at the pointer. */
-const onStageContext = (event: MouseEvent): void => {
-  const stage = document.getElementById("canvasStage");
-  if (!stage || !stage.contains(event.target as Node)) return;
-  if (open.value) return;
-  event.preventDefault();
-  event.stopPropagation();
-  openAt(event.clientX, event.clientY);
 };
 
 onMounted(() => {
@@ -190,14 +186,12 @@ onMounted(() => {
   // previous palette before the stage handler opens the new one.
   document.addEventListener("keydown", onDocKey, true);
   document.addEventListener("contextmenu", onDocContext, true);
-  document.addEventListener("contextmenu", onStageContext, true);
-  props.bridge.apis.popup = { isOpen: () => open.value, close };
+  props.bridge.apis.popup = { isOpen: () => open.value, close, openAt };
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onDocKey, true);
   document.removeEventListener("contextmenu", onDocContext, true);
-  document.removeEventListener("contextmenu", onStageContext, true);
   props.bridge.apis.popup = undefined;
 });
 </script>
