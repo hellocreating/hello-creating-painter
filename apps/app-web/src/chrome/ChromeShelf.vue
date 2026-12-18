@@ -174,6 +174,11 @@ function isItemActive(item: ChromeItem): boolean {
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
 }
 
+/** True when the current tool is one of the shelved buttons, so the shelf button can show the same left stripe. */
+const shelfHoldsActive = computed(() =>
+  shelfItems.value.some((id) => isItemActive(itemOf(id))),
+);
+
 /** True when a second tap opens the tool-rail flyout (multi-entry groups). */
 function hasFlyout(id: ChromeItemId): boolean {
   const group = findGroup(id);
@@ -634,7 +639,7 @@ function cleanupTouchDrag(): void {
     ref="shelfBtnEl"
     type="button"
     class="tool-rail-btn chrome-shelf-btn"
-    :class="{ 'is-drop': dropTarget === 'shelf-btn' }"
+    :class="{ 'is-drop': dropTarget === 'shelf-btn', 'is-active': shelfHoldsActive }"
     data-chrome-shelf="1"
     aria-label="收纳"
     data-tooltip="收纳"
