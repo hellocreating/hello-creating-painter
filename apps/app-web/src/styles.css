@@ -3933,6 +3933,18 @@ html[data-chrome="float"] .tolerance-bar.is-on {
   }
 }
 
+/* Beside the puck the bar fits and covers nothing, so the fold control stays hidden
+   and a remembered collapsed state cannot leave the slider shut with no way back. */
+@media (min-width: 641px) {
+  html[data-chrome="float"] .tolerance-bar .tolerance-fold {
+    display: none;
+  }
+
+  html[data-chrome="float"] .tolerance-bar .tolerance-fold-slot.ui-expand.is-fold {
+    grid-template-rows: 1fr;
+  }
+}
+
 .tolerance-fold {
   display: inline-flex;
   flex: none;
@@ -3962,6 +3974,15 @@ html[data-chrome="float"] .tolerance-bar.is-on {
   flex: none;
   align-self: stretch;
   display: grid;
+}
+
+/* The stretched slot is taller than the track; center the slider with the label. */
+.tolerance-fold-slot .ui-expand-fold-inner {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  /* Thumb hangs 8px past each end of the track; keep it inside the clipped fold. */
+  padding: 0 8px;
 }
 
 .tolerance-bar-label {
