@@ -14,6 +14,7 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import PressureSettings from "../canvas/PressureSettings.vue";
+import ShortcutSettings from "./ShortcutSettings.vue";
 import { iconHtml } from "../icons";
 import ThemeToggle from "./ThemeToggle.vue";
 import { rotationSnapSettings } from "../canvas/rotation-snap";
@@ -31,6 +32,11 @@ type SettingsCategory = { id: string; label: string; icon: string };
 /** Board-only entries need the bridge; the gallery gets app-wide settings only. */
 const props = defineProps<{ bridge?: BoardBridge }>();
 
+/** True on desktop UA so phone/tablet settings stay shorter. */
+const isDesktop = computed(
+  () => typeof document !== "undefined" && document.documentElement.dataset.platform === "desktop",
+);
+
 /** Registered categories; new settings areas append here. */
 const CATEGORIES = computed<SettingsCategory[]>(() => {
   const list: SettingsCategory[] = [];
@@ -38,6 +44,7 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
     list.push({ id: "brush", label: "画笔", icon: "brush" });
     list.push({ id: "layout", label: "布局", icon: "tune" });
     list.push({ id: "canvas", label: "画布", icon: "screen_rotation" });
+    if (isDesktop.value) list.push({ id: "shortcuts", label: "快捷键", icon: "keyboard" });
   }
   list.push({ id: "appearance", label: "外观", icon: "contrast" });
   if (!props.bridge) list.push({ id: "app", label: "应用", icon: "download" });
@@ -82,16 +89,11 @@ function onInstallPwa(): void {
   void promptPwaInstall();
 }
 
-/** Desktop setting: which widget sits in the right-click radial palette center. */
+/** Desktop setting: which widget sits in the radial palette center. */
 function onPopupShapeChange(event: Event): void {
   const shape = (event.target as HTMLSelectElement).value as PopupPickerShape;
   props.bridge?.actions.color?.setPopupShape(shape);
 }
-
-/** True on desktop UA so phone/tablet settings stay shorter. */
-const isDesktop = computed(
-  () => typeof document !== "undefined" && document.documentElement.dataset.platform === "desktop",
-);
 
 watch(open, async (isOpen) => {
   if (isOpen) {
@@ -154,6 +156,7 @@ onBeforeUnmount(() => {
               </p>
               <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
             </section>
+            <ShortcutSettings v-else-if="active === 'shortcuts'" />
             <section v-else-if="active === 'canvas'" class="settings-section">
               <h3 class="settings-section-title">角度吸附</h3>
               <p class="settings-section-text">

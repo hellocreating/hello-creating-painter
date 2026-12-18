@@ -600,7 +600,7 @@ SPDX-License-Identifier: MPL-2.0
 | 记住偏好 | 下次进入文档沿用上次的全屏偏好 |
 | 注意力离开时暂停 | 切到别的应用时，动画/回放暂停 |
 
-**HCP 落点**：设置菜单「全屏」调用浏览器 Fullscreen API（含 Safari 的 webkit 前缀），并收起界面。iPhone Safari 没有页面全屏，只收起界面。四指点按仍只收起界面。全屏态下画布占比 ≥ 95%。
+**HCP 落点**：设置菜单「全屏」调用浏览器 Fullscreen API（含 Safari 的 webkit 前缀），绘画界面保持可见。iPhone Safari 没有页面全屏，按钮不改变当前界面。四指点按只收起界面；收起后画布占比 ≥ 95%，并留「显示界面」出口。
 
 ---
 

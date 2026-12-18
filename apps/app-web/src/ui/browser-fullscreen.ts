@@ -5,7 +5,7 @@
 /**
  * Browser fullscreen with the prefixes still required by older Safari, Edge,
  * and Chromium shells such as Huawei Browser. iPhone Safari has no element
- * fullscreen, so callers treat a false result as "hide the app chrome only".
+ * fullscreen, so callers leave the windowed layout unchanged when this returns false.
  */
 
 type FullscreenDocument = Document & {
