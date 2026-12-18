@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Re:Earth and contributors
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //! Stroke engine — port of libmypaint's `mypaint_brush_stroke_to`.
 //!
 //! Pipeline per event:

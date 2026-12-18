@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2013-2023 Cole Bemis
+// SPDX-FileCopyrightText: Lucide Contributors
 //
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: MPL-2.0 AND ISC AND MIT
 
 /**
  * Tool / chrome icons.
