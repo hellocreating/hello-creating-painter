@@ -1523,7 +1523,7 @@ button.color-pair-slot.is-active {
 }
 
 .collab-topbar .ui-toggle-btn {
-  display: none;
+  display: inline-flex;
 }
 
 .ui-restore-badge {
@@ -1586,9 +1586,15 @@ button.color-pair-slot.is-active {
   pointer-events: none;
 }
 
-/* 三列全部压到 0 才会把宽度还给画布；窄屏本来就是两列，结果一致。 */
+/* Dock shell: side columns go to 0 so the canvas, in column 2, takes the row. */
 .hcp-shell[data-ui-hidden="true"] #collabWorkspace {
   grid-template-columns: 0 1fr 0;
+}
+
+/* Float shell puts the canvas in column 1. Keeping the three-column collapse would zero that column. */
+html[data-chrome="float"] .hcp-shell[data-ui-hidden="true"] #collabWorkspace,
+html[data-handset="1"] .hcp-shell[data-ui-hidden="true"] #collabWorkspace {
+  grid-template-columns: 1fr;
 }
 
 .hcp-shell[data-ui-hidden="true"] #dockLeft {
@@ -1614,10 +1620,6 @@ html[data-chrome="float"] {
   #mobileUndoBtn,
   #mobileRedoBtn {
     display: none;
-  }
-
-  .collab-topbar .ui-toggle-btn {
-    display: inline-flex;
   }
 
   .mobile-corner-left {

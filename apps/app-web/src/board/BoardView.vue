@@ -218,7 +218,7 @@ defineExpose({ rootEl });
                 <span v-html="iconHtml('settings')"></span>
               </button>
               <div id="topbarMoreMenu" class="topbar-more-menu ui-expand is-sheet" data-expand="closed">
-                <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
+                <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
                   <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
                 <button type="button" id="exportBtn" class="ws-btn" data-tooltip="选择格式并下载当前作品" aria-label="导出">
