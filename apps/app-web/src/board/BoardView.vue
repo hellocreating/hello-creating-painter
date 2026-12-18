@@ -178,6 +178,8 @@ defineExpose({ rootEl });
           </label>
         </div>
       </header>
+      <!-- Dock S/O: filled by edge-sliders from the saved hcp-so-bars slots. -->
+      <div id="soToolbar" class="so-toolbar" role="toolbar" aria-label="粗细和不透明度"></div>
       <div id="layoutEditBar" class="layout-edit-bar" :hidden="!bridge.ui.layoutEdit">
         <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。点画布三个角的按钮，可以填入撤销、重做或切换橡皮/笔。此状态下不能绘画。</p>
         <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
@@ -188,15 +190,6 @@ defineExpose({ rootEl });
         <aside id="dockLeft" data-dock-slot="left">
           <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
-          <!-- 画世界 Pro S/O：桌面左栏常驻；浮窗轨在工具下方空间够时才显示。 -->
-          <div id="proRailSliders" class="pro-rail-sliders" hidden aria-hidden="true">
-            <div class="pro-rail-track" data-edge="size">
-              <button type="button" class="pro-rail-thumb" data-edge="size" aria-label="粗细"><span class="pro-rail-glyph" aria-hidden="true">S</span></button>
-            </div>
-            <div class="pro-rail-track" data-edge="opacity">
-              <button type="button" class="pro-rail-thumb" data-edge="opacity" aria-label="可见度"><span class="pro-rail-glyph" aria-hidden="true">O</span></button>
-            </div>
-          </div>
           <button type="button" class="dock-collapse" data-dock-collapse="left" aria-label="收起工具轨">
             <span class="dock-collapse-icon" v-html="iconHtml('chevron_left')"></span>
           </button>
@@ -364,6 +357,23 @@ defineExpose({ rootEl });
         </aside>
 
         <MobileLayers :bridge="bridge" />
+
+        <!-- Float S/O sits outside the tool scroller so a collapsed rail still leaves both buttons. -->
+        <div id="soFloat" class="so-float">
+          <button type="button" class="so-virtual" data-so="size" aria-label="粗细">
+            <span class="so-virtual-mark" aria-hidden="true">S</span>
+            <span class="so-virtual-value" data-so-value>8</span>
+          </button>
+          <button type="button" class="so-virtual" data-so="opacity" aria-label="不透明度">
+            <span class="so-virtual-mark" aria-hidden="true">O</span>
+            <span class="so-virtual-value" data-so-value>100%</span>
+          </button>
+          <div id="soPrecise" class="so-precise" hidden>
+            <span data-so-precise-label>粗细</span>
+            <input type="range" data-so-precise-range min="0" max="1000" step="1" aria-label="粗细" />
+            <input type="number" data-so-precise-num min="1" max="128" step="1" aria-label="精确数值" />
+          </div>
+        </div>
 
         <div id="mobileSizeBar" class="mobile-size-bar">
           <input id="handsetBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />

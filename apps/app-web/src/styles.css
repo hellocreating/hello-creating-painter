@@ -1633,7 +1633,9 @@ button.color-pair-slot.is-active {
 .canvas-corner,
 .mobile-panel-rail,
 .mobile-corner-left,
-.mobile-size-bar {
+.mobile-size-bar,
+.so-toolbar,
+.so-float {
   transition: opacity var(--ui-dur) var(--ui-ease), visibility var(--ui-dur) var(--ui-ease);
 }
 
@@ -1648,7 +1650,9 @@ button.color-pair-slot.is-active {
 .hcp-shell[data-ui-hidden="true"] .canvas-corner,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
 .hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
-.hcp-shell[data-ui-hidden="true"] .mobile-size-bar {
+.hcp-shell[data-ui-hidden="true"] .mobile-size-bar,
+.hcp-shell[data-ui-hidden="true"] .so-toolbar,
+.hcp-shell[data-ui-hidden="true"] .so-float {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -4476,7 +4480,7 @@ html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"][data-dock-ri
 }
 
 /* 浮窗左轨：左缘贴紧屏幕左边（响应式也不留缝），高度跟工具走，避免整列空壳。
-   Pro 滑块开启时拉满到下边，把剩余高度交给 S/O 胶囊。 */
+   底部留给 S/O 按钮，工具再多也不会把按钮挤出屏幕。 */
 html[data-chrome="float"] #dockLeft,
 html[data-handset="1"] #dockLeft {
   display: flex;
@@ -4487,7 +4491,7 @@ html[data-handset="1"] #dockLeft {
   bottom: auto;
   width: var(--ui-rail-w);
   height: max-content;
-  max-height: calc(100% - 16px);
+  max-height: calc(100% - 16px - 2 * var(--ui-hit-touch) - 20px);
   z-index: var(--ui-z-dock);
   overflow-x: hidden;
   overflow-y: auto;
@@ -4498,21 +4502,6 @@ html[data-handset="1"] #dockLeft {
   box-shadow: var(--ui-shadow-2);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-}
-
-html[data-chrome="float"] #dockLeft.is-pro-sliders,
-html[data-handset="1"] #dockLeft.is-pro-sliders {
-  bottom: 8px;
-  height: auto;
-  max-height: none;
-  overflow: hidden;
-}
-
-html[data-chrome="float"] #dockLeft.is-pro-sliders #toolRailMount,
-html[data-chrome="float"] #dockLeft.is-pro-sliders #chromeShelfMount,
-html[data-handset="1"] #dockLeft.is-pro-sliders #toolRailMount,
-html[data-handset="1"] #dockLeft.is-pro-sliders #chromeShelfMount {
-  flex: 0 0 auto;
 }
 
 html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
@@ -4693,21 +4682,6 @@ html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
 }
 
-/* Pro S/O capsules replace Sketchbook edge tabs (desktop dock + roomy float). */
-html[data-slider-skin="pro"] .edge-sliders {
-  display: none;
-}
-
-/* Desktop dock chrome: give leftover column height to the S/O tracks. */
-html[data-chrome="dock"] #dockLeft.is-pro-sliders {
-  overflow: hidden;
-}
-
-html[data-chrome="dock"] #dockLeft.is-pro-sliders #toolRailMount,
-html[data-chrome="dock"] #dockLeft.is-pro-sliders #chromeShelfMount {
-  flex: 0 0 auto;
-}
-
 .chrome-shelf-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -4733,136 +4707,188 @@ html[data-chrome="dock"] #dockLeft.is-pro-sliders #chromeShelfMount {
   font-size: var(--ui-font-xs);
 }
 
-/* Two half-height tracks on the rail edge; only the tabs catch the pointer. */
-.edge-sliders {
-  position: fixed;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  width: 28px;
-  pointer-events: none;
-}
-
-.edge-track {
+/* Dock S/O bar sits under the title row. Hidden on float chrome. */
+.so-toolbar {
+  display: none;
   position: relative;
-  flex: 1 1 50%;
-  min-height: 0;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  color: var(--ui-text);
 }
 
-/* Faint guide line so each track reads as a slider lane. */
-.edge-track::before {
-  content: "";
-  position: absolute;
-  left: 4px;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--ui-text);
-  opacity: 0.16;
+html[data-chrome="dock"] .so-toolbar {
+  display: flex;
 }
 
-.edge-nub {
-  position: absolute;
-  left: 0;
-  bottom: 0;
+html[data-chrome="float"] .so-toolbar,
+html[data-handset="1"] .so-toolbar {
+  display: none;
+}
+
+.so-row {
   display: flex;
   align-items: center;
-  width: 28px;
-  height: 26px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.so-label {
+  flex: 0 0 auto;
+  font-size: var(--ui-font-xs);
+  color: var(--ui-muted);
+}
+
+.so-range {
+  width: 120px;
   margin: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: grab;
-  pointer-events: auto;
-  touch-action: none;
 }
 
-.edge-nub.is-active {
-  cursor: grabbing;
+.so-num {
+  width: 48px;
+  margin: 0;
+  padding: 2px 4px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-font-xs);
 }
 
-.edge-nub-tab {
-  width: 12px;
-  height: 22px;
-  border-radius: 0 5px 5px 0;
-  background: var(--ui-accent);
+.so-menu {
+  position: relative;
+  margin-left: auto;
+}
+
+.so-menu-btn {
+  min-width: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+  cursor: pointer;
+}
+
+.so-menu-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: var(--ui-z-sheet);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 120px;
+  padding: 8px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow-2);
+}
+
+.so-menu-pop[hidden] {
+  display: none;
+}
+
+.so-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--ui-font-xs);
+}
+
+.so-toolbar.is-disabled,
+.so-float.is-disabled {
+  opacity: 0.4;
   pointer-events: none;
 }
 
-.edge-nub[data-edge="opacity"] .edge-nub-tab {
-  background: var(--ui-text);
-  opacity: 0.55;
+.so-toolbar.is-dragging input,
+.so-float.is-dragging input,
+.so-precise.is-dragging input {
+  transition: none;
 }
 
-.edge-nub.is-active .edge-nub-tab {
-  width: 14px;
-  background: var(--ui-accent);
-  opacity: 1;
-}
-
-/* 画世界 Pro：浮窗轨下方 S / O 胶囊竖滑条（空间够才显示）。 */
-.pro-rail-sliders {
+/* Float S/O: two buttons at the rail's foot, outside the tool scroller. */
+.so-float {
   display: none;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  margin-top: 4px;
-  padding: 6px 7px 10px;
-  border-top: 1px solid var(--ui-line);
 }
 
-#dockLeft.is-pro-sliders .pro-rail-sliders {
+html[data-chrome="float"] .so-float,
+html[data-handset="1"] .so-float {
+  position: fixed;
+  left: env(safe-area-inset-left);
+  bottom: calc(8px + env(safe-area-inset-bottom));
+  z-index: var(--ui-z-dock);
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: var(--ui-rail-w);
+  align-items: center;
 }
 
-.pro-rail-track {
-  position: relative;
-  flex: 1 1 50%;
-  min-height: 48px;
-  border-radius: var(--ui-radius-pill);
-  background: color-mix(in srgb, var(--ui-panel-3) 88%, var(--ui-ink));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-line) 70%, transparent);
-}
-
-.pro-rail-thumb {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  z-index: 1;
-  display: inline-flex;
+.so-virtual {
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: var(--ui-hit-touch);
+  height: var(--ui-hit-touch);
   margin: 0;
   padding: 0;
-  border: 1.5px solid color-mix(in srgb, var(--ui-text) 75%, transparent);
-  /* Default mid-track; JS morphs top/bottom radii to nest into the pill caps. */
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--ui-panel) 92%, transparent);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel-2);
   color: var(--ui-text);
-  transform: translateX(-50%);
-  cursor: grab;
   touch-action: none;
-  pointer-events: auto;
+  cursor: ns-resize;
 }
 
-.pro-rail-thumb.is-active {
-  cursor: grabbing;
-  border-color: var(--ui-accent);
-  color: var(--ui-accent);
+html[data-platform="android"] .so-virtual,
+html[data-platform="harmony"] .so-virtual {
+  width: 48px;
+  height: 48px;
 }
 
-.pro-rail-glyph {
+.so-virtual-mark {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.02em;
   line-height: 1;
-  pointer-events: none;
-  user-select: none;
+}
+
+.so-virtual-value {
+  font-size: 10px;
+  line-height: 1.1;
+}
+
+.so-precise {
+  position: fixed;
+  z-index: var(--ui-z-sheet);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 220px;
+  padding: 8px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow-2);
+  color: var(--ui-text);
+}
+
+.so-precise[hidden] {
+  display: none;
+}
+
+.so-precise input[type="range"] {
+  width: 120px;
+}
+
+.so-precise input[type="number"] {
+  width: 48px;
 }
 
 /* Square readout: value in the corner, a circle for the current size or opacity. */
@@ -4890,7 +4916,8 @@ html[data-chrome="dock"] #dockLeft.is-pro-sliders #chromeShelfMount {
   transform: translate(-50%, -50%);
 }
 
-html[data-layout-edit="1"] .edge-sliders {
+html[data-layout-edit="1"] .so-toolbar,
+html[data-layout-edit="1"] .so-float {
   pointer-events: none;
 }
 

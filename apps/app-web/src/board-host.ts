@@ -1244,6 +1244,26 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
+   * True when the active tool uses diameter or stroke opacity.
+   * Fill, gradient, and the view tools leave the S/O chrome disabled.
+   */
+  function sizeChromeEnabled(): boolean {
+    const entry = findEntry(activeEntryId);
+    if (!entry || entry.viewportTool || !entry.tool) return false;
+    if (
+      entry.tool === "eyedropper" ||
+      entry.tool === "selectRect" ||
+      entry.tool === "selectLasso" ||
+      entry.tool === "selectWand" ||
+      entry.tool === "fill" ||
+      entry.tool === "gradient"
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Coalesced lightweight sync after tool/brush switches. Declared before
    * `applyEntry` — that path runs during mount and must not hit TDZ.
    */
@@ -1315,6 +1335,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const context = dockContext();
     if (dockRight && dockRight.dataset.context !== context) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
+    edgeSliders?.sync();
     if (filledInput && entry.tool) filledInput.checked = params.filled;
     brushCursor.setTool(params.tool);
     brushCursor.setSize(params.size);
@@ -1385,6 +1406,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setSize: (size) => applySize(String(size)),
     getOpacity: () => engine.getParams().opacity ?? 1,
     setOpacity: (opacity) => applyOpacity(opacity),
+    enabled: () => sizeChromeEnabled(),
   });
 
   // Restore the remembered brush preset so the rail icon matches the engine.
