@@ -828,6 +828,43 @@ button.color-pair-slot.is-active {
   white-space: nowrap;
 }
 
+/* Lock-alpha sits immediately left of the gear; it takes the row's free space. */
+.layer-alpha-lock-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-hit-pointer);
+  height: var(--ui-hit-pointer);
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+
+.layer-alpha-lock-btn:hover,
+.layer-alpha-lock-btn.is-on {
+  border-color: var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
+}
+
+.layer-alpha-lock-btn.is-on {
+  border-color: var(--ui-accent-line);
+  color: var(--ui-accent-strong);
+}
+
+.layer-alpha-lock-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.layer-alpha-lock-btn + .layer-settings-btn {
+  margin-left: 0;
+}
+
 /* Gear properties button pinned to the rightmost edge of every layer row. */
 .layer-settings-btn {
   display: inline-flex;
