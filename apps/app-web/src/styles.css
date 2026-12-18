@@ -3696,6 +3696,70 @@ html[data-debug="1"] .engine-switch {
   min-width: 8em;
 }
 
+/* Desktop shortcut page: two chords, a row reset, and file actions. */
+.shortcut-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.shortcut-file {
+  display: none;
+}
+
+.shortcut-message {
+  margin: 0 0 10px;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-sm);
+}
+
+.shortcut-category {
+  margin: 16px 0 6px;
+  font-size: var(--ui-font-sm);
+  font-weight: 700;
+  color: var(--ui-muted);
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 108px 108px auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.shortcut-label {
+  font-size: var(--ui-font-sm);
+}
+
+.shortcut-bind {
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 6px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcut-bind.is-capturing {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+.shortcut-reset {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
 /* 压感开关、灵敏度、曲线、实时读数与试笔区。 */
 .pressure-settings {
   display: flex;

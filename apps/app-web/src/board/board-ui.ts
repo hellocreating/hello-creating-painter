@@ -79,10 +79,12 @@ export type LayerStripApi = {
   closeDetail(): void;
 };
 
-/** Imperative surface of the right-click radial palette. */
+/** Imperative surface of the radial palette. */
 export type PopupApi = {
   isOpen(): boolean;
   close(): void;
+  /** Opens the palette at a client point. Ignored while a stroke is in flight. */
+  openAt(clientX: number, clientY: number): void;
 };
 
 /** Imperative surface of the mobile colour floater (puck + sheet). */
