@@ -252,15 +252,6 @@ defineExpose({ rootEl });
             <span>矩形 / 圆形填充</span>
           </label>
           <div class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }">
-            <button
-              type="button"
-              class="tolerance-fold"
-              :aria-expanded="!toleranceCollapsed"
-              :aria-label="toleranceCollapsed ? '展开容差' : '收起容差'"
-              @click="toggleToleranceFold"
-            >
-              <span v-html="iconHtml(toleranceCollapsed ? 'chevron_left' : 'chevron_right')"></span>
-            </button>
             <span class="tolerance-bar-label">容差</span>
             <div
               class="tolerance-fold-slot ui-expand is-fold"
@@ -296,6 +287,15 @@ defineExpose({ rootEl });
               @click="toggleSampleMode"
             >
               <span v-html="iconHtml(sampleModeIcon)"></span>
+            </button>
+            <button
+              type="button"
+              class="tolerance-fold"
+              :aria-expanded="!toleranceCollapsed"
+              :aria-label="toleranceCollapsed ? '展开容差' : '收起容差'"
+              @click="toggleToleranceFold"
+            >
+              <span v-html="iconHtml(toleranceCollapsed ? 'chevron_right' : 'chevron_left')"></span>
             </button>
           </div>
           <div class="canvas-column">

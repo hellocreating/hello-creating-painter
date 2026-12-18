@@ -4015,6 +4015,37 @@ html[data-chrome="float"] .filled-bar.is-on {
   display: flex;
 }
 
+/* Desktop dock: the bar sits above the canvas centre line.
+   The fold button leaves the bar and stays in the canvas top-right. */
+html[data-chrome="dock"] #dockCenter {
+  container-type: inline-size;
+}
+
+html[data-chrome="dock"] .tolerance-bar.is-on {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+
+html[data-chrome="dock"] .tolerance-bar.is-on:not(.is-collapsed) .tolerance-fold {
+  position: absolute;
+  top: 0;
+  left: calc(50cqw + 50% - 8px - 28px);
+  right: auto;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-panel-glass);
+  box-shadow: var(--ui-shadow-2);
+}
+
+html[data-chrome="dock"] .tolerance-bar.is-on.is-collapsed {
+  left: auto;
+  right: 8px;
+  transform: none;
+}
+
 html[data-chrome="float"] .tolerance-bar.is-on,
 html[data-chrome="float"] .filled-bar.is-on {
   top: calc(36px + 8px);
