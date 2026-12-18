@@ -4016,7 +4016,10 @@ html[data-chrome="float"] .filled-bar.is-on {
 }
 
 /* Desktop dock: the bar sits above the canvas centre line.
-   The fold button leaves the bar and stays in the canvas top-right. */
+   The fold button leaves the bar and stays in the canvas top-right.
+   width:max-content is required: left:50% otherwise caps an absolute
+   shrink-to-fit box at the remaining half of the canvas, and the sample
+   icon sticks out of the rounded end. */
 html[data-chrome="dock"] #dockCenter {
   container-type: inline-size;
 }
@@ -4024,6 +4027,7 @@ html[data-chrome="dock"] #dockCenter {
 html[data-chrome="dock"] .tolerance-bar.is-on {
   left: 50%;
   right: auto;
+  width: max-content;
   transform: translateX(-50%);
 }
 
@@ -4043,6 +4047,7 @@ html[data-chrome="dock"] .tolerance-bar.is-on:not(.is-collapsed) .tolerance-fold
 html[data-chrome="dock"] .tolerance-bar.is-on.is-collapsed {
   left: auto;
   right: 8px;
+  width: max-content;
   transform: none;
 }
 
