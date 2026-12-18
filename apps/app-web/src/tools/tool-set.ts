@@ -202,6 +202,8 @@ const groups: ToolGroup[] = [
     id: "brush",
     label: "画笔",
     defaultEntryId: "core.brush.round",
+    // The rail button stays the round-pen glyph. Flyout items keep their own icons.
+    railIconEntryId: "core.brush.round",
     entries: BRUSH_PRESETS.map((preset) => presetEntry(preset, PRESET_ICONS)),
   },
   {

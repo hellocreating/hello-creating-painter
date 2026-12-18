@@ -1409,7 +1409,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     enabled: () => sizeChromeEnabled(),
   });
 
-  // Restore the remembered brush preset so the rail icon matches the engine.
+  // Restore the remembered brush preset onto the engine.
   applyEntry(activeEntryId);
 
   /** Writes the debug status toast; a no-op outside debug builds. */
