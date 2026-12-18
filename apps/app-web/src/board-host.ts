@@ -1288,10 +1288,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   bridge.actions.applySize = (size) => applySize(String(size));
   bridge.actions.applyOpacity = (opacity) => applyOpacity(opacity);
   bridge.actions.applyTolerance = (tolerance) => applyTolerance(tolerance);
+  bridge.actions.applySampleAllLayers = (allLayers) => applySampleAllLayers(allLayers);
   bridge.actions.undo = () => performUndo();
   bridge.actions.redo = () => performRedo();
   bridge.actions.toggleBrushEraser = () => toggleBrushEraser();
   bridge.ui.tolerance = engine.getParams().tolerance;
+  bridge.ui.sampleAllLayers = readSampleAllLayers();
+  engine.setParams({ sampleAllLayers: bridge.ui.sampleAllLayers });
   bridge.actions.importBrushes = () => root.querySelector<HTMLButtonElement>("#brushImportBtn")?.click();
   bridge.actions.exportBrushes = (entryIds) => exportBrushPackage(entryIds);
 
@@ -1365,6 +1368,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     bridge.ui.brushSize = params.size;
     bridge.ui.brushOpacity = params.opacity ?? 1;
     bridge.ui.tolerance = params.tolerance;
+    bridge.ui.sampleAllLayers = params.sampleAllLayers === true;
     pendingSizeUi = null;
     if (sizeUiRaf) {
       cancelAnimationFrame(sizeUiRaf);
@@ -1781,6 +1785,26 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const tolerance = Math.min(255, Math.max(1, Math.round(raw)));
     engine.setParams({ tolerance });
     bridge.ui.tolerance = tolerance;
+  }
+
+  /** Reads the remembered fill / wand sample mode. Missing or blocked storage stays on the current layer. */
+  function readSampleAllLayers(): boolean {
+    try {
+      return window.localStorage.getItem("hcp-fill-sample") === "all";
+    } catch {
+      return false;
+    }
+  }
+
+  /** Switches fill / wand sampling and remembers the choice for the next visit. */
+  function applySampleAllLayers(allLayers: boolean): void {
+    engine.setParams({ sampleAllLayers: allLayers });
+    bridge.ui.sampleAllLayers = allLayers;
+    try {
+      window.localStorage.setItem("hcp-fill-sample", allLayers ? "all" : "current");
+    } catch {
+      // The in-memory mode still applies until reload.
+    }
   }
 
   /** Applies brush stroke opacity (0.01–1) from the O slider or brush params panel. */

@@ -589,6 +589,16 @@ impl Document {
         true
     }
 
+    /// Straight RGBA of the active paint layer, with its mask applied to alpha.
+    /// Hidden layers still return their pixels. Groups and missing layers return `None`.
+    pub fn active_layer_rgba(&self) -> Option<Vec<u8>> {
+        let layer = self.layers.get(self.active)?;
+        if layer.kind != LayerKind::Paint {
+            return None;
+        }
+        Some(masked_pixels(layer, self.width, self.height))
+    }
+
     /// Returns straight RGBA of the visible reference layer, if one is active.
     pub fn reference_layer_rgba(&self) -> Option<Vec<u8>> {
         let layer = self

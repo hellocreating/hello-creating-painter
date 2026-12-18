@@ -283,6 +283,19 @@ mod bind {
         true
     }
 
+    /// Sets whether fill and magic wand sample every visible layer (`true`) or the current layer (`false`).
+    #[wasm_bindgen]
+    pub fn core_set_sample_all_layers(all_layers: bool) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_sample_all_layers(all_layers);
+        true
+    }
+
     /// Feeds one pointer sample. `phase` is 0 begin, 1 move, 2 end, 3 cancel.
     /// `dtime` is seconds; `xtilt` / `ytilt` use libmypaint's -1..1 range.
     /// `red2..alpha2` is the gradient end color (ignored by other tools).

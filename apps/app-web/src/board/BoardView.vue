@@ -24,6 +24,7 @@ import MobilePalette from "../color/MobilePalette.vue";
 import PopupPalette from "../color/PopupPalette.vue";
 import SettingsDialog from "../ui/SettingsDialog.vue";
 import CanvasCorners from "./CanvasCorners.vue";
+import SelectionBar from "./SelectionBar.vue";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -74,6 +75,11 @@ function readToleranceFold(): boolean {
   } catch {
     return false;
   }
+}
+
+/** Switches fill and magic-wand sampling between the current layer and every visible layer. */
+function toggleSampleMode(): void {
+  props.bridge.actions.applySampleAllLayers?.(!props.bridge.ui.sampleAllLayers);
 }
 
 /** Remembers whether the tolerance slider is folded, and updates the bar. */
@@ -229,6 +235,7 @@ defineExpose({ rootEl });
             </button>
           </div>
           <MobilePalette :bridge="bridge" />
+          <SelectionBar :bridge="bridge" />
           <div class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }">
             <button
               type="button"
@@ -265,6 +272,16 @@ defineExpose({ rootEl });
               </div>
             </div>
             <span class="tolerance-bar-value">{{ bridge.ui.tolerance }}</span>
+            <button
+              type="button"
+              class="tolerance-sample"
+              :aria-pressed="bridge.ui.sampleAllLayers"
+              :aria-label="bridge.ui.sampleAllLayers ? '全部图层采样' : '当前图层采样'"
+              :data-tooltip="bridge.ui.sampleAllLayers ? '全部图层采样' : '当前图层采样'"
+              @click="toggleSampleMode"
+            >
+              <span v-html="iconHtml('sample_layers')"></span>
+            </button>
           </div>
           <div class="canvas-column">
             <div class="canvas-stage-wrap">

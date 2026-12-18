@@ -18,9 +18,13 @@ import init, {
   core_frame_thumb,
   core_last_dirty,
   core_selection_info,
+  core_selection_all,
+  core_selection_outline,
   core_set_brush,
   core_set_feel,
   core_set_tolerance,
+  core_set_sample_all_layers,
+  core_set_selection_mode,
   core_layer,
   core_layer_rgba,
   core_layer_thumb,
@@ -90,6 +94,8 @@ export type WorkerRequest =
   | { id: number; op: "layerThumb"; idKey: string; maxSize: number }
   | { id: number; op: "selectionInfo" }
   | { id: number; op: "selectionMask" }
+  | { id: number; op: "selectionOutline" }
+  | { id: number; op: "selectionAll" }
   | { id: number; op: "selectionInvert" }
   | { id: number; op: "selectionClear" }
   | { id: number; op: "selectionPolygon"; points: string }
@@ -104,6 +110,8 @@ export type WorkerRequest =
       endTaper: number;
     }
   | { id: number; op: "setTolerance"; value: number }
+  | { id: number; op: "setSampleAllLayers"; allLayers: boolean }
+  | { id: number; op: "setSelectionMode"; mode: number }
   | { id: number; op: "history"; delta: number }
   | { id: number; op: "exportPsd" }
   | { id: number; op: "documentExportDraft" };
@@ -234,6 +242,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         };
       case "setTolerance":
         return { id: msg.id, ok: true, result: core_set_tolerance(msg.value) };
+      case "setSampleAllLayers":
+        return { id: msg.id, ok: true, result: core_set_sample_all_layers(msg.allLayers) };
       case "history": {
         let moved = 0;
         if (msg.delta < 0) {
@@ -325,12 +335,18 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         const copy = Uint8Array.from(core_selection_mask());
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
+      case "selectionOutline":
+        return { id: msg.id, ok: true, result: core_selection_outline() };
+      case "selectionAll":
+        return { id: msg.id, ok: true, result: core_selection_all() };
       case "selectionInvert":
         return { id: msg.id, ok: true, result: core_selection_invert() };
       case "selectionClear":
         return { id: msg.id, ok: true, result: core_selection_clear() };
       case "selectionPolygon":
         return { id: msg.id, ok: true, result: core_selection_polygon(msg.points) };
+      case "setSelectionMode":
+        return { id: msg.id, ok: true, result: core_set_selection_mode(msg.mode) };
       case "view":
         return { id: msg.id, ok: true, result: view_command(msg.state, msg.command) };
       default:

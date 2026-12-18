@@ -1562,6 +1562,7 @@ button.color-pair-slot.is-active {
 .mobile-palette,
 .mobile-palette-puck,
 .tolerance-bar,
+.selection-tool-bar,
 .canvas-corner,
 .mobile-panel-rail,
 .mobile-corner-left,
@@ -1575,6 +1576,7 @@ button.color-pair-slot.is-active {
 .hcp-shell[data-ui-hidden="true"] .studio-cluster,
 .hcp-shell[data-ui-hidden="true"] .mobile-palette,
 .hcp-shell[data-ui-hidden="true"] .tolerance-bar,
+.hcp-shell[data-ui-hidden="true"] .selection-tool-bar,
 .hcp-shell[data-ui-hidden="true"] .canvas-corner,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
 .hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
@@ -3436,7 +3438,7 @@ html[data-chrome="float"] {
   pointer-events: none;
 }
 
-.selection-ants polygon {
+.selection-ants path {
   fill: none;
   stroke-width: 1px;
   vector-effect: non-scaling-stroke;
@@ -3460,7 +3462,7 @@ html[data-chrome="float"] {
 
 @media (prefers-reduced-motion: reduce) {
   .select-lasso-preview polyline,
-  .selection-ants polygon { animation: none; }
+  .selection-ants path { animation: none; }
 }
 
 .selection-actions-bar {
@@ -3881,6 +3883,84 @@ html[data-debug="1"] .engine-switch {
   }
 }
 
+/* Selection options: share the tolerance bar's corner because the two tools
+   never show at once. */
+.selection-tool-bar {
+  display: flex;
+  position: absolute;
+  top: calc(36px + 8px);
+  right: 8px;
+  z-index: var(--ui-z-sheet);
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-panel-glass);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  font-size: 12px;
+  user-select: none;
+}
+
+.selection-mode-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.selection-mode-btn,
+.selection-tool-cmd {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.selection-mode-btn:hover,
+.selection-tool-cmd:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.selection-mode-btn.is-active {
+  background: var(--ui-accent);
+  color: #fff;
+}
+
+.selection-tool-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--ui-line);
+}
+
+html[data-chrome="float"] .selection-tool-bar {
+  top: calc(36px + 8px);
+  right: calc(8px + var(--float-puck-w) + 8px);
+  height: 46px;
+}
+
+@media (max-width: 640px) {
+  .selection-tool-bar {
+    top: calc(36px + 8px + 36px + 8px);
+    right: 8px;
+  }
+
+  html[data-chrome="float"] .selection-tool-bar {
+    top: calc(36px + 8px + 46px + 8px);
+    right: 8px;
+    height: 46px;
+  }
+}
+
 /* Fill / wand tolerance. Sits on the canvas, left of the colour puck. */
 .tolerance-bar {
   display: none;
@@ -4039,6 +4119,32 @@ html[data-chrome="float"] .tolerance-bar.is-on {
   min-width: 2.4em;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* Sample-mode toggle sits after the tolerance value, matching the bar's line icons. */
+.room-screen button.tolerance-sample {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.room-screen button.tolerance-sample:hover,
+.room-screen button.tolerance-sample[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.tolerance-sample svg {
+  width: 18px;
+  height: 18px;
 }
 
 /* 画布右上角合集：撤销、重做、图层、设置、返回图库。 */

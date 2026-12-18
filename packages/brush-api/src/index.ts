@@ -155,6 +155,11 @@ export interface BrushParams {
    * 1 matches almost the same colour; 255 matches any colour.
    */
   tolerance: number;
+  /**
+   * Fill and magic-wand sample source.
+   * `false` or omitted reads the current layer. `true` reads every visible layer.
+   */
+  sampleAllLayers?: boolean;
 }
 
 /** Layer row shown in the still UI. */
@@ -398,4 +403,5 @@ export const DEFAULT_BRUSH_PARAMS: BrushParams = {
   tool: "brush",
   filled: true,
   tolerance: 32,
+  sampleAllLayers: false,
 };

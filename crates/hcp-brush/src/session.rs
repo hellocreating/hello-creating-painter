@@ -331,6 +331,8 @@ pub struct Session {
     reports: Vec<DirtyRect>,
     /// Per-channel colour distance shared by the fill bucket and the magic wand.
     tolerance: u8,
+    /// When true, fill and magic wand sample the visible composite. Otherwise they sample the current layer.
+    sample_all_layers: bool,
 }
 
 impl Session {
@@ -403,12 +405,29 @@ impl Session {
             painting_brush: false,
             reports: Vec::new(),
             tolerance: WAND_TOLERANCE,
+            sample_all_layers: false,
         })
     }
 
     /// Sets the fill and magic-wand tolerance. Values outside 1..=255 are clamped.
     pub fn set_tolerance(&mut self, value: u8) {
         self.tolerance = value.clamp(1, 255);
+    }
+
+    /// Chooses the fill and magic-wand sample. `true` reads every visible layer; `false` reads the current layer.
+    pub fn set_sample_all_layers(&mut self, all_layers: bool) {
+        self.sample_all_layers = all_layers;
+    }
+
+    /// Pixels fill and magic wand compare. Current-layer sampling ignores visibility and the reference flag.
+    fn sample_source(&self) -> Vec<u8> {
+        if self.sample_all_layers {
+            self.document.composite().bytes
+        } else {
+            self.document
+                .active_layer_rgba()
+                .unwrap_or_else(|| self.document.composite().bytes)
+        }
     }
 
     /// Flushes deferred brush tiles, then returns every rectangle dirtied since
@@ -511,7 +530,8 @@ impl Session {
                 self.picked.is_some()
             }
             Tool::SelectWand => {
-                let mask = mask_from_wand(&self.document, sample.x, sample.y, self.tolerance);
+                let source = self.sample_source();
+                let mask = mask_from_wand(&self.document, &source, sample.x, sample.y, self.tolerance);
                 if mask.iter().all(|&value| value == 0) {
                     return false;
                 }
@@ -532,7 +552,15 @@ impl Session {
                 if !self.document.begin_stroke() {
                     return false;
                 }
-                flood_fill(&mut self.document, sample.x, sample.y, sample.color, self.tolerance);
+                let source = self.sample_source();
+                flood_fill(
+                    &mut self.document,
+                    sample.x,
+                    sample.y,
+                    sample.color,
+                    self.tolerance,
+                    &source,
+                );
                 self.document.end_stroke();
                 self.push_report(full_rect(&self.document));
                 true

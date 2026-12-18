@@ -409,6 +409,10 @@ const MATERIAL_SVG: Record<string, string> = {
   ),
   spray_can: SVG_SPRAY_CAN,
   droplet: SVG_DROPLET,
+  /** Droplet over stacked layers — fill / wand sample-all-layers toggle. */
+  sample_layers: lucideSvgHtml(
+    `<path d="M12 2.5c.4 2.2 1.8 3.6 3.2 4.8 1.2 1 1.8 2.2 1.8 3.5A5 5 0 0 1 12 15.8 5 5 0 0 1 7 10.8c0-1.3.6-2.5 1.8-3.5C10.2 6.1 11.6 4.7 12 2.5Z"/><path d="m3 16 9 4 9-4"/><path d="m3 19.5 9 4 9-4"/>`,
+  ),
   star: lucideSvgHtml(
     `<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>`,
   ),

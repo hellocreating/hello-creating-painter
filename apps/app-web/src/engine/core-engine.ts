@@ -43,6 +43,7 @@ import {
   core_set_brush,
   core_set_feel,
   core_set_tolerance,
+  core_set_sample_all_layers,
   core_picked,
   core_redo,
   core_selection_clear,
@@ -171,6 +172,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
   /** Last tolerance sent to the paint session. `-1` forces the next push. */
   private appliedTolerance = -1;
+  /** Last sample mode sent to the paint session. `null` forces the next push. */
+  private appliedSampleAllLayers: boolean | null = null;
   private painting = false;
   private maskEditing = false;
   /** Previous paint sample in document pixels, for gap fill on sparse devices. */
@@ -255,6 +258,8 @@ class CoreBrushEngine implements WebBrushEngine {
         throw new Error("无法打开 Rust 画布");
       }
       this.pushTolerance();
+      this.appliedSampleAllLayers = null;
+      this.pushSampleMode();
       if (!options.deferInitialFrame) this.present();
     }
   }
@@ -274,6 +279,8 @@ class CoreBrushEngine implements WebBrushEngine {
     });
     if (!opened) throw new Error("无法打开 Rust 画布");
     await this.pushTolerance(true);
+    this.appliedSampleAllLayers = null;
+    await this.pushSampleMode(true);
     if (this.feelApplied) await this.pushFeel(true);
     await this.refreshLayerCache();
     await this.refreshUndoLabel();
@@ -293,6 +300,8 @@ class CoreBrushEngine implements WebBrushEngine {
       throw new Error("无法打开 Rust 画布");
     }
     this.pushTolerance();
+    this.appliedSampleAllLayers = null;
+    this.pushSampleMode();
     if (this.feelApplied) void this.pushFeel();
     if (!deferInitialFrame) this.present();
   }
@@ -355,6 +364,25 @@ class CoreBrushEngine implements WebBrushEngine {
       return Promise.resolve();
     }
     const send = (): Promise<void> => this.post({ op: "setTolerance", value }).then(() => undefined);
+    return direct ? send() : this.enqueue(send);
+  }
+
+  /**
+   * Sends the fill / wand sample mode to the paint session.
+   * A new document starts on the current layer, so this runs again after every open.
+   * `direct` skips the stroke queue: boot is already talking to the worker.
+   */
+  private pushSampleMode(direct = false): Promise<void> {
+    const allLayers = this.params.sampleAllLayers === true;
+    this.params.sampleAllLayers = allLayers;
+    if (allLayers === this.appliedSampleAllLayers) return Promise.resolve();
+    this.appliedSampleAllLayers = allLayers;
+    if (!this.remote) {
+      core_set_sample_all_layers(allLayers);
+      return Promise.resolve();
+    }
+    const send = (): Promise<void> =>
+      this.post({ op: "setSampleAllLayers", allLayers }).then(() => undefined);
     return direct ? send() : this.enqueue(send);
   }
 
@@ -552,6 +580,7 @@ class CoreBrushEngine implements WebBrushEngine {
       ...(params.presetId ? { presetId: resolved ?? params.presetId } : {}),
     };
     if (tolerance != null) this.pushTolerance();
+    if (params.sampleAllLayers != null) this.pushSampleMode();
     if (resolved && resolved !== this.appliedPreset) {
       if (this.remote) {
         this.appliedPreset = resolved;

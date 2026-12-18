@@ -2,25 +2,28 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Flood fill against the composited frame. The new color is written into the active layer.
+//! Flood fill against a caller-supplied sample. The new color is written into the active layer.
 
 use hcp_document::Document;
 
 use crate::selection::colors_within;
 
 /// Fills the connected region whose sampled color is within `tolerance` of the pixel under the pointer.
-/// Uses the visible reference layer as the boundary source when one is active; otherwise samples the composite.
+/// `source` is straight RGBA of the chosen sample: the current layer, or the visible composite.
 /// `tolerance` is the largest per-channel distance that still counts as the same colour (1..=255).
-pub fn flood_fill(document: &mut Document, x: f32, y: f32, color: [u8; 4], tolerance: u8) -> bool {
+pub fn flood_fill(
+    document: &mut Document,
+    x: f32,
+    y: f32,
+    color: [u8; 4],
+    tolerance: u8,
+    source: &[u8],
+) -> bool {
     let width = document.width();
     let height = document.height();
-    let (source, using_reference) = match document.reference_layer_rgba() {
-        Some(ref_bytes) => (ref_bytes, true),
-        None => (document.composite().bytes, false),
-    };
     let px = pixel_index(x, width);
     let py = pixel_index(y, height);
-    let start = pixel_of(&source, width, px, py);
+    let start = pixel_of(source, width, px, py);
     let tolerance = tolerance.clamp(1, 255);
     let mut pending = vec![(px, py)];
     let mut seen = vec![false; (width * height) as usize];
@@ -31,11 +34,11 @@ pub fn flood_fill(document: &mut Document, x: f32, y: f32, color: [u8; 4], toler
             continue;
         }
         seen[key] = true;
-        let pixel = pixel_of(&source, width, cx, cy);
+        let pixel = pixel_of(source, width, cx, cy);
         if !colors_within(start, pixel, tolerance) {
             continue;
         }
-        if using_reference || pixel != color {
+        if pixel != color {
             paint_at.push(key);
         }
         if cx > 0 {
@@ -77,11 +80,10 @@ mod tests {
     use super::*;
     use crate::{Phase, Sample, Session, Tool};
 
-    #[test]
-    fn reference_layer_bounds_cross_layer_flood_fill() {
+    /// Lineart wall on the lower layer, then an empty colour layer selected for filling.
+    fn session_with_wall_and_color_layer() -> (Session, String, String) {
         let mut session = Session::open(10, 10, [255, 255, 255]).unwrap();
         let lineart_id = session.active_id().to_string();
-        // Draw a vertical wall down x = 5 on the lineart layer.
         assert!(session.stroke(Sample {
             phase: Phase::Begin,
             x: 0.55,
@@ -112,16 +114,22 @@ mod tests {
             xtilt: 0.0,
             ytilt: 0.0,
         }));
-        // Mark lineart as reference layer and add a separate color layer.
+        session.layer(r#"{"op":"add","name":"上色层"}"#);
+        let fill_id = session.active_id().to_string();
+        assert_ne!(fill_id, lineart_id);
+        (session, lineart_id, fill_id)
+    }
+
+    /// Marks the lineart layer as the reference layer. Sampling mode must ignore that flag.
+    fn mark_lineart_reference(session: &mut Session, lineart_id: &str) {
         let res = session.layer(&format!(
             r#"{{"op":"reference","id":"{lineart_id}","value":true}}"#
         ));
         assert!(res.contains("\"reference\":true"));
-        session.layer(r#"{"op":"add","name":"上色层"}"#);
-        let fill_id = session.active_id().to_string();
-        assert_ne!(fill_id, lineart_id);
+    }
 
-        // Flood fill on the left side (x = 0.2, y = 0.5) inside the separate color layer.
+    /// Flood-fills the left side of the colour layer with red.
+    fn fill_left(session: &mut Session) {
         assert!(session.stroke(Sample {
             phase: Phase::Begin,
             x: 0.2,
@@ -137,10 +145,56 @@ mod tests {
             xtilt: 0.0,
             ytilt: 0.0,
         }));
+    }
+
+    #[test]
+    fn current_layer_fill_ignores_a_wall_on_another_layer() {
+        let (mut session, _, fill_id) = session_with_wall_and_color_layer();
+        fill_left(&mut session);
         let fill_rgba = session.layer_rgba(&fill_id).unwrap();
-        let left_px = pixel_of(&fill_rgba, 10, 2, 5);
-        let right_px = pixel_of(&fill_rgba, 10, 8, 5);
-        assert_eq!(left_px, [255, 0, 0, 255], "left of reference wall must be filled");
-        assert_eq!(right_px, [0, 0, 0, 0], "right of reference wall must remain untouched");
+        assert_eq!(pixel_of(&fill_rgba, 10, 2, 5), [255, 0, 0, 255]);
+        assert_eq!(
+            pixel_of(&fill_rgba, 10, 8, 5),
+            [255, 0, 0, 255],
+            "current-layer sampling must cross a wall that lives on another layer"
+        );
+    }
+
+    #[test]
+    fn all_layers_fill_stops_at_a_wall_on_another_visible_layer() {
+        let (mut session, _, fill_id) = session_with_wall_and_color_layer();
+        session.set_sample_all_layers(true);
+        fill_left(&mut session);
+        let fill_rgba = session.layer_rgba(&fill_id).unwrap();
+        assert_eq!(pixel_of(&fill_rgba, 10, 2, 5), [255, 0, 0, 255]);
+        assert_eq!(
+            pixel_of(&fill_rgba, 10, 8, 5),
+            [0, 0, 0, 0],
+            "all-layer sampling must stop at a visible wall on another layer"
+        );
+    }
+
+    #[test]
+    fn reference_layer_does_not_override_the_sample_mode() {
+        let (mut session, lineart_id, fill_id) = session_with_wall_and_color_layer();
+        mark_lineart_reference(&mut session, &lineart_id);
+        fill_left(&mut session);
+        let current = session.layer_rgba(&fill_id).unwrap();
+        assert_eq!(
+            pixel_of(&current, 10, 8, 5),
+            [255, 0, 0, 255],
+            "a reference layer must not bound current-layer sampling"
+        );
+
+        let (mut session, lineart_id, fill_id) = session_with_wall_and_color_layer();
+        mark_lineart_reference(&mut session, &lineart_id);
+        session.set_sample_all_layers(true);
+        fill_left(&mut session);
+        let all = session.layer_rgba(&fill_id).unwrap();
+        assert_eq!(
+            pixel_of(&all, 10, 8, 5),
+            [0, 0, 0, 0],
+            "a reference layer must not change all-layer sampling"
+        );
     }
 }
