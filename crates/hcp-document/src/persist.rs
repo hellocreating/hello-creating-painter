@@ -2,14 +2,27 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Compact binary snapshot of a [`Document`](super::Document), including undo/redo.
+//! Compact binary snapshot of a [`Document`](super::Document), including full undo/redo.
 //!
-//! Format `HCPD` v1: dimensions, paper, layers (RGBA + optional mask), then the
-//! newest `PERSIST_UNDO_CAP` undo and redo steps. Structure steps embed full
-//! layer stacks, so the cap keeps package size bounded.
+//! Format `HCPD` v6:
+//! - Dimensions, paper, active layer, `next_id`, `mask_editing`, `current_rev`, `next_rev`.
+//! - Pointer-deduplicated 64×64 sparse-tile RGBA & A8 buffers (tag `4` back-references
+//!   shared `Arc<Vec<u8>>` instances across `layers` and `UndoStep::Structure`, so
+//!   dozens of layer edits add zero duplicate pixel bytes on disk AND restore shared
+//!   CoW `Arc`s in memory on reopen).
+//! - Sparse 64×64 changed-tile undo/redo patches (tag `4` step: `Zero` / `Solid` / `Rle` / `Raw`)
+//!   with no 16-step or 2 MB truncation, enabling full undo all the way back to initial open (`rev = 0`).
+//! - Backward-compatible reader for `HCPD` v1..=v5.
+
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::blend::BlendMode;
-use crate::document::{Document, Layer, LayerKind, UndoStep};
+use crate::document::{Document, Layer, LayerKind, PixelRect, UndoStep, MAX_UNDO};
+use crate::undo_tiles::{
+    encode_rle_a8, encode_rle_rgba, A8TileBefore, RgbaTileBefore, SparseA8Patch, SparseRgbaPatch,
+    UNDO_TILE,
+};
 
 /// Bytes written at the start of every snapshot blob.
 const MAGIC: &[u8; 4] = b"HCPD";
@@ -18,29 +31,48 @@ const MAGIC: &[u8; 4] = b"HCPD";
 /// - 3: dense RGBA layers + rectangle undo steps.
 /// - 4: 64x64 sparse-tile RGBA layers & masks + rectangle undo steps.
 /// - 5: layer attribute flags (alpha_lock, clipping, reference, tag_color) + extended blend modes.
-/// All earlier versions (1..=4) still decode cleanly.
-const VERSION: u8 = 5;
-/// Edge length (in pixels) of one sparse tile in `HCPD` v4.
+/// - 6: `current_rev`/`next_rev` cursor + deduplicated CoW buffer pool + sparse 64x64 tile undo steps.
+/// All earlier versions (1..=5) still decode cleanly.
+const VERSION: u8 = 6;
+/// Edge length (in pixels) of one sparse tile in `HCPD` v4+.
 const SPARSE_TILE: u32 = 64;
-/// Max undo/redo steps written to disk (memory may keep more).
-pub const PERSIST_UNDO_CAP: usize = 16;
-/// Stop packing older steps once their pixel payload reaches this many bytes.
-const PERSIST_UNDO_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum persisted undo/redo depth (matches in-memory safety ceiling so normal works keep all steps).
+pub const PERSIST_UNDO_CAP: usize = MAX_UNDO;
+/// Upper sanity bound when reading untrusted step counts.
+const MAX_READ_STEPS: usize = 65_536;
 
-/// Encodes the live document into an `HCPD` v4 blob (sparse layers, selection, rectangle undo).
+/// Tracks already-written `Arc<Vec<u8>>` pointers during one snapshot encode so shared
+/// CoW layer/mask buffers are serialized once and referenced by 4-byte pool ID thereafter.
+#[derive(Default)]
+struct WritePool {
+    rgba: HashMap<usize, u32>,
+    next_rgba: u32,
+    mask: HashMap<usize, u32>,
+    next_mask: u32,
+}
+
+/// Reconstructs shared `Arc<Vec<u8>>` pointers during v6 decode.
+#[derive(Default)]
+struct ReadPool {
+    rgba: Vec<Arc<Vec<u8>>>,
+    mask: Vec<Arc<Vec<u8>>>,
+}
+
+/// Encodes the live document into an `HCPD` v6 blob (sparse layers, selection, full undo/redo).
 pub fn encode(doc: &Document) -> Vec<u8> {
     encode_parts(doc, true)
 }
 
-/// Same as [`encode`], but the undo and redo stacks are omitted.
-/// Autosave uses this so a draft does not carry the stroke history.
+/// Same as [`encode`]: autosave drafts keep the full sparse undo and redo stacks.
+/// PSD interchange still imports this blob; the converter reads layers and ignores history.
 pub fn encode_draft(doc: &Document) -> Vec<u8> {
-    encode_parts(doc, false)
+    encode_parts(doc, true)
 }
 
-/// Shared encoder. `with_undo` writes the capped stacks; otherwise both counts are zero.
+/// Shared encoder. `with_undo` writes the full stacks; otherwise both counts are zero.
 fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     let mut out = Vec::new();
+    let mut pool = WritePool::default();
     out.extend_from_slice(MAGIC);
     out.push(VERSION);
     write_u32(&mut out, doc.width);
@@ -49,14 +81,16 @@ fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     write_u32(&mut out, doc.active as u32);
     write_u32(&mut out, doc.next_id);
     out.push(u8::from(doc.mask_editing));
+    write_u64(&mut out, doc.current_rev);
+    write_u64(&mut out, doc.next_rev);
     write_u32(&mut out, doc.layers.len() as u32);
     for layer in &doc.layers {
-        write_layer(&mut out, layer, doc.width, doc.height);
+        write_layer(&mut out, layer, doc.width, doc.height, &mut pool);
     }
-    write_optional_mask(&mut out, doc.selection.as_deref(), doc.width, doc.height);
+    write_optional_mask_arc(&mut out, doc.selection.as_ref(), doc.width, doc.height, &mut pool);
     if with_undo {
-        write_steps(&mut out, &doc.undo, doc.width, doc.height);
-        write_steps(&mut out, &doc.redo, doc.width, doc.height);
+        write_steps(&mut out, &doc.undo, doc.width, doc.height, &mut pool);
+        write_steps(&mut out, &doc.redo, doc.width, doc.height, &mut pool);
     } else {
         write_u32(&mut out, 0);
         write_u32(&mut out, 0);
@@ -64,7 +98,7 @@ fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     out
 }
 
-/// Replaces `doc` with the contents of an `HCPD` v1–v5 blob.
+/// Replaces `doc` with the contents of an `HCPD` v1–v6 blob.
 pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if doc.live.is_some() {
         return Err("stroke open");
@@ -76,8 +110,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    // Versions 1..=5 decode through one self-describing reader.
-    if !(1..=5).contains(&version) {
+    if !(1..=6).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -90,27 +123,43 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     let active = cur.read_u32()? as usize;
     let next_id = cur.read_u32()?;
     let mask_editing = cur.read_u8()? != 0;
+    let header_revs = if version >= 6 {
+        let cur_rev = cur.read_u64()?;
+        let nxt_rev = cur.read_u64()?;
+        Some((cur_rev, nxt_rev))
+    } else {
+        None
+    };
     let layer_count = cur.read_u32()? as usize;
     if layer_count == 0 || layer_count > 512 {
         return Err("bad layers");
     }
+    let mut pool = ReadPool::default();
     let mut layers = Vec::with_capacity(layer_count);
     for _ in 0..layer_count {
-        layers.push(read_layer(&mut cur, width, height)?);
+        layers.push(read_layer(&mut cur, width, height, version, &mut pool)?);
     }
     if active >= layers.len() {
         return Err("bad active");
     }
     let selection = if version >= 2 {
-        read_optional_mask(&mut cur, width, height)?
+        read_optional_mask(&mut cur, width, height, version, &mut pool)?
     } else {
         None
     };
-    let undo = read_steps(&mut cur, width, height)?;
-    let redo = read_steps(&mut cur, width, height)?;
+    let undo = read_steps(&mut cur, width, height, version, &mut pool)?;
+    let redo = read_steps(&mut cur, width, height, version, &mut pool)?;
     if cur.remaining() != 0 {
         return Err("trailing bytes");
     }
+    let (current_rev, next_rev) = match header_revs {
+        Some((c, n)) => (c, n.max(c.saturating_add(1))),
+        None => {
+            let c = undo.len() as u64;
+            let n = (undo.len() + redo.len() + 1) as u64;
+            (c, n)
+        }
+    };
     doc.width = width;
     doc.height = height;
     doc.paper = paper;
@@ -121,53 +170,125 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     doc.selection = selection;
     doc.undo = undo;
     doc.redo = redo;
+    doc.current_rev = current_rev;
+    doc.next_rev = next_rev;
     doc.live = None;
     Ok(())
 }
 
-/// Writes one undo/redo stack: newest steps, capped by count and by pixel bytes.
-fn write_steps(out: &mut Vec<u8>, steps: &[UndoStep], width: u32, height: u32) {
-    let mut chosen: Vec<&UndoStep> = Vec::new();
-    let mut bytes = 0usize;
-    for step in steps.iter().rev().take(PERSIST_UNDO_CAP) {
-        let weight = step_bytes(step);
-        if !chosen.is_empty() && bytes.saturating_add(weight) > PERSIST_UNDO_BYTES {
-            break;
-        }
-        bytes = bytes.saturating_add(weight);
-        chosen.push(step);
-    }
-    chosen.reverse();
-    write_u32(out, chosen.len() as u32);
-    for step in chosen {
-        write_step(out, step, width, height);
+/// Writes an undo or redo stack (up to `PERSIST_UNDO_CAP` newest steps).
+fn write_steps(
+    out: &mut Vec<u8>,
+    steps: &[UndoStep],
+    width: u32,
+    height: u32,
+    pool: &mut WritePool,
+) {
+    let start = steps.len().saturating_sub(PERSIST_UNDO_CAP);
+    let slice = &steps[start..];
+    write_u32(out, slice.len() as u32);
+    for step in slice {
+        write_step(out, step, width, height, pool);
     }
 }
 
-/// Pixel payload of one step, used to keep a snapshot under `PERSIST_UNDO_BYTES`.
-fn step_bytes(step: &UndoStep) -> usize {
+/// Encodes one undo step in v6 format.
+fn write_step(
+    out: &mut Vec<u8>,
+    step: &UndoStep,
+    width: u32,
+    height: u32,
+    pool: &mut WritePool,
+) {
     match step {
-        UndoStep::Pixels { before, before_mask, .. } => {
-            before.len() + before_mask.as_ref().map(|mask| mask.len()).unwrap_or(0)
+        UndoStep::Tiles {
+            index,
+            rect,
+            rgba,
+            mask,
+            before_rev,
+            label,
+        } => {
+            out.push(4);
+            write_u64(out, *before_rev);
+            write_string(out, label);
+            write_u32(out, *index as u32);
+            write_u32(out, rect.x);
+            write_u32(out, rect.y);
+            write_u32(out, rect.width);
+            write_u32(out, rect.height);
+            match rgba {
+                None => out.push(0),
+                Some(patch) => {
+                    out.push(1);
+                    write_u32(out, patch.tiles.len() as u32);
+                    for (tile_idx, tile) in &patch.tiles {
+                        write_u32(out, *tile_idx);
+                        match tile {
+                            RgbaTileBefore::Zero => out.push(0),
+                            RgbaTileBefore::Solid(color) => {
+                                out.push(1);
+                                out.extend_from_slice(color);
+                            }
+                            RgbaTileBefore::Raw(raw) => {
+                                let rle = encode_rle_rgba(raw);
+                                if rle.len() < raw.len() {
+                                    out.push(3);
+                                    write_bytes(out, &rle);
+                                } else {
+                                    out.push(2);
+                                    write_bytes(out, raw);
+                                }
+                            }
+                            RgbaTileBefore::Rle(rle) => {
+                                out.push(3);
+                                write_bytes(out, rle);
+                            }
+                        }
+                    }
+                }
+            }
+            match mask {
+                None => out.push(0),
+                Some(patch) => {
+                    out.push(1);
+                    write_u32(out, patch.tiles.len() as u32);
+                    for (tile_idx, tile) in &patch.tiles {
+                        write_u32(out, *tile_idx);
+                        match tile {
+                            A8TileBefore::Solid(val) => {
+                                out.push(0);
+                                out.push(*val);
+                            }
+                            A8TileBefore::Raw(raw) => {
+                                let rle = encode_rle_a8(raw);
+                                if rle.len() < raw.len() {
+                                    out.push(2);
+                                    write_bytes(out, &rle);
+                                } else {
+                                    out.push(1);
+                                    write_bytes(out, raw);
+                                }
+                            }
+                            A8TileBefore::Rle(rle) => {
+                                out.push(2);
+                                write_bytes(out, rle);
+                            }
+                        }
+                    }
+                }
+            }
         }
-        UndoStep::Structure { layers, .. } => layers.iter().map(|layer| layer.pixels.len()).sum(),
-        UndoStep::Selection { before, .. } => before.as_ref().map(|mask| mask.len()).unwrap_or(0),
-    }
-}
-
-/// Encodes one undo step.
-fn write_step(out: &mut Vec<u8>, step: &UndoStep, width: u32, height: u32) {
-    match step {
         UndoStep::Pixels {
             index,
             rect,
             before,
             before_mask,
+            before_rev,
             label,
         } => {
-            // Tag 3 = rectangle step. Tag 0 (whole-layer) still decodes so files
-            // written before the rectangle model keep their undo history.
             out.push(3);
+            write_u64(out, *before_rev);
             write_string(out, label);
             write_u32(out, *index as u32);
             write_u32(out, rect.x);
@@ -180,42 +301,62 @@ fn write_step(out: &mut Vec<u8>, step: &UndoStep, width: u32, height: u32) {
         UndoStep::Structure {
             layers,
             active,
+            before_rev,
             label,
         } => {
             out.push(1);
+            write_u64(out, *before_rev);
             write_string(out, label);
             write_u32(out, *active as u32);
             write_u32(out, layers.len() as u32);
             for layer in layers {
-                write_layer(out, layer, width, height);
+                write_layer(out, layer, width, height, pool);
             }
         }
-        UndoStep::Selection { before, label, .. } => {
+        UndoStep::Selection {
+            before,
+            before_rev,
+            label,
+        } => {
             out.push(2);
+            write_u64(out, *before_rev);
             write_string(out, label);
-            write_optional_mask(out, before.as_deref(), width, height);
+            write_optional_mask_arc(out, before.as_ref(), width, height, pool);
         }
     }
 }
 
 /// Reads the undo or redo stack from the cursor.
-fn read_steps(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Vec<UndoStep>, &'static str> {
+fn read_steps(
+    cur: &mut Cursor<'_>,
+    width: u32,
+    height: u32,
+    version: u8,
+    pool: &mut ReadPool,
+) -> Result<Vec<UndoStep>, &'static str> {
     let count = cur.read_u32()? as usize;
-    if count > PERSIST_UNDO_CAP {
+    if count > MAX_READ_STEPS {
         return Err("undo overflow");
     }
-    let mut steps = Vec::with_capacity(count);
+    let mut steps = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
-        steps.push(read_step(cur, width, height)?);
+        steps.push(read_step(cur, width, height, version, pool)?);
     }
     Ok(steps)
 }
 
-/// Reads one undo step.
-fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, &'static str> {
-    match cur.read_u8()? {
-        // Legacy whole-layer step from v1/v2: becomes a rectangle covering the
-        // document, so old packages keep a working undo stack.
+/// Reads one undo step (v1..=v6).
+fn read_step(
+    cur: &mut Cursor<'_>,
+    width: u32,
+    height: u32,
+    version: u8,
+    pool: &mut ReadPool,
+) -> Result<UndoStep, &'static str> {
+    let tag = cur.read_u8()?;
+    let before_rev = if version >= 6 { cur.read_u64()? } else { 0 };
+    match tag {
+        // Legacy whole-layer step from v1/v2.
         0 => {
             let label = read_string(cur)?;
             let index = cur.read_u32()? as usize;
@@ -223,13 +364,14 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
             let before_mask = read_optional_bytes(cur)?;
             Ok(UndoStep::Pixels {
                 index,
-                rect: crate::document::PixelRect::full(width, height),
+                rect: PixelRect::full(width, height),
                 before,
                 before_mask,
+                before_rev,
                 label,
             })
         }
-        // Rectangle step: index, x, y, width, height, pixels, optional mask.
+        // Rectangle step (v3..=v6 compatibility).
         3 => {
             let label = read_string(cur)?;
             let index = cur.read_u32()? as usize;
@@ -237,7 +379,7 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
             let y = cur.read_u32()?;
             let rect_w = cur.read_u32()?;
             let rect_h = cur.read_u32()?;
-            let rect = crate::document::PixelRect {
+            let rect = PixelRect {
                 x,
                 y,
                 width: rect_w,
@@ -257,6 +399,127 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
                 rect,
                 before,
                 before_mask,
+                before_rev,
+                label,
+            })
+        }
+        // Sparse 64×64 changed-tile step (v6+).
+        4 => {
+            let label = read_string(cur)?;
+            let index = cur.read_u32()? as usize;
+            let x = cur.read_u32()?;
+            let y = cur.read_u32()?;
+            let rect_w = cur.read_u32()?;
+            let rect_h = cur.read_u32()?;
+            let rect = PixelRect {
+                x,
+                y,
+                width: rect_w,
+                height: rect_h,
+            };
+            if rect.is_empty() || rect.x >= width || rect.y >= height {
+                return Err("bad undo rect");
+            }
+            let tiles_x = width.div_ceil(UNDO_TILE);
+            let tiles_y = height.div_ceil(UNDO_TILE);
+            let max_tiles = (tiles_x * tiles_y) as usize;
+
+            let rgba = match cur.read_u8()? {
+                0 => None,
+                1 => {
+                    let count = cur.read_u32()? as usize;
+                    if count > max_tiles {
+                        return Err("too many undo tiles");
+                    }
+                    let mut tiles = Vec::with_capacity(count);
+                    for _ in 0..count {
+                        let tile_idx = cur.read_u32()?;
+                        if tile_idx >= tiles_x * tiles_y {
+                            return Err("bad undo tile idx");
+                        }
+                        let tx = tile_idx % tiles_x;
+                        let ty = tile_idx / tiles_x;
+                        let tw = (width - tx * UNDO_TILE).min(UNDO_TILE) as usize;
+                        let th = (height - ty * UNDO_TILE).min(UNDO_TILE) as usize;
+                        let entry = match cur.read_u8()? {
+                            0 => RgbaTileBefore::Zero,
+                            1 => {
+                                let mut c = [0u8; 4];
+                                cur.read_exact(&mut c)?;
+                                RgbaTileBefore::Solid(c)
+                            }
+                            2 => {
+                                let raw = read_bytes(cur)?;
+                                if raw.len() != tw * th * 4 {
+                                    return Err("bad raw undo tile");
+                                }
+                                RgbaTileBefore::Raw(raw)
+                            }
+                            3 => {
+                                let rle = read_bytes(cur)?;
+                                // Validate length integrity lightly without keeping decoded copy.
+                                if rle.is_empty() || rle.len() > tw * th * 5 {
+                                    return Err("bad rle undo tile");
+                                }
+                                RgbaTileBefore::Rle(rle)
+                            }
+                            _ => return Err("bad rgba undo tile kind"),
+                        };
+                        tiles.push((tile_idx, entry));
+                    }
+                    Some(SparseRgbaPatch { tiles })
+                }
+                _ => return Err("bad rgba patch flag"),
+            };
+
+            let mask = match cur.read_u8()? {
+                0 => None,
+                1 => {
+                    let count = cur.read_u32()? as usize;
+                    if count > max_tiles {
+                        return Err("too many mask undo tiles");
+                    }
+                    let mut tiles = Vec::with_capacity(count);
+                    for _ in 0..count {
+                        let tile_idx = cur.read_u32()?;
+                        if tile_idx >= tiles_x * tiles_y {
+                            return Err("bad mask undo tile idx");
+                        }
+                        let tx = tile_idx % tiles_x;
+                        let ty = tile_idx / tiles_x;
+                        let tw = (width - tx * UNDO_TILE).min(UNDO_TILE) as usize;
+                        let th = (height - ty * UNDO_TILE).min(UNDO_TILE) as usize;
+                        let entry = match cur.read_u8()? {
+                            0 => A8TileBefore::Solid(cur.read_u8()?),
+                            1 => {
+                                let raw = read_bytes(cur)?;
+                                if raw.len() != tw * th {
+                                    return Err("bad raw mask undo tile");
+                                }
+                                A8TileBefore::Raw(raw)
+                            }
+                            2 => {
+                                let rle = read_bytes(cur)?;
+                                if rle.is_empty() || rle.len() > tw * th * 2 + 4 {
+                                    return Err("bad rle mask undo tile");
+                                }
+                                A8TileBefore::Rle(rle)
+                            }
+                            _ => return Err("bad mask undo tile kind"),
+                        };
+                        tiles.push((tile_idx, entry));
+                    }
+                    Some(SparseA8Patch { tiles })
+                }
+                _ => return Err("bad mask patch flag"),
+            };
+
+            Ok(UndoStep::Tiles {
+                index,
+                rect,
+                rgba,
+                mask,
+                before_rev,
                 label,
             })
         }
@@ -269,7 +532,7 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
             }
             let mut layers = Vec::with_capacity(layer_count);
             for _ in 0..layer_count {
-                layers.push(read_layer(cur, width, height)?);
+                layers.push(read_layer(cur, width, height, version, pool)?);
             }
             if active >= layers.len() {
                 return Err("bad structure active");
@@ -277,20 +540,58 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
             Ok(UndoStep::Structure {
                 layers,
                 active,
+                before_rev,
                 label,
             })
         }
         2 => {
             let label = read_string(cur)?;
-            let before = read_optional_mask(cur, width, height)?;
-            Ok(UndoStep::Selection { before, label })
+            let before = read_optional_mask(cur, width, height, version, pool)?;
+            Ok(UndoStep::Selection {
+                before,
+                before_rev,
+                label,
+            })
         }
         _ => Err("bad step"),
     }
 }
 
-/// Writes an optional A8 mask sized to the document using v4 sparse tiles when smaller.
-fn write_optional_mask(out: &mut Vec<u8>, mask: Option<&[u8]>, width: u32, height: u32) {
+/// Writes an optional `Arc<Vec<u8>>` A8 mask, deduplicating shared `Arc` pointers via tag `4`.
+fn write_optional_mask_arc(
+    out: &mut Vec<u8>,
+    mask: Option<&Arc<Vec<u8>>>,
+    width: u32,
+    height: u32,
+    pool: &mut WritePool,
+) {
+    let expected = (width as usize) * (height as usize);
+    let Some(arc) = mask.filter(|b| b.len() == expected) else {
+        out.push(0);
+        return;
+    };
+    let bytes = arc.as_slice();
+    if bytes.is_empty() {
+        out.push(1);
+        return;
+    }
+    let ptr = Arc::as_ptr(arc) as usize;
+    if let Some(&id) = pool.mask.get(&ptr) {
+        out.push(4);
+        write_u32(out, id);
+        return;
+    }
+    let wrote_poolable = write_mask_payload(out, bytes, width, height);
+    if wrote_poolable {
+        let id = pool.next_mask;
+        pool.next_mask += 1;
+        pool.mask.insert(ptr, id);
+    }
+}
+
+/// Writes an optional unpooled A8 mask slice (used by legacy test helpers).
+#[cfg(test)]
+fn write_optional_mask_plain(out: &mut Vec<u8>, mask: Option<&[u8]>, width: u32, height: u32) {
     let expected = (width as usize) * (height as usize);
     let Some(bytes) = mask.filter(|b| b.len() == expected) else {
         out.push(0);
@@ -300,6 +601,12 @@ fn write_optional_mask(out: &mut Vec<u8>, mask: Option<&[u8]>, width: u32, heigh
         out.push(1);
         return;
     }
+    let _ = write_mask_payload(out, bytes, width, height);
+}
+
+/// Writes non-empty A8 mask bytes using uniform tag `3`, dense tag `1`, or sparse tag `2`.
+/// Returns `true` when tag `1` or `2` was emitted (eligible for `ReadPool` registration).
+fn write_mask_payload(out: &mut Vec<u8>, bytes: &[u8], width: u32, height: u32) -> bool {
     let fill = bytes[0];
     let tiles_x = width.div_ceil(SPARSE_TILE) as usize;
     let tiles_y = height.div_ceil(SPARSE_TILE) as usize;
@@ -328,12 +635,12 @@ fn write_optional_mask(out: &mut Vec<u8>, mask: Option<&[u8]>, width: u32, heigh
     if dirty_tiles.is_empty() {
         out.push(3);
         out.push(fill);
-        return;
+        return false;
     }
     if dirty_tiles.len() == tile_count {
         out.push(1);
         out.extend_from_slice(bytes);
-        return;
+        return true;
     }
     out.push(2);
     out.push(fill);
@@ -344,21 +651,30 @@ fn write_optional_mask(out: &mut Vec<u8>, mask: Option<&[u8]>, width: u32, heigh
             out.extend_from_slice(&bytes[start..start + tw]);
         }
     }
+    true
 }
 
-/// Reads an optional A8 mask sized to the document (v1-v3 dense or v4 sparse/uniform).
+/// Reads an optional A8 mask sized to the document (v1–v3 dense, v4+ sparse/uniform, v6+ pooled).
 fn read_optional_mask(
     cur: &mut Cursor<'_>,
     width: u32,
     height: u32,
-) -> Result<Option<Vec<u8>>, &'static str> {
+    version: u8,
+    pool: &mut ReadPool,
+) -> Result<Option<Arc<Vec<u8>>>, &'static str> {
     let expected = (width as usize) * (height as usize);
     match cur.read_u8()? {
         0 => Ok(None),
-        1 => Ok(Some(cur.read_vec(expected)?)),
+        1 => {
+            let arc = Arc::new(cur.read_vec(expected)?);
+            if version >= 6 && expected > 0 {
+                pool.mask.push(Arc::clone(&arc));
+            }
+            Ok(Some(arc))
+        }
         3 => {
             let fill = cur.read_u8()?;
-            Ok(Some(vec![fill; expected]))
+            Ok(Some(Arc::new(vec![fill; expected])))
         }
         2 => {
             let fill = cur.read_u8()?;
@@ -389,7 +705,16 @@ fn read_optional_mask(
                     }
                 }
             }
-            Ok(Some(out))
+            let arc = Arc::new(out);
+            if version >= 6 {
+                pool.mask.push(Arc::clone(&arc));
+            }
+            Ok(Some(arc))
+        }
+        4 if version >= 6 => {
+            let id = cur.read_u32()? as usize;
+            let shared = pool.mask.get(id).ok_or("bad mask pool id")?;
+            Ok(Some(Arc::clone(shared)))
         }
         _ => Err("bad mask"),
     }
@@ -452,8 +777,14 @@ fn tile_differs_a8(
     false
 }
 
-/// Encodes one layer row including optional mask (v4 sparse 64x64 tiles for paint pixels).
-fn write_layer(out: &mut Vec<u8>, layer: &Layer, width: u32, height: u32) {
+/// Encodes one layer row including optional mask (v4+ sparse tiles, v6+ pointer deduplication).
+fn write_layer(
+    out: &mut Vec<u8>,
+    layer: &Layer,
+    width: u32,
+    height: u32,
+    pool: &mut WritePool,
+) {
     write_string(out, &layer.id);
     write_string(out, &layer.name);
     write_string(out, &layer.parent_id);
@@ -487,15 +818,24 @@ fn write_layer(out: &mut Vec<u8>, layer: &Layer, width: u32, height: u32) {
     }
     let px_expected = (width as usize) * (height as usize) * 4;
     if layer.kind == LayerKind::Paint && layer.pixels.len() == px_expected {
-        write_paint_pixels(out, &layer.pixels, width, height);
+        let ptr = Arc::as_ptr(&layer.pixels) as usize;
+        if let Some(&id) = pool.rgba.get(&ptr) {
+            out.push(4);
+            write_u32(out, id);
+        } else if write_paint_pixels(out, &layer.pixels, width, height) {
+            let id = pool.next_rgba;
+            pool.next_rgba += 1;
+            pool.rgba.insert(ptr, id);
+        }
     } else {
         out.push(0);
     }
-    write_optional_mask(out, layer.mask.as_deref(), width, height);
+    write_optional_mask_arc(out, layer.mask.as_ref(), width, height, pool);
 }
 
 /// Writes paint-layer RGBA pixels: tag `0` if empty, `1` if all tiles occupied, `2` if sparse.
-fn write_paint_pixels(out: &mut Vec<u8>, pixels: &[u8], width: u32, height: u32) {
+/// Returns `true` when non-empty pixels (`1` or `2`) were written so the buffer enters `WritePool`.
+fn write_paint_pixels(out: &mut Vec<u8>, pixels: &[u8], width: u32, height: u32) -> bool {
     let tiles_x = width.div_ceil(SPARSE_TILE) as usize;
     let tiles_y = height.div_ceil(SPARSE_TILE) as usize;
     let tile_count = tiles_x * tiles_y;
@@ -522,12 +862,12 @@ fn write_paint_pixels(out: &mut Vec<u8>, pixels: &[u8], width: u32, height: u32)
 
     if dirty_tiles.is_empty() {
         out.push(0);
-        return;
+        return false;
     }
     if dirty_tiles.len() == tile_count {
         out.push(1);
         out.extend_from_slice(pixels);
-        return;
+        return true;
     }
     out.push(2);
     out.extend_from_slice(&bitset);
@@ -540,10 +880,17 @@ fn write_paint_pixels(out: &mut Vec<u8>, pixels: &[u8], width: u32, height: u32)
             out.extend_from_slice(&pixels[start..start + row_bytes]);
         }
     }
+    true
 }
 
-/// Decodes one layer row (v1-v3 dense or v4 sparse tiles).
-fn read_layer(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Layer, &'static str> {
+/// Decodes one layer row (v1–v3 dense, v4+ sparse tiles, v6+ pooled CoW buffers).
+fn read_layer(
+    cur: &mut Cursor<'_>,
+    width: u32,
+    height: u32,
+    version: u8,
+    pool: &mut ReadPool,
+) -> Result<Layer, &'static str> {
     let id = read_string(cur)?;
     let name = read_string(cur)?;
     let parent_id = read_string(cur)?;
@@ -563,15 +910,21 @@ fn read_layer(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Layer, &'
         LayerKind::Paint
     };
     let px_len = (width as usize) * (height as usize) * 4;
-    let pixels = match cur.read_u8()? {
+    let pixels: Arc<Vec<u8>> = match cur.read_u8()? {
         0 => {
             if kind == LayerKind::Paint {
-                vec![0; px_len]
+                Arc::new(vec![0; px_len])
             } else {
-                Vec::new()
+                Arc::new(Vec::new())
             }
         }
-        1 => cur.read_vec(px_len)?,
+        1 => {
+            let arc = Arc::new(cur.read_vec(px_len)?);
+            if version >= 6 && kind == LayerKind::Paint {
+                pool.rgba.push(Arc::clone(&arc));
+            }
+            arc
+        }
         2 => {
             let tiles_x = width.div_ceil(SPARSE_TILE) as usize;
             let tiles_y = height.div_ceil(SPARSE_TILE) as usize;
@@ -601,11 +954,20 @@ fn read_layer(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Layer, &'
                     }
                 }
             }
-            buf
+            let arc = Arc::new(buf);
+            if version >= 6 && kind == LayerKind::Paint {
+                pool.rgba.push(Arc::clone(&arc));
+            }
+            arc
+        }
+        4 if version >= 6 => {
+            let id = cur.read_u32()? as usize;
+            let shared = pool.rgba.get(id).ok_or("bad rgba pool id")?;
+            Arc::clone(shared)
         }
         _ => return Err("bad pixels"),
     };
-    let mask = read_optional_mask(cur, width, height)?;
+    let mask = read_optional_mask(cur, width, height, version, pool)?;
     Ok(Layer {
         id,
         name,
@@ -680,6 +1042,10 @@ fn write_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
+fn write_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
 fn write_string(out: &mut Vec<u8>, value: &str) {
     let bytes = value.as_bytes();
     let len = u16::try_from(bytes.len()).unwrap_or(u16::MAX);
@@ -737,6 +1103,12 @@ impl<'a> Cursor<'a> {
         Ok(u32::from_le_bytes(buf))
     }
 
+    fn read_u64(&mut self) -> Result<u64, &'static str> {
+        let mut buf = [0u8; 8];
+        self.read_exact(&mut buf)?;
+        Ok(u64::from_le_bytes(buf))
+    }
+
     fn read_slice(&mut self, len: usize) -> Result<&'a [u8], &'static str> {
         if self.remaining() < len {
             return Err("truncated");
@@ -780,9 +1152,6 @@ mod tests {
     use super::*;
     use crate::document::UndoKind;
 
-    /// The writer's version byte must be one the reader accepts. Bumping the
-    /// format without teaching `decode` the number silently made every new save
-    /// unreadable, which this pins down.
     #[test]
     fn written_version_is_readable() {
         let doc = Document::new(8, 8, [255, 255, 255, 255]).unwrap();
@@ -795,8 +1164,7 @@ mod tests {
             .unwrap_or_else(|err| panic!("own format v{} must import: {err}", VERSION));
     }
 
-    /// A v2 file stored whole-layer undo steps (tag 0). Those must still decode
-    /// and undo, even though new writes use rectangle steps (tag 3).
+    /// A v2 file stored whole-layer undo steps (tag 0). Those must still decode and undo.
     #[test]
     fn legacy_whole_layer_undo_step_still_decodes() {
         let (w, h) = (4u32, 4u32);
@@ -806,8 +1174,8 @@ mod tests {
         doc.poke(&id, 1, 1, [10, 20, 30, 255]);
         assert!(doc.end_stroke());
 
-        // Build a tag-0 step by hand the way v2 wrote it.
         let mut blob = Vec::new();
+        let mut pool = WritePool::default();
         blob.extend_from_slice(b"HCPD");
         blob.push(2);
         write_u32(&mut blob, w);
@@ -817,8 +1185,8 @@ mod tests {
         write_u32(&mut blob, doc.next_id);
         blob.push(0);
         write_u32(&mut blob, 1);
-        write_layer(&mut blob, &doc.layers[0], w, h);
-        write_optional_mask(&mut blob, None, w, h);
+        write_layer(&mut blob, &doc.layers[0], w, h, &mut pool);
+        write_optional_mask_plain(&mut blob, None, w, h);
         write_u32(&mut blob, 1);
         blob.push(0);
         write_string(&mut blob, "笔画");
@@ -834,10 +1202,8 @@ mod tests {
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([0, 0, 0, 0]));
     }
 
-    /// Rectangle steps round-trip: the region comes back verbatim and the rest
-    /// of the layer is untouched, both on undo and on redo.
     #[test]
-    fn rectangle_undo_round_trips_one_region() {
+    fn sparse_tile_undo_round_trips_one_region() {
         let (w, h) = (16u32, 16u32);
         let mut doc = Document::new(w, h, [255, 255, 255, 255]).unwrap();
         let id = doc.active_id().to_string();
@@ -847,9 +1213,6 @@ mod tests {
         doc.poke(&id, 4, 4, [200, 10, 10, 255]);
         assert!(doc.end_stroke());
 
-        let bytes = doc.undo_step_bytes();
-        assert_eq!(bytes, 2 * 2 * 4, "step holds exactly the touched rect");
-
         let blob = doc.export_state();
         let mut other = Document::new(w, h, [0, 0, 0, 255]).unwrap();
         other.import_state(&blob).expect("import");
@@ -858,7 +1221,7 @@ mod tests {
 
         assert_eq!(other.undo(), Some(UndoKind::Pixels));
         assert_eq!(other.layer_pixel(&id, 4, 4), Some([0, 0, 0, 0]));
-        assert_eq!(other.layer_pixel(&id, 0, 0), Some([9, 9, 9, 255]), "outside the rect stays");
+        assert_eq!(other.layer_pixel(&id, 0, 0), Some([9, 9, 9, 255]), "outside pixel stays");
         assert_eq!(other.redo(), Some(UndoKind::Pixels));
         assert_eq!(other.layer_pixel(&id, 4, 4), Some([200, 10, 10, 255]));
     }
@@ -878,58 +1241,57 @@ mod tests {
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([0, 0, 0, 0]));
     }
 
-    /// Autosave blobs keep the pixels and drop the undo stack.
     #[test]
-    fn draft_export_omits_undo() {
+    fn draft_export_keeps_undo_for_autosave_recovery() {
         let mut doc = Document::new(4, 4, [255, 255, 255, 255]).unwrap();
         let id = doc.active_id().to_string();
         assert!(doc.begin_stroke());
         doc.poke(&id, 1, 1, [10, 20, 30, 255]);
         assert!(doc.end_stroke());
         let draft = doc.export_draft();
-        assert!(draft.len() < doc.export_state().len());
         let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         other.import_state(&draft).unwrap();
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([10, 20, 30, 255]));
-        assert_eq!(other.undo(), None);
+        assert_eq!(other.current_rev(), doc.current_rev());
+        assert_eq!(other.undo(), Some(UndoKind::Pixels));
+        assert_eq!(other.layer_pixel(&id, 1, 1), Some([0, 0, 0, 0]));
+        assert_eq!(other.current_rev(), 0);
     }
 
-    /// v4 sparse tiles skip empty layers and untouched 64x64 blocks while round-tripping
-    /// edge-clipped dimensions (non-multiples of 64) and sparse masks verbatim.
     #[test]
     fn v4_sparse_tiles_shrink_and_round_trip_non_multiple_size() {
         let (w, h) = (300u32, 200u32);
         let mut doc = Document::new(w, h, [255, 255, 255, 255]).unwrap();
         let id0 = doc.active_id().to_string();
-        // Leave layer 0 completely empty, add layer 1 with pixels in two opposite corner tiles.
         let id1 = doc.add_layer("sparse");
         doc.poke(&id1, 3, 5, [11, 22, 33, 255]);
         doc.poke(&id1, 299, 199, [44, 55, 66, 200]);
-        // Add an optional mask that is mostly 255 with one carved pixel.
         let mut mask = vec![255u8; (w * h) as usize];
         mask[199 * w as usize + 299] = 128;
-        doc.layers[1].mask = Some(mask.clone());
+        doc.layers[1].mask = Some(Arc::new(mask.clone()));
 
         let blob = doc.export_state();
         assert_eq!(blob[4], VERSION);
         let raw_two_layers = (w * h * 4 * 2 + w * h) as usize;
         assert!(
             blob.len() < raw_two_layers / 4,
-            "sparse v4 ({} bytes) should be much smaller than dense ({} bytes)",
+            "sparse v6 ({} bytes) should be much smaller than dense ({} bytes)",
             blob.len(),
             raw_two_layers
         );
 
         let mut restored = Document::new(8, 8, [0, 0, 0, 255]).unwrap();
-        restored.import_state(&blob).expect("import v4");
+        restored.import_state(&blob).expect("import v6");
         assert_eq!(restored.layer_pixel(&id0, 0, 0), Some([0, 0, 0, 0]));
         assert_eq!(restored.layer_pixel(&id1, 3, 5), Some([11, 22, 33, 255]));
         assert_eq!(restored.layer_pixel(&id1, 299, 199), Some([44, 55, 66, 200]));
         assert_eq!(restored.layer_pixel(&id1, 150, 100), Some([0, 0, 0, 0]));
-        assert_eq!(restored.layers[1].mask.as_deref(), Some(mask.as_slice()));
+        assert_eq!(
+            restored.layers[1].mask.as_deref().map(Vec::as_slice),
+            Some(mask.as_slice())
+        );
     }
 
-    /// Hand-built HCPD v3 dense blob must still decode cleanly under the v4 reader.
     #[test]
     fn v3_dense_blob_still_decodes() {
         let (w, h) = (70u32, 70u32);
@@ -952,12 +1314,12 @@ mod tests {
         blob.push(1);
         blob.extend_from_slice(&1.0f32.to_le_bytes());
         blob.push(0);
-        blob.push(1); // dense tag 1
+        blob.push(1);
         blob.extend_from_slice(&pixels);
-        blob.push(0); // no layer mask
-        blob.push(0); // no selection
-        write_u32(&mut blob, 0); // undo
-        write_u32(&mut blob, 0); // redo
+        blob.push(0);
+        blob.push(0);
+        write_u32(&mut blob, 0);
+        write_u32(&mut blob, 0);
 
         let mut restored = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         restored.import_state(&blob).expect("v3 dense must decode");
@@ -965,9 +1327,8 @@ mod tests {
         assert_eq!(restored.layer_pixel("layer-1", 0, 0), Some([0, 0, 0, 0]));
     }
 
-    /// v5 persists alpha_lock, clipping, reference, tag_color, and extended blend modes cleanly.
     #[test]
-    fn v5_layer_attributes_round_trip() {
+    fn layer_attributes_round_trip() {
         let mut doc = Document::new(16, 16, [255, 255, 255, 255]).unwrap();
         let base_id = doc.active_id().to_string();
         assert!(doc.set_reference(&base_id, true));
@@ -979,9 +1340,9 @@ mod tests {
         assert!(doc.set_tag_color(&top_id, 1));
 
         let blob = doc.export_state();
-        assert_eq!(blob[4], 5);
+        assert_eq!(blob[4], VERSION);
         let mut restored = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
-        restored.import_state(&blob).expect("import v5");
+        restored.import_state(&blob).expect("import v6");
         let layers = restored.layers();
         assert_eq!(layers.len(), 2);
         assert!(layers[0].reference);
@@ -990,5 +1351,86 @@ mod tests {
         assert!(layers[1].clipping);
         assert_eq!(layers[1].blend, BlendMode::LinearDodge);
         assert_eq!(layers[1].tag_color, 1);
+    }
+
+    /// 150+ mixed strokes, structure edits, and selections survive close/reopen
+    /// (`export_state` → `import_state`), undo all the way back to initial blank
+    /// canvas (`rev == 0`), redo back to the final state, and deduplicate CoW buffers.
+    #[test]
+    fn deep_cross_session_history_undoes_all_the_way_to_blank_and_deduplicates_layers() {
+        let (w, h) = (512u32, 512u32);
+        let mut doc = Document::new(w, h, [255, 255, 255, 255]).unwrap();
+        let initial_frame = doc.composite().bytes;
+        let base_id = doc.active_id().to_string();
+
+        // Session 1: 60 strokes across tiles + layer additions + property edits + selections.
+        for i in 0..60u32 {
+            assert!(doc.begin_stroke());
+            let px = (i * 7) % w;
+            let py = (i * 11) % h;
+            doc.note_touched(px, py, 1, 1);
+            doc.poke(&base_id, px, py, [(i & 255) as u8, 120, 200, 255]);
+            assert!(doc.end_stroke());
+        }
+        let l2 = doc.add_layer("上色层");
+        for step in 1..=25u8 {
+            assert!(doc.set_opacity(&l2, f32::from(step) / 30.0));
+        }
+        assert!(doc.select_all());
+        assert!(doc.clear_selection());
+
+        // Simulate closing the app & reopening in Session 2.
+        let saved_s1 = doc.export_state();
+        let single_raw_layer = (w as usize) * (h as usize) * 4;
+        assert!(
+            saved_s1.len() < single_raw_layer,
+            "deduplicated v6 with 88 undo steps ({} B) must stay smaller than 1 raw layer ({} B)",
+            saved_s1.len(),
+            single_raw_layer
+        );
+
+        let mut session2 = Document::new(8, 8, [0, 0, 0, 255]).unwrap();
+        session2.import_state(&saved_s1).expect("reopen session 1");
+        assert_eq!(session2.current_rev(), doc.current_rev());
+
+        // Session 2: draw 65 more strokes on l2, undo 5, then close & reopen Session 3!
+        for i in 0..65u32 {
+            assert!(session2.begin_stroke());
+            let px = (i * 13 + 3) % w;
+            let py = (i * 5 + 9) % h;
+            session2.note_touched(px, py, 1, 1);
+            session2.poke(&l2, px, py, [250, (i & 255) as u8, 40, 255]);
+            assert!(session2.end_stroke());
+        }
+        for _ in 0..5 {
+            assert!(session2.undo().is_some());
+        }
+        let final_rev = session2.current_rev();
+        let final_frame = session2.composite().bytes;
+        let expected_undo_depth = session2.undo_depth();
+        assert_eq!(expected_undo_depth, 60 + 1 + 25 + 2 + 60);
+
+        let saved_s2 = session2.export_state();
+        let mut session3 = Document::new(8, 8, [0, 0, 0, 255]).unwrap();
+        session3.import_state(&saved_s2).expect("reopen session 2");
+        assert_eq!(session3.current_rev(), final_rev);
+        assert_eq!(session3.redo_depth(), 5);
+
+        // Undo ALL 148 steps across both previous sessions back to initial blank canvas!
+        let mut undone = 0usize;
+        while session3.undo().is_some() {
+            undone += 1;
+        }
+        assert_eq!(undone, expected_undo_depth);
+        assert_eq!(session3.current_rev(), 0);
+        assert_eq!(session3.layers().len(), 1);
+        assert_eq!(session3.composite().bytes, initial_frame);
+
+        // Redo back to the exact state when Session 2 was saved!
+        for _ in 0..expected_undo_depth {
+            assert!(session3.redo().is_some());
+        }
+        assert_eq!(session3.current_rev(), final_rev);
+        assert_eq!(session3.composite().bytes, final_frame);
     }
 }

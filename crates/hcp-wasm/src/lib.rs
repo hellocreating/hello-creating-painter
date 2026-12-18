@@ -79,14 +79,25 @@ mod bind {
         height: u32,
         background: &str,
         saved_at: &str,
+        head: i64,
         document: &[u8],
     ) -> Vec<u8> {
-        hcp_file::create_draft_zip_bytes(document_id, width, height, background, saved_at, document)
-            .unwrap_or_default()
+        let head_u64 = if head > 0 { head as u64 } else { 0 };
+        hcp_file::create_draft_zip_bytes(
+            document_id,
+            width,
+            height,
+            background,
+            saved_at,
+            head_u64,
+            document,
+        )
+        .unwrap_or_default()
     }
 
-    /// Binary project save: updates `manifest.json` + replaces `document.hcpd` without base64.
-    /// Pass `head < 0` to keep the existing manifest head; read [`file_hcpcan_last_sha256`] for the hash.
+    /// Binary project save: updates `manifest.json` + replaces `document.hcpd` (and optional `ops.jsonl`) without base64.
+    /// Pass `head < 0` to keep the existing manifest head; pass empty `ops_bytes` to preserve existing `ops.jsonl`.
+    /// Read [`file_hcpcan_last_sha256`] for the hash.
     #[wasm_bindgen]
     #[allow(clippy::too_many_arguments)]
     pub fn file_hcpcan_put_document_bytes(
@@ -97,9 +108,15 @@ mod bind {
         background: &str,
         saved_at: &str,
         head: i64,
+        ops_bytes: &[u8],
         document: &[u8],
     ) -> Vec<u8> {
         let head_override = if head >= 0 { Some(head as u64) } else { None };
+        let ops_override = if ops_bytes.is_empty() {
+            None
+        } else {
+            Some(ops_bytes)
+        };
         match hcp_file::put_document_bytes(
             existing_zip,
             document_id,
@@ -108,6 +125,7 @@ mod bind {
             background,
             saved_at,
             head_override,
+            ops_override,
             document,
         ) {
             Ok((zip, sha256)) => {
@@ -135,6 +153,12 @@ mod bind {
     #[wasm_bindgen]
     pub fn file_hcpcan_read_document_bytes(zip: &[u8]) -> Vec<u8> {
         hcp_file::read_document_bytes(zip).unwrap_or_default()
+    }
+
+    /// Inflates ONLY `ops.jsonl` from a `.hcpcan` archive.
+    #[wasm_bindgen]
+    pub fn file_hcpcan_read_ops_bytes(zip: &[u8]) -> Vec<u8> {
+        hcp_file::read_ops_bytes(zip).unwrap_or_default()
     }
 
     /// Inflates ONLY `manifest.json` from a `.hcpcan` archive.
@@ -464,6 +488,34 @@ mod bind {
             .ok()
             .and_then(|guard| guard.as_ref().and_then(|session| session.undo_label().map(str::to_string)))
             .unwrap_or_default()
+    }
+
+    /// JSON `{ rev, nextRev, undoDepth, redoDepth, undoLabel }` of the document history cursor.
+    #[wasm_bindgen]
+    pub fn core_history_state() -> String {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.history_state_json()))
+            .unwrap_or_else(|| {
+                "{\"rev\":0,\"nextRev\":1,\"undoDepth\":0,\"redoDepth\":0,\"undoLabel\":\"\"}"
+                    .to_string()
+            })
+    }
+
+    /// Ensures future forward edits allocate revisions strictly at or above `min_next`.
+    #[wasm_bindgen]
+    pub fn core_bump_next_rev(min_next: f64) -> bool {
+        if !min_next.is_finite() || min_next < 0.0 {
+            return false;
+        }
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.bump_next_rev(min_next.trunc() as u64);
+        true
     }
 
     /// Undoes the last stroke or layer edit.

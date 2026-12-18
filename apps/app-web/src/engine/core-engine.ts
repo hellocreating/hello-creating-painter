@@ -60,6 +60,8 @@ import {
   core_stroke_batch,
   core_undo,
   core_undo_label,
+  core_history_state,
+  core_bump_next_rev,
   file_hcpcan_read_document_bytes,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
@@ -82,12 +84,28 @@ type DirtyRect = { x: number; y: number; width: number; height: number };
 export type RecordedStroke = {
   tool: BrushTool;
   color: string;
+  color2?: string;
   size: number;
+  opacity?: number;
+  filled?: boolean;
+  tolerance?: number;
+  sampleAllLayers?: boolean;
+  maskEditing?: boolean;
   /** Engine preset key active for this stroke (`.myb` name). */
   presetId?: string;
   seed: number;
   layerId: string;
   samples: RecordedSample[];
+};
+
+/** Document history cursor shared with the gallery oplog. */
+export type HistoryState = {
+  rev: number;
+  parent: number;
+  nextRev: number;
+  undoDepth: number;
+  redoDepth: number;
+  undoLabel: string;
 };
 
 type LayerRow = {
@@ -754,6 +772,10 @@ class CoreBrushEngine implements WebBrushEngine {
       this.painting = false;
     }
     this.finishRecord(last);
+    const tool = this.params.tool;
+    if (tool === "selectRect" || tool === "selectLasso" || tool === "selectWand") {
+      this.layerRecords.push({ action: tool, selection: true });
+    }
     this.brushFrom = null;
   }
 
@@ -784,6 +806,23 @@ class CoreBrushEngine implements WebBrushEngine {
     const records = this.layerRecords;
     this.layerRecords = [];
     return records;
+  }
+
+  /** Reads the document revision cursor from the session that owns the undo stack. */
+  async historyState(): Promise<HistoryState> {
+    const raw = this.remote
+      ? String((await this.post({ op: "historyState" })) ?? "")
+      : core_history_state();
+    return parseHistoryState(raw);
+  }
+
+  /** Raises `next_rev` so a restored branch cannot reuse a discarded revision. */
+  async bumpNextRev(minNext: number): Promise<void> {
+    if (this.remote) {
+      await this.post({ op: "bumpNextRev", minNext });
+      return;
+    }
+    core_bump_next_rev(minNext);
   }
 
   /**
@@ -956,11 +995,14 @@ class CoreBrushEngine implements WebBrushEngine {
         ) as { ok?: boolean };
         await this.refreshSelection();
         await this.refreshUndoLabel();
-        return Boolean(answer.ok);
+        const ok = Boolean(answer.ok);
+        if (ok) this.layerRecords.push({ action: "selectionAlpha", id, selection: true });
+        return ok;
       });
     }
     const ok = this.command({ op: "selectAlpha", id }).ok;
     this.selectionCache = selectionInfo();
+    if (ok) this.layerRecords.push({ action: "selectionAlpha", id, selection: true });
     return Promise.resolve(ok);
   }
 
@@ -1191,13 +1233,15 @@ class CoreBrushEngine implements WebBrushEngine {
     const payload = flat.join(",");
     if (this.remote) {
       void this.enqueue(async () => {
-        await this.post({ op: "selectionPolygon", points: payload });
+        const ok = Boolean(await this.post({ op: "selectionPolygon", points: payload }));
+        if (ok) this.layerRecords.push({ action: "selectionPolygon", selection: true });
         await this.refreshSelection();
       });
       return true;
     }
     const ok = core_selection_polygon(payload);
     this.selectionCache = selectionInfo();
+    if (ok) this.layerRecords.push({ action: "selectionPolygon", selection: true });
     return ok;
   }
 
@@ -1205,12 +1249,15 @@ class CoreBrushEngine implements WebBrushEngine {
   selectAll(): boolean {
     if (this.remote) {
       void this.enqueue(async () => {
-        await this.post({ op: "selectionAll" });
+        const ok = Boolean(await this.post({ op: "selectionAll" }));
+        if (ok) this.layerRecords.push({ action: "selectionAll", selection: true });
         await this.refreshSelection();
       });
       return true;
     }
-    return core_selection_all();
+    const ok = core_selection_all();
+    if (ok) this.layerRecords.push({ action: "selectionAll", selection: true });
+    return ok;
   }
 
   /** A8 selection mask copy, or null when none. */
@@ -1225,24 +1272,30 @@ class CoreBrushEngine implements WebBrushEngine {
   invertSelection(): boolean {
     if (this.remote) {
       void this.enqueue(async () => {
-        await this.post({ op: "selectionInvert" });
+        const ok = Boolean(await this.post({ op: "selectionInvert" }));
+        if (ok) this.layerRecords.push({ action: "selectionInvert", selection: true });
         await this.refreshSelection();
       });
       return true;
     }
-    return core_selection_invert();
+    const ok = core_selection_invert();
+    if (ok) this.layerRecords.push({ action: "selectionInvert", selection: true });
+    return ok;
   }
 
   /** Clears the document selection. */
   clearSelection(): boolean {
     if (this.remote) {
       void this.enqueue(async () => {
-        await this.post({ op: "selectionClear" });
+        const ok = Boolean(await this.post({ op: "selectionClear" }));
+        if (ok) this.layerRecords.push({ action: "selectionClear", selection: true });
         await this.refreshSelection();
       });
       return true;
     }
-    return core_selection_clear();
+    const ok = core_selection_clear();
+    if (ok) this.layerRecords.push({ action: "selectionClear", selection: true });
+    return ok;
   }
 
   /**
@@ -1346,6 +1399,7 @@ class CoreBrushEngine implements WebBrushEngine {
     height: number;
     background: string;
     bytes: Uint8Array;
+    head: number;
   }> {
     const run = async () => {
       const bytes = this.remote
@@ -1357,7 +1411,8 @@ class CoreBrushEngine implements WebBrushEngine {
       const background = this.remote
         ? String((await this.post({ op: "paperHex" })) ?? "") || "#ffffff"
         : core_paper_hex() || "#ffffff";
-      return { width: this.width, height: this.height, background, bytes };
+      const head = (await this.historyState()).rev;
+      return { width: this.width, height: this.height, background, bytes, head };
     };
     if (this.remote) return this.enqueue(run);
     this.flushPresent();
@@ -1374,6 +1429,7 @@ class CoreBrushEngine implements WebBrushEngine {
     height: number;
     background: string;
     bytes: Uint8Array;
+    head: number;
   }> {
     const run = async () => {
       const bytes = this.remote
@@ -1385,7 +1441,8 @@ class CoreBrushEngine implements WebBrushEngine {
       const background = this.remote
         ? String((await this.post({ op: "paperHex" })) ?? "") || "#ffffff"
         : core_paper_hex() || "#ffffff";
-      return { width: this.width, height: this.height, background, bytes };
+      const head = (await this.historyState()).rev;
+      return { width: this.width, height: this.height, background, bytes, head };
     };
     if (this.remote) return this.enqueue(run);
     this.flushPresent();
@@ -1674,7 +1731,13 @@ class CoreBrushEngine implements WebBrushEngine {
     this.finishedStroke = {
       tool: this.params.tool,
       color: this.params.color,
+      color2: this.params.color2,
       size: this.params.size,
+      opacity: this.params.opacity,
+      filled: this.params.filled,
+      tolerance: this.params.tolerance,
+      sampleAllLayers: this.params.sampleAllLayers,
+      maskEditing: this.maskEditing,
       presetId: this.params.presetId,
       seed: this.strokeSeed,
       layerId: this.strokeLayerId,
@@ -2115,6 +2178,23 @@ class CoreBrushEngine implements WebBrushEngine {
       layers?: LayerRow[];
     };
     return { ok: Boolean(parsed.ok), active: parsed.active ?? "", layers: parsed.layers ?? [] };
+  }
+}
+
+/** Parses the session history JSON. A bad payload reads as the blank-canvas cursor. */
+function parseHistoryState(raw: string): HistoryState {
+  try {
+    const parsed = JSON.parse(raw) as Partial<HistoryState>;
+    return {
+      rev: Number(parsed.rev) || 0,
+      parent: Number(parsed.parent) || 0,
+      nextRev: Number(parsed.nextRev) || 1,
+      undoDepth: Number(parsed.undoDepth) || 0,
+      redoDepth: Number(parsed.redoDepth) || 0,
+      undoLabel: typeof parsed.undoLabel === "string" ? parsed.undoLabel : "",
+    };
+  } catch {
+    return { rev: 0, parent: 0, nextRev: 1, undoDepth: 0, redoDepth: 0, undoLabel: "" };
   }
 }
 

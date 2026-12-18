@@ -254,7 +254,10 @@ mod tests {
         assert!(x + rect_w <= w && y + rect_h <= h);
         let rect_bytes = (rect_w as usize) * (rect_h as usize) * 4;
         let layer_bytes = (w as usize) * (h as usize) * 4;
-        assert_eq!(bytes, rect_bytes, "undo step must hold exactly the rectangle");
+        assert!(
+            bytes <= rect_bytes,
+            "sparse-tile undo step ({bytes} B) must not exceed touched rectangle ({rect_bytes} B)"
+        );
         assert!(
             rect_bytes * 8 < layer_bytes,
             "a 16 px dab must cost far less than a whole {w}x{h} layer ({rect_bytes} vs {layer_bytes})"

@@ -10,10 +10,16 @@ use crate::blend::{blend_pixel, BlendMode};
 use crate::filters::{apply_filter, FilterOp};
 use crate::outline::mask_outline;
 use crate::selection::{combine_masks, SelectionMode};
+use crate::undo_tiles::{SparseA8Patch, SparseRgbaPatch, HOT_UNDO_WINDOW};
 
-/// In-memory undo depth. Each pixel step keeps a full-layer RGBA buffer; 64
-/// steps blew past phone RAM on large canvases. Persist still caps at 16.
-const MAX_UNDO: usize = 24;
+/// Safety ceiling on in-memory undo steps. Sparse 64×64 tile patches + CoW layer
+/// buffers keep thousands of strokes within a few megabytes so normal sessions
+/// always undo all the way back to the freshly opened canvas (`rev = 0`).
+pub(crate) const MAX_UNDO: usize = 8192;
+
+/// Safety ceiling on undo plus redo heap bytes. Oldest steps drop first when a
+/// session would otherwise keep more than this much history in memory.
+pub(crate) const MAX_UNDO_BYTES: usize = 192 * 1024 * 1024;
 
 /// Turns an optional dirty rectangle into an exclusive pixel span inside the document.
 fn clip_span(bounds: Option<(u32, u32, u32, u32)>, width: u32, height: u32) -> (u32, u32, u32, u32) {
@@ -82,9 +88,9 @@ pub(crate) struct Layer {
     pub(crate) kind: LayerKind,
     pub(crate) parent_id: String,
     pub(crate) blend: BlendMode,
-    pub(crate) pixels: Vec<u8>,
+    pub(crate) pixels: Arc<Vec<u8>>,
     /// One byte per pixel. `None` means the mask is off. 0 hides, 255 reveals.
-    pub(crate) mask: Option<Vec<u8>>,
+    pub(crate) mask: Option<Arc<Vec<u8>>>,
     /// When set, painting/fills/filters preserve existing per-pixel alpha.
     pub(crate) alpha_lock: bool,
     /// When set, effective alpha is clipped to the nearest non-clipping sibling below.
@@ -98,7 +104,7 @@ pub(crate) struct Layer {
 /// Active non-destructive filter preview snapshot, cancelled or committed as one undo step.
 pub(crate) struct FilterPreview {
     pub(crate) index: usize,
-    pub(crate) pixels: Vec<u8>,
+    pub(crate) pixels: Arc<Vec<u8>>,
 }
 
 pub(crate) struct StrokeBase {
@@ -160,60 +166,6 @@ impl PixelRect {
     }
 }
 
-/// Returns true when any RGBA byte inside `rect` differs between `a` and `b`.
-fn rect_differs(a: &[u8], b: &[u8], doc_w: u32, rect: PixelRect) -> bool {
-    if a.len() != b.len() {
-        return true;
-    }
-    let row_bytes = (rect.width as usize) * 4;
-    for row in 0..rect.height {
-        let start = (((rect.y + row) * doc_w + rect.x) as usize) * 4;
-        let end = start + row_bytes;
-        if end > a.len() {
-            return true;
-        }
-        if a[start..end] != b[start..end] {
-            return true;
-        }
-    }
-    false
-}
-
-/// Returns true when any A8 mask byte inside `rect` differs between `a` and `b`.
-fn mask_rect_differs(a: &[u8], b: &[u8], doc_w: u32, rect: PixelRect) -> bool {
-    if a.len() != b.len() {
-        return true;
-    }
-    let width = rect.width as usize;
-    for row in 0..rect.height {
-        let start = ((rect.y + row) * doc_w + rect.x) as usize;
-        let end = start + width;
-        if end > a.len() {
-            return true;
-        }
-        if a[start..end] != b[start..end] {
-            return true;
-        }
-    }
-    false
-}
-
-/// Copies one rectangle out of a row-major RGBA buffer.
-fn rect_to_vec(pixels: &[u8], doc_w: u32, rect: PixelRect) -> Vec<u8> {
-    let row_bytes = (rect.width as usize) * 4;
-    let mut out = Vec::with_capacity(row_bytes * rect.height as usize);
-    for row in 0..rect.height {
-        let start = (((rect.y + row) * doc_w + rect.x) as usize) * 4;
-        let end = start + row_bytes;
-        if end > pixels.len() {
-            out.resize(out.len() + row_bytes, 0);
-            continue;
-        }
-        out.extend_from_slice(&pixels[start..end]);
-    }
-    out
-}
-
 /// Swaps a rectangle between a layer buffer and a saved copy, in place.
 fn swap_rect(pixels: &mut [u8], doc_w: u32, rect: PixelRect, buf: &mut [u8]) {
     let row_bytes = (rect.width as usize) * 4;
@@ -227,21 +179,6 @@ fn swap_rect(pixels: &mut [u8], doc_w: u32, rect: PixelRect, buf: &mut [u8]) {
             core::mem::swap(&mut pixels[dst + i], &mut buf[src + i]);
         }
     }
-}
-
-/// Copies one A8 mask rectangle out of a row-major buffer.
-fn mask_rect_to_vec(mask: &[u8], doc_w: u32, rect: PixelRect) -> Vec<u8> {
-    let mut out = Vec::with_capacity((rect.width * rect.height) as usize);
-    for row in 0..rect.height {
-        let start = ((rect.y + row) * doc_w + rect.x) as usize;
-        let end = start + rect.width as usize;
-        if end > mask.len() {
-            out.resize(out.len() + rect.width as usize, 0);
-            continue;
-        }
-        out.extend_from_slice(&mask[start..end]);
-    }
-    out
 }
 
 /// Swaps an A8 mask rectangle with a saved copy, in place.
@@ -259,7 +196,16 @@ fn swap_mask_rect(mask: &mut [u8], doc_w: u32, rect: PixelRect, buf: &mut [u8]) 
 }
 
 pub(crate) enum UndoStep {
-    /// Only the rectangle a stroke touched, not the whole layer.
+    /// Sparse 64×64 changed-tile diff (`HCPD` v6+).
+    Tiles {
+        index: usize,
+        rect: PixelRect,
+        rgba: Option<SparseRgbaPatch>,
+        mask: Option<SparseA8Patch>,
+        before_rev: u64,
+        label: String,
+    },
+    /// Legacy dense rectangle step (`HCPD` v1–v5 import compatibility).
     Pixels {
         index: usize,
         rect: PixelRect,
@@ -267,20 +213,45 @@ pub(crate) enum UndoStep {
         before: Vec<u8>,
         /// Mask bytes of `rect` before the edit, when the layer has a mask.
         before_mask: Option<Vec<u8>>,
+        before_rev: u64,
         /// Short name shown as “撤销 {label}”.
         label: String,
     },
     Structure {
         layers: Vec<Layer>,
         active: usize,
+        before_rev: u64,
         /// Short name shown as “撤销 {label}”.
         label: String,
     },
     /// Document-level selection mask before the edit (`None` = no selection).
     Selection {
-        before: Option<Vec<u8>>,
+        before: Option<Arc<Vec<u8>>>,
+        before_rev: u64,
         label: String,
     },
+}
+
+impl UndoStep {
+    pub(crate) fn before_rev(&self) -> u64 {
+        match self {
+            Self::Tiles { before_rev, .. }
+            | Self::Pixels { before_rev, .. }
+            | Self::Structure { before_rev, .. }
+            | Self::Selection { before_rev, .. } => *before_rev,
+        }
+    }
+
+    pub(crate) fn compact(&mut self) {
+        if let Self::Tiles { rgba, mask, .. } = self {
+            if let Some(patch) = rgba {
+                patch.compact();
+            }
+            if let Some(patch) = mask {
+                patch.compact();
+            }
+        }
+    }
 }
 
 /// One still document. Index 0 is the bottom layer.
@@ -293,12 +264,16 @@ pub struct Document {
     pub(crate) next_id: u32,
     pub(crate) undo: Vec<UndoStep>,
     pub(crate) redo: Vec<UndoStep>,
+    /// Authoritative revision of the current document state (`0` = initial open state).
+    pub(crate) current_rev: u64,
+    /// Monotonic counter assigned to the next forward edit.
+    pub(crate) next_rev: u64,
     /// Pixels captured at `begin_stroke`. `None` while no stroke is open.
     pub(crate) live: Option<StrokeBase>,
     /// When set, dabs write the mask of the open layer instead of its color.
     pub(crate) mask_editing: bool,
     /// Document selection (A8, 255 = selected). `None` means the whole canvas is editable.
-    pub(crate) selection: Option<Vec<u8>>,
+    pub(crate) selection: Option<Arc<Vec<u8>>>,
     /// Ephemeral snapshot for live filter/adjustment preview. Never serialized.
     pub(crate) filter_preview: Option<FilterPreview>,
     /// Original opacity before live slider preview so commit records a clean undo step.
@@ -328,6 +303,8 @@ impl Document {
             next_id: 1,
             undo: Vec::new(),
             redo: Vec::new(),
+            current_rev: 0,
+            next_rev: 1,
             live: None,
             mask_editing: false,
             selection: None,
@@ -337,6 +314,40 @@ impl Document {
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));
         Ok(doc)
+    }
+
+    /// Current history revision (`0` at initial blank / newly imported canvas).
+    pub fn current_rev(&self) -> u64 {
+        self.current_rev
+    }
+
+    /// Next forward revision id to be allocated on the next edit.
+    pub fn next_rev(&self) -> u64 {
+        self.next_rev
+    }
+
+    /// Number of undoable steps currently available.
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Revision the newest undo step would restore, or `0` when the stack is empty.
+    pub fn undo_parent_rev(&self) -> u64 {
+        self.undo.last().map(UndoStep::before_rev).unwrap_or(0)
+    }
+
+    /// Number of redoable steps currently available.
+    pub fn redo_depth(&self) -> usize {
+        self.redo.len()
+    }
+
+    /// Ensures future forward edits allocate revisions strictly at or above `min_next`,
+    /// avoiding collisions with discarded branches in append-only `.hcpcan` `ops.jsonl`.
+    pub fn bump_next_rev(&mut self, min_next: u64) {
+        let floor = self.current_rev.saturating_add(1).max(min_next);
+        if floor > self.next_rev {
+            self.next_rev = floor;
+        }
     }
 
     /// Document width in pixels.
@@ -364,12 +375,17 @@ impl Document {
         if layer.pixels.len() != expected {
             return None;
         }
-        Some(layer.pixels.clone())
+        Some(layer.pixels.as_ref().clone())
     }
 
     /// A8 mask of one layer. `None` when the layer has no mask.
     pub fn layer_mask(&self, id: &str) -> Option<Vec<u8>> {
-        self.layers.iter().find(|layer| layer.id == id)?.mask.clone()
+        self.layers
+            .iter()
+            .find(|layer| layer.id == id)?
+            .mask
+            .as_ref()
+            .map(|mask| mask.as_ref().clone())
     }
 
     /// Serializes layers plus capped undo/redo for snapshot round-trips.
@@ -377,7 +393,7 @@ impl Document {
         crate::persist::encode(self)
     }
 
-    /// Serializes layers and selection without the undo stack. Autosave uses this.
+    /// Serializes layers, selection, and the full undo/redo stacks for autosave drafts.
     pub fn export_draft(&self) -> Vec<u8> {
         crate::persist::encode_draft(self)
     }
@@ -639,11 +655,15 @@ impl Document {
         if self.layers[index].kind != LayerKind::Paint || self.layers[index].locked {
             return false;
         }
-        let prev = self.layers[index].pixels.clone();
+        let rect = self
+            .selection_bounds()
+            .map(|(x, y, w, h)| PixelRect { x, y, width: w, height: h })
+            .unwrap_or_else(|| PixelRect::full(self.width, self.height));
+        let prev = Arc::clone(&self.layers[index].pixels);
         let alpha_lock = self.layers[index].alpha_lock;
-        let sel = self.selection.as_deref();
+        let sel = self.selection.as_deref().map(Vec::as_slice);
         let count = (self.width as usize) * (self.height as usize);
-        let pixels = &mut self.layers[index].pixels;
+        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
         for i in 0..count {
             let at = i * 4;
             let orig_a = prev[at + 3];
@@ -668,15 +688,22 @@ impl Document {
                 }
             }
         }
-        if pixels == &prev {
+        let Some(patch) = SparseRgbaPatch::capture(
+            self.layers[index].pixels.as_slice(),
+            prev.as_slice(),
+            self.width,
+            self.height,
+            rect,
+        ) else {
             return true;
-        }
-        self.redo.clear();
-        self.push_undo(UndoStep::Pixels {
+        };
+        let before_rev = self.advance_forward_rev();
+        self.push_undo(UndoStep::Tiles {
             index,
-            rect: PixelRect::full(self.width, self.height),
-            before: prev,
-            before_mask: None,
+            rect,
+            rgba: Some(patch),
+            mask: None,
+            before_rev,
             label: "填充图层".to_string(),
         });
         true
@@ -692,9 +719,9 @@ impl Document {
         }
         let w = self.width as usize;
         let h = self.height as usize;
-        let prev = self.layers[index].pixels.clone();
+        let prev = Arc::clone(&self.layers[index].pixels);
         let prev_mask = self.layers[index].mask.clone();
-        let pixels = &mut self.layers[index].pixels;
+        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
         if horizontal {
             for y in 0..h {
                 let row = y * w;
@@ -706,7 +733,8 @@ impl Document {
                     }
                 }
             }
-            if let Some(mask) = self.layers[index].mask.as_mut() {
+            if let Some(mask_arc) = self.layers[index].mask.as_mut() {
+                let mask = Arc::make_mut(mask_arc);
                 for y in 0..h {
                     let row = y * w;
                     mask[row..row + w].reverse();
@@ -721,7 +749,8 @@ impl Document {
                     pixels.swap(top + i, bot + i);
                 }
             }
-            if let Some(mask) = self.layers[index].mask.as_mut() {
+            if let Some(mask_arc) = self.layers[index].mask.as_mut() {
+                let mask = Arc::make_mut(mask_arc);
                 for y in 0..(h / 2) {
                     let top = y * w;
                     let bot = (h - 1 - y) * w;
@@ -731,12 +760,30 @@ impl Document {
                 }
             }
         }
-        self.redo.clear();
-        self.push_undo(UndoStep::Pixels {
+        let full = PixelRect::full(self.width, self.height);
+        let rgba_patch = SparseRgbaPatch::capture(
+            self.layers[index].pixels.as_slice(),
+            prev.as_slice(),
+            self.width,
+            self.height,
+            full,
+        );
+        let mask_patch = match (self.layers[index].mask.as_deref(), prev_mask.as_deref()) {
+            (Some(now_m), Some(old_m)) => {
+                SparseA8Patch::capture(now_m.as_slice(), old_m.as_slice(), self.width, self.height, full)
+            }
+            _ => None,
+        };
+        if rgba_patch.is_none() && mask_patch.is_none() {
+            return true;
+        }
+        let before_rev = self.advance_forward_rev();
+        self.push_undo(UndoStep::Tiles {
             index,
-            rect: PixelRect::full(self.width, self.height),
-            before: prev,
-            before_mask: prev_mask,
+            rect: full,
+            rgba: rgba_patch,
+            mask: mask_patch,
+            before_rev,
             label: if horizontal { "水平翻转" } else { "垂直翻转" }.to_string(),
         });
         true
@@ -750,10 +797,14 @@ impl Document {
         if self.layers[index].kind != LayerKind::Paint || self.layers[index].locked {
             return false;
         }
-        let prev = self.layers[index].pixels.clone();
-        let sel = self.selection.as_deref();
+        let rect = self
+            .selection_bounds()
+            .map(|(x, y, w, h)| PixelRect { x, y, width: w, height: h })
+            .unwrap_or_else(|| PixelRect::full(self.width, self.height));
+        let prev = Arc::clone(&self.layers[index].pixels);
+        let sel = self.selection.as_deref().map(Vec::as_slice);
         let count = (self.width as usize) * (self.height as usize);
-        let pixels = &mut self.layers[index].pixels;
+        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
         for i in 0..count {
             let at = i * 4;
             if pixels[at + 3] == 0 {
@@ -773,15 +824,22 @@ impl Document {
                 }
             }
         }
-        if pixels == &prev {
+        let Some(patch) = SparseRgbaPatch::capture(
+            self.layers[index].pixels.as_slice(),
+            prev.as_slice(),
+            self.width,
+            self.height,
+            rect,
+        ) else {
             return true;
-        }
-        self.redo.clear();
-        self.push_undo(UndoStep::Pixels {
+        };
+        let before_rev = self.advance_forward_rev();
+        self.push_undo(UndoStep::Tiles {
             index,
-            rect: PixelRect::full(self.width, self.height),
-            before: prev,
-            before_mask: None,
+            rect,
+            rgba: Some(patch),
+            mask: None,
+            before_rev,
             label: "反相".to_string(),
         });
         true
@@ -819,7 +877,7 @@ impl Document {
         self.push_structure("盖印可见图层");
         let id = self.alloc_id();
         let mut layer = self.blank_layer(id.clone(), "可见图层合并");
-        layer.pixels = stamped;
+        layer.pixels = Arc::new(stamped);
         self.layers.push(layer);
         self.active = self.layers.len() - 1;
         Some(id)
@@ -876,7 +934,7 @@ impl Document {
         }
         self.filter_preview = Some(FilterPreview {
             index,
-            pixels: self.layers[index].pixels.clone(),
+            pixels: Arc::clone(&self.layers[index].pixels),
         });
         true
     }
@@ -887,14 +945,15 @@ impl Document {
             return false;
         };
         let index = preview.index;
+        let preview_pixels = Arc::clone(&preview.pixels);
         let Some(layer) = self.layers.get_mut(index) else {
             return false;
         };
         let alpha_lock = layer.alpha_lock;
-        let sel = self.selection.as_deref();
+        let sel = self.selection.as_deref().map(Vec::as_slice);
         apply_filter(
-            &preview.pixels,
-            &mut layer.pixels,
+            preview_pixels.as_slice(),
+            Arc::make_mut(&mut layer.pixels).as_mut_slice(),
             self.width,
             self.height,
             op,
@@ -912,15 +971,26 @@ impl Document {
         let Some(layer) = self.layers.get(preview.index) else {
             return false;
         };
-        if layer.pixels == preview.pixels {
+        let rect = self
+            .selection_bounds()
+            .map(|(x, y, w, h)| PixelRect { x, y, width: w, height: h })
+            .unwrap_or_else(|| PixelRect::full(self.width, self.height));
+        let Some(patch) = SparseRgbaPatch::capture(
+            layer.pixels.as_slice(),
+            preview.pixels.as_slice(),
+            self.width,
+            self.height,
+            rect,
+        ) else {
             return true;
-        }
-        self.redo.clear();
-        self.push_undo(UndoStep::Pixels {
+        };
+        let before_rev = self.advance_forward_rev();
+        self.push_undo(UndoStep::Tiles {
             index: preview.index,
-            rect: PixelRect::full(self.width, self.height),
-            before: preview.pixels,
-            before_mask: None,
+            rect,
+            rgba: Some(patch),
+            mask: None,
+            before_rev,
             label: if label.trim().is_empty() {
                 "图层滤镜".to_string()
             } else {
@@ -1012,7 +1082,8 @@ impl Document {
             return true;
         }
         self.push_structure("清空图层");
-        self.layers[index].pixels.fill(0);
+        let byte_len = self.layers[index].pixels.len();
+        self.layers[index].pixels = Arc::new(vec![0; byte_len]);
         true
     }
 
@@ -1052,7 +1123,14 @@ impl Document {
                 upper[i * 4 + 3] = (u32::from(upper[i * 4 + 3]) * base_a / 255) as u8;
             }
         }
-        blend_buffer(&mut self.layers[lower].pixels, &upper, width, height, opacity, blend);
+        blend_buffer(
+            Arc::make_mut(&mut self.layers[lower].pixels).as_mut_slice(),
+            &upper,
+            width,
+            height,
+            opacity,
+            blend,
+        );
         self.layers.remove(index);
         if self.active == index {
             self.active = lower.min(self.layers.len() - 1);
@@ -1068,14 +1146,22 @@ impl Document {
         if self.live.is_some() {
             return false;
         }
-        let layer = &self.layers[self.active];
-        if layer.locked || layer.kind != LayerKind::Paint {
+        if self.layers[self.active].locked || self.layers[self.active].kind != LayerKind::Paint {
             return false;
+        }
+        let base_pixels = Arc::clone(&self.layers[self.active].pixels);
+        let base_mask = self.layers[self.active].mask.clone();
+        // Detach the active layer buffer once at pen-down so `LayerTileSurface` and
+        // `StrokeBase` share `base_pixels` (strong_count == 2 when unshared by history)
+        // while mid-stroke flushes write exclusively without re-checking CoW per tile.
+        self.layers[self.active].pixels = Arc::new(base_pixels.as_ref().clone());
+        if let Some(ref mask) = base_mask {
+            self.layers[self.active].mask = Some(Arc::new(mask.as_ref().clone()));
         }
         self.live = Some(StrokeBase {
             index: self.active,
-            pixels: Arc::new(layer.pixels.clone()),
-            mask: layer.mask.clone().map(Arc::new),
+            pixels: base_pixels,
+            mask: base_mask,
             touched: None,
         });
         true
@@ -1167,7 +1253,11 @@ impl Document {
         }
         let width = self.width;
         let height = self.height;
-        paint(&mut self.layers[index].pixels, width, height);
+        paint(
+            Arc::make_mut(&mut self.layers[index].pixels).as_mut_slice(),
+            width,
+            height,
+        );
         if clip {
             self.clip_layer_to_selection(index, bounds);
             self.enforce_alpha_lock(index, bounds);
@@ -1224,7 +1314,7 @@ impl Document {
         }
         let width = self.width;
         let height = self.height;
-        let mask = self.layers[index].mask.as_mut().expect("mask checked");
+        let mask = Arc::make_mut(self.layers[index].mask.as_mut().expect("mask checked"));
         paint(mask, width, height);
         if clip {
             self.clip_layer_mask_to_selection(index, bounds);
@@ -1248,10 +1338,10 @@ impl Document {
             return;
         };
         let index = live.index;
-        self.layers[index].pixels.clone_from(live.pixels.as_ref());
-        match (&mut self.layers[index].mask, live.mask.as_deref()) {
-            (Some(dst), Some(src)) => dst.clone_from(src),
-            (dst, src) => *dst = src.map(|src| src.to_vec()),
+        Arc::make_mut(&mut self.layers[index].pixels).clone_from(live.pixels.as_ref());
+        match (&mut self.layers[index].mask, live.mask.as_ref()) {
+            (Some(dst), Some(src)) => Arc::make_mut(dst).clone_from(src.as_ref()),
+            (dst, src) => *dst = src.map(|src| Arc::new(src.as_ref().clone())),
         }
     }
 
@@ -1280,39 +1370,45 @@ impl Document {
 
     /// Commits the open stroke when pixels or the mask changed.
     ///
-    /// The undo step stores only the rectangle the stroke actually wrote, so a
-    /// short dab costs a small slice instead of a whole-layer copy.
+    /// Stores only the 64×64 sparse tiles that actually changed within the touched
+    /// rectangle, so hundreds or thousands of strokes stay compact in RAM and disk.
     pub fn end_stroke(&mut self) -> bool {
         let Some(before) = self.live.take() else {
             return false;
         };
-        let layer = &self.layers[before.index];
-        // No recorded rectangle means a path skipped `note_touched`; fall back to
-        // the whole layer so a stroke can never become un-undoable.
         let rect = before
             .touched
             .and_then(|rect| rect.clip(self.width, self.height))
             .unwrap_or_else(|| PixelRect::full(self.width, self.height));
-        let pixels_changed = rect_differs(&layer.pixels, before.pixels.as_slice(), self.width, rect);
-        let mask_changed = match (layer.mask.as_deref(), before.mask.as_deref()) {
-            (Some(now), Some(prev)) => mask_rect_differs(now, prev.as_slice(), self.width, rect),
-            (None, None) => false,
-            _ => true,
+        let rgba_patch = SparseRgbaPatch::capture(
+            self.layers[before.index].pixels.as_slice(),
+            before.pixels.as_slice(),
+            self.width,
+            self.height,
+            rect,
+        );
+        let mask_patch = match (
+            self.layers[before.index].mask.as_deref(),
+            before.mask.as_deref(),
+        ) {
+            (Some(now), Some(prev)) => {
+                SparseA8Patch::capture(now.as_slice(), prev.as_slice(), self.width, self.height, rect)
+            }
+            _ => None,
         };
-        if !pixels_changed && !mask_changed {
+        if rgba_patch.is_none() && mask_patch.is_none() {
+            // Nothing changed: restore shared CoW pointer so untouched strokes keep sharing.
+            self.layers[before.index].pixels = before.pixels;
+            self.layers[before.index].mask = before.mask;
             return false;
         }
-        let before_pixels = rect_to_vec(before.pixels.as_slice(), self.width, rect);
-        let before_mask = before
-            .mask
-            .as_deref()
-            .map(|mask| mask_rect_to_vec(mask, self.width, rect));
-        self.redo.clear();
-        self.push_undo(UndoStep::Pixels {
+        let before_rev = self.advance_forward_rev();
+        self.push_undo(UndoStep::Tiles {
             index: before.index,
             rect,
-            before: before_pixels,
-            before_mask,
+            rgba: rgba_patch,
+            mask: mask_patch,
+            before_rev,
             label: "笔画".to_string(),
         });
         true
@@ -1323,11 +1419,8 @@ impl Document {
         let Some(before) = self.live.take() else {
             return;
         };
-        self.layers[before.index].pixels =
-            Arc::try_unwrap(before.pixels).unwrap_or_else(|shared| shared.as_ref().clone());
-        self.layers[before.index].mask = before
-            .mask
-            .map(|mask| Arc::try_unwrap(mask).unwrap_or_else(|shared| shared.as_ref().clone()));
+        self.layers[before.index].pixels = before.pixels;
+        self.layers[before.index].mask = before.mask;
     }
 
     /// Routes later dabs into the active layer's mask. Ignored when that layer has no mask.
@@ -1421,7 +1514,7 @@ impl Document {
         self.push_structure("蒙版");
         if enabled {
             let len = (self.width * self.height) as usize;
-            self.layers[index].mask = Some(vec![255; len]);
+            self.layers[index].mask = Some(Arc::new(vec![255; len]));
         } else {
             self.layers[index].mask = None;
             if self.mask_editing {
@@ -1576,11 +1669,15 @@ impl Document {
                     parent_id: layer.parent_id,
                     blend: layer.blend,
                     pixels: if layer.kind == LayerKind::Paint {
-                        layer.pixels
+                        Arc::new(layer.pixels)
                     } else {
-                        Vec::new()
+                        Arc::new(Vec::new())
                     },
-                    mask: if layer.kind == LayerKind::Paint { layer.mask } else { None },
+                    mask: if layer.kind == LayerKind::Paint {
+                        layer.mask.map(Arc::new)
+                    } else {
+                        None
+                    },
                     alpha_lock: false,
                     clipping: false,
                     reference: false,
@@ -1593,6 +1690,8 @@ impl Document {
         self.next_id = next_id;
         self.undo.clear();
         self.redo.clear();
+        self.current_rev = 0;
+        self.next_rev = 1;
         self.selection = None;
         self.mask_editing = false;
         self.live = None;
@@ -1612,7 +1711,7 @@ impl Document {
             return false;
         }
         self.layers.truncate(1);
-        self.layers[0].pixels = bytes.to_vec();
+        self.layers[0].pixels = Arc::new(bytes.to_vec());
         self.layers[0].visible = true;
         self.layers[0].locked = false;
         self.layers[0].opacity = 1.0;
@@ -1629,6 +1728,8 @@ impl Document {
         self.active = 0;
         self.undo.clear();
         self.redo.clear();
+        self.current_rev = 0;
+        self.next_rev = 1;
         true
     }
 
@@ -1639,7 +1740,7 @@ impl Document {
 
     /// Borrow the A8 selection mask when present.
     pub fn selection_mask(&self) -> Option<&[u8]> {
-        self.selection.as_deref()
+        self.selection.as_deref().map(Vec::as_slice)
     }
 
     /// Axis-aligned bounds of selected pixels, or `None` when empty / absent.
@@ -1671,7 +1772,7 @@ impl Document {
     /// Closed boundary loops of the current selection in document pixels.
     /// `None` when nothing is selected or the outline is too complex to render.
     pub fn selection_outline(&self) -> Option<Vec<Vec<(f32, f32)>>> {
-        mask_outline(self.selection.as_deref()?, self.width, self.height)
+        mask_outline(self.selection.as_deref()?.as_slice(), self.width, self.height)
     }
 
     /// Replaces the selection mask (must be `width * height` bytes). Records undo.
@@ -1688,7 +1789,7 @@ impl Document {
         if mask.len() != (self.width * self.height) as usize {
             return false;
         }
-        let next = combine_masks(self.selection.as_deref(), &mask, mode);
+        let next = combine_masks(self.selection.as_deref().map(Vec::as_slice), &mask, mode);
         let label = if next.is_none() { "取消选区" } else { mode.label() };
         self.set_selection(next, label)
     }
@@ -1735,11 +1836,11 @@ impl Document {
 
     /// Stores a new selection mask and records one undo step when it actually changes.
     fn set_selection(&mut self, next: Option<Vec<u8>>, label: &str) -> bool {
-        if self.selection == next {
+        if self.selection.as_deref() == next.as_ref() {
             return false;
         }
         self.push_selection_undo(label);
-        self.selection = next;
+        self.selection = next.map(Arc::new);
         true
     }
 
@@ -1763,7 +1864,7 @@ impl Document {
             return false;
         };
         let index = ((y * self.width + x) * 4) as usize;
-        layer.pixels[index..index + 4].copy_from_slice(&rgba);
+        Arc::make_mut(&mut layer.pixels)[index..index + 4].copy_from_slice(&rgba);
         true
     }
 
@@ -1783,7 +1884,7 @@ impl Document {
             kind: LayerKind::Paint,
             parent_id: String::new(),
             blend: BlendMode::SourceOver,
-            pixels: vec![0; (self.width * self.height * 4) as usize],
+            pixels: Arc::new(vec![0; (self.width * self.height * 4) as usize]),
             mask: None,
             alpha_lock: false,
             clipping: false,
@@ -1802,7 +1903,7 @@ impl Document {
             kind: LayerKind::Group,
             parent_id,
             blend: BlendMode::SourceOver,
-            pixels: Vec::new(),
+            pixels: Arc::new(Vec::new()),
             mask: None,
             alpha_lock: false,
             clipping: false,
@@ -2019,12 +2120,26 @@ impl Document {
         true
     }
 
-    /// Records the layer stack under a short undo name.
-    fn push_structure(&mut self, label: &str) {
+    /// Clears redo and moves `current_rev` to a newly allocated forward revision,
+    /// returning the revision before this edit.
+    fn advance_forward_rev(&mut self) -> u64 {
         self.redo.clear();
+        let before = self.current_rev;
+        let next = self.next_rev.max(before.saturating_add(1));
+        self.current_rev = next;
+        self.next_rev = next.saturating_add(1);
+        before
+    }
+
+    /// Records the layer stack under a short undo name (zero pixel copies via CoW `Arc`).
+    fn push_structure(&mut self, label: &str) {
+        let before_rev = self.advance_forward_rev();
+        let snapshot = self.layers.clone();
+        let active = self.active;
         self.push_undo(UndoStep::Structure {
-            layers: self.layers.clone(),
-            active: self.active,
+            layers: snapshot,
+            active,
+            before_rev,
             label: label.to_string(),
         });
     }
@@ -2032,50 +2147,128 @@ impl Document {
     /// Name of the edit that the next undo would reverse.
     pub fn peek_undo_label(&self) -> Option<&str> {
         let label = match self.undo.last()? {
-            UndoStep::Pixels { label, .. }
+            UndoStep::Tiles { label, .. }
+            | UndoStep::Pixels { label, .. }
             | UndoStep::Structure { label, .. }
             | UndoStep::Selection { label, .. } => label.as_str(),
         };
         if label.is_empty() { None } else { Some(label) }
     }
 
-    /// Bytes the newest undo step holds. Diagnostics for the rectangle model:
-    /// a small dab must cost a small step, not a whole-layer copy.
+    /// Bytes the newest undo step exclusively owns on the heap.
     pub fn undo_step_bytes(&self) -> usize {
         match self.undo.last() {
+            Some(UndoStep::Tiles { rgba, mask, .. }) => {
+                rgba.as_ref().map_or(0, SparseRgbaPatch::heap_bytes)
+                    + mask.as_ref().map_or(0, SparseA8Patch::heap_bytes)
+            }
             Some(UndoStep::Pixels { before, before_mask, .. }) => {
                 before.len() + before_mask.as_ref().map_or(0, |mask| mask.len())
             }
-            Some(UndoStep::Structure { layers, .. }) => {
-                layers.iter().map(|layer| layer.pixels.len() + layer.mask.as_ref().map_or(0, |m| m.len())).sum()
-            }
-            Some(UndoStep::Selection { before, .. }) => before.as_ref().map_or(0, |mask| mask.len()),
+            Some(UndoStep::Structure { layers, .. }) => layers
+                .iter()
+                .map(|layer| {
+                    let px = if Arc::strong_count(&layer.pixels) == 1 {
+                        layer.pixels.len()
+                    } else {
+                        0
+                    };
+                    let mk = layer.mask.as_ref().map_or(0, |m| {
+                        if Arc::strong_count(m) == 1 { m.len() } else { 0 }
+                    });
+                    px + mk
+                })
+                .sum(),
+            Some(UndoStep::Selection { before, .. }) => before.as_ref().map_or(0, |mask| {
+                if Arc::strong_count(mask) == 1 {
+                    mask.len()
+                } else {
+                    0
+                }
+            }),
             None => 0,
         }
     }
 
-    /// Region the newest undo step covers, when it is a rectangle step.
+    /// Region the newest undo step covers, when it is a pixel/tile step.
     pub fn undo_step_rect(&self) -> Option<(u32, u32, u32, u32)> {
         match self.undo.last() {
-            Some(UndoStep::Pixels { rect, .. }) => {
+            Some(UndoStep::Tiles { rect, .. }) | Some(UndoStep::Pixels { rect, .. }) => {
                 Some((rect.x, rect.y, rect.width, rect.height))
             }
             _ => None,
         }
     }
 
-    fn push_undo(&mut self, step: UndoStep) {
-        self.undo.push(step);
-        if self.undo.len() > MAX_UNDO {
+    /// Heap bytes held by one undo or redo step, counting a shared buffer once.
+    fn step_heap_bytes(step: &UndoStep, seen: &mut std::collections::HashSet<usize>) -> usize {
+        match step {
+            UndoStep::Tiles { rgba, mask, .. } => {
+                rgba.as_ref().map_or(0, SparseRgbaPatch::heap_bytes)
+                    + mask.as_ref().map_or(0, SparseA8Patch::heap_bytes)
+            }
+            UndoStep::Pixels { before, before_mask, .. } => {
+                before.len() + before_mask.as_ref().map_or(0, Vec::len)
+            }
+            UndoStep::Structure { layers, .. } => layers
+                .iter()
+                .map(|layer| {
+                    let px = Arc::as_ptr(&layer.pixels) as usize;
+                    let pixel_bytes = if seen.insert(px) { layer.pixels.len() } else { 0 };
+                    let mask_bytes = layer.mask.as_ref().map_or(0, |mask| {
+                        let key = Arc::as_ptr(mask) as usize;
+                        if seen.insert(key) { mask.len() } else { 0 }
+                    });
+                    pixel_bytes + mask_bytes
+                })
+                .sum(),
+            UndoStep::Selection { before, .. } => before.as_ref().map_or(0, |mask| {
+                let key = Arc::as_ptr(mask) as usize;
+                if seen.insert(key) { mask.len() } else { 0 }
+            }),
+        }
+    }
+
+    /// Bytes currently retained by the undo and redo stacks.
+    fn history_heap_bytes(&self) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        self.undo
+            .iter()
+            .chain(self.redo.iter())
+            .map(|step| Self::step_heap_bytes(step, &mut seen))
+            .sum()
+    }
+
+    /// Drops the oldest undo steps, then the furthest redo steps, until history fits the caps.
+    fn trim_history(&mut self) {
+        while self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
+        while self.history_heap_bytes() > MAX_UNDO_BYTES && self.undo.len() > 1 {
+            self.undo.remove(0);
+        }
+        while self.history_heap_bytes() > MAX_UNDO_BYTES && !self.redo.is_empty() {
+            self.redo.remove(0);
+        }
+    }
+
+    /// Pushes one undo step, compacts tiles that left the hot window, and enforces the caps.
+    fn push_undo(&mut self, step: UndoStep) {
+        self.undo.push(step);
+        if self.undo.len() > HOT_UNDO_WINDOW {
+            let cold_idx = self.undo.len() - 1 - HOT_UNDO_WINDOW;
+            self.undo[cold_idx].compact();
+        }
+        self.trim_history();
     }
 
     /// Records the current selection so the next change can be undone.
     fn push_selection_undo(&mut self, label: &str) {
-        self.redo.clear();
+        let before_rev = self.advance_forward_rev();
+        let before = self.selection.clone();
         self.push_undo(UndoStep::Selection {
-            before: self.selection.clone(),
+            before,
+            before_rev,
             label: label.to_string(),
         });
     }
@@ -2094,8 +2287,9 @@ impl Document {
         }
         let (x0, y0, x1, y1) = clip_span(bounds, self.width, self.height);
         let width = self.width;
-        let base = &live.pixels;
-        let pixels = &mut self.layers[index].pixels;
+        let base = Arc::clone(&live.pixels);
+        let sel = Arc::clone(sel);
+        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
         for y in y0..y1 {
             for x in x0..x1 {
                 let i = (y * width + x) as usize;
@@ -2136,8 +2330,8 @@ impl Document {
         }
         let (x0, y0, x1, y1) = clip_span(bounds, self.width, self.height);
         let width = self.width;
-        let base = &live.pixels;
-        let pixels = &mut self.layers[index].pixels;
+        let base = Arc::clone(&live.pixels);
+        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
         for y in y0..y1 {
             for x in x0..x1 {
                 let at = ((y * width + x) * 4) as usize;
@@ -2168,9 +2362,12 @@ impl Document {
         let Some(base_mask) = live.mask.as_ref() else {
             return;
         };
-        let Some(mask) = self.layers[index].mask.as_mut() else {
+        let sel = Arc::clone(sel);
+        let base_mask = Arc::clone(base_mask);
+        let Some(mask_arc) = self.layers[index].mask.as_mut() else {
             return;
         };
+        let mask = Arc::make_mut(mask_arc);
         let (x0, y0, x1, y1) = clip_span(bounds, self.width, self.height);
         let width = self.width;
         for y in y0..y1 {
@@ -2196,53 +2393,99 @@ impl Document {
 
     fn apply_inverse(&mut self, step: UndoStep, into_redo: bool) -> UndoKind {
         let kind = match &step {
-            UndoStep::Pixels { .. } => UndoKind::Pixels,
+            UndoStep::Tiles { .. } | UndoStep::Pixels { .. } => UndoKind::Pixels,
             UndoStep::Structure { .. } => UndoKind::Structure,
             UndoStep::Selection { .. } => UndoKind::Structure,
         };
+        let prev_current_rev = self.current_rev;
+        let target_rev = step.before_rev();
         let inverse = match step {
+            UndoStep::Tiles {
+                index,
+                rect,
+                mut rgba,
+                mut mask,
+                label,
+                ..
+            } => {
+                let width = self.width;
+                let height = self.height;
+                let layer = &mut self.layers[index];
+                if let Some(ref mut patch) = rgba {
+                    patch.swap_with_layer(
+                        Arc::make_mut(&mut layer.pixels).as_mut_slice(),
+                        width,
+                        height,
+                    );
+                }
+                if let (Some(layer_mask), Some(ref mut mask_patch)) =
+                    (layer.mask.as_mut(), mask.as_mut())
+                {
+                    mask_patch.swap_with_mask(
+                        Arc::make_mut(layer_mask).as_mut_slice(),
+                        width,
+                        height,
+                    );
+                }
+                UndoStep::Tiles {
+                    index,
+                    rect,
+                    rgba,
+                    mask,
+                    before_rev: prev_current_rev,
+                    label,
+                }
+            }
             UndoStep::Pixels {
                 index,
                 rect,
                 before,
                 before_mask,
                 label,
+                ..
             } => {
                 let width = self.width;
                 let layer = &mut self.layers[index];
-                // Swap the stored rectangle back into the layer in place, so
-                // undo touches one region instead of replacing the layer buffer.
                 let mut saved_pixels = before;
-                swap_rect(&mut layer.pixels, width, rect, &mut saved_pixels);
+                swap_rect(
+                    Arc::make_mut(&mut layer.pixels).as_mut_slice(),
+                    width,
+                    rect,
+                    &mut saved_pixels,
+                );
                 let mut saved_mask = before_mask;
-                if let (Some(mask), Some(saved)) = (layer.mask.as_mut(), saved_mask.as_mut()) {
-                    swap_mask_rect(mask, width, rect, saved);
+                if let (Some(mask_arc), Some(saved)) = (layer.mask.as_mut(), saved_mask.as_mut()) {
+                    swap_mask_rect(Arc::make_mut(mask_arc).as_mut_slice(), width, rect, saved);
                 }
                 UndoStep::Pixels {
                     index,
                     rect,
                     before: saved_pixels,
                     before_mask: saved_mask,
+                    before_rev: prev_current_rev,
                     label,
                 }
             }
-            UndoStep::Structure { layers, active, label } => {
+            UndoStep::Structure { layers, active, label, .. } => {
                 let old_layers = std::mem::replace(&mut self.layers, layers);
                 let old_active = std::mem::replace(&mut self.active, active);
                 UndoStep::Structure {
                     layers: old_layers,
                     active: old_active,
+                    before_rev: prev_current_rev,
                     label,
                 }
             }
-            UndoStep::Selection { before, label } => {
+            UndoStep::Selection { before, label, .. } => {
                 let current = std::mem::replace(&mut self.selection, before);
                 UndoStep::Selection {
                     before: current,
+                    before_rev: prev_current_rev,
                     label,
                 }
             }
         };
+        self.current_rev = target_rev;
         if into_redo {
             self.redo.push(inverse);
         } else {
@@ -2254,7 +2497,7 @@ impl Document {
 
 fn masked_pixels(layer: &Layer, width: u32, height: u32) -> Vec<u8> {
     let mut pixels = if layer.pixels.len() == (width * height * 4) as usize {
-        layer.pixels.clone()
+        layer.pixels.as_ref().clone()
     } else {
         vec![0; (width * height * 4) as usize]
     };
@@ -2403,21 +2646,33 @@ mod tests {
         assert!(document.composite_rect(4, 0, 1, 1).is_empty());
     }
 
-    /// Keeps peak RAM bounded: more than MAX_UNDO pixel steps drop the oldest.
+    /// Deep stroke runs (well past the old 24-step cap) undo all the way back to `rev = 0`.
     #[test]
-    fn undo_stack_caps_at_max_undo_pixel_steps() {
+    fn deep_undo_stack_undoes_all_the_way_to_initial_blank_canvas() {
         let mut document = doc();
         let id = document.active_id().to_string();
-        for i in 0..30 {
+        for i in 0..120 {
             assert!(document.begin_stroke());
-            document.poke(&id, (i % 4) as u32, ((i / 4) % 4) as u32, [u8::try_from(i).unwrap_or(255), 0, 0, 255]);
+            document.poke(
+                &id,
+                (i % 4) as u32,
+                ((i / 4) % 4) as u32,
+                [u8::try_from((i % 250) + 1).unwrap(), 0, 0, 255],
+            );
             assert!(document.end_stroke());
         }
+        assert_eq!(document.current_rev(), 120);
         let mut undone = 0;
         while document.undo().is_some() {
             undone += 1;
         }
-        assert_eq!(undone, 24);
+        assert_eq!(undone, 120);
+        assert_eq!(document.current_rev(), 0);
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(document.layer_pixel(&id, x, y), Some([0, 0, 0, 0]));
+            }
+        }
     }
 
     /// Stroke-base borrow stays available while a stroke is open.

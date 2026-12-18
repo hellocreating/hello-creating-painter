@@ -1028,6 +1028,44 @@ impl Session {
         self.document.peek_undo_label()
     }
 
+    /// Authoritative current history revision (`0` at initial open state).
+    pub fn current_rev(&self) -> u64 {
+        self.document.current_rev()
+    }
+
+    /// Next forward revision id to be allocated on the next edit.
+    pub fn next_rev(&self) -> u64 {
+        self.document.next_rev()
+    }
+
+    /// Number of undoable steps currently in the stack.
+    pub fn undo_depth(&self) -> u32 {
+        self.document.undo_depth() as u32
+    }
+
+    /// Number of redoable steps currently in the stack.
+    pub fn redo_depth(&self) -> u32 {
+        self.document.redo_depth() as u32
+    }
+
+    /// Ensures future forward edits allocate revisions strictly at or above `min_next`.
+    pub fn bump_next_rev(&mut self, min_next: u64) {
+        self.document.bump_next_rev(min_next);
+    }
+
+    /// Compact JSON snapshot of history cursor & stack depths shared by wasm and C ABI.
+    pub fn history_state_json(&self) -> String {
+        json!({
+            "rev": self.document.current_rev(),
+            "parent": self.document.undo_parent_rev(),
+            "nextRev": self.document.next_rev(),
+            "undoDepth": self.document.undo_depth(),
+            "redoDepth": self.document.redo_depth(),
+            "undoLabel": self.document.peek_undo_label().unwrap_or("")
+        })
+        .to_string()
+    }
+
     /// Undoes the last stroke or layer edit.
     pub fn undo(&mut self) -> bool {
         self.reset_gesture();
@@ -1105,6 +1143,15 @@ impl Session {
                 self.document.commit_filter_preview(label)
             }
             "filterCancel" => self.document.cancel_filter_preview(),
+            "filterApply" => {
+                let Some(filter_op) = parse_filter_op(&command) else {
+                    return fail("bad_command");
+                };
+                let label = command.get("label").and_then(Value::as_str).unwrap_or("图层滤镜");
+                self.document.begin_filter_preview(id)
+                    && self.document.update_filter_preview(filter_op)
+                    && self.document.commit_filter_preview(label)
+            }
             "rename" => self.document.rename(id, command.get("name").and_then(Value::as_str).unwrap_or("")),
             "move" => self.document.move_layer(id, command.get("delta").and_then(Value::as_i64).unwrap_or(0) as i32),
             "active" => self.document.set_active(id),

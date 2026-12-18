@@ -23,6 +23,7 @@ import {
   queryGallery,
   readHcpcanDocumentBytes,
   readHcpcanManifest,
+  readHcpcanOpsBytes,
 } from "./core";
 import { ALLOW_CROSS_FOLDER_COVER } from "./features";
 import type { AbccanDocumentV1, AbccanManifestV1, AbccanPackageV0, AbccanPackageV1 } from "./format";
@@ -70,9 +71,15 @@ export type DocumentOpenState =
       projectZip: Uint8Array;
       projectSavedAt: string;
       projectView?: AbccanDocumentV1["view"];
+      /** Manifest head of the saved project, or null when the package has none. */
+      projectHead: number | null;
       draftZip: Uint8Array | null;
       draftSavedAt: string;
       draftView?: AbccanDocumentV1["view"];
+      /** Manifest head of the autosave draft, or null when there is no draft. */
+      draftHead: number | null;
+      /** Highest oplog rev known for this document, including ops stored only inside the zip. */
+      maxOplogRev: number;
     }
   | { kind: "v1"; pack: AbccanPackageV1 }
   | { kind: "v0"; pack: AbccanPackageV0; flat: true };
@@ -353,12 +360,18 @@ export class GalleryLibrary {
    * Reads existing project zip + oplog head in a single IDB transaction, priming
    * `blobRevCache` for project, view, and thumb keys before a fast off-main save.
    */
-  async readProjectSaveContext(docId: string): Promise<{ existingZip: Uint8Array | null; head: number | null }> {
+  async readProjectSaveContext(docId: string): Promise<{
+    existingZip: Uint8Array | null;
+    head: number | null;
+    opsBytes: Uint8Array;
+    maxRev: number;
+  }> {
     const pKey = projectKey(docId);
     const vKey = projectViewKey(docId);
     const tKey = thumbKey(docId);
     const hKey = oplogHeadKey(docId);
-    const rows = await this.readBlobs([pKey, vKey, tKey, hKey]);
+    const oKey = oplogKey(docId);
+    const rows = await this.readBlobs([pKey, vKey, tKey, hKey, oKey]);
     const proj = rows[pKey];
     const headRow = rows[hKey];
     let head: number | null = this.oplogCache.get(docId)?.headRev ?? null;
@@ -370,7 +383,9 @@ export class GalleryLibrary {
       proj && proj.bytes.length >= 2 && proj.bytes[0] === 0x50 && proj.bytes[1] === 0x4b
         ? proj.bytes
         : null;
-    return { existingZip, head };
+    const opsBytes = rows[oKey]?.bytes ?? new Uint8Array();
+    const maxRev = parseOplog(opsBytes).reduce((max, line) => Math.max(max, line.rev), 0);
+    return { existingZip, head, opsBytes, maxRev };
   }
 
   /**
@@ -411,7 +426,7 @@ export class GalleryLibrary {
     }
     await this.applyBlobBatch(ops);
     const docSha = options.docSha256 || (await sha256Hex(options.zipBytes));
-    await this.appendHistory(doc.id, "checkpoint", { docSha256: docSha }, false);
+    await this.appendCheckpoint(doc.id, docSha);
     const title = options.title?.trim() || doc.title;
     const result = await this.transition({
       op: "updateDocument",
@@ -470,6 +485,7 @@ export class GalleryLibrary {
           draftZip,
           draftSavedAt,
           draftView,
+          ...(await this.historyCursor(doc.id, projStored.bytes, draftZip, projMeta.head, draftZip ? parseManifestMeta(draftZip)?.head ?? null : null)),
         };
       }
     }
@@ -494,6 +510,7 @@ export class GalleryLibrary {
             draftZip,
             draftSavedAt,
             draftView,
+            ...(await this.historyCursor(doc.id, migrated.bytes, draftZip, meta.head, draftZip ? parseManifestMeta(draftZip)?.head ?? null : null)),
           };
         }
       }
@@ -515,10 +532,36 @@ export class GalleryLibrary {
         draftZip,
         draftSavedAt,
         draftView,
+        ...(await this.historyCursor(doc.id, null, draftZip, null, draftMeta?.head ?? null)),
       };
     }
 
     return null;
+  }
+
+  /**
+   * Reads oplog head and max rev for an open document.
+   * When the IDB oplog is empty, copies `ops.jsonl` out of the project or draft zip.
+   */
+  private async historyCursor(
+    docId: string,
+    projectZip: Uint8Array | null,
+    draftZip: Uint8Array | null,
+    projectHead: number | null,
+    draftHead: number | null,
+  ): Promise<{ projectHead: number | null; draftHead: number | null; maxOplogRev: number }> {
+    let log = await this.store.read(oplogKey(docId));
+    if ((!log || log.bytes.length === 0) && (projectZip || draftZip)) {
+      const source = draftZip && draftZip.length > 0 ? draftZip : projectZip;
+      const ops = source ? readHcpcanOpsBytes(source) : new Uint8Array();
+      if (ops.length > 0) {
+        await this.putBytes(oplogKey(docId), ops);
+        log = { bytes: ops, rev: 0 };
+      }
+    }
+    const lines = log && log.bytes.length > 0 ? parseOplog(log.bytes) : [];
+    const maxOplogRev = lines.reduce((max, line) => Math.max(max, line.rev > 0 ? line.rev : 0), 0);
+    return { projectHead, draftHead, maxOplogRev };
   }
 
   /**
@@ -551,6 +594,7 @@ export class GalleryLibrary {
       background: options.background,
       savedAt,
       head: ctx.head,
+      opsBytes: ctx.opsBytes,
       hcpdBytes: base64ToBytes(hcpdB64),
     });
     const thumbBytes = options.composite
@@ -612,6 +656,7 @@ export class GalleryLibrary {
       options.document.background,
       base64ToBytes(hcpd),
       options.savedAt,
+      0,
     );
     if (!zipBytes.length) throw new Error("草稿打包失败");
     const viewBytes = encodeViewBytes(options.document.view);
@@ -637,6 +682,7 @@ export class GalleryLibrary {
       hcpdBytes?: Uint8Array;
       zipBytes?: Uint8Array;
       view?: AbccanDocumentV1["view"];
+      head?: number;
     },
   ): Promise<void> {
     const savedAt = options.savedAt || new Date().toISOString();
@@ -651,6 +697,7 @@ export class GalleryLibrary {
               options.background,
               options.hcpdBytes,
               savedAt,
+              options.head ?? 0,
             )
           : null;
     if (!zipBytes || !zipBytes.length) throw new Error("草稿打包失败");
@@ -701,6 +748,50 @@ export class GalleryLibrary {
   }
 
   /**
+   * Appends edits whose `rev` and `parent` came from the document cursor.
+   * The oplog head becomes the last committed rev.
+   */
+  async appendHistoryCommitted(
+    docId: string,
+    lines: {
+      rev: number;
+      parent: number;
+      kind: "stroke" | "layer";
+      timelapse: boolean;
+      payload: object;
+    }[],
+  ): Promise<void> {
+    if (lines.length === 0) return;
+    return this.enqueueHistory(() => this.writeHistoryLines(docId, lines));
+  }
+
+  /** Sets the oplog head to the document revision after undo, redo, open, or discard. */
+  async setHistoryHead(docId: string, headRev: number): Promise<void> {
+    return this.enqueueHistory(async () => {
+      const head = Number.isFinite(headRev) ? Math.max(0, Math.trunc(headRev)) : 0;
+      await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(head)));
+      const cached = this.oplogCache.get(docId);
+      if (cached) cached.headRev = head;
+      else this.oplogCache.set(docId, { lastRev: head, headRev: head });
+    });
+  }
+
+  /** Records a save checkpoint without moving the document revision head. */
+  private async appendCheckpoint(docId: string, docSha256: string): Promise<void> {
+    return this.enqueueHistory(() =>
+      this.writeHistoryLines(docId, [
+        {
+          rev: -Date.now(),
+          parent: this.oplogCache.get(docId)?.headRev ?? 0,
+          kind: "checkpoint",
+          timelapse: false,
+          payload: { docSha256 },
+        },
+      ]),
+    );
+  }
+
+  /**
    * Reads every `.hcpcan` operation line for a document.
    * Missing archives return an empty list; corrupt lines are skipped.
    */
@@ -719,31 +810,8 @@ export class GalleryLibrary {
     if (!response.ok || typeof response.ops !== "string") {
       throw new Error(response.error || "操作记录读取失败");
     }
-    const lines: HcpcanHistoryLine[] = [];
-    for (const raw of response.ops.split("\n")) {
-      const text = raw.trim();
-      if (!text) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        continue;
-      }
-      if (!parsed || typeof parsed !== "object") continue;
-      const row = parsed as Record<string, unknown>;
-      const kind = row.kind;
-      if (kind !== "stroke" && kind !== "layer" && kind !== "checkpoint") continue;
-      const rev = typeof row.rev === "number" ? row.rev : Number(row.rev);
-      if (!Number.isFinite(rev)) continue;
-      lines.push({
-        rev,
-        parent: typeof row.parent === "number" ? row.parent : Number(row.parent) || 0,
-        kind,
-        timelapse: row.timelapse === true,
-        payload: row.payload && typeof row.payload === "object" ? (row.payload as object) : {},
-      });
-    }
-    return lines;
+    const parsedLines = parseOplog(new TextEncoder().encode(response.ops));
+    return chainFromHead(parsedLines, typeof response.head === "number" ? response.head : null);
   }
 
   /** Runs one history write after the previous one has finished. */
@@ -759,7 +827,13 @@ export class GalleryLibrary {
   /** Appends lines to the oplog file without re-parsing prior JSON lines on every pen-up. */
   private async writeHistoryLines(
     docId: string,
-    lines: { kind: "stroke" | "layer" | "checkpoint"; payload: object; timelapse: boolean }[],
+    lines: {
+      kind: "stroke" | "layer" | "checkpoint";
+      payload: object;
+      timelapse: boolean;
+      rev?: number;
+      parent?: number;
+    }[],
   ): Promise<void> {
     const key = oplogKey(docId);
     const current = await this.store.read(key);
@@ -773,8 +847,15 @@ export class GalleryLibrary {
     }
     let parent = cached.headRev;
     let rev = cached.lastRev;
+    let head = cached.headRev;
     const encoded = lines.map((line) => {
-      rev += 1;
+      const committed = typeof line.rev === "number" && Number.isFinite(line.rev);
+      if (committed) {
+        rev = line.rev!;
+        parent = typeof line.parent === "number" && Number.isFinite(line.parent) ? line.parent : parent;
+      } else {
+        rev += 1;
+      }
       const row = JSON.stringify({
         rev,
         parent,
@@ -782,7 +863,9 @@ export class GalleryLibrary {
         timelapse: line.timelapse,
         payload: line.payload,
       });
-      parent = rev;
+      if (line.kind !== "checkpoint" && rev > 0) head = rev;
+      parent = rev > 0 ? rev : parent;
+      if (rev > cached.lastRev) cached.lastRev = rev;
       return row;
     });
     const encoder = new TextEncoder();
@@ -801,9 +884,8 @@ export class GalleryLibrary {
     }
     const nextRev = await this.store.write(key, nextBytes, current?.rev ?? 0);
     this.blobRevCache.set(key, nextRev);
-    await this.putBytes(oplogHeadKey(docId), encoder.encode(String(rev)));
-    cached.lastRev = rev;
-    cached.headRev = rev;
+    await this.putBytes(oplogHeadKey(docId), encoder.encode(String(head)));
+    cached.headRev = head;
   }
 
   /** Reads the oplog head. Missing means “follow every stored line”. */
@@ -1017,6 +1099,12 @@ export class GalleryLibrary {
       height,
     });
     await this.putBytes(projectKey(doc.id), bytes);
+    const ops = readHcpcanOpsBytes(bytes);
+    if (ops.length > 0) await this.putBytes(oplogKey(doc.id), ops);
+    const importedHead = parseManifestMeta(bytes)?.head;
+    if (importedHead != null) {
+      await this.putBytes(oplogHeadKey(doc.id), new TextEncoder().encode(String(importedHead)));
+    }
     return doc;
   }
 
@@ -1105,7 +1193,10 @@ export class GalleryLibrary {
       { op: "delete", key: draftKey(documentId) },
       { op: "delete", key: draftViewKey(documentId) },
       { op: "delete", key: projectViewKey(documentId) },
+      { op: "delete", key: oplogKey(documentId) },
+      { op: "delete", key: oplogHeadKey(documentId) },
     ]);
+    this.oplogCache.delete(documentId);
   }
 
   /** Persists the index JSON and bumps its revision. */
@@ -1464,19 +1555,22 @@ function isZipBytes(bytes: Uint8Array): boolean {
 /** Reads ONLY `manifest.json` from a `.hcpcan` archive (sub-millisecond, no `document.hcpd` inflate). */
 function parseManifestMeta(
   zipBytes: Uint8Array,
-): { width: number; height: number; background: string; savedAt: string } | null {
+): { width: number; height: number; background: string; savedAt: string; head: number | null } | null {
   const raw = readHcpcanManifest(zipBytes);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as {
       canvas?: { width?: number; height?: number; background?: string };
       savedAt?: string;
+      head?: number;
     };
+    const head = typeof parsed.head === "number" && Number.isFinite(parsed.head) ? parsed.head : null;
     return {
       width: Number(parsed.canvas?.width) || 0,
       height: Number(parsed.canvas?.height) || 0,
       background: typeof parsed.canvas?.background === "string" ? parsed.canvas.background : "#ffffff",
       savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : "",
+      head,
     };
   } catch {
     return null;

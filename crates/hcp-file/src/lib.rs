@@ -29,6 +29,7 @@ pub use envelope::{
 pub use gzip::GZIP_THRESHOLD;
 pub use hcpcan::{
     create_draft_zip_bytes, hcpcan_json, put_document_bytes, read_document_bytes, read_manifest_json,
+    read_ops_bytes,
 };
 pub use psd::{decode_psd, encode_psd, psd_json, PsdDoc, PsdLayer, PsdLayerKind};
 pub use psd_bridge::{hcpd_to_psd, psd_to_hcpd};

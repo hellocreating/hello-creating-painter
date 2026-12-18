@@ -25,6 +25,7 @@ export type PersistRequest =
       height: number;
       background: string;
       savedAt: string;
+      head: number;
       hcpd: Uint8Array;
     }
   | {
@@ -37,6 +38,7 @@ export type PersistRequest =
       background: string;
       savedAt: string;
       head: number;
+      opsBytes: Uint8Array;
       hcpd: Uint8Array;
     };
 
@@ -61,6 +63,7 @@ async function handle(msg: PersistRequest): Promise<{ res: PersistResponse; tran
           msg.background,
           msg.savedAt,
           head,
+          msg.opsBytes,
           msg.hcpd,
         ),
       );
@@ -74,7 +77,15 @@ async function handle(msg: PersistRequest): Promise<{ res: PersistResponse; tran
       };
     }
     const zip = Uint8Array.from(
-      file_hcpcan_create_draft(msg.docId, msg.width, msg.height, msg.background, msg.savedAt, msg.hcpd),
+      file_hcpcan_create_draft(
+        msg.docId,
+        msg.width,
+        msg.height,
+        msg.background,
+        msg.savedAt,
+        msg.head > 0 ? BigInt(Math.trunc(msg.head)) : 0n,
+        msg.hcpd,
+      ),
     );
     if (!zip.length) {
       return { res: { id: msg.id, ok: false, error: "草稿打包失败" } };

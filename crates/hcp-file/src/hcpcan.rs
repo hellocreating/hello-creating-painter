@@ -29,6 +29,7 @@ pub fn create_draft_zip_bytes(
     height: u32,
     background: &str,
     saved_at: &str,
+    head: u64,
     document: &[u8],
 ) -> Result<Vec<u8>, String> {
     if document_id.is_empty() {
@@ -39,8 +40,8 @@ pub fn create_draft_zip_bytes(
         "version": 1,
         "documentId": document_id,
         "canvas": { "width": width, "height": height, "background": background },
-        "head": 0,
-        "saved": { "rev": 0, "docSha256": sha256_hex(document) }
+        "head": head,
+        "saved": { "rev": head, "docSha256": sha256_hex(document) }
     });
     if !saved_at.is_empty() {
         manifest["savedAt"] = json!(saved_at);
@@ -49,7 +50,8 @@ pub fn create_draft_zip_bytes(
 }
 
 /// Binary project save: updates `manifest.json` + replaces `document.hcpd` with fast deflate
-/// while copying any existing `ops.jsonl` member verbatim (no base64, no inflating old `document.hcpd`).
+/// while either packing `ops_override` (live `ops.jsonl` bytes) or copying any existing `ops.jsonl`
+/// member verbatim (no base64, no inflating old `document.hcpd`).
 /// Returns `(zip_bytes, doc_sha256)`.
 #[allow(clippy::too_many_arguments)]
 pub fn put_document_bytes(
@@ -60,6 +62,7 @@ pub fn put_document_bytes(
     background: &str,
     saved_at: &str,
     head_override: Option<u64>,
+    ops_override: Option<&[u8]>,
     document: &[u8],
 ) -> Result<(Vec<u8>, String), String> {
     if document_id.is_empty() {
@@ -97,9 +100,12 @@ pub fn put_document_bytes(
         manifest["savedAt"] = json!(saved_at);
     }
 
-    let ops_payload = match raw_ops {
-        Some(raw) => OpsPayload::Raw(raw),
-        None => OpsPayload::Plain(b""),
+    let ops_payload = match ops_override {
+        Some(ops) if !ops.is_empty() => OpsPayload::Plain(ops),
+        _ => match raw_ops {
+            Some(raw) => OpsPayload::Raw(raw),
+            None => OpsPayload::Plain(b""),
+        },
     };
     let zip = encode_zip_with_compression(&manifest.to_string(), ops_payload, Some(document), Compression::fast())?;
     Ok((zip, hash))
@@ -110,6 +116,15 @@ pub fn read_document_bytes(zip: &[u8]) -> Result<Vec<u8>, String> {
     let members = scan_zip_members(zip)?;
     let doc = members.document.ok_or_else(|| "missing_document".to_string())?;
     inflate(doc.method, doc.stored, doc.uncomp_size)
+}
+
+/// Extracts and inflates ONLY `ops.jsonl` from a `.hcpcan` archive (`Ok(empty)` if absent).
+pub fn read_ops_bytes(zip: &[u8]) -> Result<Vec<u8>, String> {
+    let members = scan_zip_members(zip)?;
+    let Some(ops) = members.ops else {
+        return Ok(Vec::new());
+    };
+    inflate(ops.method, ops.stored, ops.uncomp_size)
 }
 
 /// Extracts and inflates ONLY `manifest.json` from a `.hcpcan` archive.
@@ -784,16 +799,18 @@ mod tests {
     #[test]
     fn create_draft_zip_bytes_round_trips_through_read() {
         let doc = vec![0x42u8; 4096];
-        let zip = create_draft_zip_bytes("draft-doc", 640, 480, "#ffffff", "2026-12-17T12:00:00.000Z", &doc).unwrap();
+        let zip = create_draft_zip_bytes("draft-doc", 640, 480, "#ffffff", "2026-12-17T12:00:00.000Z", 17, &doc).unwrap();
         let got = read_document_bytes(&zip).unwrap();
         assert_eq!(got, doc);
         let manifest: Value = serde_json::from_str(&read_manifest_json(&zip).unwrap()).unwrap();
         assert_eq!(manifest["savedAt"], "2026-12-17T12:00:00.000Z");
         assert_eq!(manifest["documentId"], "draft-doc");
+        assert_eq!(manifest["head"], 17);
+        assert_eq!(manifest["saved"]["rev"], 17);
     }
 
     #[test]
-    fn put_document_bytes_preserves_ops_and_updates_manifest_without_base64() {
+    fn put_document_bytes_preserves_or_overrides_ops_and_updates_manifest_without_base64() {
         let base_zip = STANDARD.decode(zip_of(&create())).unwrap();
         let with_op_zip = STANDARD
             .decode(zip_of(&hcpcan_json(&json!({
@@ -804,7 +821,7 @@ mod tests {
                 "payload": { "tool": "pen" }
             }).to_string())))
             .unwrap();
-        let hcpd = b"HCPD-v4-binary-payload";
+        let hcpd = b"HCPD-v6-binary-payload";
         let (saved_zip, hash) = put_document_bytes(
             &with_op_zip,
             "doc-1",
@@ -813,6 +830,7 @@ mod tests {
             "#ffffff",
             "2026-12-17T13:30:00.000Z",
             Some(5),
+            None,
             hcpd,
         )
         .unwrap();
@@ -823,15 +841,12 @@ mod tests {
         assert_eq!(manifest["saved"]["rev"], 5);
         assert_eq!(manifest["saved"]["docSha256"], hash);
         assert_eq!(manifest["savedAt"], "2026-12-17T13:30:00.000Z");
-        // Verify original ops.jsonl survived verbatim.
-        let read = hcpcan_json(&json!({
-            "op": "read",
-            "zipBase64": STANDARD.encode(&saved_zip)
-        }).to_string());
-        let val: Value = serde_json::from_str(&read).unwrap();
-        assert!(val["ops"].as_str().unwrap().contains("\"tool\":\"pen\""));
+        assert!(String::from_utf8(read_ops_bytes(&saved_zip).unwrap())
+            .unwrap()
+            .contains("\"tool\":\"pen\""));
 
-        // Fresh save from empty existing_zip also works cleanly.
+        // Overriding ops_bytes embeds external oplog lines directly into `.hcpcan`.
+        let external_ops = b"{\"rev\":1,\"parent\":0,\"kind\":\"stroke\",\"timelapse\":true,\"payload\":{\"tool\":\"airbrush\"}}\n";
         let (fresh_zip, fresh_hash) = put_document_bytes(
             &[],
             "doc-2",
@@ -839,11 +854,13 @@ mod tests {
             600,
             "#000000",
             "2026-12-17T13:31:00.000Z",
-            None,
+            Some(1),
+            Some(external_ops),
             hcpd,
         )
         .unwrap();
         assert_eq!(fresh_hash, hash);
         assert_eq!(read_document_bytes(&fresh_zip).unwrap(), hcpd);
+        assert_eq!(read_ops_bytes(&fresh_zip).unwrap(), external_ops);
     }
 }

@@ -80,6 +80,7 @@ export class PersistBridge {
     height: number;
     background: string;
     savedAt: string;
+    head: number;
     hcpd: Uint8Array;
   }): Promise<Uint8Array> {
     await this.ready;
@@ -93,6 +94,7 @@ export class PersistBridge {
         height: options.height,
         background: options.background,
         savedAt: options.savedAt,
+        head: options.head,
         hcpd: owned,
       },
       [owned.buffer as ArrayBuffer],
@@ -109,14 +111,19 @@ export class PersistBridge {
     background: string;
     savedAt: string;
     head?: number | null;
+    opsBytes?: Uint8Array | null;
     hcpd: Uint8Array;
   }): Promise<{ zip: Uint8Array; docSha256: string }> {
     await this.ready;
     const ownedHcpd = ownedBytes(options.hcpd);
     const ownedExisting = options.existingZip ? ownedBytes(options.existingZip) : new Uint8Array();
+    const ownedOps = options.opsBytes && options.opsBytes.length > 0 ? ownedBytes(options.opsBytes) : new Uint8Array();
     const transfer: Transferable[] = [ownedHcpd.buffer as ArrayBuffer];
     if (ownedExisting.byteLength > 0 && ownedExisting.buffer !== ownedHcpd.buffer) {
       transfer.push(ownedExisting.buffer as ArrayBuffer);
+    }
+    if (ownedOps.byteLength > 0 && ownedOps.buffer !== ownedHcpd.buffer && ownedOps.buffer !== ownedExisting.buffer) {
+      transfer.push(ownedOps.buffer as ArrayBuffer);
     }
     const result = await this.send(
       {
@@ -129,6 +136,7 @@ export class PersistBridge {
         background: options.background,
         savedAt: options.savedAt,
         head: options.head != null && options.head >= 0 ? options.head : -1,
+        opsBytes: ownedOps,
         hcpd: ownedHcpd,
       },
       transfer,

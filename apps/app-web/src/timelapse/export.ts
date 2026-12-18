@@ -10,7 +10,7 @@ import type { HcpcanHistoryLine } from "@hcp/gallery";
 import { buildTimelapseFrames } from "./build-frames";
 import { encodeTimelapseVideo } from "./encode-video";
 import { formatInfo, type TimelapseFormat } from "./formats";
-import { resolveTiming, sampleFrameIndexes, type TimingMode } from "./timing";
+import { resolveTiming, type TimingMode } from "./timing";
 
 export type RunTimelapseExportOptions = {
   lines: HcpcanHistoryLine[];
@@ -40,9 +40,11 @@ export type RunTimelapseExportResult = {
 export function countReplayableStrokes(lines: HcpcanHistoryLine[]): number {
   let count = 0;
   for (const line of lines) {
-    if (!line.timelapse || line.kind !== "stroke") continue;
-    const payload = line.payload as { samples?: unknown };
-    if (!Array.isArray(payload.samples) || payload.samples.length === 0) continue;
+    if (!line.timelapse || line.kind === "checkpoint") continue;
+    if (line.kind === "stroke") {
+      const payload = line.payload as { samples?: unknown };
+      if (!Array.isArray(payload.samples) || payload.samples.length === 0) continue;
+    }
     count += 1;
   }
   return count;
@@ -58,11 +60,13 @@ export async function runTimelapseExport(
   // Overall progress: replay 0–50%, record 50–85% (webm to 100%), convert 85–100%.
   const needsConvert = format !== "webm";
   onProgress?.("回放笔画…", 0);
+  const frameCount = Math.max(1, Math.floor(options.frameCount));
   const built = await buildTimelapseFrames({
     width,
     height,
     background,
     lines,
+    frameCount,
     onProgress: (done, total) => {
       const local = total ? done / total : 1;
       onProgress?.(`回放笔画 ${done}/${total}`, local * 0.5);
@@ -72,16 +76,13 @@ export async function runTimelapseExport(
     throw new Error("没有可回放的笔画，无法生成延时摄影");
   }
 
-  const sourceCount = built.frames.length;
-  const frameCount = Math.min(Math.max(1, Math.floor(options.frameCount)), sourceCount);
   const timing = resolveTiming({
     mode: options.mode,
-    frameCount,
+    frameCount: built.frames.length,
     rate: options.rate,
     duration: options.duration,
   });
-  const indexes = sampleFrameIndexes(sourceCount, frameCount);
-  const sampled = indexes.map((index) => built.frames[index]!);
+  const sampled = built.frames;
 
   onProgress?.("录制视频…", 0.5);
   const blob = await encodeTimelapseVideo({

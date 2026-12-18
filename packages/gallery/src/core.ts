@@ -15,6 +15,7 @@ import init, {
   file_hcpcan_put_document_bytes,
   file_hcpcan_read_document_bytes,
   file_hcpcan_read_manifest,
+  file_hcpcan_read_ops_bytes,
   file_psd,
   file_psd_last_error,
   file_psd_to_hcpd,
@@ -123,9 +124,11 @@ export function createHcpcanDraft(
   background: string,
   hcpdBytes: Uint8Array,
   savedAt = "",
+  head = 0,
 ): Uint8Array {
   assertReady();
-  return file_hcpcan_create_draft(docId, width, height, background, savedAt, hcpdBytes);
+  const headRev = head > 0 ? BigInt(Math.trunc(head)) : 0n;
+  return file_hcpcan_create_draft(docId, width, height, background, savedAt, headRev, hcpdBytes);
 }
 
 /** Binary project save: updates `manifest.json` + replaces `document.hcpd` without base64. */
@@ -137,11 +140,13 @@ export function putHcpcanDocumentBytes(options: {
   background: string;
   savedAt: string;
   head?: number | null;
+  opsBytes?: Uint8Array | null;
   hcpdBytes: Uint8Array;
 }): { zip: Uint8Array; docSha256: string } {
   assertReady();
   const existing = options.existingZip ?? new Uint8Array();
   const head = options.head != null && options.head >= 0 ? BigInt(Math.trunc(options.head)) : -1n;
+  const ops = options.opsBytes && options.opsBytes.length > 0 ? options.opsBytes : new Uint8Array();
   const zip = file_hcpcan_put_document_bytes(
     existing,
     options.docId,
@@ -150,6 +155,7 @@ export function putHcpcanDocumentBytes(options: {
     options.background,
     options.savedAt,
     head,
+    ops,
     options.hcpdBytes,
   );
   if (!zip.length) throw new Error("写入工程包失败");
@@ -166,6 +172,12 @@ export function readHcpcanDocumentBytes(zip: Uint8Array): Uint8Array {
 export function readHcpcanManifest(zip: Uint8Array): string {
   assertReady();
   return file_hcpcan_read_manifest(zip);
+}
+
+/** Extracts ONLY `ops.jsonl` from a `.hcpcan` zip. Missing logs return empty bytes. */
+export function readHcpcanOpsBytes(zip: Uint8Array): Uint8Array {
+  assertReady();
+  return file_hcpcan_read_ops_bytes(zip);
 }
 
 /** Encodes or decodes a PSD subset for import/export (not default save). */
