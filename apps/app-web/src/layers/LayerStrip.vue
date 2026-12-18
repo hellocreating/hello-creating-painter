@@ -9,7 +9,8 @@ SPDX-License-Identifier: MPL-2.0
  * Layer strip shared by the desktop dock and the mobile layer drawer.
  *
  * Rows stay minimal, the way Sketchbook shows them: visibility eye, a preview
- * thumbnail, layer name and opacity. Every editing command lives in a floating
+ * thumbnail, layer name and opacity, plus lock-alpha beside the properties gear.
+ * Every editing command lives in a floating
  * secondary menu that opens when the active layer's preview is clicked again.
  * Groups render as a parent row plus indented children with a fold toggle.
  *
@@ -304,7 +305,7 @@ function onDragPointerDown(event: PointerEvent): void {
   if (!canMove.value || event.button !== 0) return;
   if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
   const target = event.target as HTMLElement;
-  if (target.closest(".is-editing, [data-layer-fold], [data-layer-eye], [data-layer-settings]")) return;
+  if (target.closest(".is-editing, [data-layer-fold], [data-layer-eye], [data-layer-alpha-lock], [data-layer-settings]")) return;
   const row = target.closest<HTMLElement>(".layer-strip-row");
   const id = row?.dataset.layerId;
   if (!row || !id) return;
@@ -468,7 +469,7 @@ function onDetailResize(): void {
 
 // —— row interactions ——————————————————————————————————————
 
-/** Row clicks: fold, eye toggles visibility, preview inspects, body selects. */
+/** Row clicks: fold, eye, alpha lock, settings, preview, or select the row. */
 function onClick(event: MouseEvent): void {
   const target = event.target as HTMLElement;
   // Clicking into a rename field is text editing, not a row command.
@@ -484,7 +485,7 @@ function onClick(event: MouseEvent): void {
   if (
     event.shiftKey &&
     canMove.value &&
-    !target.closest("[data-layer-fold], [data-layer-eye], [data-layer-settings]")
+    !target.closest("[data-layer-fold], [data-layer-eye], [data-layer-alpha-lock], [data-layer-settings]")
   ) {
     if (multi.has(id) && multi.size > 1) multi.delete(id);
     else multi.add(id);
@@ -501,6 +502,10 @@ function onClick(event: MouseEvent): void {
   }
   if (target.closest("[data-layer-eye]")) {
     ops.value?.toggleVisible(id);
+    return;
+  }
+  if (target.closest("[data-layer-alpha-lock]")) {
+    ops.value?.toggleAlphaLock?.(id);
     return;
   }
   if (target.closest("[data-layer-settings]")) {
@@ -797,6 +802,18 @@ onBeforeUnmount(() => {
               row.view.kind === "group" ? "组" : `${Math.round(row.view.opacity * 100)}%`
             }}</span>
           </span>
+          <button
+            v-if="row.view.kind === 'paint'"
+            type="button"
+            class="layer-alpha-lock-btn"
+            :class="{ 'is-on': row.view.alphaLock }"
+            data-layer-alpha-lock
+            :aria-label="row.view.alphaLock ? '解除透明度锁定' : '锁定透明度'"
+            :aria-pressed="row.view.alphaLock"
+            :title="row.view.alphaLock ? '已锁定透明度' : '锁定透明度'"
+          >
+            <span v-html="iconHtml('alpha_lock', 'layer-alpha-lock-icon')"></span>
+          </button>
           <button
             type="button"
             class="layer-settings-btn"
