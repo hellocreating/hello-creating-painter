@@ -234,6 +234,19 @@ mod bind {
         session.set_brush(preset_id)
     }
 
+    /// Registers or replaces an 8-bit PNG grain texture by id (e.g. `"fine-paper"`
+    /// or `"preset:classic/pen"`).
+    #[wasm_bindgen]
+    pub fn core_register_grain_png(grain_id: &str, png_bytes: &[u8]) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.register_grain_png(grain_id, png_bytes).is_ok()
+    }
+
     /// Updates stroke feel knobs (all normalized 0..=1).
     #[wasm_bindgen]
     pub fn core_set_feel(

@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use hcp_brush::{FeelConfig, Phase, Sample, Session, Tool};
 
-use super::{read_text, write_out, HCP_BAD_INPUT, HCP_OK, HCP_REJECTED};
+use super::{read_bytes, read_text, write_out, HCP_BAD_INPUT, HCP_OK, HCP_REJECTED};
 
 static CORE: Mutex<Option<Session>> = Mutex::new(None);
 
@@ -54,6 +54,29 @@ pub unsafe extern "C" fn hcp_core_set_brush(ptr: *const u8, len: usize) -> i32 {
         Some(true) => HCP_OK,
         Some(false) => HCP_BAD_INPUT,
         None => HCP_BAD_INPUT,
+    }
+}
+
+/// Registers or replaces a seamless 8-bit PNG grain texture by UTF-8 `grain_id`.
+///
+/// # Safety
+/// `id_ptr` and `png_ptr` must be readable for `id_len` / `png_len` bytes when non-null.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_register_grain_png(
+    id_ptr: *const u8,
+    id_len: usize,
+    png_ptr: *const u8,
+    png_len: usize,
+) -> i32 {
+    let Some(id) = read_text(id_ptr, id_len) else {
+        return HCP_BAD_INPUT;
+    };
+    let Some(png) = read_bytes(png_ptr, png_len) else {
+        return HCP_BAD_INPUT;
+    };
+    match with_session(|session| session.register_grain_png(&id, png).is_ok()) {
+        Some(true) => HCP_OK,
+        _ => HCP_BAD_INPUT,
     }
 }
 

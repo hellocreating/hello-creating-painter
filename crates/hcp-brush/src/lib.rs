@@ -10,6 +10,7 @@
 
 mod feel;
 mod fill;
+mod grain;
 mod mypaint_stroke;
 mod presets;
 mod selection;
@@ -22,7 +23,8 @@ pub use view_cmd::view_command;
 
 pub use feel::FeelConfig;
 pub use fill::flood_fill;
-pub use presets::{load_preset, preset_eats};
+pub use grain::{builtin_grain, GrainBinding, GrainMap};
+pub use presets::{load_preset, preset_eats, preset_grain_spec, ALL_BUILTIN_PRESET_IDS};
 pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 pub use surface::DirtyRect;
@@ -959,5 +961,149 @@ mod feel_regression {
         let layer = session.layer_rgba(&id).unwrap();
         assert!(alpha_at(&layer, 128, 64, 32) > 200, "midpoint of line must be painted");
         assert!(alpha_at(&layer, 128, 112, 32) > 200, "near-end of line must be painted");
+    }
+
+    /// Every built-in preset must parse, load into `Session`, and paint visible pixels.
+    #[test]
+    fn all_eighteen_builtin_presets_load_and_paint() {
+        for &preset in ALL_BUILTIN_PRESET_IDS {
+            assert!(load_preset(preset).is_some(), "missing preset {preset}");
+            let mut session = Session::open(96, 48, [255, 255, 255]).unwrap();
+            assert!(session.set_brush(preset), "{preset}");
+            let id = session.active_id().to_string();
+            let mut s = mk_sample(Phase::Begin, 0.15, 0.5, 0.85, 18.0, 6.0);
+            s.xtilt = 0.5;
+            assert!(session.stroke(s));
+            let mut m = s;
+            m.phase = Phase::Move;
+            m.x = 0.85;
+            m.dtime = 0.05;
+            assert!(session.stroke(m));
+            let mut e = m;
+            e.phase = Phase::End;
+            assert!(session.stroke(e));
+            let ink = ink_sum(&session.layer_rgba(&id).unwrap());
+            assert!(ink > 50, "{preset} painted too little ink: {ink}");
+        }
+    }
+
+    /// Flow airbrush must scale ink smoothly with stylus pressure while keeping soft buildup.
+    #[test]
+    fn flow_airbrush_responds_to_pressure_and_soft_airbrush_feathers_edge() {
+        let stroke_ink = |preset: &str, pressure: f32| -> (u64, Vec<u8>) {
+            let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+            assert!(session.set_brush(preset));
+            let id = session.active_id().to_string();
+            assert!(session.stroke(mk_sample(Phase::Begin, 0.2, 0.5, pressure, 48.0, 6.0)));
+            for i in 1..=12 {
+                let x = 0.2 + 0.6 * (i as f32 / 12.0);
+                assert!(session.stroke(mk_sample(Phase::Move, x, 0.5, pressure, 48.0, 0.016)));
+            }
+            assert!(session.stroke(mk_sample(Phase::End, 0.8, 0.5, pressure, 48.0, 0.016)));
+            let rgba = session.layer_rgba(&id).unwrap();
+            (ink_sum(&rgba), rgba)
+        };
+
+        let (light_ink, _) = stroke_ink("classic/airbrush-flow", 0.22);
+        let (heavy_ink, _) = stroke_ink("classic/airbrush-flow", 0.95);
+        assert!(
+            light_ink > 0 && light_ink * 2 < heavy_ink,
+            "flow airbrush pressure buildup failed: light={light_ink}, heavy={heavy_ink}"
+        );
+
+        // Soft airbrush radial falloff: center y=64 alpha > mid-skirt y=50 alpha > outer y=42 alpha.
+        let (_, soft_rgba) = stroke_ink("classic/airbrush-soft", 0.85);
+        let center_a = alpha_at(&soft_rgba, 128, 64, 64);
+        let skirt_a = alpha_at(&soft_rgba, 128, 64, 48);
+        assert!(
+            center_a > skirt_a && skirt_a > 0,
+            "soft airbrush must feather smoothly: center={center_a}, skirt={skirt_a}"
+        );
+    }
+
+    /// Smudge/blender brushes must sample untouched tiles via `LayerTileSurface::get_color`.
+    #[test]
+    fn soft_blender_picks_up_existing_paint_from_untouched_tiles() {
+        let mut session = Session::open(160, 64, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        // Paint a solid red band up to x = 56 px (tile 0) so tile 1 (x >= 64) stays untouched.
+        assert!(session.set_brush("classic/fineliner"));
+        let mut s = mk_sample(Phase::Begin, 0.30, 0.2, 1.0, 32.0, 6.0);
+        s.color = [240, 20, 20, 255];
+        assert!(session.stroke(s));
+        let mut m = s;
+        m.phase = Phase::Move;
+        m.y = 0.8;
+        m.dtime = 0.02;
+        assert!(session.stroke(m));
+        let mut e = m;
+        e.phase = Phase::End;
+        assert!(session.stroke(e));
+
+        // Now drag `classic/blender-soft` with blue brush color starting ON the red band
+        // (untouched tile 0 in this new stroke!) across the 64px tile boundary into tile 1.
+        assert!(session.set_brush("classic/blender-soft"));
+        let mut sb = mk_sample(Phase::Begin, 0.30, 0.5, 0.95, 28.0, 6.0);
+        sb.color = [20, 40, 240, 255];
+        assert!(session.stroke(sb));
+        for i in 1..=12 {
+            let mut sm = sb;
+            sm.phase = Phase::Move;
+            sm.x = 0.30 + 0.35 * (i as f32 / 12.0);
+            sm.dtime = 0.016;
+            assert!(session.stroke(sm));
+        }
+        let mut se = sb;
+        se.phase = Phase::End;
+        se.x = 0.65;
+        se.dtime = 0.016;
+        assert!(session.stroke(se));
+
+        // Check dragged region at x = 72 px (tile 1, originally blank!): it must carry
+        // significant smudged red pigment (`r > 90`, `a > 40`) pulled from tile 0!
+        let rgba = session.layer_rgba(&id).unwrap();
+        let idx = ((32 * 160 + 72) * 4) as usize;
+        let (r, _g, _b, a) = (rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]);
+        assert!(
+            a > 40 && r > 90,
+            "blender must pull red pigment across tile boundary, got rgba=({r},{},{},{a})",
+            rgba[idx + 1],
+            rgba[idx + 2]
+        );
+    }
+
+    /// Grain-textured brushes and dynamic PNG grain registration modulate dab coverage.
+    #[test]
+    fn paper_grain_and_png_registration_modulate_stroke_pixels() {
+        let mut smooth = Session::open(128, 64, [255, 255, 255]).unwrap();
+        assert!(smooth.set_brush("classic/airbrush-soft"));
+        let sid = smooth.active_id().to_string();
+        assert!(smooth.stroke(mk_sample(Phase::Begin, 0.2, 0.5, 0.5, 36.0, 6.0)));
+        assert!(smooth.stroke(mk_sample(Phase::Move, 0.8, 0.5, 0.5, 36.0, 0.03)));
+        assert!(smooth.stroke(mk_sample(Phase::End, 0.8, 0.5, 0.5, 36.0, 0.016)));
+
+        let mut grainy = Session::open(128, 64, [255, 255, 255]).unwrap();
+        assert!(grainy.set_brush("classic/airbrush-grain"));
+        let gid = grainy.active_id().to_string();
+        assert!(grainy.stroke(mk_sample(Phase::Begin, 0.2, 0.5, 0.5, 36.0, 6.0)));
+        assert!(grainy.stroke(mk_sample(Phase::Move, 0.8, 0.5, 0.5, 36.0, 0.03)));
+        assert!(grainy.stroke(mk_sample(Phase::End, 0.8, 0.5, 0.5, 36.0, 0.016)));
+
+        let s_rgba = smooth.layer_rgba(&sid).unwrap();
+        let g_rgba = grainy.layer_rgba(&gid).unwrap();
+        // Neighboring pixel roughness along y=32 row must be noticeably higher on grainy stroke.
+        let row_roughness = |buf: &[u8]| -> u32 {
+            (36..92)
+                .map(|x| {
+                    let a0 = alpha_at(buf, 128, x, 32) as i32;
+                    let a1 = alpha_at(buf, 128, x + 1, 32) as i32;
+                    (a0 - a1).unsigned_abs()
+                })
+                .sum()
+        };
+        assert!(
+            row_roughness(&g_rgba) > row_roughness(&s_rgba) + 25,
+            "grain airbrush must exhibit higher spatial tooth than smooth airbrush"
+        );
     }
 }

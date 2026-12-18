@@ -41,9 +41,12 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 Re:Earth and contributors"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
 
-# hokusai stroke engine file carrying HCP modifications (MIT OR Apache-2.0).
+# hokusai files carrying HCP modifications (MIT OR Apache-2.0).
 [[annotations]]
-path = ["third_party/hokusai-core/src/stroke.rs"]
+path = [
+  "third_party/hokusai-core/src/brushmodes.rs",
+  "third_party/hokusai-core/src/stroke.rs",
+]
 precedence = "override"
 SPDX-FileCopyrightText = ["2026 Re:Earth and contributors", "2026 baitang_bt"]
 SPDX-License-Identifier = "MIT OR Apache-2.0"

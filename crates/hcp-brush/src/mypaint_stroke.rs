@@ -46,9 +46,12 @@ fn radius_gain_and_dip(inputs: &[InputMapping]) -> (f32, f32) {
 
 /// Smoothly bounds combined dab density on large brushes (`>= 48 px`) so
 /// `96–128 px` strokes stay continuous without excessive per-pixel overdraw.
+/// Low-hardness airbrushes and blenders keep a higher density floor (`>= 4.2`)
+/// so wide soft washes never show stepped rings (Mach banding).
 fn cap_large_brush_dabs(
     brush: &mut Brush,
     diameter: f32,
+    effective_hardness: f32,
     dabs_actual_base: f32,
     dabs_basic_base: f32,
 ) {
@@ -56,7 +59,11 @@ fn cap_large_brush_dabs(
     let mut basic = dabs_basic_base.max(0.0);
     if diameter > 48.0 {
         let t = ((diameter - 48.0) / 80.0).clamp(0.0, 1.0);
-        let cap = 3.6 - 1.2 * t;
+        let cap = if effective_hardness < 0.38 {
+            4.8 - 0.6 * t
+        } else {
+            3.6 - 1.2 * t
+        };
         let total = actual + basic;
         if total > cap && total > 0.0 {
             let scale = cap / total;
@@ -135,7 +142,17 @@ pub fn apply_stroke_style(
     let aa_cap = (min_effective_r * 1.1).max(0.15);
     brush.get_mut(BrushSetting::AntiAliasing).base_value = aa_base.max(0.0).min(aa_cap);
 
-    cap_large_brush_dabs(brush, diameter, dabs_actual_base, dabs_basic_base);
+    if let Some(value) = hardness {
+        brush.get_mut(BrushSetting::Hardness).base_value = value.clamp(0.0, 1.0);
+    }
+    let effective_hardness = brush.get(BrushSetting::Hardness).base_value;
+    cap_large_brush_dabs(
+        brush,
+        diameter,
+        effective_hardness,
+        dabs_actual_base,
+        dabs_basic_base,
+    );
     let hsv = rgb_to_hsv(
         color[0] as f32 / 255.0,
         color[1] as f32 / 255.0,
@@ -146,9 +163,6 @@ pub fn apply_stroke_style(
     brush.get_mut(BrushSetting::ColorV).base_value = hsv.v;
     let alpha = color[3] as f32 / 255.0;
     brush.get_mut(BrushSetting::Opaque).base_value = (opaque_base * alpha).clamp(0.0, 2.0);
-    if let Some(value) = hardness {
-        brush.get_mut(BrushSetting::Hardness).base_value = value.clamp(0.0, 1.0);
-    }
     // Hokusai's eraser blends toward a transparent color and does nothing for
     // an opaque tip. Erase is a surface mode, not this flag.
     brush.get_mut(BrushSetting::Eraser).base_value = 0.0;

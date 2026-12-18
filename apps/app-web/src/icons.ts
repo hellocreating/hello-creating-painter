@@ -31,6 +31,11 @@ export const SVG_SPRAY_CAN = lucideSvgHtml(
   `<path d="M3 3h.01"/><path d="M7 5h.01"/><path d="M11 7h.01"/><path d="M3 7h.01"/><path d="M7 9h.01"/><path d="M3 11h.01"/><rect width="4" height="4" x="15" y="5"/><path d="m19 9 2 2v10c0 .6-.4 1-1 1h-6c-.6 0-1-.4-1-1V11l2-2"/><path d="m13 14 8-2"/><path d="m13 19 8-2"/>`,
 );
 
+/** Lucide droplet — watercolor / wet blender. */
+export const SVG_DROPLET = lucideSvgHtml(
+  `<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>`,
+);
+
 /** Lucide eraser. */
 export const SVG_ERASER = lucideSvgHtml(
   `<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>`,
@@ -401,6 +406,17 @@ const MATERIAL_SVG: Record<string, string> = {
   ),
   tag: lucideSvgHtml(
     `<rect width="18" height="18" x="3" y="3" rx="3"/>`,
+  ),
+  spray_can: SVG_SPRAY_CAN,
+  droplet: SVG_DROPLET,
+  star: lucideSvgHtml(
+    `<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>`,
+  ),
+  star_filled: lucideSvgHtml(
+    `<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/>`,
+  ),
+  grip_vertical: lucideSvgHtml(
+    `<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>`,
   ),
 };
 

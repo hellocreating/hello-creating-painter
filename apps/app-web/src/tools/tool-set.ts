@@ -15,6 +15,7 @@ import {
   serializeAbcbru,
 } from "@hcp/gallery";
 import {
+  SVG_DROPLET,
   SVG_ERASER,
   SVG_ERASER_SOFT,
   SVG_HAND,
@@ -27,6 +28,7 @@ import {
   SVG_PENCIL,
   SVG_PIPETTE,
   SVG_SELECT_RECT,
+  SVG_SPRAY_CAN,
   SVG_WAND,
   SVG_ZOOM,
   type ToolIconMeta,
@@ -66,26 +68,121 @@ export type ToolGroup = {
 /** Extra glyphs for presets whose Material ligature alone reads poorly. */
 const PRESET_ICONS: Record<string, ToolIconMeta> = {
   "core.brush.round": { icon: "edit", svgHtml: SVG_PEN },
+  "core.brush.gpen": { icon: "edit", svgHtml: SVG_PEN },
+  "core.brush.fineliner": { icon: "edit", svgHtml: SVG_PEN },
+  "core.brush.speed": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.airbrush_soft": { icon: "spray_can", svgHtml: SVG_SPRAY_CAN },
+  "core.brush.airbrush_flow": { icon: "spray_can", svgHtml: SVG_SPRAY_CAN },
+  "core.brush.airbrush_hard": { icon: "spray_can", svgHtml: SVG_SPRAY_CAN },
+  "core.brush.airbrush_grain": { icon: "spray_can", svgHtml: SVG_SPRAY_CAN },
   "core.brush.pencil": { icon: "edit", svgHtml: SVG_PENCIL },
+  "core.brush.tilt": { icon: "edit", svgHtml: SVG_PENCIL },
+  "core.brush.chalk": { icon: "edit", svgHtml: SVG_PENCIL },
+  "core.brush.grain_spray": { icon: "spray_can", svgHtml: SVG_SPRAY_CAN },
+  "core.brush.soft_round": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.oil_round": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.impasto_flat": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.canvas_dry": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.watercolor": { icon: "droplet", svgHtml: SVG_DROPLET },
+  "core.brush.blender_soft": { icon: "droplet", svgHtml: SVG_DROPLET },
   "core.brush.marker": { icon: "border_color", svgHtml: SVG_HIGHLIGHTER },
   "core.brush.calligraphy": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
-  "core.brush.speed": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
-  "core.brush.tilt": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
 };
 
 /**
- * Built-in presets. `presetId` is the engine-side `.myb` name, so the rail and
- * the core agree on what a "brush" is; there are no UI-side shaping knobs.
- * Spray / glow need engine presets that do not exist yet, so they are not in
- * the rail until the `.myb` files and `set_brush` land.
+ * Built-in presets. `presetId` is the engine-side `.myb` / `hokusai` preset key
+ * shared across all seven platforms (`hcp-wasm` and `hcp-ffi`).
  */
 export const BRUSH_PRESETS: BrushPreset[] = [
+  // 勾线 (Inking)
   { id: "core.brush.round", label: "圆头笔 · 吃压力", tool: "brush", presetId: "classic/pen", icon: "edit" },
-  { id: "core.brush.pencil", label: "铅笔 · 吃压力", tool: "brush", presetId: "classic/pencil", icon: "edit" },
+  { id: "core.brush.gpen", label: "G笔 · 强压感", tool: "brush", presetId: "classic/gpen", icon: "edit" },
+  { id: "core.brush.fineliner", label: "针管笔 · 定宽", tool: "brush", presetId: "classic/fineliner", icon: "edit" },
+  { id: "core.brush.speed", label: "速度笔 · 吃速度", tool: "brush", presetId: "classic/speed", icon: "brush" },
+  // 喷枪 (Airbrushing — lighting & shading)
+  { id: "core.brush.airbrush_soft", label: "软喷笔", tool: "brush", presetId: "classic/airbrush-soft", icon: "spray_can" },
+  { id: "core.brush.airbrush_flow", label: "流量喷笔", tool: "brush", presetId: "classic/airbrush-flow", icon: "spray_can" },
+  { id: "core.brush.airbrush_hard", label: "硬边喷笔", tool: "brush", presetId: "classic/airbrush-hard", icon: "spray_can" },
+  { id: "core.brush.airbrush_grain", label: "肌理喷笔", tool: "brush", presetId: "classic/airbrush-grain", icon: "spray_can" },
+  // 素描 (Sketching & Grain)
+  { id: "core.brush.pencil", label: "铅笔 · 素描纸纹", tool: "brush", presetId: "classic/pencil", icon: "edit" },
+  { id: "core.brush.tilt", label: "倾斜笔 · 吃倾斜", tool: "brush", presetId: "classic/tilt", icon: "edit" },
+  { id: "core.brush.chalk", label: "炭笔颗粒", tool: "brush", presetId: "classic/chalk", icon: "edit" },
+  { id: "core.brush.grain_spray", label: "噪点喷溅", tool: "brush", presetId: "classic/grain-spray", icon: "spray_can" },
+  // 厚涂 (Painting & Impasto)
+  { id: "core.brush.soft_round", label: "软边圆笔", tool: "brush", presetId: "classic/soft-round", icon: "brush" },
+  { id: "core.brush.oil_round", label: "油画圆笔", tool: "brush", presetId: "classic/brush", icon: "brush" },
+  { id: "core.brush.impasto_flat", label: "平头厚涂笔", tool: "brush", presetId: "classic/impasto-flat", icon: "brush" },
+  { id: "core.brush.canvas_dry", label: "亚麻干刷", tool: "brush", presetId: "classic/canvas-dry", icon: "brush" },
+  // 水彩与混色 (Watercolor & Blending)
+  { id: "core.brush.watercolor", label: "水彩晕染", tool: "brush", presetId: "classic/watercolor", icon: "droplet" },
+  { id: "core.brush.blender_soft", label: "柔和混色笔", tool: "brush", presetId: "classic/blender-soft", icon: "droplet" },
+  // 马克与书法 (Marker & Calligraphy)
   { id: "core.brush.marker", label: "马克笔 · 吃压力", tool: "brush", presetId: "classic/marker", icon: "border_color" },
   { id: "core.brush.calligraphy", label: "毛笔", tool: "brush", presetId: "classic/calligraphy", icon: "brush" },
-  { id: "core.brush.speed", label: "速度笔 · 吃速度", tool: "brush", presetId: "classic/speed", icon: "brush" },
-  { id: "core.brush.tilt", label: "倾斜笔 · 吃倾斜", tool: "brush", presetId: "classic/tilt", icon: "brush" },
+];
+
+/** Built-in brush library categories (cannot be deleted, only hidden or reordered). */
+export type BuiltinBrushCategoryDef = {
+  id: string;
+  label: string;
+  /** Default member brush IDs; `null` means special dynamic membership (`favorites` or `all`). */
+  defaultBrushIds: string[] | null;
+};
+
+export const BUILTIN_BRUSH_CATEGORIES: ReadonlyArray<BuiltinBrushCategoryDef> = [
+  { id: "favorites", label: "收藏", defaultBrushIds: null },
+  { id: "all", label: "全部", defaultBrushIds: null },
+  {
+    id: "airbrush",
+    label: "喷枪",
+    defaultBrushIds: [
+      "core.brush.airbrush_soft",
+      "core.brush.airbrush_flow",
+      "core.brush.airbrush_hard",
+      "core.brush.airbrush_grain",
+    ],
+  },
+  {
+    id: "inking",
+    label: "勾线",
+    defaultBrushIds: [
+      "core.brush.round",
+      "core.brush.gpen",
+      "core.brush.fineliner",
+      "core.brush.speed",
+    ],
+  },
+  {
+    id: "sketch",
+    label: "素描",
+    defaultBrushIds: [
+      "core.brush.pencil",
+      "core.brush.tilt",
+      "core.brush.chalk",
+      "core.brush.grain_spray",
+    ],
+  },
+  {
+    id: "painting",
+    label: "厚涂",
+    defaultBrushIds: [
+      "core.brush.soft_round",
+      "core.brush.oil_round",
+      "core.brush.impasto_flat",
+      "core.brush.canvas_dry",
+    ],
+  },
+  {
+    id: "watercolor",
+    label: "水彩",
+    defaultBrushIds: ["core.brush.watercolor", "core.brush.blender_soft"],
+  },
+  {
+    id: "marker_calligraphy",
+    label: "马克与书法",
+    defaultBrushIds: ["core.brush.marker", "core.brush.calligraphy"],
+  },
 ];
 
 /** Converts a serializable preset into a rail entry, keeping UI-only glyph data. */

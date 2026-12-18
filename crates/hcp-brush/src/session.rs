@@ -12,13 +12,16 @@
 //! dirty rect is, what a shape preview costs — is this crate's job.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use hcp_document::{Document, EdgeMode, FilterOp, LayerView};
 use hokusai::{Brush, BrushState, TiledSurface};
 use serde_json::{json, Value};
 
 use crate::feel::{FeelConfig, StrokeFeel};
+use crate::grain::{builtin_grain, GrainBinding, GrainMap};
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
+use crate::presets::preset_grain_spec;
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
 use crate::{flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
@@ -148,6 +151,10 @@ struct StrokeRuntime {
     feel: StrokeFeel,
     /// True once at least one dab landed on the open surface during this stroke.
     painted_any: bool,
+    /// Active preset id (`classic/pen`, …) so custom grain overrides rebind live.
+    active_preset_id: String,
+    /// User/package-registered grain maps (`grain_id` or `"preset:<preset_id>"`).
+    custom_grains: HashMap<String, Arc<GrainMap>>,
 }
 
 impl StrokeRuntime {
@@ -176,6 +183,37 @@ impl StrokeRuntime {
             bounds: None,
             feel: StrokeFeel::default(),
             painted_any: false,
+            active_preset_id: "classic/pen".to_string(),
+            custom_grains: HashMap::new(),
+        }
+    }
+
+    /// Resolves and applies the grain binding for `preset_id` (`"preset:<id>"` custom
+    /// override takes priority, then built-in preset grain spec against `custom_grains`
+    /// or `builtin_grain`).
+    fn bind_grain_for(&mut self, preset_id: &str) {
+        let override_key = format!("preset:{preset_id}");
+        if let Some(map) = self.custom_grains.get(&override_key) {
+            self.surface.set_grain(Some(GrainBinding {
+                map: map.clone(),
+                scale: 1.0,
+                strength: 0.60,
+            }));
+            return;
+        }
+        if let Some((grain_id, scale, strength)) = preset_grain_spec(preset_id) {
+            let map = self
+                .custom_grains
+                .get(grain_id)
+                .cloned()
+                .or_else(|| builtin_grain(grain_id));
+            self.surface.set_grain(map.map(|map| GrainBinding {
+                map,
+                scale,
+                strength,
+            }));
+        } else {
+            self.surface.set_grain(None);
         }
     }
 
@@ -302,11 +340,13 @@ impl Session {
         match preset_id {
             "classic/eraser" => {
                 self.stroke.hardness_override = Some(1.0);
+                self.stroke.surface.set_grain(None);
                 self.stroke.style = None;
                 true
             }
             "classic/eraser-soft" => {
                 self.stroke.hardness_override = Some(0.2);
+                self.stroke.surface.set_grain(None);
                 self.stroke.style = None;
                 true
             }
@@ -315,9 +355,25 @@ impl Session {
                     return false;
                 };
                 self.stroke.install(brush);
+                self.stroke.active_preset_id = other.to_string();
+                self.stroke.bind_grain_for(other);
                 true
             }
         }
+    }
+
+    /// Registers or replaces a seamless 8-bit PNG grain texture by `grain_id`
+    /// (e.g. `"fine-paper"`, `"rough-charcoal"`, or `"preset:classic/pen"`).
+    pub fn register_grain_png(&mut self, grain_id: &str, png_bytes: &[u8]) -> Result<(), String> {
+        let key = grain_id.trim();
+        if key.is_empty() || key.len() > 128 {
+            return Err("纹理 ID 无效".to_string());
+        }
+        let map = Arc::new(GrainMap::from_png_bytes(png_bytes)?);
+        self.stroke.custom_grains.insert(key.to_string(), map);
+        let active = self.stroke.active_preset_id.clone();
+        self.stroke.bind_grain_for(&active);
+        Ok(())
     }
 
     /// Hardness base currently on the brush, after any eraser override.
@@ -528,9 +584,12 @@ impl Session {
             self.stroke.surface.begin_mask_stroke(mask, erasing, width, height);
             self.painting_brush = false;
         } else if erasing {
+            self.stroke.surface.set_grain(None);
             self.stroke.surface.begin_erase_stroke(width, height);
             self.painting_brush = false;
         } else {
+            let active = self.stroke.active_preset_id.clone();
+            self.stroke.bind_grain_for(&active);
             let Some(pixels) = self.document.stroke_base_pixels_shared().cloned() else {
                 self.document.cancel_stroke();
                 return false;

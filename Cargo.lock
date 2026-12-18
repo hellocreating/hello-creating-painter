@@ -97,6 +97,7 @@ dependencies = [
 name = "hcp-brush"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hcp-document",
  "hokusai",
  "serde_json",
