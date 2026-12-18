@@ -190,9 +190,6 @@ defineExpose({ rootEl });
         <aside id="dockLeft" data-dock-slot="left">
           <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
-          <button type="button" class="dock-collapse" data-dock-collapse="left" aria-label="收起工具轨">
-            <span class="dock-collapse-icon" v-html="iconHtml('chevron_left')"></span>
-          </button>
         </aside>
 
         <div id="dockCenter" data-dock-slot="center">

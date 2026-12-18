@@ -3332,13 +3332,8 @@ html[data-chrome="float"] .gallery-selection-bar {
   display: none;
 }
 
-[data-dock-collapse="left"] .dock-collapse-icon,
 #collabWorkspace[data-dock-right="collapsed"] [data-dock-collapse="right"] .dock-collapse-icon {
   transform: rotate(135deg);
-}
-
-#collabWorkspace[data-dock-left="collapsed"] [data-dock-collapse="left"] .dock-collapse-icon {
-  transform: rotate(-45deg);
 }
 
 #dockRight {
@@ -3385,12 +3380,6 @@ html[data-chrome="float"] .gallery-selection-bar {
 
 #collabWorkspace[data-dock-left="collapsed"] #dockLeft {
   overflow: hidden;
-}
-
-#collabWorkspace[data-dock-left="collapsed"] .dock-collapse[data-dock-collapse="left"] {
-  flex: 1;
-  height: 100%;
-  border-top: none;
 }
 
 #collabWorkspace[data-dock-right="collapsed"] #dockRightTop,
@@ -4512,11 +4501,6 @@ html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #chromeSh
 html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
 html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"] #chromeShelfMount {
   display: flex;
-}
-
-html[data-chrome="float"] .dock-collapse[data-dock-collapse="left"],
-html[data-handset="1"] .dock-collapse[data-dock-collapse="left"] {
-  display: none;
 }
 
 html[data-chrome="float"] #dockCenter,

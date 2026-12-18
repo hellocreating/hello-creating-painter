@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Still-image dock collapse. The left tool rail and the right panel fold to a
- * strip, and that choice is remembered for the still studio only.
+ * Still-image dock collapse. The right panel folds to a strip, and that choice
+ * is remembered for the still studio only. The left tool rail stays open.
  */
 
 import { iconHtml } from "../icons";
@@ -12,22 +12,18 @@ import { iconHtml } from "../icons";
 const STORAGE_KEY = "hcp-studio-still";
 
 type StillStudio = {
-  leftCollapsed: boolean;
   rightCollapsed: boolean;
 };
 
-/** Reads the remembered still-studio fold, or both docks open. */
+/** Reads the remembered right-dock fold, or the dock open. */
 function readStudio(): StillStudio {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { leftCollapsed: false, rightCollapsed: false };
+    if (!raw) return { rightCollapsed: false };
     const parsed = JSON.parse(raw) as Partial<StillStudio>;
-    return {
-      leftCollapsed: parsed.leftCollapsed === true,
-      rightCollapsed: parsed.rightCollapsed === true,
-    };
+    return { rightCollapsed: parsed.rightCollapsed === true };
   } catch {
-    return { leftCollapsed: false, rightCollapsed: false };
+    return { rightCollapsed: false };
   }
 }
 
@@ -40,59 +36,24 @@ function writeStudio(state: StillStudio): void {
   }
 }
 
-/** Updates one collapse button so its label matches the side it will reveal. */
-function syncButton(
-  button: HTMLButtonElement | null,
-  side: "left" | "right",
-  collapsed: boolean,
-): void {
+/** Updates the right collapse button so its label matches the fold it will reveal. */
+function syncButton(button: HTMLButtonElement | null, collapsed: boolean): void {
   if (!button) return;
-  const label =
-    side === "left"
-      ? collapsed
-        ? "展开工具轨"
-        : "收起工具轨"
-      : collapsed
-        ? "展开右栏"
-        : "收起右栏";
+  const label = collapsed ? "展开右栏" : "收起右栏";
   button.setAttribute("aria-label", label);
   button.title = label;
   button.setAttribute("aria-expanded", collapsed ? "false" : "true");
   const icon = button.querySelector(".dock-collapse-icon");
-  if (icon) {
-    const name =
-      side === "left"
-        ? collapsed
-          ? "chevron_right"
-          : "chevron_left"
-        : collapsed
-          ? "chevron_left"
-          : "chevron_right";
-    icon.innerHTML = iconHtml(name);
-  }
+  if (icon) icon.innerHTML = iconHtml(collapsed ? "chevron_left" : "chevron_right");
 }
 
-/**
- * True on phone float chrome: the left rail must stay open so a narrow
- * viewport never collapses it to the 28px strip (or hides it entirely).
- */
-function handsetKeepsLeftRail(): boolean {
-  return document.documentElement.dataset.handset === "1";
-}
-
-/** Writes the attributes the workspace grid reads, and refreshes both buttons. */
+/** Writes the attributes the workspace grid reads, and refreshes the right button. */
 function applyStudio(workspace: HTMLElement, state: StillStudio): void {
-  const leftCollapsed = handsetKeepsLeftRail() ? false : state.leftCollapsed;
-  workspace.dataset.dockLeft = leftCollapsed ? "collapsed" : "open";
+  // A remembered left fold would hide the tools with no button left to reopen them.
+  workspace.dataset.dockLeft = "open";
   workspace.dataset.dockRight = state.rightCollapsed ? "collapsed" : "open";
   syncButton(
-    workspace.querySelector<HTMLButtonElement>('[data-dock-collapse="left"]'),
-    "left",
-    leftCollapsed,
-  );
-  syncButton(
     workspace.querySelector<HTMLButtonElement>('[data-dock-collapse="right"]'),
-    "right",
     state.rightCollapsed,
   );
 }
@@ -126,11 +87,7 @@ export function mountDockCollapse(
     );
     if (!button || !workspace.contains(button)) return;
     const side = button.dataset.dockCollapse;
-    // Phone chrome always keeps the tool rail; ignore left fold clicks.
-    if (side === "left") {
-      if (handsetKeepsLeftRail()) return;
-      state = { ...state, leftCollapsed: !state.leftCollapsed };
-    } else if (side === "right") state = { ...state, rightCollapsed: !state.rightCollapsed };
+    if (side === "right") state = { ...state, rightCollapsed: !state.rightCollapsed };
     else return;
     const before = { stage: readStageBox(workspace) };
     writeStudio(state);
@@ -138,26 +95,8 @@ export function mountDockCollapse(
     onToggle(before);
   };
 
-  /**
-   * Re-applies fold when chrome switches into or out of handset mode.
-   * Skips the canvas callback when the fold attributes did not change so a
-   * normal window resize is not double-handled with the host's resize path.
-   */
-  const onChrome = (): void => {
-    const prevLeft = workspace.dataset.dockLeft;
-    const prevRight = workspace.dataset.dockRight;
-    const before = { stage: readStageBox(workspace) };
-    applyStudio(workspace, state);
-    if (workspace.dataset.dockLeft === prevLeft && workspace.dataset.dockRight === prevRight) {
-      return;
-    }
-    onToggle(before);
-  };
-  window.addEventListener("resize", onChrome, true);
-
   workspace.addEventListener("click", onClick);
   return () => {
     workspace.removeEventListener("click", onClick);
-    window.removeEventListener("resize", onChrome, true);
   };
 }
