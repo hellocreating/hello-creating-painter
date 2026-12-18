@@ -409,7 +409,11 @@ const MATERIAL_SVG: Record<string, string> = {
   ),
   spray_can: SVG_SPRAY_CAN,
   droplet: SVG_DROPLET,
-  /** Droplet over stacked layers — fill / wand sample-all-layers toggle. */
+  /** Droplet over one sheet — fill / wand sampling the current layer only. */
+  sample_layer: lucideSvgHtml(
+    `<path d="M12 2.5c.4 2.2 1.8 3.6 3.2 4.8 1.2 1 1.8 2.2 1.8 3.5A5 5 0 0 1 12 15.8 5 5 0 0 1 7 10.8c0-1.3.6-2.5 1.8-3.5C10.2 6.1 11.6 4.7 12 2.5Z"/><path d="m3 18 9 4 9-4"/>`,
+  ),
+  /** Droplet over a stack — fill / wand sampling every visible layer. */
   sample_layers: lucideSvgHtml(
     `<path d="M12 2.5c.4 2.2 1.8 3.6 3.2 4.8 1.2 1 1.8 2.2 1.8 3.5A5 5 0 0 1 12 15.8 5 5 0 0 1 7 10.8c0-1.3.6-2.5 1.8-3.5C10.2 6.1 11.6 4.7 12 2.5Z"/><path d="m3 16 9 4 9-4"/><path d="m3 19.5 9 4 9-4"/>`,
   ),

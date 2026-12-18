@@ -82,6 +82,11 @@ function toggleSampleMode(): void {
   props.bridge.actions.applySampleAllLayers?.(!props.bridge.ui.sampleAllLayers);
 }
 
+/** One sheet under the droplet for the current layer; a stack when every layer is sampled. */
+const sampleModeIcon = computed(() =>
+  props.bridge.ui.sampleAllLayers ? "sample_layers" : "sample_layer",
+);
+
 /** Remembers whether the tolerance slider is folded, and updates the bar. */
 function toggleToleranceFold(): void {
   toleranceCollapsed.value = !toleranceCollapsed.value;
@@ -280,7 +285,7 @@ defineExpose({ rootEl });
               :data-tooltip="bridge.ui.sampleAllLayers ? '全部图层采样' : '当前图层采样'"
               @click="toggleSampleMode"
             >
-              <span v-html="iconHtml('sample_layers')"></span>
+              <span v-html="iconHtml(sampleModeIcon)"></span>
             </button>
           </div>
           <div class="canvas-column">
