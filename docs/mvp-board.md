@@ -120,7 +120,7 @@ Rust 骨架检查（可选）：`npm run check:rust` / `cargo check --workspace`
 
 ## 许可注意
 
-`apps/app-web/src/vendor/ink-ui`（设计令牌与工作区视觉）来自 [baitang-bt/inkmesh](https://github.com/baitang-bt/inkmesh)；复制时上游无 LICENSE，商用分发前须澄清。笔刷引擎包 `packages/brush-engine-ink` 已于 2026-12-14 删除，产品笔刷只走 `crates/hcp-brush`（hokusai，MIT/Apache-2.0）。
+`apps/app-web/src/vendor/ink-ui`（设计令牌与工作区视觉）来自 [baitang-bt/inkmesh](https://github.com/baitang-bt/inkmesh)；inkmesh 同为 baitang_bt 作品，相关文件随本仓按 MPL-2.0 发布。笔刷引擎包 `packages/brush-engine-ink` 已于 2026-12-14 删除，产品笔刷只走 `crates/hcp-brush`（hokusai，MIT/Apache-2.0）。
 
 ## 下一步
 
