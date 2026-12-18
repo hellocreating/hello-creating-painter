@@ -12,5 +12,6 @@ description = "Brush session that stamps hokusai .myb dabs into an hcp-document 
 
 [dependencies]
 hcp-document = { path = "../hcp-document" }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde_json = "1"
 hokusai = { path = "../../third_party/hokusai", default-features = false, features = ["myb-json", "tile-mem"] }

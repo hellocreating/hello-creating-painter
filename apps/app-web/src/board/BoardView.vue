@@ -14,6 +14,7 @@ import { computed, ref } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
+import BrushParamsPanel from "../tools/BrushParamsPanel.vue";
 import LayerStrip from "../layers/LayerStrip.vue";
 import MobileLayers from "../layers/MobileLayers.vue";
 import ChromeShelf from "../chrome/ChromeShelf.vue";
@@ -23,6 +24,7 @@ import MobilePalette from "../color/MobilePalette.vue";
 import PopupPalette from "../color/PopupPalette.vue";
 import SettingsDialog from "../ui/SettingsDialog.vue";
 import CanvasCorners from "./CanvasCorners.vue";
+import SelectionBar from "./SelectionBar.vue";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -73,6 +75,11 @@ function readToleranceFold(): boolean {
   } catch {
     return false;
   }
+}
+
+/** Switches fill and magic-wand sampling between the current layer and every visible layer. */
+function toggleSampleMode(): void {
+  props.bridge.actions.applySampleAllLayers?.(!props.bridge.ui.sampleAllLayers);
 }
 
 /** Remembers whether the tolerance slider is folded, and updates the bar. */
@@ -211,7 +218,7 @@ defineExpose({ rootEl });
                 <span v-html="iconHtml('settings')"></span>
               </button>
               <div id="topbarMoreMenu" class="topbar-more-menu ui-expand is-sheet" data-expand="closed">
-                <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="隐藏界面（全屏）" aria-label="隐藏界面" aria-pressed="false">
+                <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
                   <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
                 <button type="button" id="exportBtn" class="ws-btn" data-tooltip="选择格式并下载当前作品" aria-label="导出">
@@ -228,6 +235,7 @@ defineExpose({ rootEl });
             </button>
           </div>
           <MobilePalette :bridge="bridge" />
+          <SelectionBar :bridge="bridge" />
           <div class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }">
             <button
               type="button"
@@ -264,6 +272,16 @@ defineExpose({ rootEl });
               </div>
             </div>
             <span class="tolerance-bar-value">{{ bridge.ui.tolerance }}</span>
+            <button
+              type="button"
+              class="tolerance-sample"
+              :aria-pressed="bridge.ui.sampleAllLayers"
+              :aria-label="bridge.ui.sampleAllLayers ? '全部图层采样' : '当前图层采样'"
+              :data-tooltip="bridge.ui.sampleAllLayers ? '全部图层采样' : '当前图层采样'"
+              @click="toggleSampleMode"
+            >
+              <span v-html="iconHtml('sample_layers')"></span>
+            </button>
           </div>
           <div class="canvas-column">
             <div class="canvas-stage-wrap">
@@ -358,6 +376,7 @@ defineExpose({ rootEl });
       <span class="ui-restore-icon" v-html="iconHtml('fullscreen_exit')"></span><span>显示界面</span>
     </button>
     <BrushLibrary :bridge="bridge" />
+    <BrushParamsPanel :bridge="bridge" />
     <PopupPalette :bridge="bridge" />
   </div>
 </template>

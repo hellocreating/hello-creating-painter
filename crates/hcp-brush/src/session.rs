@@ -12,12 +12,16 @@
 //! dirty rect is, what a shape preview costs — is this crate's job.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use hcp_document::{Document, LayerView};
+use hcp_document::{Document, EdgeMode, FilterOp, LayerView, SelectionMode};
 use hokusai::{Brush, BrushState, TiledSurface};
 use serde_json::{json, Value};
 
+use crate::feel::{FeelConfig, StrokeFeel};
+use crate::grain::{builtin_grain, GrainBinding, GrainMap};
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
+use crate::presets::preset_grain_spec;
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
 use crate::{flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
@@ -133,10 +137,24 @@ struct StrokeRuntime {
     style: Option<BrushStyle>,
     /// Opaque base from the loaded `.myb`, before the shell's alpha scales it.
     opaque_base: f32,
+    /// Preset dab densities before large-diameter capping.
+    dabs_actual_base: f32,
+    dabs_basic_base: f32,
+    /// Preset anti-aliasing & radius curves before tiny-diameter clamping.
+    aa_base: f32,
+    radius_inputs_base: Vec<hokusai::InputMapping>,
     /// When set, replaces the preset hardness (soft vs hard eraser).
     hardness_override: Option<f32>,
     /// Union of every rectangle this stroke dirtied (for the undo rect).
     bounds: Option<DirtyRect>,
+    /// Per-stroke feel pipeline (position smoothing, pressure smoothing, taper).
+    feel: StrokeFeel,
+    /// True once at least one dab landed on the open surface during this stroke.
+    painted_any: bool,
+    /// Active preset id (`classic/pen`, …) so custom grain overrides rebind live.
+    active_preset_id: String,
+    /// User/package-registered grain maps (`grain_id` or `"preset:<preset_id>"`).
+    custom_grains: HashMap<String, Arc<GrainMap>>,
 }
 
 impl StrokeRuntime {
@@ -144,6 +162,10 @@ impl StrokeRuntime {
     fn new() -> Self {
         let brush = load_default_brush();
         let opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
+        let dabs_actual_base = brush.get(hokusai::BrushSetting::DabsPerActualRadius).base_value;
+        let dabs_basic_base = brush.get(hokusai::BrushSetting::DabsPerBasicRadius).base_value;
+        let aa_base = brush.get(hokusai::BrushSetting::AntiAliasing).base_value;
+        let radius_inputs_base = brush.get(hokusai::BrushSetting::Radius).inputs.clone();
         let mut preset_cache = HashMap::new();
         preset_cache.insert("classic/pen".to_string(), brush.clone());
         Self {
@@ -153,8 +175,45 @@ impl StrokeRuntime {
             surface: LayerTileSurface::new(),
             style: None,
             opaque_base,
+            dabs_actual_base,
+            dabs_basic_base,
+            aa_base,
+            radius_inputs_base,
             hardness_override: None,
             bounds: None,
+            feel: StrokeFeel::default(),
+            painted_any: false,
+            active_preset_id: "classic/pen".to_string(),
+            custom_grains: HashMap::new(),
+        }
+    }
+
+    /// Resolves and applies the grain binding for `preset_id` (`"preset:<id>"` custom
+    /// override takes priority, then built-in preset grain spec against `custom_grains`
+    /// or `builtin_grain`).
+    fn bind_grain_for(&mut self, preset_id: &str) {
+        let override_key = format!("preset:{preset_id}");
+        if let Some(map) = self.custom_grains.get(&override_key) {
+            self.surface.set_grain(Some(GrainBinding {
+                map: map.clone(),
+                scale: 1.0,
+                strength: 0.60,
+            }));
+            return;
+        }
+        if let Some((grain_id, scale, strength)) = preset_grain_spec(preset_id) {
+            let map = self
+                .custom_grains
+                .get(grain_id)
+                .cloned()
+                .or_else(|| builtin_grain(grain_id));
+            self.surface.set_grain(map.map(|map| GrainBinding {
+                map,
+                scale,
+                strength,
+            }));
+        } else {
+            self.surface.set_grain(None);
         }
     }
 
@@ -171,8 +230,13 @@ impl StrokeRuntime {
     /// Swaps in a freshly loaded preset and forgets dab state from the previous one.
     fn install(&mut self, brush: Brush) {
         self.opaque_base = brush.get(hokusai::BrushSetting::Opaque).base_value;
+        self.dabs_actual_base = brush.get(hokusai::BrushSetting::DabsPerActualRadius).base_value;
+        self.dabs_basic_base = brush.get(hokusai::BrushSetting::DabsPerBasicRadius).base_value;
+        self.aa_base = brush.get(hokusai::BrushSetting::AntiAliasing).base_value;
+        self.radius_inputs_base = brush.get(hokusai::BrushSetting::Radius).inputs.clone();
         self.brush = brush;
         self.brush_state = BrushState::default();
+        self.feel.reset();
         self.style = None;
         self.hardness_override = None;
     }
@@ -189,33 +253,23 @@ impl StrokeRuntime {
             style.color,
             self.opaque_base,
             self.hardness_override,
+            self.dabs_actual_base,
+            self.dabs_basic_base,
+            self.aa_base,
+            &self.radius_inputs_base,
         );
         self.style = Some(style);
     }
 
-    /// Runs hokusai for one sample with the atomic batch already open.
-    fn dab(&mut self, doc_width: u32, doc_height: u32, sample: &Sample, is_begin: bool) {
+    /// Runs hokusai for one filtered pixel-space sample with the atomic batch already open.
+    fn dab_px(&mut self, sample: &Sample, x: f32, y: f32, pressure: f32, dtime: f64) {
         self.sync_style(sample);
-        let x = sample.x.clamp(0.0, 1.0) * doc_width as f32;
-        let y = sample.y.clamp(0.0, 1.0) * doc_height as f32;
-        let pressure = if sample.pressure > 0.0 {
-            sample.pressure.min(1.0)
-        } else {
-            0.5
-        };
-        let dtime = if is_begin {
-            sample.dtime.max(5.001)
-        } else if sample.dtime <= 0.0 {
-            0.0001
-        } else {
-            sample.dtime
-        };
         self.brush.stroke_to(
             &mut self.brush_state,
             &mut self.surface,
             x,
             y,
-            pressure,
+            pressure.clamp(0.0, 1.0),
             sample.xtilt,
             sample.ytilt,
             dtime,
@@ -277,6 +331,10 @@ pub struct Session {
     reports: Vec<DirtyRect>,
     /// Per-channel colour distance shared by the fill bucket and the magic wand.
     tolerance: u8,
+    /// When true, fill and magic wand sample the visible composite. Otherwise they sample the current layer.
+    sample_all_layers: bool,
+    /// How the next selection gesture combines with the current selection.
+    selection_mode: SelectionMode,
 }
 
 impl Session {
@@ -286,11 +344,13 @@ impl Session {
         match preset_id {
             "classic/eraser" => {
                 self.stroke.hardness_override = Some(1.0);
+                self.stroke.surface.set_grain(None);
                 self.stroke.style = None;
                 true
             }
             "classic/eraser-soft" => {
                 self.stroke.hardness_override = Some(0.2);
+                self.stroke.surface.set_grain(None);
                 self.stroke.style = None;
                 true
             }
@@ -299,14 +359,40 @@ impl Session {
                     return false;
                 };
                 self.stroke.install(brush);
+                self.stroke.active_preset_id = other.to_string();
+                self.stroke.bind_grain_for(other);
                 true
             }
         }
     }
 
+    /// Registers or replaces a seamless 8-bit PNG grain texture by `grain_id`
+    /// (e.g. `"fine-paper"`, `"rough-charcoal"`, or `"preset:classic/pen"`).
+    pub fn register_grain_png(&mut self, grain_id: &str, png_bytes: &[u8]) -> Result<(), String> {
+        let key = grain_id.trim();
+        if key.is_empty() || key.len() > 128 {
+            return Err("纹理 ID 无效".to_string());
+        }
+        let map = Arc::new(GrainMap::from_png_bytes(png_bytes)?);
+        self.stroke.custom_grains.insert(key.to_string(), map);
+        let active = self.stroke.active_preset_id.clone();
+        self.stroke.bind_grain_for(&active);
+        Ok(())
+    }
+
     /// Hardness base currently on the brush, after any eraser override.
     pub fn brush_hardness(&self) -> f32 {
         self.stroke.brush.get(hokusai::BrushSetting::Hardness).base_value
+    }
+
+    /// Updates stroke feel settings (position smoothing, pressure smoothing, taper).
+    pub fn set_feel(&mut self, config: FeelConfig) {
+        self.stroke.feel.set_config(config);
+    }
+
+    /// Current stroke feel configuration.
+    pub fn feel(&self) -> FeelConfig {
+        self.stroke.feel.config()
     }
 
     /// Opens a blank document. `paper` is opaque RGB; alpha is forced to 255.
@@ -321,12 +407,35 @@ impl Session {
             painting_brush: false,
             reports: Vec::new(),
             tolerance: WAND_TOLERANCE,
+            sample_all_layers: false,
+            selection_mode: SelectionMode::Replace,
         })
     }
 
     /// Sets the fill and magic-wand tolerance. Values outside 1..=255 are clamped.
     pub fn set_tolerance(&mut self, value: u8) {
         self.tolerance = value.clamp(1, 255);
+    }
+
+    /// Chooses the fill and magic-wand sample. `true` reads every visible layer; `false` reads the current layer.
+    pub fn set_sample_all_layers(&mut self, all_layers: bool) {
+        self.sample_all_layers = all_layers;
+    }
+
+    /// Chooses how the next selection gesture combines with the current selection.
+    pub fn set_selection_mode(&mut self, mode: SelectionMode) {
+        self.selection_mode = mode;
+    }
+
+    /// Pixels fill and magic wand compare. Current-layer sampling ignores visibility and the reference flag.
+    fn sample_source(&self) -> Vec<u8> {
+        if self.sample_all_layers {
+            self.document.composite().bytes
+        } else {
+            self.document
+                .active_layer_rgba()
+                .unwrap_or_else(|| self.document.composite().bytes)
+        }
     }
 
     /// Flushes deferred brush tiles, then returns every rectangle dirtied since
@@ -411,6 +520,8 @@ impl Session {
         self.reports.clear();
         self.stroke.surface.clear();
         self.stroke.brush_state.reset();
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
         self.stroke.style = None;
         self.stroke.bounds = None;
         self.document.cancel_stroke();
@@ -427,11 +538,12 @@ impl Session {
                 self.picked.is_some()
             }
             Tool::SelectWand => {
-                let mask = mask_from_wand(&self.document, sample.x, sample.y, self.tolerance);
+                let source = self.sample_source();
+                let mask = mask_from_wand(&self.document, &source, sample.x, sample.y, self.tolerance);
                 if mask.iter().all(|&value| value == 0) {
                     return false;
                 }
-                self.document.replace_selection(mask)
+                self.document.apply_selection(mask, self.selection_mode)
             }
             Tool::SelectRect | Tool::SelectLasso => {
                 let (px, py) = self.to_px(sample.x, sample.y);
@@ -448,7 +560,15 @@ impl Session {
                 if !self.document.begin_stroke() {
                     return false;
                 }
-                flood_fill(&mut self.document, sample.x, sample.y, sample.color, self.tolerance);
+                let source = self.sample_source();
+                flood_fill(
+                    &mut self.document,
+                    sample.x,
+                    sample.y,
+                    sample.color,
+                    self.tolerance,
+                    &source,
+                );
                 self.document.end_stroke();
                 self.push_report(full_rect(&self.document));
                 true
@@ -486,6 +606,8 @@ impl Session {
         self.stroke.bounds = None;
         self.stroke.style = None;
         self.stroke.brush_state.reset();
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
         let erasing = sample.erase || matches!(sample.tool, Tool::Eraser);
         if self.document.writes_mask() {
             // Mask strokes ride the same dab pipeline as color strokes, so a
@@ -498,9 +620,12 @@ impl Session {
             self.stroke.surface.begin_mask_stroke(mask, erasing, width, height);
             self.painting_brush = false;
         } else if erasing {
+            self.stroke.surface.set_grain(None);
             self.stroke.surface.begin_erase_stroke(width, height);
             self.painting_brush = false;
         } else {
+            let active = self.stroke.active_preset_id.clone();
+            self.stroke.bind_grain_for(&active);
             let Some(pixels) = self.document.stroke_base_pixels_shared().cloned() else {
                 self.document.cancel_stroke();
                 return false;
@@ -508,8 +633,17 @@ impl Session {
             self.stroke.surface.begin_color_stroke(pixels, width, height);
             self.painting_brush = true;
         }
+        let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+        let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+        let raw_p = if sample.pressure > 0.0 {
+            sample.pressure.min(1.0)
+        } else {
+            0.5
+        };
+        let begin_dt = sample.dtime.max(5.001);
+        let pt = self.stroke.feel.begin(x_px, y_px, raw_p, begin_dt);
         self.stroke.surface.begin_atomic();
-        self.stroke.dab(width, height, &sample, true);
+        self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
         self.stroke.surface.end_atomic();
         self.last = Some((sample.x, sample.y));
         true
@@ -538,8 +672,24 @@ impl Session {
         }
         if self.stroke.surface.dirty_tile_count() > 0 || self.painting_brush || self.surface_open() {
             let (width, height) = self.size();
+            let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+            let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+            let raw_p = if sample.pressure > 0.0 {
+                sample.pressure.min(1.0)
+            } else {
+                0.5
+            };
+            let dt = if sample.dtime <= 0.0 {
+                0.0001
+            } else {
+                sample.dtime
+            };
+            let pt = self
+                .stroke
+                .feel
+                .move_to(x_px, y_px, raw_p, sample.diameter, dt);
             self.stroke.surface.begin_atomic();
-            self.stroke.dab(width, height, &sample, false);
+            self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
             self.stroke.surface.end_atomic();
         }
         self.last = Some((sample.x, sample.y));
@@ -567,7 +717,7 @@ impl Session {
             return match select.tool {
                 Tool::SelectRect => {
                     let mask = mask_from_rect(width, height, select.start_x, select.start_y, px, py);
-                    self.document.replace_selection(mask)
+                    self.document.apply_selection(mask, self.selection_mode)
                 }
                 Tool::SelectLasso => {
                     match select.points.last() {
@@ -576,7 +726,7 @@ impl Session {
                     }
                     let outline = select.points;
                     let mask = mask_from_lasso(width, height, &outline);
-                    self.document.replace_selection_polygon(mask, outline)
+                    self.document.apply_selection(mask, self.selection_mode)
                 }
                 _ => false,
             };
@@ -587,10 +737,30 @@ impl Session {
         }
         if self.painting_brush || self.stroke.surface.target() != crate::surface::SurfaceTarget::Color {
             let (width, height) = self.size();
+            let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+            let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+            // Preserve genuine stylus lift pressure == 0.0 so pen-up tapers cleanly
+            // instead of stamping a mid-pressure blob; only negative values fall back.
+            let end_p = if sample.pressure >= 0.0 {
+                sample.pressure.min(1.0)
+            } else {
+                0.5
+            };
+            let dt = if sample.dtime <= 0.0 {
+                0.004
+            } else {
+                sample.dtime
+            };
+            let steps = self
+                .stroke
+                .feel
+                .finish_steps(x_px, y_px, end_p, sample.diameter, dt);
             self.stroke.surface.begin_atomic();
-            self.stroke.dab(width, height, &sample, false);
+            for pt in steps {
+                self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
+            }
             self.stroke.surface.end_atomic();
-            self.finish_brush_stroke();
+            self.finish_brush_stroke(&sample);
         }
         self.painting_brush = false;
         // The gesture finished even when the last sample changed no pixel (a
@@ -600,8 +770,9 @@ impl Session {
         true
     }
 
-    /// Flushes deferred tiles, then finishes slow_tracking lag on pen-up.
-    fn finish_brush_stroke(&mut self) {
+    /// Flushes deferred tiles, catches up tracking lag, and stamps a tap dot if
+    /// the whole stroke travelled too little to emit any dab.
+    fn finish_brush_stroke(&mut self, sample: &Sample) {
         self.flush_pending_brush();
         self.stroke.surface.begin_atomic();
         self.stroke
@@ -609,8 +780,26 @@ impl Session {
             .finish_stroke(&mut self.stroke.brush_state, &mut self.stroke.surface);
         self.stroke.surface.end_atomic();
         self.flush_surface();
+        if !self.stroke.painted_any {
+            let (tap_x, tap_y, tap_p) = self.stroke.feel.tap_origin();
+            self.stroke.sync_style(sample);
+            self.stroke.surface.begin_atomic();
+            self.stroke.brush.stamp_dot(
+                &mut self.stroke.brush_state,
+                &mut self.stroke.surface,
+                tap_x,
+                tap_y,
+                tap_p,
+                sample.xtilt,
+                sample.ytilt,
+            );
+            self.stroke.surface.end_atomic();
+            self.flush_surface();
+        }
         self.stroke.surface.clear();
         self.stroke.brush_state.reset();
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
         self.stroke.style = None;
     }
 
@@ -662,6 +851,9 @@ impl Session {
                 painted
             }
         };
+        if !rects.is_empty() {
+            self.stroke.painted_any = true;
+        }
         for rect in rects {
             self.push_report(rect);
         }
@@ -753,14 +945,14 @@ impl Session {
         self.push_report(bounds);
     }
 
-    /// Commits the final shape. Gradients repaint the full ramp here because the
-    /// drag only previewed the axis line; every other shape already left its
-    /// last preview in the layer.
+    /// Commits the final shape at `sample`. Always repaints the final endpoint
+    /// so coalesced fast drags (line/rect/ellipse) land exactly on pen-up.
     fn finish_shape(&mut self, sample: Sample) {
         let Some(shape) = self.shape.as_ref() else {
             return;
         };
         if !matches!(shape.tool, Tool::Gradient) {
+            self.draw_shape(sample.x, sample.y);
             self.shape = None;
             return;
         }
@@ -877,6 +1069,42 @@ impl Session {
             "visible" => self.document.set_visible(id, command.get("value").and_then(Value::as_bool).unwrap_or(true)),
             "lock" => self.document.set_locked(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
             "opacity" => self.document.set_opacity(id, command.get("value").and_then(Value::as_f64).unwrap_or(1.0) as f32),
+            "opacityPreview" => self
+                .document
+                .set_opacity_preview(id, command.get("value").and_then(Value::as_f64).unwrap_or(1.0) as f32),
+            "alphaLock" => self
+                .document
+                .set_alpha_lock(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "clipping" => self
+                .document
+                .set_clipping(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "reference" => self
+                .document
+                .set_reference(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "tagColor" => self
+                .document
+                .set_tag_color(id, command.get("value").and_then(Value::as_u64).unwrap_or(0) as u8),
+            "duplicate" => self.document.duplicate_layer(id).is_some(),
+            "fill" => {
+                let rgba = parse_rgba_field(command.get("rgba"));
+                self.document.fill_layer(id, rgba)
+            }
+            "flipH" => self.document.flip_layer(id, true),
+            "flipV" => self.document.flip_layer(id, false),
+            "invert" => self.document.invert_layer(id),
+            "selectAlpha" => self.document.select_layer_alpha(id),
+            "stampVisible" => self.document.stamp_visible().is_some(),
+            "deleteHidden" => self.document.delete_hidden_layers(),
+            "filterBegin" => self.document.begin_filter_preview(id),
+            "filterPreview" => match parse_filter_op(&command) {
+                Some(filter_op) => self.document.update_filter_preview(filter_op),
+                None => return fail("bad_command"),
+            },
+            "filterCommit" => {
+                let label = command.get("label").and_then(Value::as_str).unwrap_or("图层滤镜");
+                self.document.commit_filter_preview(label)
+            }
+            "filterCancel" => self.document.cancel_filter_preview(),
             "rename" => self.document.rename(id, command.get("name").and_then(Value::as_str).unwrap_or("")),
             "move" => self.document.move_layer(id, command.get("delta").and_then(Value::as_i64).unwrap_or(0) as i32),
             "active" => self.document.set_active(id),
@@ -942,23 +1170,43 @@ impl Session {
         self.document.selection_bounds()
     }
 
-    /// View-aligned marquee corners in document pixels, when the selection is one.
-    pub fn selection_quad(&self) -> Option<[(f32, f32); 4]> {
-        self.document.selection_quad()
-    }
-
-    /// Closed lasso polyline in document pixels, when the selection is one.
-    pub fn selection_polygon(&self) -> Option<&[(f32, f32)]> {
-        self.document.selection_polygon()
-    }
-
     /// Selects the screen rectangle whose corners are already in document pixels.
     /// A later view rotation keeps this quad on the same pixels.
     pub fn select_view_rect(&mut self, quad: [(f32, f32); 4]) -> bool {
         let (width, height) = self.size();
         let mask = mask_from_lasso(width, height, &quad);
         self.select = None;
-        self.document.replace_selection_quad(mask, quad)
+        self.document.apply_selection(mask, self.selection_mode)
+    }
+
+    /// Selects the whole canvas. Keeps the active selection mode out of the decision.
+    pub fn select_all(&mut self) -> bool {
+        self.select = None;
+        self.document.select_all()
+    }
+
+    /// Closed boundary loops of the current selection, for marching ants.
+    pub fn selection_outline(&self) -> Option<Vec<Vec<(f32, f32)>>> {
+        self.document.selection_outline()
+    }
+
+    /// JSON `{ "loops": [[x, y, ...], ...] }` of the current selection boundary.
+    /// Both bindings return this exact shape so the shells share one parser.
+    pub fn selection_outline_json(&self) -> String {
+        let Some(loops) = self.selection_outline() else {
+            return "{\"loops\":[]}".to_string();
+        };
+        let encoded: Vec<String> = loops
+            .into_iter()
+            .map(|points| {
+                let nums: Vec<String> = points
+                    .into_iter()
+                    .flat_map(|(x, y)| [x.to_string(), y.to_string()])
+                    .collect();
+                format!("[{}]", nums.join(","))
+            })
+            .collect();
+        format!("{{\"loops\":[{}]}}", encoded.join(","))
     }
 
     /// Copies the A8 selection mask, or empty when none.
@@ -1027,6 +1275,62 @@ impl Session {
                 let src = (row_src + sx) * 4;
                 let dst = (row_dst + x as usize) * 4;
                 out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+            }
+        }
+        Some((tw, th, out))
+    }
+
+    /// Downsampled composited RGBA thumbnail of the whole document, fitting within `max_size`.
+    /// Uses box-filter area averaging so thin strokes stay visible in gallery cards, and keeps
+    /// Rust as the sole pixel authority across all 7 platform shells.
+    pub fn frame_thumb_rgba(&self, max_size: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h) = self.size();
+        if w == 0 || h == 0 || max_size == 0 {
+            return None;
+        }
+        let rgba = self.frame();
+        if rgba.len() != (w as usize) * (h as usize) * 4 {
+            return None;
+        }
+        let scale = (max_size as f32 / w.max(h) as f32).min(1.0);
+        let tw = ((w as f32 * scale).round() as u32).max(1);
+        let th = ((h as f32 * scale).round() as u32).max(1);
+        if tw == w && th == h {
+            return Some((tw, th, rgba));
+        }
+        let mut out = vec![0u8; (tw as usize) * (th as usize) * 4];
+        let w_us = w as usize;
+        let h_us = h as usize;
+        let tw_us = tw as usize;
+        let th_us = th as usize;
+        for ty in 0..th_us {
+            let y0 = (ty * h_us) / th_us;
+            let y1 = (((ty + 1) * h_us) / th_us).max(y0 + 1).min(h_us);
+            for tx in 0..tw_us {
+                let x0 = (tx * w_us) / tw_us;
+                let x1 = (((tx + 1) * w_us) / tw_us).max(x0 + 1).min(w_us);
+                let mut r_sum = 0u64;
+                let mut g_sum = 0u64;
+                let mut b_sum = 0u64;
+                let mut a_sum = 0u64;
+                let mut count = 0u64;
+                for sy in y0..y1 {
+                    let row = sy * w_us;
+                    for sx in x0..x1 {
+                        let off = (row + sx) * 4;
+                        r_sum += u64::from(rgba[off]);
+                        g_sum += u64::from(rgba[off + 1]);
+                        b_sum += u64::from(rgba[off + 2]);
+                        a_sum += u64::from(rgba[off + 3]);
+                        count += 1;
+                    }
+                }
+                let dst = (ty * tw_us + tx) * 4;
+                let half = count / 2;
+                out[dst] = ((r_sum + half) / count) as u8;
+                out[dst + 1] = ((g_sum + half) / count) as u8;
+                out[dst + 2] = ((b_sum + half) / count) as u8;
+                out[dst + 3] = ((a_sum + half) / count) as u8;
             }
         }
         Some((tw, th, out))
@@ -1174,11 +1478,60 @@ fn layer_json(layers: Vec<LayerView>) -> Value {
                     },
                     "parentId": layer.parent_id,
                     "blend": layer.blend.as_str(),
-                    "maskEnabled": layer.mask_enabled
+                    "maskEnabled": layer.mask_enabled,
+                    "alphaLock": layer.alpha_lock,
+                    "clipping": layer.clipping,
+                    "reference": layer.reference,
+                    "tagColor": layer.tag_color
                 })
             })
             .collect(),
     )
+}
+
+fn parse_rgba_field(value: Option<&Value>) -> [u8; 4] {
+    let Some(arr) = value.and_then(Value::as_array) else {
+        return [0, 0, 0, 255];
+    };
+    [
+        arr.first().and_then(Value::as_u64).unwrap_or(0).min(255) as u8,
+        arr.get(1).and_then(Value::as_u64).unwrap_or(0).min(255) as u8,
+        arr.get(2).and_then(Value::as_u64).unwrap_or(0).min(255) as u8,
+        arr.get(3).and_then(Value::as_u64).unwrap_or(255).min(255) as u8,
+    ]
+}
+
+fn parse_filter_op(command: &Value) -> Option<FilterOp> {
+    let kind = command.get("filter").and_then(Value::as_str)?;
+    match kind {
+        "hsl" => Some(FilterOp::Hsl {
+            hue: command.get("hue").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            saturation: command.get("saturation").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            lightness: command.get("lightness").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+        }),
+        "colorBalance" => Some(FilterOp::ColorBalance {
+            red: command.get("red").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            green: command.get("green").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            blue: command.get("blue").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+        }),
+        "blur" => Some(FilterOp::GaussianBlur {
+            radius: command.get("radius").and_then(Value::as_u64).unwrap_or(0) as u32,
+        }),
+        "edge" => {
+            let mode = match command.get("mode").and_then(Value::as_str).unwrap_or("watercolor") {
+                "stroke" => EdgeMode::Stroke,
+                _ => EdgeMode::Watercolor,
+            };
+            Some(FilterOp::EdgeEffect {
+                mode,
+                width: command.get("width").and_then(Value::as_u64).unwrap_or(3) as u32,
+                strength: command.get("strength").and_then(Value::as_f64).unwrap_or(0.5) as f32,
+                hardness: command.get("hardness").and_then(Value::as_f64).unwrap_or(0.4) as f32,
+                color: parse_rgba_field(command.get("color")),
+            })
+        }
+        _ => None,
+    }
 }
 
 fn fail(error: &str) -> String {

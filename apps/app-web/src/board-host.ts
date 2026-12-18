@@ -6,9 +6,22 @@
  * Still-image board host using inkmesh workspace chrome (Material icons + docks).
  */
 
-import type { BrushEngineId, DocumentSnapshot, DocumentView } from "@hcp/brush-api";
+import type {
+  BrushEngineId,
+  DocumentSnapshot,
+  DocumentView,
+  LayerTagColor,
+  SelectionMode,
+} from "@hcp/brush-api";
 import type { GalleryLibrary } from "@hcp/gallery";
-import { abcbruBlob, base64ToBytes, createAbcbruPackage, hcpcan, readAbcbruFile } from "@hcp/gallery";
+import {
+  abcbruBlob,
+  base64ToBytes,
+  createAbcbruPackage,
+  hcpcan,
+  putHcpcanDocumentBytes,
+  readAbcbruFile,
+} from "@hcp/gallery";
 import {
   ColorPairState,
   RecentColors,
@@ -20,7 +33,9 @@ import {
   type ColorSlot,
 } from "./color";
 import { createEngineById } from "./engine-registry";
+import { PersistBridge } from "./engine/persist-bridge";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
+import { watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
@@ -30,7 +45,7 @@ import {
   type TileViewportHandle,
 } from "./canvas/tile-viewport";
 import { createCanvasViewport } from "./canvas/viewport";
-import type { LayerAction, LayerView } from "./layers/layer-types";
+import type { LayerAction, LayerFilterPayload, LayerView } from "./layers/layer-types";
 import {
   BRUSH_PRESETS,
   findEntry,
@@ -43,8 +58,14 @@ import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders"
 import { createPaintDodge } from "./chrome/paint-dodge";
 import { setIcon } from "./icons";
 import { shellScale } from "./shell-scale";
-import type { BoardBridge } from "./board/board-ui";
+import { storeSelectionMode, type BoardBridge } from "./board/board-ui";
 import { openExportFormatDialog, type ExportFormat } from "./board/export-dialog";
+import {
+  browserFullscreenElement,
+  enterBrowserFullscreen,
+  exitBrowserFullscreen,
+  onBrowserFullscreenChange,
+} from "./ui/browser-fullscreen";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { setExpandOpen } from "./ui/expand-motion";
 import { createBrushCursor } from "./ui/brush-cursor";
@@ -128,19 +149,71 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const surface = surfaceEl;
   const tileCanvas = root.querySelector<HTMLCanvasElement>("#tileViewportCanvas");
 
-  const engine = await createEngineById(engineId, {
-    canvas,
-    width,
-    height,
-    background: "#ffffff",
-  });
+  // Overlap engine/worker boot with IDB read so opening an existing document
+  // neither waits serially nor pulls a throwaway blank white frame first.
+  const openStatePromise = options.openExisting
+    ? library.loadOpenState(documentId)
+    : Promise.resolve(null);
+  const [engine, openState] = await Promise.all([
+    createEngineById(engineId, {
+      canvas,
+      width,
+      height,
+      background: "#ffffff",
+      deferInitialFrame: Boolean(options.openExisting),
+    }),
+    openStatePromise,
+  ]);
 
   type TiledCoreEngine = typeof engine & {
     attachTileViewport?(vp: TileViewportHandle | null): void;
     fetchTiles?(rects: number[]): Promise<TileFetchResult>;
     syncFullCanvas?(): Promise<void>;
+    setFeel?(config: EngineFeelConfig): void;
+    exportProjectBytes?(): Promise<{
+      width: number;
+      height: number;
+      background: string;
+      bytes: Uint8Array;
+    }>;
+    exportThumbBlob?(maxEdge?: number): Promise<Blob>;
+    importHcpcanBytes?(zipBytes: Uint8Array): Promise<void>;
+    previewLayerOpacity?(id: string, opacity: number): void;
+    setLayerAlphaLock?(id: string, enabled: boolean): void;
+    setLayerClipping?(id: string, enabled: boolean): void;
+    setLayerReference?(id: string, enabled: boolean): void;
+    setLayerTagColor?(id: string, tagColor: LayerTagColor): void;
+    duplicateLayer?(id: string): boolean;
+    fillLayer?(id: string, hexColor: string): boolean;
+    flipLayer?(id: string, axis: "horizontal" | "vertical"): boolean;
+    invertLayer?(id: string): boolean;
+    selectLayerAlpha?(id: string): Promise<boolean>;
+    stampVisibleLayers?(): boolean;
+    deleteHiddenLayers?(): boolean;
+    beginLayerFilter?(id: string): Promise<boolean>;
+    previewLayerFilter?(payload: LayerFilterPayload): void;
+    commitLayerFilter?(label: string): void;
+    cancelLayerFilter?(): void;
   };
   const tiledCore = engine as TiledCoreEngine;
+  /** Shared off-main `.hcpcan` zipper used by both manual save and autosave. */
+  let persistBridge: PersistBridge | null = null;
+  let persistInitAttempted = false;
+  function getPersistBridge(): PersistBridge | null {
+    if (!persistInitAttempted) {
+      persistInitAttempted = true;
+      persistBridge = PersistBridge.create();
+    }
+    return persistBridge;
+  }
+  function dropPersistBridge(): void {
+    persistBridge?.destroy();
+    persistBridge = null;
+  }
+  const unwatchFeel =
+    typeof tiledCore.setFeel === "function"
+      ? watchEngineFeel((cfg) => tiledCore.setFeel!(cfg))
+      : null;
   let tileViewport: TileViewportHandle | null = null;
   if (
     tileCanvas &&
@@ -206,17 +279,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let canvasPointer: CanvasPointerHandle | null = null;
   /** Chrome hidden for canvas-first painting (also toggled by a four-finger tap). */
   let uiHidden = false;
+  /** True after this board entered browser fullscreen, so Escape restores the chrome. */
+  let browserFullscreen = false;
   /** Coalesced size UI; must be initialized before any applyEntry → syncToolbar. */
   let pendingSizeUi: number | null = null;
   let sizeUiRaf = 0;
 
-  // Folding a dock changes the stage size; refreshBase keeps an absolute zoom.
-  const unmountDocks = mountDockCollapse(workspace, () => {
+  // Folding a dock changes the stage size; keep zoom and hold the paper on screen.
+  const unmountDocks = mountDockCollapse(workspace, (before) => {
     bridge.apis.rail?.close();
     requestAnimationFrame(() => {
       lastResizeKey = "";
       engine.resizeToStage(stage);
-      viewport.refreshBase();
+      viewport.relayoutPreservingScreen(before.stage);
       tileViewport?.invalidateLayout();
     });
   });
@@ -250,50 +325,87 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   if (options.openExisting) {
-    const bundle = await library.loadDocumentBundle(documentId);
-    let packageSavedAt = "";
-    if (bundle?.kind === "v1") {
-      docTitle = bundle.pack.manifest.title || docTitle;
-      packageSavedAt = bundle.pack.manifest.savedAt;
-      rememberView(bundle.pack.document);
-      if (engine.importSnapshot) {
-        await engine.importSnapshot(bundle.pack.document as DocumentSnapshot);
-      } else if (bundle.pack.composite) {
-        await engine.importComposite(bundle.pack.composite);
+    const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");
+    if (openState?.kind === "hcpcan") {
+      docTitle = openState.title || docTitle;
+      if (titleEl) titleEl.textContent = docTitle;
+      const canImportBinary = typeof tiledCore.importHcpcanBytes === "function";
+      const hasNewerDraft = Boolean(
+        openState.draftZip &&
+          openState.draftZip.length > 0 &&
+          (canImportBinary || engine.importSnapshot) &&
+          (!openState.projectZip.length ||
+            (openState.draftSavedAt && openState.draftSavedAt > openState.projectSavedAt)),
+      );
+      let restoredFromDraft = false;
+      if (hasNewerDraft && openState.draftZip) {
+        const restore = await confirmAction({
+          title: "发现未保存的修改",
+          message: "上次离开时还有比已保存版本更新的自动保存内容。恢复它，还是丢弃？",
+          confirmLabel: "恢复",
+          cancelLabel: "丢弃",
+        });
+        if (restore) {
+          rememberView(openState.draftView ? { view: openState.draftView } : null);
+          if (canImportBinary) {
+            await tiledCore.importHcpcanBytes!(openState.draftZip);
+          } else {
+            const draft = await library.readDraft(documentId);
+            if (draft) await engine.importSnapshot?.(draft.document as DocumentSnapshot);
+          }
+          // Restored draft is newer than the package until the user saves.
+          packageDirty = true;
+          restoredFromDraft = true;
+        } else {
+          void library.clearDraft(documentId).catch(() => {
+            /* best-effort draft cleanup */
+          });
+        }
       }
-      await library.touchRecent(documentId);
-    } else if (bundle?.kind === "v0") {
-      docTitle = bundle.pack.manifest.title || docTitle;
-      packageSavedAt = bundle.pack.manifest.savedAt;
-      await engine.importComposite(bundle.pack.composite);
-      await library.touchRecent(documentId);
+      if (!restoredFromDraft) {
+        rememberView(openState.projectView ? { view: openState.projectView } : null);
+        if (openState.projectZip.length > 0) {
+          if (canImportBinary) {
+            await tiledCore.importHcpcanBytes!(openState.projectZip);
+          } else {
+            const bundle = await library.loadDocumentBundle(documentId);
+            if (bundle?.kind === "v1" && engine.importSnapshot) {
+              await engine.importSnapshot(bundle.pack.document as DocumentSnapshot);
+            } else if (bundle?.kind === "v1" && bundle.pack.composite) {
+              await engine.importComposite(bundle.pack.composite);
+            }
+          }
+        } else {
+          // Brand-new doc with no saved project yet: present blank paper once.
+          await tiledCore.syncFullCanvas?.();
+        }
+      }
+      // Updating recent order does not need to block the first painted frame.
+      void library.touchRecent(documentId).catch(() => {
+        /* best-effort recent list update */
+      });
+    } else if (openState?.kind === "v1") {
+      docTitle = openState.pack.manifest.title || docTitle;
+      if (titleEl) titleEl.textContent = docTitle;
+      rememberView(openState.pack.document);
+      if (engine.importSnapshot) {
+        await engine.importSnapshot(openState.pack.document as DocumentSnapshot);
+      } else if (openState.pack.composite) {
+        await engine.importComposite(openState.pack.composite);
+      }
+      void library.touchRecent(documentId).catch(() => {});
+    } else if (openState?.kind === "v0") {
+      docTitle = openState.pack.manifest.title || docTitle;
+      if (titleEl) titleEl.textContent = docTitle;
+      await engine.importComposite(openState.pack.composite);
+      void library.touchRecent(documentId).catch(() => {});
       // v0 only ever stored a flattened PNG; say so instead of pretending
       // the layer stack came back.
       notify("这是 v0 旧格式作品，只恢复了合成图（没有图层与笔画）", "info");
-    }
-    const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");
-    if (titleEl) titleEl.textContent = docTitle;
-
-    // A draft newer than the package means the tab died before a manual save.
-    // Only engines with snapshots can restore it; bitmap-only engines skip.
-    const draft = engine.importSnapshot ? await library.readDraft(documentId) : null;
-    if (draft && draft.manifest.savedAt > packageSavedAt) {
-      const restore = await confirmAction({
-        title: "发现未保存的修改",
-        message: "上次离开时还有比已保存版本更新的自动保存内容。恢复它，还是丢弃？",
-        confirmLabel: "恢复",
-        cancelLabel: "丢弃",
-      });
-      if (restore) {
-        docTitle = draft.manifest.title || docTitle;
-        if (titleEl) titleEl.textContent = docTitle;
-        rememberView(draft.document);
-        await engine.importSnapshot?.(draft.document as DocumentSnapshot);
-        // Restored draft is newer than the package until the user saves.
-        packageDirty = true;
-      } else {
-        await library.clearDraft(documentId);
-      }
+    } else {
+      if (titleEl) titleEl.textContent = docTitle;
+      // Document exists in index without stored bytes yet: show blank paper.
+      await tiledCore.syncFullCanvas?.();
     }
   }
 
@@ -307,6 +419,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     // stall the main thread under the user's finger.
     isDrawing: () => (canvasPointer?.isDrawing() ?? false) || (edgeSliders?.isDragging() ?? false),
     onState: setAutosaveState,
+    getPersistBridge,
+    onPersistBridgeError: dropPersistBridge,
   });
 
   type PendingHistoryLine = {
@@ -450,6 +564,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       parentId: layer.parentId,
       blend: layer.blend,
       maskEnabled: layer.maskEnabled,
+      alphaLock: Boolean(layer.alphaLock),
+      clipping: Boolean(layer.clipping),
+      reference: Boolean(layer.reference),
+      tagColor: (layer.tagColor ?? 0) as LayerTagColor,
       // Only the active layer is re-encoded. Other rows keep the last PNG so an
       // idle pass does not toDataURL the whole stack.
       thumbnail:
@@ -484,7 +602,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       views
         .map(
           (layer) =>
-            `${layer.id}:${layer.name}:${layer.visible ? 1 : 0}${layer.locked ? 1 : 0}:${layer.opacity}:${layer.kind}:${layer.parentId}:${layer.blend}:${layer.maskEnabled ? 1 : 0}:${layer.thumbnail ? 1 : 0}`,
+            `${layer.id}:${layer.name}:${layer.visible ? 1 : 0}${layer.locked ? 1 : 0}${layer.alphaLock ? 1 : 0}${layer.clipping ? 1 : 0}${layer.reference ? 1 : 0}:${layer.tagColor}:${layer.opacity}:${layer.kind}:${layer.parentId}:${layer.blend}:${layer.maskEnabled ? 1 : 0}:${layer.thumbnail ? 1 : 0}`,
         )
         .join("|"),
     ].join(";");
@@ -702,6 +820,41 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         renderLayers();
       });
     },
+    toggleAlphaLock: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer || !tiledCore.setLayerAlphaLock) return;
+      tiledCore.setLayerAlphaLock(id, !layer.alphaLock);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
+    toggleClipping: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer || !tiledCore.setLayerClipping) return;
+      tiledCore.setLayerClipping(id, !layer.clipping);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
+    toggleReference: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer || !tiledCore.setLayerReference) return;
+      tiledCore.setLayerReference(id, !layer.reference);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
+    setTagColor: (id, tag) => {
+      if (!tiledCore.setLayerTagColor) return;
+      tiledCore.setLayerTagColor(id, tag);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
     rename: (id, name) => {
       engine.renameLayer(id, name);
       afterEngine(() => {
@@ -709,12 +862,95 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         renderLayers();
       });
     },
+    opacityPreview: (id, percent) => {
+      tiledCore.previewLayerOpacity?.(id, percent / 100);
+    },
     opacityCommit: (id, percent) => {
       engine.setLayerOpacity(id, percent / 100);
       afterEngine(() => {
         noteEdit();
         renderLayers();
       });
+    },
+    duplicate: (id) => {
+      if (!tiledCore.duplicateLayer) return;
+      tiledCore.duplicateLayer(id);
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    fill: (id) => {
+      if (!tiledCore.fillLayer) return;
+      tiledCore.fillLayer(id, engine.getParams().color || "#000000");
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    flip: (id, axis) => {
+      if (!tiledCore.flipLayer) return;
+      tiledCore.flipLayer(id, axis);
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    invert: (id) => {
+      if (!tiledCore.invertLayer) return;
+      tiledCore.invertLayer(id);
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    selectAlpha: (id) => {
+      if (!tiledCore.selectLayerAlpha) return;
+      void tiledCore.selectLayerAlpha(id).then((ok) => {
+        if (!ok) {
+          notify("该图层没有不透明像素，无法创建选区", "info");
+          return;
+        }
+        selectionOverlay?.sync();
+        renderLayers({ thumbs: false });
+      });
+    },
+    stampVisible: () => {
+      if (!tiledCore.stampVisibleLayers) return;
+      tiledCore.stampVisibleLayers();
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    deleteHidden: () => {
+      if (!tiledCore.deleteHiddenLayers) return;
+      tiledCore.deleteHiddenLayers();
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
+    filterBegin: (id) => tiledCore.beginLayerFilter?.(id) ?? Promise.resolve(false),
+    filterPreview: (payload) => {
+      tiledCore.previewLayerFilter?.(payload);
+    },
+    filterCommit: (label) => {
+      if (!tiledCore.commitLayerFilter) return;
+      tiledCore.commitLayerFilter(label);
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    filterCancel: () => {
+      tiledCore.cancelLayerFilter?.();
     },
     createGroup: () => {
       engine.createGroup?.();
@@ -1064,11 +1300,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // the components that were mounted before it.
   bridge.actions.selectEntry = (entryId) => applyEntry(entryId);
   bridge.actions.applySize = (size) => applySize(String(size));
+  bridge.actions.applyOpacity = (opacity) => applyOpacity(opacity);
   bridge.actions.applyTolerance = (tolerance) => applyTolerance(tolerance);
+  bridge.actions.applySampleAllLayers = (allLayers) => applySampleAllLayers(allLayers);
+  bridge.actions.applySelectionMode = (mode) => applySelectionMode(mode);
+  bridge.actions.selectAll = () => finishSelectionCommand(engine.selectAll?.());
   bridge.actions.undo = () => performUndo();
   bridge.actions.redo = () => performRedo();
   bridge.actions.toggleBrushEraser = () => toggleBrushEraser();
   bridge.ui.tolerance = engine.getParams().tolerance;
+  bridge.ui.sampleAllLayers = readSampleAllLayers();
+  engine.setParams({ sampleAllLayers: bridge.ui.sampleAllLayers });
   bridge.actions.importBrushes = () => root.querySelector<HTMLButtonElement>("#brushImportBtn")?.click();
   bridge.actions.exportBrushes = (entryIds) => exportBrushPackage(entryIds);
 
@@ -1093,11 +1335,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     getSize: () => engine.getParams().size,
     setSize: (size) => applySize(String(size)),
     getOpacity: () => engine.getParams().opacity ?? 1,
-    setOpacity: (opacity) => {
-      const current = engine.getParams().opacity ?? 1;
-      if (Math.round(current * 100) === Math.round(opacity * 100)) return;
-      engine.setParams({ opacity });
-    },
+    setOpacity: (opacity) => applyOpacity(opacity),
   });
 
   // Restore the remembered brush preset so the rail icon matches the engine.
@@ -1144,7 +1382,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (filledInput) filledInput.checked = params.filled;
     bridge.ui.brushSize = params.size;
+    bridge.ui.brushOpacity = params.opacity ?? 1;
     bridge.ui.tolerance = params.tolerance;
+    bridge.ui.sampleAllLayers = params.sampleAllLayers === true;
     pendingSizeUi = null;
     if (sizeUiRaf) {
       cancelAnimationFrame(sizeUiRaf);
@@ -1300,7 +1540,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   function setUiHidden(hidden: boolean): void {
     if (uiHidden === hidden) return;
     uiHidden = hidden;
-    const shell = root.querySelector<HTMLElement>(".hcp-shell");
+    // The board root is itself the shell, so a descendant query misses it.
+    const shell = root.classList.contains("hcp-shell")
+      ? root
+      : root.querySelector<HTMLElement>(".hcp-shell");
     if (hidden) shell?.setAttribute("data-ui-hidden", "true");
     else shell?.removeAttribute("data-ui-hidden");
     if (hidden) {
@@ -1314,7 +1557,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const toggle = root.querySelector<HTMLButtonElement>("#uiToggleBtn");
     if (toggle) {
       toggle.setAttribute("aria-pressed", hidden ? "true" : "false");
-      toggle.setAttribute("aria-label", hidden ? "显示界面" : "隐藏界面");
+      toggle.setAttribute("aria-label", hidden ? "退出全屏" : "全屏");
       const label = toggle.querySelector<HTMLElement>("[data-ui-toggle-label]");
       if (label) label.textContent = hidden ? "退出全屏" : "全屏";
       const icon = toggle.querySelector<HTMLElement>(".ws-btn-icon");
@@ -1326,6 +1569,38 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       viewport.refreshBase();
       tileViewport?.invalidateLayout();
     });
+  }
+
+  /**
+   * Enters browser fullscreen from the 全屏 click, then hides the chrome.
+   * A missing or refused API (iPhone Safari) still hides the chrome.
+   */
+  function enterBoardFullscreen(): void {
+    setTopbarMoreOpen(false);
+    void enterBrowserFullscreen().then((entered) => {
+      if (entered) browserFullscreen = true;
+      setUiHidden(true);
+    });
+  }
+
+  /** Leaves browser fullscreen when we entered it, and shows the chrome again. */
+  function leaveBoardFullscreen(): void {
+    const leavingBrowser = browserFullscreen || Boolean(browserFullscreenElement());
+    browserFullscreen = false;
+    if (leavingBrowser) void exitBrowserFullscreen();
+    setUiHidden(false);
+  }
+
+  /** Keeps the chrome in step when the browser enters or leaves fullscreen, including Escape and F11. */
+  function syncBrowserFullscreen(): void {
+    if (browserFullscreenElement()) {
+      browserFullscreen = true;
+      setUiHidden(true);
+      return;
+    }
+    if (!browserFullscreen) return;
+    browserFullscreen = false;
+    setUiHidden(false);
   }
 
   let spaceDown = false;
@@ -1394,6 +1669,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     viewport,
     engine,
     paintTool,
+    selectionMode: () => bridge.ui.selectionMode,
     spaceDown: () => spaceDown,
     isPinching: () => gestures.isPinching(),
     dismissTransientUi: () => {
@@ -1563,12 +1839,70 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     bridge.ui.tolerance = tolerance;
   }
 
+  /** Reads the remembered fill / wand sample mode. Missing or blocked storage stays on the current layer. */
+  function readSampleAllLayers(): boolean {
+    try {
+      return window.localStorage.getItem("hcp-fill-sample") === "all";
+    } catch {
+      return false;
+    }
+  }
+
+  /** Switches fill / wand sampling and remembers the choice for the next visit. */
+  function applySampleAllLayers(allLayers: boolean): void {
+    engine.setParams({ sampleAllLayers: allLayers });
+    bridge.ui.sampleAllLayers = allLayers;
+    try {
+      window.localStorage.setItem("hcp-fill-sample", allLayers ? "all" : "current");
+    } catch {
+      // The in-memory mode still applies until reload.
+    }
+  }
+
+  /** Stores the combine mode used by the next selection gesture. */
+  function applySelectionMode(mode: SelectionMode): void {
+    bridge.ui.selectionMode = mode;
+    storeSelectionMode(mode);
+  }
+
+  /**
+   * Refreshes selection chrome only after the engine job lands.
+   * Worker selection commands return before the mask and outline are current.
+   */
+  function finishSelectionCommand(ok: boolean | undefined): void {
+    if (!ok) return;
+    afterEngine(() => {
+      selectionOverlay?.sync();
+      autosave.schedule();
+      syncHistoryButtons();
+    });
+  }
+
+  /** Applies brush stroke opacity (0.01–1) from the O slider or brush params panel. */
+  function applyOpacity(raw: number): void {
+    const parsed = Number(raw);
+    const opacity = Number.isFinite(parsed)
+      ? Math.min(1, Math.max(0.01, Math.round(parsed * 100) / 100))
+      : 1;
+    const current = engine.getParams().opacity ?? 1;
+    if (Math.round(current * 100) !== Math.round(opacity * 100)) {
+      engine.setParams({ opacity });
+    }
+    if (Math.round(bridge.ui.brushOpacity * 100) !== Math.round(opacity * 100)) {
+      bridge.ui.brushOpacity = opacity;
+    }
+    if (!edgeSliders?.isDragging()) edgeSliders?.sync();
+  }
+
   /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */
   function applySize(raw: string): void {
-    const size = Math.min(128, Math.max(1, Number(raw)));
-    if (!Number.isFinite(size)) return;
+    const parsed = Number(raw);
+    const size = Number.isFinite(parsed) ? Math.min(128, Math.max(1, Math.round(parsed))) : 1;
     const current = engine.getParams().size;
-    if (current === size && bridge.ui.brushSize === size && pendingSizeUi == null) return;
+    if (current === size && bridge.ui.brushSize === size && pendingSizeUi == null) {
+      syncSizeInputs(size);
+      return;
+    }
     engine.setParams({ size });
     // Cursor / Vue / mirrored inputs coalesce to one frame so S-drags stay smooth.
     pendingSizeUi = size;
@@ -1776,11 +2110,90 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
-   * Saves the current document under `doc/{id}/psd` and refreshes the thumbnail.
-   * This does not rewrite the project on every stroke.
+   * Saves the current document under `doc/{id}/hcpcan` and refreshes the 256px thumbnail.
+   * Uses the zero-base64 binary pipeline + off-main PersistBridge when available.
    */
   async function saveDocument(): Promise<void> {
     await flushPendingHistory();
+    if (
+      typeof tiledCore.exportProjectBytes === "function" &&
+      typeof tiledCore.exportThumbBlob === "function"
+    ) {
+      const [exported, thumbBlob, saveCtx] = await Promise.all([
+        tiledCore.exportProjectBytes(),
+        tiledCore.exportThumbBlob(256),
+        library.readProjectSaveContext(documentId),
+      ]);
+      const savedAt = new Date().toISOString();
+      const view = viewport.state();
+      const hcpdBytes = exported.bytes;
+
+      let packed: { zip: Uint8Array; docSha256: string } | null = null;
+      const worker = getPersistBridge();
+      if (worker) {
+        try {
+          // Keep a copy only if we need fallback; transfer on the happy path.
+          packed = await worker.putProjectZip({
+            existingZip: saveCtx.existingZip,
+            docId: documentId,
+            width: exported.width,
+            height: exported.height,
+            background: exported.background,
+            savedAt,
+            head: saveCtx.head,
+            hcpd: hcpdBytes,
+          });
+        } catch {
+          dropPersistBridge();
+          // Re-export once only if worker failed mid-transfer.
+          const retry = await tiledCore.exportProjectBytes();
+          const retryCtx = await library.readProjectSaveContext(documentId);
+          packed = putHcpcanDocumentBytes({
+            existingZip: retryCtx.existingZip,
+            docId: documentId,
+            width: retry.width,
+            height: retry.height,
+            background: retry.background,
+            savedAt,
+            head: retryCtx.head,
+            hcpdBytes: retry.bytes,
+          });
+        }
+      } else {
+        packed = putHcpcanDocumentBytes({
+          existingZip: saveCtx.existingZip,
+          docId: documentId,
+          width: exported.width,
+          height: exported.height,
+          background: exported.background,
+          savedAt,
+          head: saveCtx.head,
+          hcpdBytes,
+        });
+      }
+
+      const thumbBytes = new Uint8Array(await thumbBlob.arrayBuffer());
+      const saved = await library.saveDocumentFast({
+        docId: documentId,
+        title: docTitle,
+        width: exported.width,
+        height: exported.height,
+        background: exported.background,
+        zipBytes: packed.zip,
+        docSha256: packed.docSha256,
+        view,
+        thumbBytes,
+        savedAt,
+      });
+      docTitle = saved.title;
+      const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");
+      if (titleEl) titleEl.textContent = docTitle;
+      if (statusEl) setStatus(`已保存 ${docTitle} · ${new Date(saved.updatedAt).toLocaleString("zh-CN")}`);
+      await autosave.discard({ alreadyCleared: true });
+      packageDirty = false;
+      return;
+    }
+
     const composite = await engine.exportComposite();
     const snapshot = engine.exportSnapshot ? await engine.exportSnapshot() : null;
     if (snapshot) snapshot.view = viewport.state();
@@ -1897,8 +2310,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
-  root.querySelector("#uiToggleBtn")?.addEventListener("click", () => setUiHidden(!uiHidden));
-  root.querySelector("#uiRestoreBtn")?.addEventListener("click", () => setUiHidden(false));
+  root.querySelector("#uiToggleBtn")?.addEventListener("click", () => {
+    if (uiHidden || browserFullscreenElement()) leaveBoardFullscreen();
+    else enterBoardFullscreen();
+  });
+  root.querySelector("#uiRestoreBtn")?.addEventListener("click", () => leaveBoardFullscreen());
+  const stopBrowserFullscreen = onBrowserFullscreenChange(syncBrowserFullscreen);
   bindHistoryPress("#undoBtn", performUndo);
   bindHistoryPress("#redoBtn", performRedo);
   bindHistoryPress("#mobileUndoBtn", performUndo);
@@ -1966,7 +2383,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (document.documentElement.dataset.toolMenu !== "open") return;
     if (document.documentElement.dataset.layoutEdit === "1") return;
-    if (target instanceof Element && target.closest(".tool-rail-flyout, .brush-library, .chrome-popover")) return;
+    if (
+      target instanceof Element &&
+      target.closest(".tool-rail-flyout, .brush-library, .brush-params-panel, .chrome-popover")
+    ) {
+      return;
+    }
     const dockLeft = document.getElementById("dockLeft");
     if (dockLeft?.contains(target) || mobileToolBtn?.contains(target)) return;
     setToolMenu(false);
@@ -2020,11 +2442,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (event.key === "Escape" && engine.hasSelection?.()) {
       event.preventDefault();
-      if (engine.clearSelection?.()) {
-        selectionOverlay?.sync();
-        autosave.schedule();
-        syncHistoryButtons();
-      }
+      finishSelectionCommand(engine.clearSelection?.());
       return;
     }
     const mod = event.metaKey || event.ctrlKey;
@@ -2039,6 +2457,23 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       return;
     }
     if (isTextTarget(event.target)) return;
+
+    // Selection commands. Keep them out of text fields and layout editing.
+    if (mod && !event.shiftKey && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      finishSelectionCommand(engine.selectAll?.());
+      return;
+    }
+    if (mod && !event.shiftKey && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      finishSelectionCommand(engine.clearSelection?.());
+      return;
+    }
+    if (mod && event.shiftKey && event.key.toLowerCase() === "i") {
+      event.preventDefault();
+      finishSelectionCommand(engine.invertSelection?.());
+      return;
+    }
 
     // Layer commands. These mirror the strip's buttons so muscle memory from
     // other still apps works: new, merge down, delete (still needs a confirm).
@@ -2184,7 +2619,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     window.removeEventListener("blur", onBlur);
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisibilityChange);
+    stopBrowserFullscreen();
     unwatchChrome();
+    unwatchFeel?.();
     canvas.removeEventListener("pointermove", onCursorMove);
     canvas.removeEventListener("pointerleave", onCursorLeave);
     tileCanvas?.removeEventListener("pointermove", onCursorMove);
@@ -2210,6 +2647,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     colorPair.persistNow();
     delete document.documentElement.dataset.layoutEdit;
     autosave.destroy();
+    dropPersistBridge();
     for (const preview of sizePreviews) preview.destroy();
     engine.destroy();
   };

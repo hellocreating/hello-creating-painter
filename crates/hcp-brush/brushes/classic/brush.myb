@@ -52,7 +52,7 @@
             "inputs": {}
         }, 
         "dabs_per_actual_radius": {
-            "base_value": 5.82, 
+            "base_value": 3.2, 
             "inputs": {}
         }, 
         "dabs_per_basic_radius": {
@@ -60,7 +60,7 @@
             "inputs": {}
         }, 
         "dabs_per_second": {
-            "base_value": 70.0, 
+            "base_value": 0.0, 
             "inputs": {}
         }, 
         "direction_filter": {
@@ -189,11 +189,11 @@
             "inputs": {}
         }, 
         "slow_tracking": {
-            "base_value": 4.47, 
+            "base_value": 0.0, 
             "inputs": {}
         }, 
         "slow_tracking_per_dab": {
-            "base_value": 2.48, 
+            "base_value": 0.0, 
             "inputs": {}
         }, 
         "smudge": {

@@ -57,16 +57,16 @@ pub fn mask_from_lasso(width: u32, height: u32, points: &[(f32, f32)]) -> Vec<u8
     mask
 }
 
-/// Magic-wand: flood-fills the composite under `(x, y)` into a selection mask.
+/// Magic-wand: flood-fills `source` under `(x, y)` into a selection mask.
+/// `source` is straight RGBA of the current layer or the visible composite.
 /// `tolerance` is the largest per-channel distance that still counts as the same colour.
-pub fn mask_from_wand(document: &Document, x: f32, y: f32, tolerance: u8) -> Vec<u8> {
-    let frame = document.composite();
-    let width = frame.width;
-    let height = frame.height;
+pub fn mask_from_wand(document: &Document, source: &[u8], x: f32, y: f32, tolerance: u8) -> Vec<u8> {
+    let width = document.width();
+    let height = document.height();
     let mut mask = vec![0u8; (width * height) as usize];
     let px = pixel_index(x, width);
     let py = pixel_index(y, height);
-    let start = pixel_of(&frame.bytes, width, px, py);
+    let start = pixel_of(&source, width, px, py);
     let mut pending = vec![(px, py)];
     let mut seen = vec![false; (width * height) as usize];
     while let Some((cx, cy)) = pending.pop() {
@@ -75,7 +75,7 @@ pub fn mask_from_wand(document: &Document, x: f32, y: f32, tolerance: u8) -> Vec
             continue;
         }
         seen[key] = true;
-        let color = pixel_of(&frame.bytes, width, cx, cy);
+        let color = pixel_of(&source, width, cx, cy);
         if !colors_within(start, color, tolerance) {
             continue;
         }
@@ -125,6 +125,89 @@ mod tests {
         assert_eq!(mask[(10 * 80 + 12) as usize], 0);
     }
 
+    /// Clicks the magic wand on the left half of a 10×10 document.
+    fn wand_left(session: &mut crate::Session) {
+        assert!(session.stroke(crate::Sample {
+            phase: crate::Phase::Begin,
+            x: 0.2,
+            y: 0.5,
+            pressure: 1.0,
+            diameter: 1.0,
+            color: [0, 0, 0, 255],
+            color2: [0, 0, 0, 255],
+            erase: false,
+            tool: crate::Tool::SelectWand,
+            filled: false,
+            dtime: 0.016,
+            xtilt: 0.0,
+            ytilt: 0.0,
+        }));
+    }
+
+    /// Lineart wall on the lower layer, then an empty colour layer selected for the wand.
+    fn session_with_wall_and_color_layer() -> (crate::Session, String) {
+        let mut session = crate::Session::open(10, 10, [255, 255, 255]).unwrap();
+        let lineart_id = session.active_id().to_string();
+        for phase in [crate::Phase::Begin, crate::Phase::End] {
+            assert!(session.stroke(crate::Sample {
+                phase,
+                x: 0.55,
+                y: if phase == crate::Phase::Begin { 0.0 } else { 1.0 },
+                pressure: 1.0,
+                diameter: 1.5,
+                color: [0, 0, 0, 255],
+                color2: [0, 0, 0, 255],
+                erase: false,
+                tool: crate::Tool::Line,
+                filled: false,
+                dtime: 0.016,
+                xtilt: 0.0,
+                ytilt: 0.0,
+            }));
+        }
+        session.layer(r#"{"op":"add","name":"上色层"}"#);
+        (session, lineart_id)
+    }
+
+    #[test]
+    fn current_layer_wand_ignores_a_wall_on_another_layer() {
+        let (mut session, _) = session_with_wall_and_color_layer();
+        wand_left(&mut session);
+        let mask = session.selection_mask();
+        assert_eq!(mask[5 * 10 + 2], 255);
+        assert_eq!(mask[5 * 10 + 8], 255, "current-layer wand must cross another layer's wall");
+    }
+
+    #[test]
+    fn all_layers_wand_stops_at_a_wall_on_another_visible_layer() {
+        let (mut session, _) = session_with_wall_and_color_layer();
+        session.set_sample_all_layers(true);
+        wand_left(&mut session);
+        let mask = session.selection_mask();
+        assert_eq!(mask[5 * 10 + 2], 255);
+        assert_eq!(mask[5 * 10 + 8], 0, "all-layer wand must stop at another layer's wall");
+    }
+
+    #[test]
+    fn reference_layer_does_not_override_wand_sample_mode() {
+        let (mut session, lineart_id) = session_with_wall_and_color_layer();
+        let res = session.layer(&format!(
+            r#"{{"op":"reference","id":"{lineart_id}","value":true}}"#
+        ));
+        assert!(res.contains("\"reference\":true"));
+        wand_left(&mut session);
+        assert_eq!(session.selection_mask()[5 * 10 + 8], 255);
+
+        let (mut session, lineart_id) = session_with_wall_and_color_layer();
+        let res = session.layer(&format!(
+            r#"{{"op":"reference","id":"{lineart_id}","value":true}}"#
+        ));
+        assert!(res.contains("\"reference\":true"));
+        session.set_sample_all_layers(true);
+        wand_left(&mut session);
+        assert_eq!(session.selection_mask()[5 * 10 + 8], 0);
+    }
+
     #[test]
     fn wand_tolerance_keeps_a_near_pixel_and_drops_a_far_one() {
         let mut document = Document::new(3, 1, [0, 0, 0, 255]).unwrap();
@@ -132,13 +215,111 @@ mod tests {
         document.poke(&id, 0, 0, [100, 100, 100, 255]);
         document.poke(&id, 1, 0, [120, 100, 100, 255]);
         document.poke(&id, 2, 0, [200, 100, 100, 255]);
-        let tight = mask_from_wand(&document, 0.1, 0.5, 10);
+        let source = document.composite().bytes;
+        let tight = mask_from_wand(&document, &source, 0.1, 0.5, 10);
         assert_eq!(tight[0], 255);
         assert_eq!(tight[1], 0);
-        let wide = mask_from_wand(&document, 0.1, 0.5, 30);
+        let wide = mask_from_wand(&document, &source, 0.1, 0.5, 30);
         assert_eq!(wide[0], 255);
         assert_eq!(wide[1], 255);
         assert_eq!(wide[2], 0);
+    }
+
+    #[test]
+    fn wand_preserves_an_enclosed_hole_in_the_outline() {
+        let mut document = Document::new(6, 6, [255, 255, 255, 255]).unwrap();
+        let id = document.active_id().to_string();
+        for y in 1..5 {
+            for x in 1..5 {
+                document.poke(&id, x, y, [0, 0, 0, 255]);
+            }
+        }
+        let source = document.composite().bytes;
+        let mask = mask_from_wand(&document, &source, 0.05, 0.05, 0);
+        assert_eq!(mask[0], 255);
+        assert_eq!(mask[2 * 6 + 2], 0);
+        assert!(document.replace_selection(mask));
+        assert_eq!(
+            document.selection_outline().expect("outline").len(),
+            2,
+            "the background and the enclosed black square need separate loops"
+        );
+    }
+
+    /// Sends a two-sample rectangle gesture to the session.
+    fn rect_select(session: &mut crate::Session, x0: f32, y0: f32, x1: f32, y1: f32) {
+        for (phase, x, y) in [
+            (crate::Phase::Begin, x0, y0),
+            (crate::Phase::End, x1, y1),
+        ] {
+            assert!(session.stroke(crate::Sample {
+                phase,
+                x,
+                y,
+                pressure: 1.0,
+                diameter: 1.0,
+                color: [0, 0, 0, 255],
+                color2: [0, 0, 0, 255],
+                erase: false,
+                tool: crate::Tool::SelectRect,
+                filled: false,
+                dtime: 0.016,
+                xtilt: 0.0,
+                ytilt: 0.0,
+            }));
+        }
+    }
+
+    #[test]
+    fn lasso_session_commits_the_drawn_polygon_and_its_outline() {
+        let mut session = crate::Session::open(10, 10, [255, 255, 255]).unwrap();
+        for (phase, x, y) in [
+            (crate::Phase::Begin, 0.1, 0.1),
+            (crate::Phase::Move, 0.9, 0.1),
+            (crate::Phase::Move, 0.1, 0.9),
+            (crate::Phase::End, 0.1, 0.9),
+        ] {
+            assert!(session.stroke(crate::Sample {
+                phase,
+                x,
+                y,
+                pressure: 1.0,
+                diameter: 1.0,
+                color: [0, 0, 0, 255],
+                color2: [0, 0, 0, 255],
+                erase: false,
+                tool: crate::Tool::SelectLasso,
+                filled: false,
+                dtime: 0.016,
+                xtilt: 0.0,
+                ytilt: 0.0,
+            }));
+        }
+        let mask = session.selection_mask();
+        assert_eq!(mask[2 * 10 + 2], 255, "inside the triangle must be selected");
+        assert_eq!(mask[2 * 10 + 8], 0, "the bounding-box corner must stay outside");
+        let loops = session.selection_outline().expect("outline");
+        assert!(loops[0].len() > 4, "a triangle is not a four-corner rectangle");
+        assert!(session.selection_outline_json().contains("\"loops\""));
+    }
+
+    #[test]
+    fn session_selection_modes_combine_rect_gestures() {
+        let mut session = crate::Session::open(10, 10, [255, 255, 255]).unwrap();
+        rect_select(&mut session, 0.1, 0.1, 0.3, 0.3);
+        assert_eq!(session.selection_mask()[2 * 10 + 2], 255);
+
+        session.set_selection_mode(crate::SelectionMode::Add);
+        rect_select(&mut session, 0.5, 0.5, 0.7, 0.7);
+        let mask = session.selection_mask();
+        assert_eq!(mask[2 * 10 + 2], 255);
+        assert_eq!(mask[6 * 10 + 6], 255);
+
+        session.set_selection_mode(crate::SelectionMode::Subtract);
+        rect_select(&mut session, 0.1, 0.1, 0.3, 0.3);
+        let mask = session.selection_mask();
+        assert_eq!(mask[2 * 10 + 2], 0);
+        assert_eq!(mask[6 * 10 + 6], 255);
     }
 }
 

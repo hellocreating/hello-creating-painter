@@ -27,7 +27,7 @@ Brush-size ring preview in `apps/app-web/src/ui/brush-size-preview.ts` from:
 
 - `packages/ink-engine/js/board/ui/brush-preview.js` (`BrushSizeDockPreview` diameter mapping)
 
-License: upstream had no LICENSE at copy time — clarify before commercial redistribution.
+License: inkmesh is also baitang_bt's work; these adapted files are distributed under MPL-2.0 with the rest of this repository.
 
 Icons:
 - Google Material Symbols (Apache-2.0) via fonts.googleapis.com — chrome / matched tools.

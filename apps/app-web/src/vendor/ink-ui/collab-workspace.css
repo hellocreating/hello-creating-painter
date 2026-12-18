@@ -225,7 +225,11 @@ body.is-dock-width-dragging * {
   position: relative; z-index: 30;
   display: flex; flex-direction: column; align-items: stretch;
   min-height: 0; overflow-x: hidden; overflow-y: auto;
-  background: var(--ws-panel); border-right: 1px solid var(--ws-line);
+  /* Denser than sheet glass: rail stays readable; blur keeps a light frost. */
+  background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
+  border-right: 1px solid var(--ws-line);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
 }
 #dockCenter {
   min-width: 0; min-height: 0; display: flex; flex-direction: column;
@@ -360,8 +364,15 @@ body.is-dock-split-dragging * {
   flex-direction: row; padding-top: 0; padding-bottom: 0;
   position: relative;
 }
+/* Shelf + multi-entry chrome tools expand a menu — same corner cue as group mains. */
+.chrome-shelf-btn,
+.chrome-btn.has-flyout {
+  position: relative;
+}
 /* 4px corner mark: the whole button is the hit target. */
-.tool-rail-group-main::after {
+.tool-rail-group-main::after,
+.chrome-shelf-btn::after,
+.chrome-btn.has-flyout::after {
   content: "";
   position: absolute;
   right: 4px;

@@ -19,6 +19,11 @@ export type StoredIndex = {
   rev: number;
 };
 
+/** One write or delete inside an atomic blob batch. */
+export type BatchBlobOp =
+  | { op: "write"; key: string; bytes: Uint8Array; rev: number }
+  | { op: "delete"; key: string };
+
 /**
  * Reads and writes library bytes by key.
  * `rev` is the revision the caller last observed. A successful write stores
@@ -31,8 +36,12 @@ export interface GalleryByteStore {
   writeIndex(json: string, rev: number): Promise<number>;
   /** Reads one blob. `null` when the key is absent. */
   read(key: string): Promise<StoredBytes | null>;
+  /** Optional single-transaction multi-key read. */
+  readMany?(keys: string[]): Promise<Record<string, StoredBytes | null>>;
   /** Writes one blob and bumps its revision. */
   write(key: string, bytes: Uint8Array, rev: number): Promise<number>;
+  /** Optional single-transaction atomic batch write/delete; returns next rev per written key. */
+  writeBatch?(ops: BatchBlobOp[]): Promise<Record<string, number>>;
   /** Removes one blob. Missing keys are fine. */
   delete(key: string): Promise<void>;
 }

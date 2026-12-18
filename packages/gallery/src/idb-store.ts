@@ -7,7 +7,7 @@
  * One store holds the index JSON. Another holds blobs keyed by the gallery keys.
  */
 
-import type { GalleryByteStore, StoredBytes } from "./store";
+import type { BatchBlobOp, GalleryByteStore, StoredBytes } from "./store";
 
 const DB_NAME = "hcp";
 const DB_VERSION = 1;
@@ -104,11 +104,84 @@ export function openHcpStore(): Promise<GalleryByteStore> {
           (row): StoredBytes | null => (row ? { bytes: new Uint8Array(row.bytes), rev: row.rev } : null),
         );
       },
+      readMany(keys: string[]) {
+        const unique = [...new Set(keys)];
+        if (unique.length === 0) return Promise.resolve({});
+        return openDb().then(
+          (db) =>
+            new Promise<Record<string, StoredBytes | null>>((resolve, reject) => {
+              const tx = db.transaction(BLOB_STORE, "readonly");
+              const objectStore = tx.objectStore(BLOB_STORE);
+              const out: Record<string, StoredBytes | null> = {};
+              let settled = false;
+              const fail = (err: unknown) => {
+                if (settled) return;
+                settled = true;
+                reject(storageError(err));
+              };
+              tx.onerror = () => fail(tx.error);
+              tx.onabort = () => fail(tx.error);
+              tx.oncomplete = () => {
+                if (settled) return;
+                settled = true;
+                resolve(out);
+              };
+              for (const key of unique) {
+                const req = objectStore.get(key) as IDBRequest<BlobRow | undefined>;
+                req.onsuccess = () => {
+                  const row = req.result;
+                  out[key] = row ? { bytes: new Uint8Array(row.bytes), rev: row.rev } : null;
+                };
+                req.onerror = () => fail(req.error);
+              }
+            }),
+        );
+      },
       write(key: string, bytes: Uint8Array, rev: number) {
         const next = rev + 1;
         const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
         const row: BlobRow = { bytes: copy, rev: next };
         return transaction(BLOB_STORE, "readwrite", (objectStore) => objectStore.put(row, key)).then(() => next);
+      },
+      writeBatch(ops: BatchBlobOp[]) {
+        if (ops.length === 0) return Promise.resolve({});
+        return openDb().then(
+          (db) =>
+            new Promise<Record<string, number>>((resolve, reject) => {
+              const tx = db.transaction(BLOB_STORE, "readwrite");
+              const objectStore = tx.objectStore(BLOB_STORE);
+              const nextRevs: Record<string, number> = {};
+              let settled = false;
+              const fail = (err: unknown) => {
+                if (settled) return;
+                settled = true;
+                reject(storageError(err));
+              };
+              tx.onerror = () => fail(tx.error);
+              tx.onabort = () => fail(tx.error);
+              tx.oncomplete = () => {
+                if (settled) return;
+                settled = true;
+                resolve(nextRevs);
+              };
+              for (const op of ops) {
+                if (op.op === "delete") {
+                  const req = objectStore.delete(op.key);
+                  req.onerror = () => fail(req.error);
+                } else {
+                  const next = op.rev + 1;
+                  const copy = op.bytes.buffer.slice(
+                    op.bytes.byteOffset,
+                    op.bytes.byteOffset + op.bytes.byteLength,
+                  ) as ArrayBuffer;
+                  const row: BlobRow = { bytes: copy, rev: next };
+                  nextRevs[op.key] = next;
+                  const req = objectStore.put(row, op.key);
+                  req.onerror = () => fail(req.error);
+                }
+              }
+            }),
+        );
       },
       delete(key: string) {
         return transaction(BLOB_STORE, "readwrite", (objectStore) => objectStore.delete(key)).then(() => undefined);

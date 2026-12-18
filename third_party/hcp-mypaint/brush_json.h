@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: The MyPaint Team
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0 AND CC0-1.0
+
 #ifndef HCP_BRUSH_JSON_H
 #define HCP_BRUSH_JSON_H
 /* classic/pen.myb. Speed inputs on radius and hardness are removed so a

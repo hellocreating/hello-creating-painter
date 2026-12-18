@@ -17,25 +17,14 @@ SPDX-License-Identifier: MPL-2.0
  * and every intent goes back through `bridge.actions.layers`.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { LAYER_BLEND_MODES, type LayerBlendMode } from "@hcp/brush-api";
+import { LAYER_BLEND_MODES, type LayerBlendMode, type LayerTagColor } from "@hcp/brush-api";
 import { iconHtml } from "../icons";
 import { startInlineEdit } from "../ui/inline-edit";
 import type { BoardBridge } from "../board/board-ui";
-import type { LayerView } from "./layer-types";
+import LayerPropertiesPopover from "./LayerPropertiesPopover.vue";
+import { LAYER_TAG_COLORS, type LayerView } from "./layer-types";
 
 const props = defineProps<{ bridge: BoardBridge }>();
-
-/** Commands only the secondary menu offers. */
-type DetailAction =
-  | "up"
-  | "down"
-  | "merge"
-  | "clear"
-  | "delete"
-  | "lock"
-  | "visible"
-  | "group"
-  | "ungroup";
 
 /** Vertical band of a row a drag is pointing at. */
 type DropMode = "above" | "below" | "inside";
@@ -57,7 +46,8 @@ type DragState = {
 
 const rootEl = ref<HTMLElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
-const detailEl = ref<HTMLElement | null>(null);
+const detailComp = ref<InstanceType<typeof LayerPropertiesPopover> | null>(null);
+const detailEl = computed<HTMLElement | null>(() => detailComp.value?.panelEl ?? null);
 
 /** Snapshot accessors; the controller pushes these onto the bridge. */
 const views = computed(() => props.bridge.ui.layers);
@@ -97,6 +87,11 @@ let suppressClickUntil = 0;
 /** Chinese label for a blend mode; unknown values fall back to 正常. */
 function blendLabel(mode: LayerBlendMode): string {
   return LAYER_BLEND_MODES.find((item) => item.id === mode)?.label ?? "正常";
+}
+
+/** CSS variable for a layer's organizational color tag, or null when untagged. */
+function tagColorCss(tag: LayerTagColor): string | null {
+  return LAYER_TAG_COLORS.find((item) => item.id === tag)?.cssVar ?? null;
 }
 
 /** Children of one parent in the order the engine reports them (bottom → top). */
@@ -309,7 +304,7 @@ function onDragPointerDown(event: PointerEvent): void {
   if (!canMove.value || event.button !== 0) return;
   if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
   const target = event.target as HTMLElement;
-  if (target.closest(".is-editing, [data-layer-fold], [data-layer-eye]")) return;
+  if (target.closest(".is-editing, [data-layer-fold], [data-layer-eye], [data-layer-settings]")) return;
   const row = target.closest<HTMLElement>(".layer-strip-row");
   const id = row?.dataset.layerId;
   if (!row || !id) return;
@@ -362,75 +357,33 @@ function onDragPointerUp(event: PointerEvent): void {
   endDrag(event.type !== "pointercancel");
 }
 
-// —— secondary menu ————————————————————————————————————————
+// —— layer properties popover ——————————————————————————————
 
-/** View the floating menu belongs to; closes the menu when the layer is gone. */
+/** View the floating properties popover belongs to; closes when the layer is gone. */
 const detailView = computed<LayerView | null>(() => {
   if (detailId.value == null) return null;
   return views.value.find((view) => view.id === detailId.value) ?? null;
 });
 
-/**
- * Commands of the secondary menu, resolved against the current snapshot.
- * Movement and merge are judged against the *siblings*, not the global list:
- * a nested layer's global index says nothing about whether it can go up, and
- * a group directly below makes "merge down" impossible.
- */
-const detailActions = computed(() => {
+/** Sibling bounds for enabling up / down / merge / delete / deleteHidden in the popover. */
+const detailAvailability = computed(() => {
   const view = detailView.value;
-  if (!view) return [] as Array<{ action: DetailAction; icon: string; label: string; disabled: boolean; active: boolean }>;
-  const isGroup = view.kind === "group";
+  if (!view) {
+    return { canUp: false, canDown: false, canMerge: false, canDelete: false, canDeleteHidden: false };
+  }
   const siblings = siblingsOf(view.parentId || "");
   const siblingIndex = siblings.findIndex((item) => item.id === view.id);
   const lower = siblingIndex > 0 ? siblings[siblingIndex - 1] : null;
-  const total = views.value.length;
-  const actions: Array<{ action: DetailAction; icon: string; label: string; disabled: boolean; active: boolean }> = [
-    {
-      action: "up",
-      icon: "arrow_upward",
-      label: "上移",
-      disabled: siblingIndex < 0 || siblingIndex >= siblings.length - 1,
-      active: false,
-    },
-    { action: "down", icon: "arrow_downward", label: "下移", disabled: !lower, active: false },
-  ];
-  if (!isGroup) {
-    actions.push({
-      action: "merge",
-      icon: "merge_type",
-      label: "向下合并",
-      // Merging only folds strokes into another *paint* layer.
-      disabled: !lower || lower.kind === "group",
-      active: false,
-    });
-    actions.push({ action: "clear", icon: "layers_clear", label: "清空", disabled: false, active: false });
-    actions.push({ action: "delete", icon: "delete", label: "删除", disabled: total <= 1, active: false });
-  }
-  actions.push({
-    action: "lock",
-    icon: view.locked ? "lock" : "lock_open",
-    label: view.locked ? "已锁定" : "锁定",
-    disabled: false,
-    active: view.locked,
-  });
-  actions.push({
-    action: "visible",
-    icon: view.visible ? "visibility" : "visibility_off",
-    label: view.visible ? "隐藏" : "显示",
-    disabled: false,
-    active: !view.visible,
-  });
-  if (caps.value.groups) {
-    // A group can be dissolved; a layer either joins a new group or leaves one.
-    if (isGroup) {
-      actions.push({ action: "ungroup", icon: "folder_off", label: "解散组", disabled: false, active: false });
-    } else if (view.parentId) {
-      actions.push({ action: "ungroup", icon: "folder_off", label: "移出组", disabled: false, active: false });
-    } else {
-      actions.push({ action: "group", icon: "create_new_folder", label: "移入新组", disabled: false, active: false });
-    }
-  }
-  return actions;
+  const paintCount = views.value.filter((item) => item.kind === "paint").length;
+  const hiddenCount = views.value.filter((item) => !item.visible).length;
+  const visiblePaintCount = views.value.filter((item) => item.visible && item.kind === "paint").length;
+  return {
+    canUp: siblingIndex >= 0 && siblingIndex < siblings.length - 1,
+    canDown: Boolean(lower),
+    canMerge: view.kind === "paint" && Boolean(lower) && lower?.kind === "paint",
+    canDelete: view.kind === "group" || paintCount > 1,
+    canDeleteHidden: hiddenCount > 0 && visiblePaintCount > 0,
+  };
 });
 
 /** 1-based position from the top, for the "3 / 5" counter in the menu head. */
@@ -440,11 +393,6 @@ const detailIndexLabel = computed(() => {
   const index = views.value.findIndex((item) => item.id === view.id);
   return `${views.value.length - index} / ${views.value.length}`;
 });
-
-/** Live opacity percentage while the menu slider is dragged. */
-const opacityDraft = ref(100);
-/** True between slider pointerdown and change, so pushes don't fight the drag. */
-let opacityDragging = false;
 
 /** Places the menu beside the strip or at the pointer, inside the viewport. */
 function positionDetail(): void {
@@ -467,16 +415,16 @@ function positionDetail(): void {
         (item) => item.dataset.layerId === detailId.value,
       )
     : null;
-  const anchor = row?.querySelector<HTMLElement>("[data-layer-thumb]");
+  const anchor = row?.querySelector<HTMLElement>("[data-layer-settings], [data-layer-thumb]");
   const panel = rootEl.value;
   if (!anchor || !panel) return;
   const rowRect = anchor.getBoundingClientRect();
-  // Align with the whole panel, not the preview, so the menu never covers
-  // the row's own controls. Sketchbook floats it over the canvas this way.
+  // Align with the whole panel, not the row inner control, so the popover floats
+  // cleanly beside the strip without covering the layer list.
   const panelRect = panel.getBoundingClientRect();
   let left: number;
   if (viewport < 480) {
-    // Phones have no room beside the drawer; centre the menu instead.
+    // Phones have no room beside the drawer; centre the popover instead.
     left = Math.max(8, Math.round((viewport - width) / 2));
   } else {
     left = panelRect.left - width - 10;
@@ -486,18 +434,17 @@ function positionDetail(): void {
   detailStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
 }
 
-/** Opens the secondary menu for one layer, optionally at a pointer point. */
+/** Opens the properties popover for one layer, optionally at a pointer point. */
 function openDetail(id: string, anchor?: { x: number; y: number }): void {
   detailId.value = id;
   detailAnchor.value = anchor ?? null;
-  const view = views.value.find((item) => item.id === id);
-  if (view) opacityDraft.value = Math.round(view.opacity * 100);
   void nextTick(positionDetail);
 }
 
-/** Hides the secondary menu and forgets which layer owned it. */
+/** Hides the properties popover and forgets which layer owned it. */
 function closeDetail(): void {
   if (detailId.value == null) return;
+  detailComp.value?.cancelActiveFilter();
   detailId.value = null;
   detailAnchor.value = null;
 }
@@ -515,34 +462,8 @@ function renameInPlace(host: HTMLElement, id: string): void {
   });
 }
 
-/** Menu command clicks: close, mask toggles, or one of the layer commands. */
-function onDetailAction(action: DetailAction): void {
-  const id = detailId.value;
-  if (!id) return;
-  if (action === "lock") ops.value?.toggleLock(id);
-  else if (action === "visible") ops.value?.toggleVisible(id);
-  else if (action === "group") ops.value?.wrapInGroup(id);
-  else if (action === "ungroup") ops.value?.unparent(id);
-  else {
-    // Destructive commands drop the layer itself, so the menu must go too.
-    if (action === "delete" || action === "clear") closeDetail();
-    ops.value?.action(action);
-  }
-}
-
-/** Commits the blend select once it settles. */
-function onBlendChange(event: Event): void {
-  const id = detailId.value;
-  if (id == null) return;
-  ops.value?.blend(id, (event.target as HTMLSelectElement).value as LayerBlendMode);
-}
-
-/** Commits the opacity slider once it settles. */
-function onOpacityCommit(): void {
-  const id = detailId.value;
-  opacityDragging = false;
-  if (id == null) return;
-  ops.value?.opacityCommit(id, opacityDraft.value);
+function onDetailResize(): void {
+  void nextTick(positionDetail);
 }
 
 // —— row interactions ——————————————————————————————————————
@@ -560,7 +481,11 @@ function onClick(event: MouseEvent): void {
 
   // Shift toggles membership before select, or the following render would
   // collapse the set back to the newly active row.
-  if (event.shiftKey && canMove.value && !target.closest("[data-layer-fold], [data-layer-eye]")) {
+  if (
+    event.shiftKey &&
+    canMove.value &&
+    !target.closest("[data-layer-fold], [data-layer-eye], [data-layer-settings]")
+  ) {
     if (multi.has(id) && multi.size > 1) multi.delete(id);
     else multi.add(id);
     const next = multi.has(id) ? id : [...multi][0] || id;
@@ -576,6 +501,19 @@ function onClick(event: MouseEvent): void {
   }
   if (target.closest("[data-layer-eye]")) {
     ops.value?.toggleVisible(id);
+    return;
+  }
+  if (target.closest("[data-layer-settings]")) {
+    if (detailId.value === id) {
+      closeDetail();
+      return;
+    }
+    if (id !== activeId.value) {
+      multi.clear();
+      multi.add(id);
+      ops.value?.select(id, true);
+    }
+    openDetail(id);
     return;
   }
   if (target.closest("[data-layer-thumb]")) {
@@ -686,10 +624,6 @@ watch(views, () => {
     if (activeId.value) multi.add(activeId.value);
   }
   if (detailId.value != null && !live.has(detailId.value)) closeDetail();
-  if (detailId.value != null && !opacityDragging) {
-    const view = views.value.find((item) => item.id === detailId.value);
-    if (view) opacityDraft.value = Math.round(view.opacity * 100);
-  }
   void nextTick(() => {
     if (detailId.value != null) positionDetail();
   });
@@ -766,6 +700,8 @@ onBeforeUnmount(() => {
             'is-multi': multi.size > 1 && multi.has(row.view.id),
             'is-hidden': !row.view.visible,
             'is-group': row.view.kind === 'group',
+            'is-clipping': row.view.clipping,
+            'has-tag': row.view.tagColor > 0,
             'is-drag-source': dragSourceIds.includes(row.view.id),
             'is-drop-inside': dropTarget?.mode === 'inside' && dropTarget.rowId === row.view.id,
           }"
@@ -773,8 +709,12 @@ onBeforeUnmount(() => {
           :data-layer-kind="row.view.kind"
           role="option"
           :aria-selected="row.view.id === activeId || (multi.size > 1 && multi.has(row.view.id))"
-          :style="{ '--layer-depth': row.depth }"
+          :style="{
+            '--layer-depth': row.depth,
+            ...(tagColorCss(row.view.tagColor) ? { '--layer-tag-color': tagColorCss(row.view.tagColor)! } : {}),
+          }"
         >
+          <span v-if="row.view.tagColor > 0" class="layer-tag-bar" aria-hidden="true"></span>
           <button
             v-if="row.view.kind === 'group'"
             type="button"
@@ -799,6 +739,9 @@ onBeforeUnmount(() => {
               v-html="iconHtml(row.view.visible ? 'visibility' : 'visibility_off', 'layer-eye-icon')"
             ></span>
           </button>
+          <span v-if="row.view.clipping" class="layer-clip-mark" title="剪贴蒙版" aria-hidden="true">
+            <span v-html="iconHtml('clipping_mask', 'layer-clip-icon')"></span>
+          </span>
           <button
             type="button"
             class="layer-thumb"
@@ -819,6 +762,14 @@ onBeforeUnmount(() => {
             <span v-if="row.view.locked" class="layer-thumb-lock" aria-hidden="true">
               <span v-html="iconHtml('lock', 'layer-thumb-lock-icon')"></span>
             </span>
+            <span
+              v-else-if="row.view.alphaLock"
+              class="layer-thumb-alpha-lock"
+              title="已锁定透明度"
+              aria-hidden="true"
+            >
+              <span v-html="iconHtml('alpha_lock', 'layer-thumb-lock-icon')"></span>
+            </span>
           </button>
           <span class="layer-strip-meta">
             <span class="layer-strip-title">
@@ -827,6 +778,12 @@ onBeforeUnmount(() => {
                 v-if="row.view.kind === 'paint' && row.view.blend !== 'source-over'"
                 class="layer-strip-blend"
                 >{{ blendLabel(row.view.blend) }}</span
+              >
+              <span
+                v-if="row.view.kind === 'paint' && row.view.reference"
+                class="layer-strip-ref"
+                title="参考图层"
+                >参考</span
               >
               <span
                 v-if="row.view.kind === 'paint' && row.view.maskEnabled"
@@ -840,6 +797,17 @@ onBeforeUnmount(() => {
               row.view.kind === "group" ? "组" : `${Math.round(row.view.opacity * 100)}%`
             }}</span>
           </span>
+          <button
+            type="button"
+            class="layer-settings-btn"
+            :class="{ 'is-open': detailId === row.view.id }"
+            data-layer-settings
+            :aria-label="`图层属性 ${row.view.name}`"
+            :aria-expanded="detailId === row.view.id ? 'true' : 'false'"
+            title="图层属性"
+          >
+            <span v-html="iconHtml('settings', 'layer-settings-icon')"></span>
+          </button>
         </div>
         <div
           v-if="dropTarget && dropTarget.mode === 'below' && dropTarget.rowId === row.view.id"
@@ -852,97 +820,24 @@ onBeforeUnmount(() => {
 
     <Teleport to="body">
       <Transition name="ui-expand-popover">
-      <div
-        v-if="detailView"
-        ref="detailEl"
-        class="layer-detail"
-        role="dialog"
-        aria-label="图层设置"
-        :style="{ ...detailStyle, position: 'fixed' }"
-        @pointerdown.stop
-      >
-        <div class="layer-detail-head">
-          <span
-            class="layer-detail-name"
-            data-detail-rename
-            role="button"
-            tabindex="0"
-            title="重命名图层"
-            @click="renameInPlace($event.currentTarget as HTMLElement, detailView.id)"
-            @keydown.enter.prevent="renameInPlace($event.currentTarget as HTMLElement, detailView.id)"
-            @keydown.space.prevent="renameInPlace($event.currentTarget as HTMLElement, detailView.id)"
-            >{{ detailView.name }}</span
-          >
-          <span class="layer-detail-index">{{ detailIndexLabel }}</span>
-          <button type="button" class="layer-detail-dismiss" aria-label="关闭图层菜单" @click="closeDetail">
-            <span v-html="iconHtml('close', 'layer-detail-close-icon')"></span>
-          </button>
-        </div>
-        <div class="layer-detail-grid">
-          <button
-            v-for="item in detailActions"
-            :key="item.action"
-            type="button"
-            class="layer-detail-action"
-            :class="{ 'is-active': item.active }"
-            :disabled="item.disabled"
-            @click="onDetailAction(item.action)"
-          >
-            <span v-html="iconHtml(item.icon, 'layer-detail-icon')"></span><span>{{ item.label }}</span>
-          </button>
-        </div>
-        <div v-if="detailView.kind === 'paint' && caps.masks" class="layer-detail-mask">
-          <button
-            type="button"
-            class="layer-detail-mask-toggle"
-            :class="{ 'is-active': detailView.maskEnabled }"
-            :aria-pressed="detailView.maskEnabled"
-            @click="ops?.toggleMask(detailView.id)"
-          >
-            <span v-html="iconHtml('contrast', 'layer-detail-icon')"></span
-            ><span>{{ detailView.maskEnabled ? "蒙版已开" : "加蒙版" }}</span>
-          </button>
-          <button
-            v-if="detailView.maskEnabled"
-            type="button"
-            class="layer-detail-mask-toggle"
-            :class="{ 'is-active': bridge.ui.maskEditing }"
-            :aria-pressed="bridge.ui.maskEditing"
-            @click="ops?.toggleMaskEditing(detailView.id)"
-          >
-            <span v-html="iconHtml('brush', 'layer-detail-icon')"></span
-            ><span>{{ bridge.ui.maskEditing ? "退出蒙版" : "画蒙版" }}</span>
-          </button>
-        </div>
-        <label v-if="detailView.kind === 'paint' && caps.blend" class="layer-detail-field">
-          <span class="layer-detail-field-label">混合</span>
-          <select
-            class="layer-detail-select"
-            aria-label="图层混合模式"
-            :value="detailView.blend"
-            @change="onBlendChange"
-          >
-            <option v-for="mode in LAYER_BLEND_MODES" :key="mode.id" :value="mode.id">
-              {{ mode.label }}
-            </option>
-          </select>
-        </label>
-        <!-- Group opacity is not composited by the engine, so the slider would lie. -->
-        <label v-if="detailView.kind === 'paint'" class="layer-detail-opacity">
-          <span class="layer-detail-opacity-label">不透明度</span>
-          <input
-            v-model.number="opacityDraft"
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            aria-label="图层不透明度"
-            @pointerdown="opacityDragging = true"
-            @change="onOpacityCommit"
-          />
-          <span class="layer-detail-opacity-value">{{ Math.round(opacityDraft) }}%</span>
-        </label>
-      </div>
+        <LayerPropertiesPopover
+          v-if="detailView"
+          ref="detailComp"
+          :view="detailView"
+          :index-label="detailIndexLabel"
+          :can-up="detailAvailability.canUp"
+          :can-down="detailAvailability.canDown"
+          :can-merge="detailAvailability.canMerge"
+          :can-delete="detailAvailability.canDelete"
+          :can-delete-hidden="detailAvailability.canDeleteHidden"
+          :caps="caps"
+          :mask-editing="bridge.ui.maskEditing"
+          :ops="ops ?? null"
+          :popover-style="detailStyle"
+          @close="closeDetail"
+          @rename="renameInPlace($event, detailView.id)"
+          @resize="onDetailResize"
+        />
       </Transition>
     </Teleport>
   </div>

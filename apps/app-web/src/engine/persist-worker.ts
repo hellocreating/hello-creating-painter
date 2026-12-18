@@ -3,13 +3,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Dedicated background worker for `.hcpcan` draft zipping.
+ * Dedicated background worker for `.hcpcan` project & draft zipping.
  *
- * Kept separate from `paint-worker.ts` so autosave deflate compression never
- * blocks brush dabs or tile compositing, and never stalls the main UI thread.
+ * Kept separate from `paint-worker.ts` so deflate compression never blocks
+ * brush dabs or tile compositing, and never stalls the main UI thread.
  */
 
-import init, { file_hcpcan_create_draft } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
+import init, {
+  file_hcpcan_create_draft,
+  file_hcpcan_last_sha256,
+  file_hcpcan_put_document_bytes,
+} from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 
 export type PersistRequest =
   | { id: number; op: "init"; wasmUrl: string }
@@ -20,11 +24,24 @@ export type PersistRequest =
       width: number;
       height: number;
       background: string;
+      savedAt: string;
+      hcpd: Uint8Array;
+    }
+  | {
+      id: number;
+      op: "putProject";
+      existingZip: Uint8Array;
+      docId: string;
+      width: number;
+      height: number;
+      background: string;
+      savedAt: string;
+      head: number;
       hcpd: Uint8Array;
     };
 
 export type PersistResponse =
-  | { id: number; ok: true; zip?: Uint8Array }
+  | { id: number; ok: true; zip?: Uint8Array; docSha256?: string }
   | { id: number; ok: false; error: string };
 
 async function handle(msg: PersistRequest): Promise<{ res: PersistResponse; transfer?: ArrayBuffer[] }> {
@@ -33,8 +50,31 @@ async function handle(msg: PersistRequest): Promise<{ res: PersistResponse; tran
       await init(msg.wasmUrl);
       return { res: { id: msg.id, ok: true } };
     }
+    if (msg.op === "putProject") {
+      const head = msg.head >= 0 ? BigInt(Math.trunc(msg.head)) : -1n;
+      const zip = Uint8Array.from(
+        file_hcpcan_put_document_bytes(
+          msg.existingZip,
+          msg.docId,
+          msg.width,
+          msg.height,
+          msg.background,
+          msg.savedAt,
+          head,
+          msg.hcpd,
+        ),
+      );
+      if (!zip.length) {
+        return { res: { id: msg.id, ok: false, error: "工程打包失败" } };
+      }
+      const docSha256 = file_hcpcan_last_sha256();
+      return {
+        res: { id: msg.id, ok: true, zip, docSha256 },
+        transfer: [zip.buffer],
+      };
+    }
     const zip = Uint8Array.from(
-      file_hcpcan_create_draft(msg.docId, msg.width, msg.height, msg.background, msg.hcpd),
+      file_hcpcan_create_draft(msg.docId, msg.width, msg.height, msg.background, msg.savedAt, msg.hcpd),
     );
     if (!zip.length) {
       return { res: { id: msg.id, ok: false, error: "草稿打包失败" } };

@@ -174,6 +174,17 @@ function isItemActive(item: ChromeItem): boolean {
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
 }
 
+/** True when the current tool is one of the shelved buttons, so the shelf button can show the same left stripe. */
+const shelfHoldsActive = computed(() =>
+  shelfItems.value.some((id) => isItemActive(itemOf(id))),
+);
+
+/** True when a second tap opens the tool-rail flyout (multi-entry groups). */
+function hasFlyout(id: ChromeItemId): boolean {
+  const group = findGroup(id);
+  return Boolean(group && group.entries.length > 1);
+}
+
 /**
  * Resolves the order-array anchor for dropping before/after a row: "after"
  * maps to the next visible row in the same list, or null to append at end.
@@ -605,10 +616,11 @@ function cleanupTouchDrag(): void {
     <button
       type="button"
       class="tool-rail-btn chrome-btn"
-      :class="{ 'is-active': isItemActive(itemOf(id)) }"
+      :class="{ 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }"
       :data-chrome-id="id"
       :aria-label="itemOf(id).label"
       :data-tooltip="itemOf(id).label"
+      :aria-haspopup="hasFlyout(id) || id === 'library' ? 'menu' : undefined"
       :aria-expanded="id === 'library' ? 'false' : undefined"
       @click.stop="activate(itemOf(id), $event)"
       v-html="itemIcon(itemOf(id))"
@@ -627,7 +639,7 @@ function cleanupTouchDrag(): void {
     ref="shelfBtnEl"
     type="button"
     class="tool-rail-btn chrome-shelf-btn"
-    :class="{ 'is-drop': dropTarget === 'shelf-btn' }"
+    :class="{ 'is-drop': dropTarget === 'shelf-btn', 'is-active': shelfHoldsActive }"
     data-chrome-shelf="1"
     aria-label="收纳"
     data-tooltip="收纳"
@@ -674,10 +686,11 @@ function cleanupTouchDrag(): void {
           <button
             type="button"
             class="tool-rail-btn chrome-btn"
-            :class="{ 'is-active': isItemActive(itemOf(id)) }"
+            :class="{ 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }"
             :data-chrome-id="id"
             :aria-label="itemOf(id).label"
             :data-tooltip="itemOf(id).label"
+            :aria-haspopup="hasFlyout(id) || id === 'library' ? 'menu' : undefined"
             :aria-expanded="id === 'library' ? 'false' : undefined"
             @click.stop="activate(itemOf(id), $event)"
             v-html="shelvedButtonHtml(itemOf(id))"

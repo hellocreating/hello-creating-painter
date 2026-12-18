@@ -11,12 +11,18 @@
 
 mod blend;
 mod document;
+mod filters;
+mod outline;
 mod persist;
+mod selection;
 mod view;
 
 pub use blend::BlendMode;
 pub use document::{Composite, Document, ImportedLayer, LayerKind, LayerView, UndoKind};
+pub use filters::{EdgeMode, FilterOp};
+pub use outline::mask_outline;
 pub use persist::PERSIST_UNDO_CAP;
+pub use selection::SelectionMode;
 pub use view::{contain_layout, CanvasView, ViewFrame, ViewMetrics};
 
 /// Identifier for a paint layer. Kept so `hcp-brush-api` can name a target.

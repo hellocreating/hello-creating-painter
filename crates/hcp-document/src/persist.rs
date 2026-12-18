@@ -13,15 +13,21 @@ use crate::document::{Document, Layer, LayerKind, UndoStep};
 
 /// Bytes written at the start of every snapshot blob.
 const MAGIC: &[u8; 4] = b"HCPD";
-/// Snapshot format version. 3 writes rectangle undo steps; 1 and 2 (whole-layer
-/// steps) still decode, so packages from before the rewrite keep their history.
-const VERSION: u8 = 3;
+/// Snapshot format version.
+/// - 1/2: dense RGBA layers + whole-layer undo steps.
+/// - 3: dense RGBA layers + rectangle undo steps.
+/// - 4: 64x64 sparse-tile RGBA layers & masks + rectangle undo steps.
+/// - 5: layer attribute flags (alpha_lock, clipping, reference, tag_color) + extended blend modes.
+/// All earlier versions (1..=4) still decode cleanly.
+const VERSION: u8 = 5;
+/// Edge length (in pixels) of one sparse tile in `HCPD` v4.
+const SPARSE_TILE: u32 = 64;
 /// Max undo/redo steps written to disk (memory may keep more).
 pub const PERSIST_UNDO_CAP: usize = 16;
 /// Stop packing older steps once their pixel payload reaches this many bytes.
 const PERSIST_UNDO_BYTES: usize = 2 * 1024 * 1024;
 
-/// Encodes the live document into an `HCPD` v3 blob (layers, selection, rectangle undo).
+/// Encodes the live document into an `HCPD` v4 blob (sparse layers, selection, rectangle undo).
 pub fn encode(doc: &Document) -> Vec<u8> {
     encode_parts(doc, true)
 }
@@ -58,7 +64,7 @@ fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     out
 }
 
-/// Replaces `doc` with the contents of an `HCPD` v1, v2, or v3 blob.
+/// Replaces `doc` with the contents of an `HCPD` v1–v5 blob.
 pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if doc.live.is_some() {
         return Err("stroke open");
@@ -70,9 +76,8 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    // 1 and 2 wrote whole-layer undo steps, 3 writes rectangle steps; both
-    // decode because `read_step` handles either tag.
-    if version != 1 && version != 2 && version != 3 {
+    // Versions 1..=5 decode through one self-describing reader.
+    if !(1..=5).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -114,8 +119,6 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     doc.next_id = next_id.max(1);
     doc.mask_editing = mask_editing;
     doc.selection = selection;
-    doc.selection_quad = None;
-    doc.selection_polygon = None;
     doc.undo = undo;
     doc.redo = redo;
     doc.live = None;
@@ -280,37 +283,176 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
         2 => {
             let label = read_string(cur)?;
             let before = read_optional_mask(cur, width, height)?;
-            Ok(UndoStep::Selection { before, quad: None, polygon: None, label })
+            Ok(UndoStep::Selection { before, label })
         }
         _ => Err("bad step"),
     }
 }
 
-/// Writes an optional A8 mask sized to the document.
+/// Writes an optional A8 mask sized to the document using v4 sparse tiles when smaller.
 fn write_optional_mask(out: &mut Vec<u8>, mask: Option<&[u8]>, width: u32, height: u32) {
-    let expected = (width * height) as usize;
-    match mask {
-        Some(bytes) if bytes.len() == expected => {
-            out.push(1);
-            out.extend_from_slice(bytes);
+    let expected = (width as usize) * (height as usize);
+    let Some(bytes) = mask.filter(|b| b.len() == expected) else {
+        out.push(0);
+        return;
+    };
+    if bytes.is_empty() {
+        out.push(1);
+        return;
+    }
+    let fill = bytes[0];
+    let tiles_x = width.div_ceil(SPARSE_TILE) as usize;
+    let tiles_y = height.div_ceil(SPARSE_TILE) as usize;
+    let tile_count = tiles_x * tiles_y;
+    let bitset_len = tile_count.div_ceil(8);
+    let mut bitset = vec![0u8; bitset_len];
+    let mut dirty_tiles = Vec::new();
+    let w = width as usize;
+    let h = height as usize;
+    let ts = SPARSE_TILE as usize;
+
+    for ty in 0..tiles_y {
+        let y0 = ty * ts;
+        let th = (h - y0).min(ts);
+        for tx in 0..tiles_x {
+            let x0 = tx * ts;
+            let tw = (w - x0).min(ts);
+            if tile_differs_a8(bytes, w, x0, y0, tw, th, fill) {
+                let idx = ty * tiles_x + tx;
+                bitset[idx >> 3] |= 1u8 << (idx & 7);
+                dirty_tiles.push((x0, y0, tw, th));
+            }
         }
-        _ => out.push(0),
+    }
+
+    if dirty_tiles.is_empty() {
+        out.push(3);
+        out.push(fill);
+        return;
+    }
+    if dirty_tiles.len() == tile_count {
+        out.push(1);
+        out.extend_from_slice(bytes);
+        return;
+    }
+    out.push(2);
+    out.push(fill);
+    out.extend_from_slice(&bitset);
+    for (x0, y0, tw, th) in dirty_tiles {
+        for row in 0..th {
+            let start = (y0 + row) * w + x0;
+            out.extend_from_slice(&bytes[start..start + tw]);
+        }
     }
 }
 
-/// Reads an optional A8 mask sized to the document.
+/// Reads an optional A8 mask sized to the document (v1-v3 dense or v4 sparse/uniform).
 fn read_optional_mask(
     cur: &mut Cursor<'_>,
     width: u32,
     height: u32,
 ) -> Result<Option<Vec<u8>>, &'static str> {
-    if cur.read_u8()? == 0 {
-        return Ok(None);
+    let expected = (width as usize) * (height as usize);
+    match cur.read_u8()? {
+        0 => Ok(None),
+        1 => Ok(Some(cur.read_vec(expected)?)),
+        3 => {
+            let fill = cur.read_u8()?;
+            Ok(Some(vec![fill; expected]))
+        }
+        2 => {
+            let fill = cur.read_u8()?;
+            let tiles_x = width.div_ceil(SPARSE_TILE) as usize;
+            let tiles_y = height.div_ceil(SPARSE_TILE) as usize;
+            let tile_count = tiles_x * tiles_y;
+            let bitset_len = tile_count.div_ceil(8);
+            let bitset = cur.read_slice(bitset_len)?;
+            let mut out = vec![fill; expected];
+            let w = width as usize;
+            let h = height as usize;
+            let ts = SPARSE_TILE as usize;
+            for ty in 0..tiles_y {
+                let y0 = ty * ts;
+                let th = (h - y0).min(ts);
+                for tx in 0..tiles_x {
+                    let idx = ty * tiles_x + tx;
+                    if (bitset[idx >> 3] & (1u8 << (idx & 7))) == 0 {
+                        continue;
+                    }
+                    let x0 = tx * ts;
+                    let tw = (w - x0).min(ts);
+                    let tile_bytes = cur.read_slice(tw * th)?;
+                    for row in 0..th {
+                        let dst = (y0 + row) * w + x0;
+                        let src = row * tw;
+                        out[dst..dst + tw].copy_from_slice(&tile_bytes[src..src + tw]);
+                    }
+                }
+            }
+            Ok(Some(out))
+        }
+        _ => Err("bad mask"),
     }
-    Ok(Some(cur.read_vec((width * height) as usize)?))
 }
 
-/// Encodes one layer row including optional mask.
+/// Fast non-zero scan over a slice using aligned-style 8-byte chunks.
+fn slice_has_nonzero(bytes: &[u8]) -> bool {
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        if u64::from_ne_bytes(chunk.try_into().unwrap()) != 0 {
+            return true;
+        }
+    }
+    chunks.remainder().iter().any(|&b| b != 0)
+}
+
+/// Checks whether any pixel in an RGBA tile has a non-zero channel byte.
+fn tile_has_nonzero_rgba(
+    pixels: &[u8],
+    width: usize,
+    x0: usize,
+    y0: usize,
+    tw: usize,
+    th: usize,
+) -> bool {
+    let row_bytes = tw * 4;
+    for row in 0..th {
+        let start = ((y0 + row) * width + x0) * 4;
+        if slice_has_nonzero(&pixels[start..start + row_bytes]) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks whether any byte in an A8 mask tile differs from `fill`.
+fn tile_differs_a8(
+    mask: &[u8],
+    width: usize,
+    x0: usize,
+    y0: usize,
+    tw: usize,
+    th: usize,
+    fill: u8,
+) -> bool {
+    let fill_word = u64::from_ne_bytes([fill; 8]);
+    for row in 0..th {
+        let start = (y0 + row) * width + x0;
+        let slice = &mask[start..start + tw];
+        let mut chunks = slice.chunks_exact(8);
+        for chunk in &mut chunks {
+            if u64::from_ne_bytes(chunk.try_into().unwrap()) != fill_word {
+                return true;
+            }
+        }
+        if chunks.remainder().iter().any(|&b| b != fill) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Encodes one layer row including optional mask (v4 sparse 64x64 tiles for paint pixels).
 fn write_layer(out: &mut Vec<u8>, layer: &Layer, width: u32, height: u32) {
     write_string(out, &layer.id);
     write_string(out, &layer.name);
@@ -325,28 +467,82 @@ fn write_layer(out: &mut Vec<u8>, layer: &Layer, width: u32, height: u32) {
     if layer.kind == LayerKind::Group {
         flags |= 4;
     }
+    if layer.alpha_lock {
+        flags |= 8;
+    }
+    if layer.clipping {
+        flags |= 16;
+    }
+    if layer.reference {
+        flags |= 32;
+    }
+    if layer.tag_color > 0 {
+        flags |= 64;
+    }
     out.push(flags);
     out.extend_from_slice(&layer.opacity.to_le_bytes());
     out.push(blend_to_u8(layer.blend));
-    let px_expected = (width * height * 4) as usize;
+    if layer.tag_color > 0 {
+        out.push(layer.tag_color.min(7));
+    }
+    let px_expected = (width as usize) * (height as usize) * 4;
     if layer.kind == LayerKind::Paint && layer.pixels.len() == px_expected {
-        out.push(1);
-        out.extend_from_slice(&layer.pixels);
+        write_paint_pixels(out, &layer.pixels, width, height);
     } else {
         out.push(0);
     }
-    let mask_expected = (width * height) as usize;
-    if let Some(mask) = &layer.mask {
-        if mask.len() == mask_expected {
-            out.push(1);
-            out.extend_from_slice(mask);
-            return;
-        }
-    }
-    out.push(0);
+    write_optional_mask(out, layer.mask.as_deref(), width, height);
 }
 
-/// Decodes one layer row.
+/// Writes paint-layer RGBA pixels: tag `0` if empty, `1` if all tiles occupied, `2` if sparse.
+fn write_paint_pixels(out: &mut Vec<u8>, pixels: &[u8], width: u32, height: u32) {
+    let tiles_x = width.div_ceil(SPARSE_TILE) as usize;
+    let tiles_y = height.div_ceil(SPARSE_TILE) as usize;
+    let tile_count = tiles_x * tiles_y;
+    let bitset_len = tile_count.div_ceil(8);
+    let mut bitset = vec![0u8; bitset_len];
+    let mut dirty_tiles = Vec::new();
+    let w = width as usize;
+    let h = height as usize;
+    let ts = SPARSE_TILE as usize;
+
+    for ty in 0..tiles_y {
+        let y0 = ty * ts;
+        let th = (h - y0).min(ts);
+        for tx in 0..tiles_x {
+            let x0 = tx * ts;
+            let tw = (w - x0).min(ts);
+            if tile_has_nonzero_rgba(pixels, w, x0, y0, tw, th) {
+                let idx = ty * tiles_x + tx;
+                bitset[idx >> 3] |= 1u8 << (idx & 7);
+                dirty_tiles.push((x0, y0, tw, th));
+            }
+        }
+    }
+
+    if dirty_tiles.is_empty() {
+        out.push(0);
+        return;
+    }
+    if dirty_tiles.len() == tile_count {
+        out.push(1);
+        out.extend_from_slice(pixels);
+        return;
+    }
+    out.push(2);
+    out.extend_from_slice(&bitset);
+    let tile_bytes_total: usize = dirty_tiles.iter().map(|(_, _, tw, th)| tw * th * 4).sum();
+    out.reserve(tile_bytes_total);
+    for (x0, y0, tw, th) in dirty_tiles {
+        let row_bytes = tw * 4;
+        for row in 0..th {
+            let start = ((y0 + row) * w + x0) * 4;
+            out.extend_from_slice(&pixels[start..start + row_bytes]);
+        }
+    }
+}
+
+/// Decodes one layer row (v1-v3 dense or v4 sparse tiles).
 fn read_layer(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Layer, &'static str> {
     let id = read_string(cur)?;
     let name = read_string(cur)?;
@@ -356,26 +552,60 @@ fn read_layer(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Layer, &'
     cur.read_exact(&mut opacity_bytes)?;
     let opacity = f32::from_le_bytes(opacity_bytes);
     let blend = blend_from_u8(cur.read_u8()?);
+    let tag_color = if flags & 64 != 0 {
+        cur.read_u8()?.min(7)
+    } else {
+        0
+    };
     let kind = if flags & 4 != 0 {
         LayerKind::Group
     } else {
         LayerKind::Paint
     };
-    let has_pixels = cur.read_u8()? != 0;
-    let pixels = if has_pixels {
-        let len = (width * height * 4) as usize;
-        cur.read_vec(len)?
-    } else if kind == LayerKind::Paint {
-        vec![0; (width * height * 4) as usize]
-    } else {
-        Vec::new()
+    let px_len = (width as usize) * (height as usize) * 4;
+    let pixels = match cur.read_u8()? {
+        0 => {
+            if kind == LayerKind::Paint {
+                vec![0; px_len]
+            } else {
+                Vec::new()
+            }
+        }
+        1 => cur.read_vec(px_len)?,
+        2 => {
+            let tiles_x = width.div_ceil(SPARSE_TILE) as usize;
+            let tiles_y = height.div_ceil(SPARSE_TILE) as usize;
+            let tile_count = tiles_x * tiles_y;
+            let bitset_len = tile_count.div_ceil(8);
+            let bitset = cur.read_slice(bitset_len)?;
+            let mut buf = vec![0u8; px_len];
+            let w = width as usize;
+            let h = height as usize;
+            let ts = SPARSE_TILE as usize;
+            for ty in 0..tiles_y {
+                let y0 = ty * ts;
+                let th = (h - y0).min(ts);
+                for tx in 0..tiles_x {
+                    let idx = ty * tiles_x + tx;
+                    if (bitset[idx >> 3] & (1u8 << (idx & 7))) == 0 {
+                        continue;
+                    }
+                    let x0 = tx * ts;
+                    let tw = (w - x0).min(ts);
+                    let row_bytes = tw * 4;
+                    let tile_bytes = cur.read_slice(row_bytes * th)?;
+                    for row in 0..th {
+                        let dst = ((y0 + row) * w + x0) * 4;
+                        let src = row * row_bytes;
+                        buf[dst..dst + row_bytes].copy_from_slice(&tile_bytes[src..src + row_bytes]);
+                    }
+                }
+            }
+            buf
+        }
+        _ => return Err("bad pixels"),
     };
-    let has_mask = cur.read_u8()? != 0;
-    let mask = if has_mask {
-        Some(cur.read_vec((width * height) as usize)?)
-    } else {
-        None
-    };
+    let mask = read_optional_mask(cur, width, height)?;
     Ok(Layer {
         id,
         name,
@@ -387,6 +617,10 @@ fn read_layer(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Layer, &'
         blend,
         pixels,
         mask,
+        alpha_lock: flags & 8 != 0,
+        clipping: flags & 16 != 0,
+        reference: flags & 32 != 0,
+        tag_color,
     })
 }
 
@@ -409,6 +643,10 @@ fn blend_to_u8(mode: BlendMode) -> u8 {
         BlendMode::Saturation => 13,
         BlendMode::Color => 14,
         BlendMode::Luminosity => 15,
+        BlendMode::LinearBurn => 16,
+        BlendMode::LinearDodge => 17,
+        BlendMode::DarkerColor => 18,
+        BlendMode::LighterColor => 19,
     }
 }
 
@@ -430,6 +668,10 @@ fn blend_from_u8(value: u8) -> BlendMode {
         13 => BlendMode::Saturation,
         14 => BlendMode::Color,
         15 => BlendMode::Luminosity,
+        16 => BlendMode::LinearBurn,
+        17 => BlendMode::LinearDodge,
+        18 => BlendMode::DarkerColor,
+        19 => BlendMode::LighterColor,
         _ => BlendMode::SourceOver,
     }
 }
@@ -495,13 +737,17 @@ impl<'a> Cursor<'a> {
         Ok(u32::from_le_bytes(buf))
     }
 
-    fn read_vec(&mut self, len: usize) -> Result<Vec<u8>, &'static str> {
+    fn read_slice(&mut self, len: usize) -> Result<&'a [u8], &'static str> {
         if self.remaining() < len {
             return Err("truncated");
         }
-        let out = self.data[self.pos..self.pos + len].to_vec();
+        let slice = &self.data[self.pos..self.pos + len];
         self.pos += len;
-        Ok(out)
+        Ok(slice)
+    }
+
+    fn read_vec(&mut self, len: usize) -> Result<Vec<u8>, &'static str> {
+        Ok(self.read_slice(len)?.to_vec())
     }
 }
 
@@ -646,5 +892,103 @@ mod tests {
         other.import_state(&draft).unwrap();
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([10, 20, 30, 255]));
         assert_eq!(other.undo(), None);
+    }
+
+    /// v4 sparse tiles skip empty layers and untouched 64x64 blocks while round-tripping
+    /// edge-clipped dimensions (non-multiples of 64) and sparse masks verbatim.
+    #[test]
+    fn v4_sparse_tiles_shrink_and_round_trip_non_multiple_size() {
+        let (w, h) = (300u32, 200u32);
+        let mut doc = Document::new(w, h, [255, 255, 255, 255]).unwrap();
+        let id0 = doc.active_id().to_string();
+        // Leave layer 0 completely empty, add layer 1 with pixels in two opposite corner tiles.
+        let id1 = doc.add_layer("sparse");
+        doc.poke(&id1, 3, 5, [11, 22, 33, 255]);
+        doc.poke(&id1, 299, 199, [44, 55, 66, 200]);
+        // Add an optional mask that is mostly 255 with one carved pixel.
+        let mut mask = vec![255u8; (w * h) as usize];
+        mask[199 * w as usize + 299] = 128;
+        doc.layers[1].mask = Some(mask.clone());
+
+        let blob = doc.export_state();
+        assert_eq!(blob[4], VERSION);
+        let raw_two_layers = (w * h * 4 * 2 + w * h) as usize;
+        assert!(
+            blob.len() < raw_two_layers / 4,
+            "sparse v4 ({} bytes) should be much smaller than dense ({} bytes)",
+            blob.len(),
+            raw_two_layers
+        );
+
+        let mut restored = Document::new(8, 8, [0, 0, 0, 255]).unwrap();
+        restored.import_state(&blob).expect("import v4");
+        assert_eq!(restored.layer_pixel(&id0, 0, 0), Some([0, 0, 0, 0]));
+        assert_eq!(restored.layer_pixel(&id1, 3, 5), Some([11, 22, 33, 255]));
+        assert_eq!(restored.layer_pixel(&id1, 299, 199), Some([44, 55, 66, 200]));
+        assert_eq!(restored.layer_pixel(&id1, 150, 100), Some([0, 0, 0, 0]));
+        assert_eq!(restored.layers[1].mask.as_deref(), Some(mask.as_slice()));
+    }
+
+    /// Hand-built HCPD v3 dense blob must still decode cleanly under the v4 reader.
+    #[test]
+    fn v3_dense_blob_still_decodes() {
+        let (w, h) = (70u32, 70u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        let off = (69 * w as usize + 69) * 4;
+        pixels[off..off + 4].copy_from_slice(&[7, 8, 9, 255]);
+        let mut blob = Vec::new();
+        blob.extend_from_slice(b"HCPD");
+        blob.push(3);
+        write_u32(&mut blob, w);
+        write_u32(&mut blob, h);
+        blob.extend_from_slice(&[255, 255, 255, 255]);
+        write_u32(&mut blob, 0);
+        write_u32(&mut blob, 2);
+        blob.push(0);
+        write_u32(&mut blob, 1);
+        write_string(&mut blob, "layer-1");
+        write_string(&mut blob, "图层 1");
+        write_string(&mut blob, "");
+        blob.push(1);
+        blob.extend_from_slice(&1.0f32.to_le_bytes());
+        blob.push(0);
+        blob.push(1); // dense tag 1
+        blob.extend_from_slice(&pixels);
+        blob.push(0); // no layer mask
+        blob.push(0); // no selection
+        write_u32(&mut blob, 0); // undo
+        write_u32(&mut blob, 0); // redo
+
+        let mut restored = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        restored.import_state(&blob).expect("v3 dense must decode");
+        assert_eq!(restored.layer_pixel("layer-1", 69, 69), Some([7, 8, 9, 255]));
+        assert_eq!(restored.layer_pixel("layer-1", 0, 0), Some([0, 0, 0, 0]));
+    }
+
+    /// v5 persists alpha_lock, clipping, reference, tag_color, and extended blend modes cleanly.
+    #[test]
+    fn v5_layer_attributes_round_trip() {
+        let mut doc = Document::new(16, 16, [255, 255, 255, 255]).unwrap();
+        let base_id = doc.active_id().to_string();
+        assert!(doc.set_reference(&base_id, true));
+        assert!(doc.set_tag_color(&base_id, 5));
+        let top_id = doc.add_layer("shadow");
+        assert!(doc.set_alpha_lock(&top_id, true));
+        assert!(doc.set_clipping(&top_id, true));
+        assert!(doc.set_blend(&top_id, "linear-dodge"));
+        assert!(doc.set_tag_color(&top_id, 1));
+
+        let blob = doc.export_state();
+        assert_eq!(blob[4], 5);
+        let mut restored = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        restored.import_state(&blob).expect("import v5");
+        let layers = restored.layers();
+        assert_eq!(layers.len(), 2);
+        assert!(layers[0].reference);
+        assert_eq!(layers[0].tag_color, 5);
+        assert!(layers[1].alpha_lock);
+        assert!(layers[1].clipping);
+        assert_eq!(layers[1].blend, BlendMode::LinearDodge);
+        assert_eq!(layers[1].tag_color, 1);
     }
 }

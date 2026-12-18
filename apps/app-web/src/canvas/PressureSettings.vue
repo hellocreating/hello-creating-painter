@@ -11,6 +11,7 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { iconHtml } from "../icons";
+import { feelSettings, resetFeelSettings } from "./feel-settings";
 import {
   PRESSURE_GAIN_MAX,
   PRESSURE_GAIN_MIN,
@@ -21,6 +22,7 @@ import {
 } from "./pressure-settings";
 
 const s = pressureSettings;
+const feel = feelSettings;
 
 /** Live sample from the scratch pad (device → mapped). */
 const live = reactive({
@@ -33,6 +35,8 @@ const padCanvas = ref<HTMLCanvasElement | null>(null);
 let drawing = false;
 let lastX = 0;
 let lastY = 0;
+let smoothP = 0.5;
+let lastPadTime = 0;
 let idleClearTimer = 0;
 /** Wipe the pad after this much idle time with no pointer input. */
 const IDLE_CLEAR_MS = 500;
@@ -184,10 +188,12 @@ function onPadDown(event: PointerEvent): void {
   if (!local) return;
   lastX = local.x;
   lastY = local.y;
+  lastPadTime = event.timeStamp || performance.now();
   drawing = true;
   const raw = devicePressure(event);
   reportLive(raw || 0.5);
   const mapped = mapPressure(raw || 0.5);
+  smoothP = mapped;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.fillStyle = padInkColor(canvas);
@@ -202,9 +208,28 @@ function onPadMove(event: PointerEvent): void {
   event.preventDefault();
   const local = padLocal(event);
   if (!local) return;
+  const now = event.timeStamp || performance.now();
+  const dt = Math.max(0.002, Math.min(0.05, (now - lastPadTime) / 1000));
+  lastPadTime = now;
   const raw = devicePressure(event);
   reportLive(raw || 0.5);
-  strokeTo(local.x, local.y, mapPressure(raw || 0.5));
+  const mapped = mapPressure(raw || 0.5);
+  const posS = feel.posSmoothing / 100;
+  const alphaPos = posS > 0.001 ? 1 - Math.exp(-dt / (0.004 + 0.075 * posS * posS)) : 1;
+  const nx = lastX + (local.x - lastX) * alphaPos;
+  const ny = lastY + (local.y - lastY) * alphaPos;
+  const pS = feel.pressureSmoothing / 100;
+  const alphaP = pS > 0.001 ? 1 - Math.exp(-dt / (0.004 + 0.055 * pS * pS)) : 1;
+  smoothP += (mapped - smoothP) * alphaP;
+  strokeTo(nx, ny, smoothP);
+}
+
+/** Updates one integer percentage feel slider. */
+function onFeelRange(
+  key: "posSmoothing" | "pressureSmoothing" | "startTaper" | "endTaper",
+  event: Event,
+): void {
+  feel[key] = Number((event.target as HTMLInputElement).value);
 }
 
 /** Ends the scratch stroke and starts the 0.5s idle wipe timer. */
@@ -336,8 +361,172 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <div class="feel-section">
+      <div class="feel-section-head">
+        <span class="pressure-label">笔触手感</span>
+        <span class="feel-section-hint">全笔刷生效 · 与压感独立</span>
+      </div>
+
+      <div class="feel-sliders">
+        <div class="feel-slider">
+          <div class="feel-slider-head">
+            <label for="feel-pos-smoothing">位置防抖</label>
+            <span class="feel-slider-val">{{ feel.posSmoothing }}%</span>
+          </div>
+          <input
+            id="feel-pos-smoothing"
+            class="pressure-gain-range"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            :value="feel.posSmoothing"
+            aria-label="位置防抖"
+            @input="onFeelRange('posSmoothing', $event)"
+          />
+          <span class="feel-slider-note">0% 原始跟随；提高可滤除抖动并保留急转角</span>
+        </div>
+
+        <div class="feel-slider">
+          <div class="feel-slider-head">
+            <label for="feel-pressure-smoothing">压感平滑</label>
+            <span class="feel-slider-val">{{ feel.pressureSmoothing }}%</span>
+          </div>
+          <input
+            id="feel-pressure-smoothing"
+            class="pressure-gain-range"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            :value="feel.pressureSmoothing"
+            aria-label="压感平滑"
+            @input="onFeelRange('pressureSmoothing', $event)"
+          />
+          <span class="feel-slider-note">仅平滑力度波动，不拖慢轨迹、不削弱抬笔收尖</span>
+        </div>
+
+        <div class="feel-slider">
+          <div class="feel-slider-head">
+            <label for="feel-start-taper">起笔尖灭</label>
+            <span class="feel-slider-val">{{ feel.startTaper }}%</span>
+          </div>
+          <input
+            id="feel-start-taper"
+            class="pressure-gain-range"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            :value="feel.startTaper"
+            aria-label="起笔尖灭"
+            @input="onFeelRange('startTaper', $event)"
+          />
+          <span class="feel-slider-note">起笔渐入出锋（原地轻点仍保持完整落点）</span>
+        </div>
+
+        <div class="feel-slider">
+          <div class="feel-slider-head">
+            <label for="feel-end-taper">收笔笔锋</label>
+            <span class="feel-slider-val">{{ feel.endTaper }}%</span>
+          </div>
+          <input
+            id="feel-end-taper"
+            class="pressure-gain-range"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            :value="feel.endTaper"
+            aria-label="收笔笔锋"
+            @input="onFeelRange('endTaper', $event)"
+          />
+          <span class="feel-slider-note">快速甩笔抬笔时自然收尖；停稳抬笔不生尾巴</span>
+        </div>
+      </div>
+
+      <div class="pressure-row feel-toggle-row">
+        <div class="feel-toggle-copy">
+          <span class="pressure-label">画布长按取色</span>
+          <span class="feel-slider-note">关闭后落笔零死区、点画即时出墨</span>
+        </div>
+        <el-switch
+          :model-value="feel.longPressEyedropper"
+          size="small"
+          aria-label="画布长按取色开关"
+          @change="(value: string | number | boolean) => (feel.longPressEyedropper = Boolean(value))"
+        />
+      </div>
+    </div>
+
     <div class="pressure-footer">
       <button type="button" class="ui-btn is-sm is-quiet" @click="resetPressureCurve">重置曲线</button>
+      <button type="button" class="ui-btn is-sm is-quiet" @click="resetFeelSettings">重置手感</button>
     </div>
   </div>
 </template>
+
+<style scoped>
+.feel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  margin-top: 4px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.feel-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.feel-section-hint {
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+
+.feel-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 14px;
+}
+
+.feel-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.feel-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ui-text);
+}
+
+.feel-slider-val {
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-muted);
+}
+
+.feel-slider-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ui-muted);
+}
+
+.feel-toggle-row {
+  justify-content: space-between;
+  padding-top: 2px;
+}
+
+.feel-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+</style>

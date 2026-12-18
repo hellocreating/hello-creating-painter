@@ -22,10 +22,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use hokusai::color::{linear_to_srgb, srgb_to_linear};
+use hokusai::color::{linear_to_srgb, srgb_to_linear, RgbaF32};
 use hokusai::fix15;
+use hokusai::surface::Dab;
 use hokusai::tile::{empty_tile, TilePixels, TILE_SIZE};
 use hokusai::TiledSurface;
+
+use crate::grain::GrainBinding;
 
 /// Axis-aligned document rectangle dirtied by flushed tiles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,6 +125,8 @@ pub struct LayerTileSurface {
     base_bpp: usize,
     /// Mask strokes: true when the dab reveals paint instead of hiding it.
     reveal: bool,
+    /// Optional seamless paper/canvas grain applied to dab masks.
+    grain: Option<GrainBinding>,
 }
 
 impl Default for LayerTileSurface {
@@ -145,7 +150,41 @@ impl LayerTileSurface {
             base: Arc::new(Vec::new()),
             base_bpp: 4,
             reveal: false,
+            grain: None,
         }
+    }
+
+    /// Attaches or clears the active brush grain texture for subsequent dabs.
+    pub fn set_grain(&mut self, grain: Option<GrainBinding>) {
+        self.grain = grain;
+    }
+
+    /// Reads one pixel in premultiplied linear fix15 without allocating or dirtying tiles.
+    fn sample_fix15(&self, wx: i32, wy: i32) -> [u16; 4] {
+        if wx < 0 || wy < 0 || wx >= self.width as i32 || wy >= self.height as i32 {
+            return [0, 0, 0, 0];
+        }
+        let ts = TILE_SIZE as i32;
+        let tx = wx.div_euclid(ts);
+        let ty = wy.div_euclid(ts);
+        if let Some(tile) = self.tiles.get(&(tx, ty)) {
+            let lx = wx.rem_euclid(ts) as usize;
+            let ly = wy.rem_euclid(ts) as usize;
+            return tile[ly][lx];
+        }
+        if self.target != SurfaceTarget::Color || self.base.is_empty() {
+            return [0, 0, 0, 0];
+        }
+        let idx = ((wy as u32 * self.width + wx as u32) as usize) * self.base_bpp;
+        if idx + 4 > self.base.len() {
+            return [0, 0, 0, 0];
+        }
+        srgb8_to_fix15_premul([
+            self.base[idx],
+            self.base[idx + 1],
+            self.base[idx + 2],
+            self.base[idx + 3],
+        ])
     }
 
     /// Prepares a color stroke seeded from the layer's stroke-base pixels.
@@ -456,6 +495,22 @@ impl TiledSurface for LayerTileSurface {
 
     fn tile_lookup(&self, tx: i32, ty: i32) -> Option<&TilePixels> {
         self.tiles.get(&(tx, ty)).map(|b| &**b)
+    }
+
+    fn draw_dab(&mut self, dab: &Dab) -> bool {
+        if let Some(grain) = self.grain.clone() {
+            hokusai::brushmodes::draw_dab_with_mask_filter(
+                self,
+                dab,
+                Some(move |wx, wy, mask, op| grain.modulate_mask(wx, wy, mask, op)),
+            )
+        } else {
+            hokusai::brushmodes::draw_dab_default(self, dab)
+        }
+    }
+
+    fn get_color(&self, x: f32, y: f32, radius: f32) -> RgbaF32 {
+        hokusai::brushmodes::get_color_via_sample(x, y, radius, |wx, wy| self.sample_fix15(wx, wy))
     }
 
     fn begin_atomic(&mut self) {

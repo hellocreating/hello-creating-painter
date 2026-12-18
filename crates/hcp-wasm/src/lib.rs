@@ -78,10 +78,69 @@ mod bind {
         width: u32,
         height: u32,
         background: &str,
+        saved_at: &str,
         document: &[u8],
     ) -> Vec<u8> {
-        hcp_file::create_draft_zip_bytes(document_id, width, height, background, document)
+        hcp_file::create_draft_zip_bytes(document_id, width, height, background, saved_at, document)
             .unwrap_or_default()
+    }
+
+    /// Binary project save: updates `manifest.json` + replaces `document.hcpd` without base64.
+    /// Pass `head < 0` to keep the existing manifest head; read [`file_hcpcan_last_sha256`] for the hash.
+    #[wasm_bindgen]
+    #[allow(clippy::too_many_arguments)]
+    pub fn file_hcpcan_put_document_bytes(
+        existing_zip: &[u8],
+        document_id: &str,
+        width: u32,
+        height: u32,
+        background: &str,
+        saved_at: &str,
+        head: i64,
+        document: &[u8],
+    ) -> Vec<u8> {
+        let head_override = if head >= 0 { Some(head as u64) } else { None };
+        match hcp_file::put_document_bytes(
+            existing_zip,
+            document_id,
+            width,
+            height,
+            background,
+            saved_at,
+            head_override,
+            document,
+        ) {
+            Ok((zip, sha256)) => {
+                if let Ok(mut slot) = HCPCAN_SHA256.lock() {
+                    *slot = sha256;
+                }
+                zip
+            }
+            Err(_) => {
+                if let Ok(mut slot) = HCPCAN_SHA256.lock() {
+                    slot.clear();
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// SHA-256 hex digest of `document.hcpd` from the last [`file_hcpcan_put_document_bytes`].
+    #[wasm_bindgen]
+    pub fn file_hcpcan_last_sha256() -> String {
+        HCPCAN_SHA256.lock().map(|slot| slot.clone()).unwrap_or_default()
+    }
+
+    /// Inflates ONLY `document.hcpd` from a `.hcpcan` archive.
+    #[wasm_bindgen]
+    pub fn file_hcpcan_read_document_bytes(zip: &[u8]) -> Vec<u8> {
+        hcp_file::read_document_bytes(zip).unwrap_or_default()
+    }
+
+    /// Inflates ONLY `manifest.json` from a `.hcpcan` archive.
+    #[wasm_bindgen]
+    pub fn file_hcpcan_read_manifest(zip: &[u8]) -> String {
+        hcp_file::read_manifest_json(zip).unwrap_or_default()
     }
 
     /// Encodes or decodes a PSD subset for import/export (not default save).
@@ -130,11 +189,12 @@ mod bind {
         hcp_file::hcpd_to_psd(&session.export_draft()).unwrap_or_default()
     }
 
-    use hcp_brush::{Phase, Sample, Session};
+    use hcp_brush::{FeelConfig, Phase, Sample, Session};
     use std::sync::Mutex;
 
     static CORE: Mutex<Option<Session>> = Mutex::new(None);
     static PSD_ERROR: Mutex<String> = Mutex::new(String::new());
+    static HCPCAN_SHA256: Mutex<String> = Mutex::new(String::new());
 
     fn phase_of(phase: u32) -> Option<Phase> {
         match phase {
@@ -174,6 +234,42 @@ mod bind {
         session.set_brush(preset_id)
     }
 
+    /// Registers or replaces an 8-bit PNG grain texture by id (e.g. `"fine-paper"`
+    /// or `"preset:classic/pen"`).
+    #[wasm_bindgen]
+    pub fn core_register_grain_png(grain_id: &str, png_bytes: &[u8]) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.register_grain_png(grain_id, png_bytes).is_ok()
+    }
+
+    /// Updates stroke feel knobs (all normalized 0..=1).
+    #[wasm_bindgen]
+    pub fn core_set_feel(
+        pos_smoothing: f32,
+        pressure_smoothing: f32,
+        start_taper: f32,
+        end_taper: f32,
+    ) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_feel(FeelConfig {
+            pos_smoothing,
+            pressure_smoothing,
+            start_taper,
+            end_taper,
+        });
+        true
+    }
+
     /// Sets the shared fill and magic-wand tolerance (clamped to 1..=255).
     #[wasm_bindgen]
     pub fn core_set_tolerance(value: u8) -> bool {
@@ -184,6 +280,19 @@ mod bind {
             return false;
         };
         session.set_tolerance(value);
+        true
+    }
+
+    /// Sets whether fill and magic wand sample every visible layer (`true`) or the current layer (`false`).
+    #[wasm_bindgen]
+    pub fn core_set_sample_all_layers(all_layers: bool) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_sample_all_layers(all_layers);
         true
     }
 
@@ -503,6 +612,26 @@ mod bind {
         out
     }
 
+    /// Downsampled composited RGBA thumbnail of the whole document:
+    /// `[width_u32_le, height_u32_le, rgba...]`. Empty when no session is open.
+    #[wasm_bindgen]
+    pub fn core_frame_thumb(max_size: u32) -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let Some((w, h, rgba)) = session.frame_thumb_rgba(max_size) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(8 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        out
+    }
+
     /// Paper color as `#rrggbb`. Empty when no session is open.
     #[wasm_bindgen]
     pub fn core_paper_hex() -> String {
@@ -516,23 +645,8 @@ mod bind {
         format!("#{r:02x}{g:02x}{b:02x}")
     }
 
-    /// JSON fragment `,"name":[x,y,...]` for a stored outline, or empty when absent.
-    fn flat_outline(points: Option<&[(f32, f32)]>, name: &str) -> String {
-        let Some(points) = points else {
-            return String::new();
-        };
-        if points.len() < 3 {
-            return String::new();
-        }
-        let nums: Vec<String> = points
-            .iter()
-            .flat_map(|(px, py)| [px.to_string(), py.to_string()])
-            .collect();
-        format!(",\"{name}\":[{}]", nums.join(","))
-    }
-
     /// JSON `{ active, x, y, width, height }` for the document selection.
-    /// A marquee adds `quad`; a lasso adds `polygon`. Both are document pixels.
+    /// The mask is the truth; display outlines come from `core_selection_outline`.
     #[wasm_bindgen]
     pub fn core_selection_info() -> String {
         let Ok(guard) = CORE.lock() else {
@@ -546,14 +660,49 @@ mod bind {
         }
         match session.selection_bounds() {
             Some((x, y, width, height)) => {
-                let quad = flat_outline(session.selection_quad().as_ref().map(|points| points.as_slice()), "quad");
-                let polygon = flat_outline(session.selection_polygon(), "polygon");
-                format!(
-                    "{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}{quad}{polygon}}}"
-                )
+                format!("{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}}}")
             }
             None => "{\"active\":false}".to_string(),
         }
+    }
+
+    /// JSON `{ "loops": [[x, y, ...], ...] }` of the selection boundary in document pixels.
+    /// Empty loops mean the mask is empty or too complex to outline safely.
+    #[wasm_bindgen]
+    pub fn core_selection_outline() -> String {
+        let Ok(guard) = CORE.lock() else {
+            return "{\"loops\":[]}".to_string();
+        };
+        let Some(session) = guard.as_ref() else {
+            return "{\"loops\":[]}".to_string();
+        };
+        session.selection_outline_json()
+    }
+
+    /// Sets how the next selection gesture combines with the current selection.
+    /// Codes: 0 replace, 1 add, 2 subtract, 3 intersect.
+    #[wasm_bindgen]
+    pub fn core_set_selection_mode(mode: u32) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_selection_mode(hcp_brush::SelectionMode::from_code(mode));
+        true
+    }
+
+    /// Selects the whole canvas.
+    #[wasm_bindgen]
+    pub fn core_selection_all() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.select_all()
     }
 
     /// Selects a view-aligned rectangle. `points` is `x,y` document pixels, four corners in order.

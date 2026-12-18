@@ -62,12 +62,13 @@ export class PaintBridge {
   }
 
   /** Low-level RPC used by document / layer / undo paths. */
-  request(body: WorkerRequest): Promise<unknown> {
+  request(body: WorkerRequest, transfer?: Transferable[]): Promise<unknown> {
     const id = this.nextId++;
     const message = { ...body, id } as WorkerRequest;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.worker.postMessage(message);
+      if (transfer && transfer.length > 0) this.worker.postMessage(message, transfer);
+      else this.worker.postMessage(message);
     });
   }
 

@@ -226,7 +226,7 @@ onBeforeUnmount(() => {
           class="tool-rail-flyout is-column"
           role="menu"
           :aria-label="flyoutGroup.label"
-          :style="{ ...flyoutStyle, position: 'fixed', zIndex: 2000 }"
+          :style="flyoutStyle"
         >
           <button
             v-for="entry in flyoutGroup.entries"

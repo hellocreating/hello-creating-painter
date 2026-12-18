@@ -139,11 +139,11 @@
                         0.0
                     ], 
                     [
-                        0.015, 
-                        0.0
+                        0.04, 
+                        0.6
                     ], 
                     [
-                        0.015, 
+                        0.16, 
                         1.0
                     ], 
                     [
@@ -170,8 +170,12 @@
                         0.0
                     ], 
                     [
+                        0.3, 
+                        0.45
+                    ], 
+                    [
                         1.0, 
-                        0.5
+                        1.45
                     ]
                 ], 
                 "speed1": [
@@ -191,11 +195,11 @@
             "inputs": {}
         }, 
         "slow_tracking": {
-            "base_value": 0.65, 
+            "base_value": 0.0, 
             "inputs": {}
         }, 
         "slow_tracking_per_dab": {
-            "base_value": 0.8, 
+            "base_value": 0.0, 
             "inputs": {}
         }, 
         "smudge": {

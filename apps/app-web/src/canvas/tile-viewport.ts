@@ -491,7 +491,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
   /** Paints the screen-sized viewport canvas from cached visible tiles (+ overview backdrop). */
   function renderNow(): void {
     if (!active) return;
-    if (stageW < 1 || stageH < 1) ensureStageSize();
+    if (stage.clientWidth !== stageW || stage.clientHeight !== stageH) ensureStageSize();
     if (stageW < 1 || stageH < 1) return;
     const docW = sourceCanvas.width;
     const docH = sourceCanvas.height;
@@ -548,33 +548,62 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     tileCtx!.setTransform(dpr, 0, 0, dpr, 0, 0);
     tileCtx!.clearRect(0, 0, stageW, stageH);
 
-    tileCtx!.save();
-    tileCtx!.translate(stageW * 0.5 + view.panX, stageH * 0.5 + view.panY);
-    tileCtx!.rotate(view.rotation);
-    tileCtx!.scale(view.scale, view.scale);
-    tileCtx!.translate(-docW * 0.5, -docH * 0.5);
+    if (visible.length > 0) {
+      // Bound every draw call to the visible tile envelope so extreme zooms (e.g.
+      // 800% on 4K @ 2x DPR) never ask the GPU to clip/rasterize a 65,536px rect.
+      let visX0 = docW;
+      let visY0 = docH;
+      let visX1 = 0;
+      let visY1 = 0;
+      for (const coord of visible) {
+        const x0 = coord.tx * TILE_PX;
+        const y0 = coord.ty * TILE_PX;
+        const x1 = Math.min(docW, x0 + TILE_PX);
+        const y1 = Math.min(docH, y0 + TILE_PX);
+        if (x0 < visX0) visX0 = x0;
+        if (y0 < visY0) visY0 = y0;
+        if (x1 > visX1) visX1 = x1;
+        if (y1 > visY1) visY1 = y1;
+      }
+      const visW = visX1 - visX0;
+      const visH = visY1 - visY0;
 
-    // Clip to document bounds and draw overview backdrop first (prevents both
-    // blank flashes during fast flings and 0.5px rotated seams between tiles).
-    tileCtx!.beginPath();
-    tileCtx!.rect(0, 0, docW, docH);
-    tileCtx!.clip();
+      tileCtx!.save();
+      tileCtx!.translate(stageW * 0.5 + view.panX, stageH * 0.5 + view.panY);
+      tileCtx!.rotate(view.rotation);
+      tileCtx!.scale(view.scale, view.scale);
+      tileCtx!.translate(-docW * 0.5, -docH * 0.5);
 
-    tileCtx!.imageSmoothingEnabled = view.scale < 2.5;
-    if (overviewReady && overviewCanvas) {
-      tileCtx!.drawImage(overviewCanvas, 0, 0, docW, docH);
-    } else {
-      tileCtx!.fillStyle = "#ffffff";
-      tileCtx!.fillRect(0, 0, docW, docH);
+      tileCtx!.imageSmoothingEnabled = view.scale < 2.5;
+      if (visW > 0 && visH > 0) {
+        if (overviewReady && overviewCanvas) {
+          const sx = overviewCanvas.width / docW;
+          const sy = overviewCanvas.height / docH;
+          tileCtx!.drawImage(
+            overviewCanvas,
+            visX0 * sx,
+            visY0 * sy,
+            visW * sx,
+            visH * sy,
+            visX0,
+            visY0,
+            visW,
+            visH,
+          );
+        } else {
+          tileCtx!.fillStyle = "#ffffff";
+          tileCtx!.fillRect(visX0, visY0, visW, visH);
+        }
+      }
+
+      for (const coord of visible) {
+        const entry = cache.get(tileKey(coord.tx, coord.ty));
+        if (!entry) continue;
+        tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
+      }
+
+      tileCtx!.restore();
     }
-
-    for (const coord of visible) {
-      const entry = cache.get(tileKey(coord.tx, coord.ty));
-      if (!entry) continue;
-      tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
-    }
-
-    tileCtx!.restore();
 
     // Queue missing visible tiles ahead of prefetch tiles; discard obsolete queue from prior pan.
     if (fullCanvasStale) {
@@ -586,18 +615,24 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
   function enterTiledMode(): void {
     if (active) return;
     ensureStageSize();
+    // Always discard any leftover cache from a prior tiled session before slicing fresh tiles.
+    clearCache();
+    overviewReady = false;
     if (!fullCanvasStale) captureOverviewFromSource();
     active = true;
     exitSyncing = false;
-    stage.classList.add("is-tiled-viewport");
     tileCanvas.hidden = false;
     renderNow();
+    stage.classList.add("is-tiled-viewport");
   }
 
   function finishExitTiledMode(): void {
     active = false;
     exitSyncing = false;
-    pendingFetchCoords = [];
+    generation += 1;
+    clearCache();
+    overviewReady = false;
+    fullCanvasStale = false;
     tileCanvas.hidden = true;
     stage.classList.remove("is-tiled-viewport");
   }
@@ -609,14 +644,17 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
       return;
     }
     exitSyncing = true;
+    const myExitGen = generation;
     void source
       .syncFullCanvas()
       .then(() => {
-        fullCanvasStale = false;
-        if (exitSyncing) finishExitTiledMode();
+        if (exitSyncing && myExitGen === generation) {
+          fullCanvasStale = false;
+          finishExitTiledMode();
+        }
       })
       .catch(() => {
-        if (exitSyncing) finishExitTiledMode();
+        if (exitSyncing && myExitGen === generation) finishExitTiledMode();
       });
   }
 
@@ -654,7 +692,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
       if (!active) return false;
       fullCanvasStale = true;
       let offset = 0;
-      let touchedVisible = false;
+      let touchedAny = false;
       for (let i = 0; i + 3 < rects.length; i += 4) {
         const rx = rects[i]!;
         const ry = rects[i + 1]!;
@@ -664,6 +702,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
         if (area <= 0 || offset + area > pixels.length) break;
         const rectBytes = pixels.subarray(offset, offset + area);
         offset += area;
+        touchedAny = true;
 
         const tx0 = Math.floor(rx / TILE_PX);
         const ty0 = Math.floor(ry / TILE_PX);
@@ -694,11 +733,10 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
             entry.ctx.putImageData(patchImage!, ix0 - entry.x, iy0 - entry.y, 0, 0, iw, ih);
             entry.lastUsed = ++useTick;
             syncOverviewTile(entry);
-            touchedVisible = true;
           }
         }
       }
-      if (touchedVisible) scheduleRender();
+      if (touchedAny) scheduleRender();
       return true;
     },
 

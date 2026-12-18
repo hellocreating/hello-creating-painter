@@ -34,6 +34,9 @@ Rust 骨架检查（可选）：`npm run check:rust` / `cargo check --workspace`
 1. 空白画布可用鼠标绘制；有压感笔时 Pointer Events 压感透传。
 2. 工具轨：画笔组（圆头笔 / 铅笔 / 马克笔 / 毛笔 / 速度笔 / 倾斜笔，按钮底部小三角展开）、橡皮（硬 / 软）、填充组（油漆桶 / 线性渐变）、吸管、直线、形状组（矩形 / 圆形）；调色盘（HSV/色轮/RGB/HSL、前景/背景、最近色、右键轮盘按组当前笔刷显示）。每支画笔对应一支引擎 `.myb` 预设（`presetId`），换笔即换引擎预设，不再有 UI 侧 shaping 假参数。标签会写明「吃压力 / 吃速度 / 吃倾斜」，与 `crates/hcp-brush/src/presets.rs` 的 `preset_eats()` 一致。喷笔 / 光晕暂缺对应 `.myb`，等预设文件落地后再上轨。
    - 前景/背景是一枚**叠放圆角色块**（`color/ColorPairSwatches.vue`，右栏与移动卡共用）：前块＝当前编辑槽，后块错位露出；点后块把该色换到前面并选中；「模式」下拉与色块同排。
+   - 笔刷库顶栏参数按钮（叉号左侧）的第一版范围：[`architecture/brush-params-panel.md`](./architecture/brush-params-panel.md)。
+   - 油漆桶和魔棒共用容差条。数值右侧的图标在**当前图层采样**和**全部图层采样**之间切换，默认当前图层。
+   - 选区工具：框选 / 套索 / 魔棒生成 A8 mask；套索是真实多边形与自由手形，不退回包围盒。蚂蚁轮廓从 mask 派生，所以魔棒、反选、Alpha 选区、组合选区和重开工程后也显示真实形状。选区工具条提供新选区 / 加选 / 减选 / 交集与全选；`Shift` / `Alt` / `Shift+Alt` 临时覆盖模式；`⌘/Ctrl+A` 全选、`⌘/Ctrl+D` 取消、`⌘/Ctrl+Shift+I` 反选、`Esc` 取消。选区变化可撤销 / 重做并随工程保存；移动选区内容、复制剪切粘贴、羽化 / 扩展 / 收缩不在本阶段。
    - 粗细行左侧是**直径预览**（`ui/brush-size-preview.ts`，移植 inkmesh）：白纸条内空心圆随粗细缩放，橡皮转虚线；填充/渐变/吸管不显示该条。
    - 手机、平板，以及窄于等于 900px 的电脑窗口（`data-chrome="float"`）右栏隐藏，改用画布右上角合集下方的 Sketchbook 式浮窗：调色按钮（前景/背景分色块、圆角）默认折叠，点开向下弹出调色卡（前景/背景、取色模式、取色盘、粗细预览、最近色）；点画布或 Esc 收起。调色卡与图层抽屉都是半透明玻璃底（`backdrop-filter: blur(12px)`），高度不超过屏幕 55%。
 3. 图层（Sketchbook 式两级）：列表行只放**概览**（实时缩略图）、显隐眼睛、锁定角标、名称与不透明度百分比；点行＝选中该层，再次点当前层的概览＝弹出浮动**次级菜单**（重命名、上移／下移、向下合并、清空、删除、锁定、显隐、不透明度滑杆）；Esc／点外部／再点概览收起。缩略图由引擎 `layerThumbnail()` 提供（core 从 wasm 取图层像素降采样，stub 直接按草图重绘）。
@@ -57,7 +60,7 @@ Rust 骨架检查（可选）：`npm run check:rust` / `cargo check --workspace`
    - 画笔 / 橡皮 / 光晕 / 喷笔 / 直线 / 形状下，在画布上按住约 **1.5s** 且几乎不动会临时吸管取色（放大镜 + 十字准心 + 新旧色环），松手吸色并回到原工具、不留笔画；移动超过约 8px 按正常起笔。短点仍落一个点。左侧栏选中吸管时无需长按，按下即出放大镜、拖动预览、松手确认。填充、渐变、抓手、缩放不进入长按模式。
    - 缩放到 8x / 2% 时画布不会丢出舞台（pan 钳制），`0` 键恢复适配；保存 / 导出仍为完整文档尺寸。
 8. 手机和平板拇指区与手势：顶栏不再放撤销 / 重做，改到画布左下（让开工具轨）的两颗 46px 按钮；两指点按＝撤销、三指点按＝重做、四指点按＝隐藏 / 显示界面；点按判定为首指到末指 <300ms 且各指位移 <10px，与捏合互斥。
-   - 隐藏界面（「全屏」按钮或四指点按）：顶栏 / 左右栏 / 浮窗淡出、网格塌到 0，画布拿到整宽，左下角留「显示界面」角标退出；退出后重新适配画布。
+   - 全屏（设置菜单里的「全屏」）：进入浏览器全屏并收起顶栏 / 左右栏 / 浮窗，画布拿到整宽，左下角留「显示界面」角标；Esc、系统退出或角标都会回到进入前的界面。Chrome、Edge、Safari（含 iPad）、华为浏览器走 Fullscreen API，旧 Safari 走 webkit 前缀。iPhone 上的 Safari 不提供页面全屏，按钮仍收起界面。四指点按只收起界面，不请求浏览器全屏。
    - 双指撤销后三指重做仍有效：取消的笔画不再清空重做栈。
 
 ### 图库（P2.5 Web）
@@ -119,7 +122,7 @@ Rust 骨架检查（可选）：`npm run check:rust` / `cargo check --workspace`
 
 ## 许可注意
 
-`apps/app-web/src/vendor/ink-ui`（设计令牌与工作区视觉）来自 [baitang-bt/inkmesh](https://github.com/baitang-bt/inkmesh)；复制时上游无 LICENSE，商用分发前须澄清。笔刷引擎包 `packages/brush-engine-ink` 已于 2026-12-14 删除，产品笔刷只走 `crates/hcp-brush`（hokusai，MIT/Apache-2.0）。
+`apps/app-web/src/vendor/ink-ui`（设计令牌与工作区视觉）来自 [baitang-bt/inkmesh](https://github.com/baitang-bt/inkmesh)；inkmesh 同为 baitang_bt 作品，相关文件随本仓按 MPL-2.0 发布。笔刷引擎包 `packages/brush-engine-ink` 已于 2026-12-14 删除，产品笔刷只走 `crates/hcp-brush`（hokusai，MIT/Apache-2.0）。
 
 ## 下一步
 

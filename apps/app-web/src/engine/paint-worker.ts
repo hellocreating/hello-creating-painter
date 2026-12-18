@@ -15,10 +15,16 @@ import init, {
   core_export_psd,
   core_frame,
   core_frame_rect,
+  core_frame_thumb,
   core_last_dirty,
   core_selection_info,
+  core_selection_all,
+  core_selection_outline,
   core_set_brush,
+  core_set_feel,
   core_set_tolerance,
+  core_set_sample_all_layers,
+  core_set_selection_mode,
   core_layer,
   core_layer_rgba,
   core_layer_thumb,
@@ -35,6 +41,7 @@ import init, {
   core_stroke_batch,
   core_undo,
   core_undo_label,
+  file_hcpcan_read_document_bytes,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 
@@ -71,6 +78,7 @@ export type WorkerRequest =
   | { id: number; op: "lastDirty" }
   | { id: number; op: "frame" }
   | { id: number; op: "frameRect"; x: number; y: number; width: number; height: number }
+  | { id: number; op: "frameThumb"; maxSize: number }
   | { id: number; op: "frameTiles"; rects: number[] }
   | { id: number; op: "layer"; command: string }
   | { id: number; op: "undo" }
@@ -80,17 +88,30 @@ export type WorkerRequest =
   | { id: number; op: "paperHex" }
   | { id: number; op: "documentExport" }
   | { id: number; op: "documentImport"; bytes: Uint8Array }
+  | { id: number; op: "documentImportHcpcan"; zipBytes: Uint8Array }
   | { id: number; op: "loadRgba"; bytes: Uint8Array }
   | { id: number; op: "layerRgba"; idKey: string }
   | { id: number; op: "layerThumb"; idKey: string; maxSize: number }
   | { id: number; op: "selectionInfo" }
   | { id: number; op: "selectionMask" }
+  | { id: number; op: "selectionOutline" }
+  | { id: number; op: "selectionAll" }
   | { id: number; op: "selectionInvert" }
   | { id: number; op: "selectionClear" }
   | { id: number; op: "selectionPolygon"; points: string }
   | { id: number; op: "view"; state: string; command: string }
   | { id: number; op: "setBrush"; presetId: string }
+  | {
+      id: number;
+      op: "setFeel";
+      posSmoothing: number;
+      pressureSmoothing: number;
+      startTaper: number;
+      endTaper: number;
+    }
   | { id: number; op: "setTolerance"; value: number }
+  | { id: number; op: "setSampleAllLayers"; allLayers: boolean }
+  | { id: number; op: "setSelectionMode"; mode: number }
   | { id: number; op: "history"; delta: number }
   | { id: number; op: "exportPsd" }
   | { id: number; op: "documentExportDraft" };
@@ -208,8 +229,21 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "setBrush":
         return { id: msg.id, ok: true, result: core_set_brush(msg.presetId) };
+      case "setFeel":
+        return {
+          id: msg.id,
+          ok: true,
+          result: core_set_feel(
+            msg.posSmoothing,
+            msg.pressureSmoothing,
+            msg.startTaper,
+            msg.endTaper,
+          ),
+        };
       case "setTolerance":
         return { id: msg.id, ok: true, result: core_set_tolerance(msg.value) };
+      case "setSampleAllLayers":
+        return { id: msg.id, ok: true, result: core_set_sample_all_layers(msg.allLayers) };
       case "history": {
         let moved = 0;
         if (msg.delta < 0) {
@@ -239,6 +273,10 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         const copy = Uint8Array.from(core_frame_rect(msg.x, msg.y, msg.width, msg.height));
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
+      case "frameThumb": {
+        const copy = Uint8Array.from(core_frame_thumb(msg.maxSize));
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
       case "frameTiles": {
         const packed = packTiles(msg.rects);
         return {
@@ -266,6 +304,21 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "documentImport":
         return { id: msg.id, ok: true, result: core_document_import(msg.bytes) };
+      case "documentImportHcpcan": {
+        const hcpd = file_hcpcan_read_document_bytes(msg.zipBytes);
+        if (!hcpd.length) {
+          return { id: msg.id, ok: false, error: "工程包缺少文档快照" };
+        }
+        let width = 0;
+        let height = 0;
+        if (hcpd.byteLength >= 13) {
+          const view = new DataView(hcpd.buffer, hcpd.byteOffset, hcpd.byteLength);
+          width = view.getUint32(5, true);
+          height = view.getUint32(9, true);
+        }
+        const ok = core_document_import(hcpd);
+        return { id: msg.id, ok: true, result: { ok, width, height } };
+      }
       case "loadRgba":
         return { id: msg.id, ok: true, result: core_load_rgba(msg.bytes) };
       case "layerRgba": {
@@ -282,12 +335,18 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         const copy = Uint8Array.from(core_selection_mask());
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
+      case "selectionOutline":
+        return { id: msg.id, ok: true, result: core_selection_outline() };
+      case "selectionAll":
+        return { id: msg.id, ok: true, result: core_selection_all() };
       case "selectionInvert":
         return { id: msg.id, ok: true, result: core_selection_invert() };
       case "selectionClear":
         return { id: msg.id, ok: true, result: core_selection_clear() };
       case "selectionPolygon":
         return { id: msg.id, ok: true, result: core_selection_polygon(msg.points) };
+      case "setSelectionMode":
+        return { id: msg.id, ok: true, result: core_set_selection_mode(msg.mode) };
       case "view":
         return { id: msg.id, ok: true, result: view_command(msg.state, msg.command) };
       default:

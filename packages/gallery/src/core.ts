@@ -11,6 +11,10 @@ import init, {
   file_decode_abcbru,
   file_hcpcan,
   file_hcpcan_create_draft,
+  file_hcpcan_last_sha256,
+  file_hcpcan_put_document_bytes,
+  file_hcpcan_read_document_bytes,
+  file_hcpcan_read_manifest,
   file_psd,
   file_psd_last_error,
   file_psd_to_hcpd,
@@ -118,9 +122,50 @@ export function createHcpcanDraft(
   height: number,
   background: string,
   hcpdBytes: Uint8Array,
+  savedAt = "",
 ): Uint8Array {
   assertReady();
-  return file_hcpcan_create_draft(docId, width, height, background, hcpdBytes);
+  return file_hcpcan_create_draft(docId, width, height, background, savedAt, hcpdBytes);
+}
+
+/** Binary project save: updates `manifest.json` + replaces `document.hcpd` without base64. */
+export function putHcpcanDocumentBytes(options: {
+  existingZip?: Uint8Array | null;
+  docId: string;
+  width: number;
+  height: number;
+  background: string;
+  savedAt: string;
+  head?: number | null;
+  hcpdBytes: Uint8Array;
+}): { zip: Uint8Array; docSha256: string } {
+  assertReady();
+  const existing = options.existingZip ?? new Uint8Array();
+  const head = options.head != null && options.head >= 0 ? BigInt(Math.trunc(options.head)) : -1n;
+  const zip = file_hcpcan_put_document_bytes(
+    existing,
+    options.docId,
+    options.width,
+    options.height,
+    options.background,
+    options.savedAt,
+    head,
+    options.hcpdBytes,
+  );
+  if (!zip.length) throw new Error("写入工程包失败");
+  return { zip, docSha256: file_hcpcan_last_sha256() };
+}
+
+/** Extracts ONLY `document.hcpd` from a `.hcpcan` zip without inflating `ops.jsonl`. */
+export function readHcpcanDocumentBytes(zip: Uint8Array): Uint8Array {
+  assertReady();
+  return file_hcpcan_read_document_bytes(zip);
+}
+
+/** Extracts ONLY `manifest.json` from a `.hcpcan` zip without inflating `document.hcpd`. */
+export function readHcpcanManifest(zip: Uint8Array): string {
+  assertReady();
+  return file_hcpcan_read_manifest(zip);
 }
 
 /** Encodes or decodes a PSD subset for import/export (not default save). */

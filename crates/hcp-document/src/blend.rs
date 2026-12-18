@@ -26,6 +26,10 @@ pub enum BlendMode {
     Saturation,
     Color,
     Luminosity,
+    LinearBurn,
+    LinearDodge,
+    DarkerColor,
+    LighterColor,
 }
 
 impl BlendMode {
@@ -48,6 +52,10 @@ impl BlendMode {
             "saturation" => Self::Saturation,
             "color" => Self::Color,
             "luminosity" => Self::Luminosity,
+            "linear-burn" => Self::LinearBurn,
+            "linear-dodge" => Self::LinearDodge,
+            "darker-color" => Self::DarkerColor,
+            "lighter-color" => Self::LighterColor,
             _ => return None,
         })
     }
@@ -71,6 +79,10 @@ impl BlendMode {
             Self::Saturation => "saturation",
             Self::Color => "color",
             Self::Luminosity => "luminosity",
+            Self::LinearBurn => "linear-burn",
+            Self::LinearDodge => "linear-dodge",
+            Self::DarkerColor => "darker-color",
+            Self::LighterColor => "lighter-color",
         }
     }
 }
@@ -144,6 +156,18 @@ fn channel_blend(cb: f32, cs: f32, channel: usize, src: [u8; 4], dst: &[u8], mod
         BlendMode::SoftLight => soft_light(cb, cs),
         BlendMode::Difference => (cb - cs).abs(),
         BlendMode::Exclusion => cb + cs - 2.0 * cb * cs,
+        BlendMode::LinearBurn => (cb + cs - 1.0).max(0.0),
+        BlendMode::LinearDodge => (cb + cs).min(1.0),
+        BlendMode::DarkerColor => {
+            let cs_rgb = rgb_unit(src);
+            let cb_rgb = [dst[0] as f32 / 255.0, dst[1] as f32 / 255.0, dst[2] as f32 / 255.0];
+            if lum(cs_rgb) < lum(cb_rgb) { cs } else { cb }
+        }
+        BlendMode::LighterColor => {
+            let cs_rgb = rgb_unit(src);
+            let cb_rgb = [dst[0] as f32 / 255.0, dst[1] as f32 / 255.0, dst[2] as f32 / 255.0];
+            if lum(cs_rgb) > lum(cb_rgb) { cs } else { cb }
+        }
         BlendMode::Hue | BlendMode::Saturation | BlendMode::Color | BlendMode::Luminosity => {
             let cs_rgb = rgb_unit(src);
             let cb_rgb = [dst[0] as f32 / 255.0, dst[1] as f32 / 255.0, dst[2] as f32 / 255.0];
@@ -234,4 +258,37 @@ fn set_sat(rgb: [f32; 3], target: f32) -> [f32; 3] {
     }
     out[min_i] = 0.0;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extended_blend_modes_parse_and_compute() {
+        for name in ["linear-burn", "linear-dodge", "darker-color", "lighter-color"] {
+            let parsed = BlendMode::parse(name).expect("blend mode should parse");
+            assert_eq!(parsed.as_str(), name);
+        }
+        // Linear Dodge adds channels (glow / add).
+        let mut dst = [100u8, 120, 50, 255];
+        blend_pixel(&mut dst, [100, 150, 80, 255], 255, BlendMode::LinearDodge);
+        assert_eq!(dst, [200, 255, 130, 255]);
+
+        // Linear Burn darkens linearly: cb + cs - 1.
+        let mut dst2 = [200u8, 100, 180, 255];
+        blend_pixel(&mut dst2, [150, 100, 200, 255], 255, BlendMode::LinearBurn);
+        assert_eq!(dst2[1], 0);
+        assert!(dst2[0] > 80 && dst2[0] < 110);
+
+        // DarkerColor picks the lower-luminance whole pixel without mixing channels.
+        let mut dst3 = [220u8, 220, 220, 255];
+        blend_pixel(&mut dst3, [40, 200, 30, 255], 255, BlendMode::DarkerColor);
+        assert_eq!(dst3, [40, 200, 30, 255]);
+
+        // LighterColor keeps the higher-luminance whole pixel.
+        let mut dst4 = [220u8, 220, 220, 255];
+        blend_pixel(&mut dst4, [40, 200, 30, 255], 255, BlendMode::LighterColor);
+        assert_eq!(dst4, [220, 220, 220, 255]);
+    }
 }

@@ -9,7 +9,8 @@
  * pointer on the canvas means, and tells the host when a view or a stroke settled.
  */
 
-import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
+import type { BrushEngine, BrushTool, PointerSample, SelectionMode } from "@hcp/brush-api";
+import { feelSettings } from "./feel-settings";
 import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
 import type { CanvasViewportHandle } from "./viewport";
@@ -26,13 +27,10 @@ const PAINT_DODGE_TOOLS = new Set<BrushTool>([
 ]);
 
 /** Paint tools that yield to a still long-press and sample a colour instead. */
-const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
-  "brush",
-  "eraser",
-  "line",
-  "rect",
-  "ellipse",
-]);
+const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>(["brush", "eraser"]);
+
+/** Drag-preview shape tools whose intermediate coalesced samples can collapse to the tip. */
+const SHAPE_PREVIEW_TOOLS = new Set<BrushTool>(["line", "rect", "ellipse", "gradient"]);
 /**
  * Still hold that becomes an eyedropper instead of a dot.
  * Long enough, and tight enough, that a pause at the start of a stroke
@@ -41,6 +39,8 @@ const LONG_PRESS_PICK_TOOLS = new Set<BrushTool>([
 const HOLD_PICK_MS = 700;
 /** Movement past this (CSS px) means the user is drawing, not sampling. */
 const HOLD_PICK_SLOP = 4;
+/** Tighter slop for stylus tips so short strokes start with minimal deadzone. */
+const HOLD_PICK_SLOP_PEN = 2;
 /** A drag smaller than this on either side stays a click-to-zoom. */
 const ZOOM_MARQUEE_MIN_PX = 8;
 
@@ -86,6 +86,8 @@ export type CanvasPointerDeps = {
    * stage. The engine tool can lag behind the rail after a colour pick.
    */
   paintTool(): BrushTool | null;
+  /** Persistent mode for the next selection gesture. */
+  selectionMode(): SelectionMode;
 };
 
 export type CanvasPointerHandle = {
@@ -222,11 +224,27 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       pointerId: event.pointerId,
     };
     // Device pressure runs through the user's curve (or a full press when off).
-    if (event.pressure > 0) sample.pressure = mapPressure(event.pressure);
+    // Preserve explicit 0 on stylus pen-up so lifting the nib tapers cleanly.
+    if (event.pointerType === "pen") {
+      sample.pressure = event.pressure > 0 ? mapPressure(event.pressure) : 0;
+    } else if (event.pressure > 0) {
+      sample.pressure = mapPressure(event.pressure);
+    }
     if ("tiltX" in event) sample.tiltX = event.tiltX;
     if ("tiltY" in event) sample.tiltY = event.tiltY;
     if (Number.isFinite(event.timeStamp)) sample.time = event.timeStamp;
     return sample;
+  }
+
+  /**
+   * Applies the persistent selection mode with the usual modifier override:
+   * Shift adds, Alt subtracts, and Shift+Alt intersects for this gesture only.
+   */
+  function effectiveSelectionMode(event: PointerEvent): SelectionMode {
+    if (event.shiftKey && event.altKey) return "intersect";
+    if (event.altKey) return "subtract";
+    if (event.shiftKey) return "add";
+    return deps.selectionMode();
   }
 
   /**
@@ -388,9 +406,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     selectDrag = null;
     clearSelectMarquee();
     if (event.type === "pointercancel") return;
-    const width = Math.abs(event.clientX - drag.x);
-    const height = Math.abs(event.clientY - drag.y);
-    if (width < 4 || height < 4) return;
+    // A click (no drag) submits an empty rectangle. Replace mode deselects;
+    // the other selection modes treat an empty mask as a no-op.
     const x0 = Math.min(drag.x, event.clientX);
     const y0 = Math.min(drag.y, event.clientY);
     const x1 = Math.max(drag.x, event.clientX);
@@ -503,10 +520,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
 
-    // Box select is a screen rectangle. Its corners are stored in document
-    // space on release, so the outline turns with the canvas afterwards.
+    // Box select is a screen rectangle. Its corners become a document-space
+    // mask on release, so the outline turns with the canvas afterwards.
     if (event.button === 0 && engine.getParams().tool === "selectRect" && engine.selectViewRect) {
       event.preventDefault();
+      engine.setSelectionMode?.(effectiveSelectionMode(event));
       selectDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
       queueSelectMarquee(event.clientX, event.clientY);
       capturePointer(event.currentTarget, event.pointerId);
@@ -531,7 +549,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     event.preventDefault();
     capturePointer(event.currentTarget, event.pointerId);
     const tool = engine.getParams().tool;
-    if (LONG_PRESS_PICK_TOOLS.has(tool)) {
+    if (LONG_PRESS_PICK_TOOLS.has(tool) && feelSettings.longPressEyedropper) {
       // Delay the stroke so a still hold can sample colour instead of dotting.
       const sample = downSample;
       const pointerId = event.pointerId;
@@ -559,6 +577,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
     activePointerId = event.pointerId;
     drawing = true;
+    if (tool === "selectLasso" || tool === "selectWand") {
+      engine.setSelectionMode?.(effectiveSelectionMode(event));
+    }
     if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
     engine.beginStroke(downSample);
     trackPaintDodge(event);
@@ -611,7 +632,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
       const tip = coalesced[coalesced.length - 1] ?? event;
       const moved = Math.hypot(tip.clientX - armed.x, tip.clientY - armed.y);
-      if (moved < HOLD_PICK_SLOP) {
+      const slop = event.pointerType === "pen" ? HOLD_PICK_SLOP_PEN : HOLD_PICK_SLOP;
+      if (moved < slop) {
         // Keep the samples that a later hold or a short tap should use.
         armed.samples.push(...incoming);
         return;
@@ -629,6 +651,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (toolPicking || engine.getParams().tool === "eyedropper") {
       // Keep resampling under the tip. The eyedropper does not paint a stroke.
       sampleColor(sampleFromEvent(event));
+      return;
+    }
+    const activeTool = engine.getParams().tool;
+    if (SHAPE_PREVIEW_TOOLS.has(activeTool)) {
+      // Shapes only depend on start + latest endpoint; skip expanding coalesced sub-events.
+      engine.addSample(sampleFromEvent(event));
+      trackPaintDodge(event);
       return;
     }
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
@@ -729,10 +758,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const samples = press.samples;
       const dot = samples[samples.length - 1];
       if (!dot) return;
+      const upSample = sampleFromEvent(event);
       drawing = true;
       if (samples.length > 1) drawSamples(samples);
       else engine.beginStroke(dot);
-      engine.endStroke(dot);
+      engine.endStroke(samples.length > 1 ? upSample : dot);
       drawing = false;
       deps.commitEdit();
       // Paint strokes already refresh undo via commitEdit; skip full syncToolbar

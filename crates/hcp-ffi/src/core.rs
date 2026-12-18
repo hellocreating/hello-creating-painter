@@ -10,9 +10,9 @@
 
 use std::sync::Mutex;
 
-use hcp_brush::{Phase, Sample, Session, Tool};
+use hcp_brush::{FeelConfig, Phase, Sample, Session, Tool};
 
-use super::{read_text, write_out, HCP_BAD_INPUT, HCP_OK, HCP_REJECTED};
+use super::{read_bytes, read_text, write_out, HCP_BAD_INPUT, HCP_OK, HCP_REJECTED};
 
 static CORE: Mutex<Option<Session>> = Mutex::new(None);
 
@@ -53,6 +53,54 @@ pub unsafe extern "C" fn hcp_core_set_brush(ptr: *const u8, len: usize) -> i32 {
     match with_session(|session| session.set_brush(&id)) {
         Some(true) => HCP_OK,
         Some(false) => HCP_BAD_INPUT,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Registers or replaces a seamless 8-bit PNG grain texture by UTF-8 `grain_id`.
+///
+/// # Safety
+/// `id_ptr` and `png_ptr` must be readable for `id_len` / `png_len` bytes when non-null.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_register_grain_png(
+    id_ptr: *const u8,
+    id_len: usize,
+    png_ptr: *const u8,
+    png_len: usize,
+) -> i32 {
+    let Some(id) = read_text(id_ptr, id_len) else {
+        return HCP_BAD_INPUT;
+    };
+    let Some(png) = read_bytes(png_ptr, png_len) else {
+        return HCP_BAD_INPUT;
+    };
+    match with_session(|session| session.register_grain_png(&id, png).is_ok()) {
+        Some(true) => HCP_OK,
+        _ => HCP_BAD_INPUT,
+    }
+}
+
+/// Updates stroke feel settings (position smoothing, pressure smoothing, taper),
+/// each clamped into 0.0..=1.0.
+///
+/// # Safety
+/// No pointers. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_set_feel(
+    pos_smoothing: f32,
+    pressure_smoothing: f32,
+    start_taper: f32,
+    end_taper: f32,
+) -> i32 {
+    match with_session(|session| {
+        session.set_feel(FeelConfig {
+            pos_smoothing,
+            pressure_smoothing,
+            start_taper,
+            end_taper,
+        });
+    }) {
+        Some(()) => HCP_OK,
         None => HCP_BAD_INPUT,
     }
 }
@@ -402,6 +450,36 @@ pub unsafe extern "C" fn hcp_core_frame_rect(
     unsafe { write_out(&bytes, out_ptr, out_len, needed) }
 }
 
+/// Writes a downsampled composited RGBA thumbnail fitting within `max_size`:
+/// `[width_u32_le, height_u32_le, rgba...]`. Matches wasm `core_frame_thumb`.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_frame_thumb(
+    max_size: u32,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| {
+        let Some((w, h, rgba)) = session.frame_thumb_rgba(max_size) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(8 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        out
+    }) else {
+        return HCP_BAD_INPUT;
+    };
+    if bytes.is_empty() {
+        return HCP_BAD_INPUT;
+    }
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
 /// Writes the undo label for the next undo, or empty when the stack is empty.
 ///
 /// # Safety
@@ -498,6 +576,89 @@ pub unsafe extern "C" fn hcp_core_selection_info(
         return HCP_BAD_INPUT;
     };
     unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
+}
+
+/// Selection boundary JSON `{ "loops": [[x, y, ...], ...] }` derived from the mask.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_outline(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(text) = with_session(|session| session.selection_outline_json()) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
+}
+
+/// Sets how the next selection gesture combines with the current selection.
+/// Codes: 0 replace, 1 add, 2 subtract, 3 intersect.
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_set_selection_mode(mode: u32) -> i32 {
+    match with_session(|session| {
+        session.set_selection_mode(hcp_brush::SelectionMode::from_code(mode));
+        true
+    }) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Selects the whole canvas.
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_all() -> i32 {
+    match with_session(|session| session.select_all()) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Selects a view-aligned rectangle. `points` is eight `x,y` document-pixel values.
+///
+/// # Safety
+/// `points` must be readable for `points_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_quad(points_ptr: *const u8, points_len: usize) -> i32 {
+    let Some(points) = (unsafe { read_text(points_ptr, points_len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let mut nums = [0.0f32; 8];
+    let mut count = 0usize;
+    for part in points.split(',') {
+        if count >= 8 {
+            break;
+        }
+        let Ok(value) = part.trim().parse::<f32>() else {
+            return HCP_BAD_INPUT;
+        };
+        nums[count] = value;
+        count += 1;
+    }
+    if count != 8 {
+        return HCP_BAD_INPUT;
+    }
+    let quad = [
+        (nums[0], nums[1]),
+        (nums[2], nums[3]),
+        (nums[4], nums[5]),
+        (nums[6], nums[7]),
+    ];
+    match with_session(|session| session.select_view_rect(quad)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
 }
 
 /// Full A8 selection mask, or empty when none.

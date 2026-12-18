@@ -10,6 +10,7 @@
  * each Vue surface registers its imperative handle in `apis` on mount.
  */
 import { reactive } from "vue";
+import type { SelectionMode } from "@hcp/brush-api";
 import { getToolGroups, resolveActiveEntryId, resolveGroupEntryId } from "../tools/tool-set";
 import type { LayerOps, LayerPanelCapabilities, LayerView } from "../layers/layer-types";
 import {
@@ -19,6 +20,30 @@ import {
   type PopupPickerShape,
 } from "../color/color-settings";
 import type { ColorPairSnapshot, ColorSlot } from "../color/color-pair-state";
+
+const SELECTION_MODE_KEY = "hcp-selection-mode-v1";
+
+/** Reads the remembered selection mode. Unknown or blocked storage falls back to replace. */
+function loadSelectionMode(): SelectionMode {
+  try {
+    const raw = window.localStorage.getItem(SELECTION_MODE_KEY);
+    if (raw === "add" || raw === "subtract" || raw === "intersect" || raw === "replace") {
+      return raw;
+    }
+  } catch {
+    // Private mode can block storage; the session default still works.
+  }
+  return "replace";
+}
+
+/** Persists the selection mode; storage failures keep the in-memory value. */
+export function storeSelectionMode(mode: SelectionMode): void {
+  try {
+    window.localStorage.setItem(SELECTION_MODE_KEY, mode);
+  } catch {
+    // The in-memory value still applies until reload.
+  }
+}
 
 /** Imperative surface of the Vue tool rail, used by the chrome shelf. */
 export type RailApi = {
@@ -36,6 +61,16 @@ export type LibraryApi = {
   startExport(): void;
   /** Repaints cards after a brush package is imported. */
   refresh(): void;
+};
+
+/** Imperative surface of the Vue brush parameter panel. */
+export type BrushParamsApi = {
+  open(): void;
+  close(): void;
+  toggle(): void;
+  isOpen(): boolean;
+  /** Re-measures placement when the brush library opens or closes. */
+  reposition(): void;
 };
 
 /** Imperative surface of one Vue layer strip (dock pane or mobile drawer). */
@@ -109,8 +144,16 @@ export function createBoardBridge() {
     ) as Record<string, string>,
     /** Brush diameter in px; the dock slider writes, the engine reads. */
     brushSize: 8,
+    /** Brush stroke opacity in 0.01–1; mirrored between O slider, params panel, and engine. */
+    brushOpacity: 1,
+    /** Whether the brush parameter panel is currently visible. */
+    brushParamsOpen: false,
     /** Fill and magic-wand colour distance, 1–255. */
     tolerance: 32,
+    /** True when fill and magic wand sample every visible layer. Default is the current layer. */
+    sampleAllLayers: false,
+    /** How the next selection gesture combines with the current selection. */
+    selectionMode: loadSelectionMode(),
     /** Bumped when `.abcbru` presets register, so rail/library re-derive. */
     presetsVersion: 0,
     /** Layer snapshot (bottom → top) the strips render; the controller pushes. */
@@ -144,8 +187,16 @@ export function createBoardBridge() {
   const actions = reactive({
     selectEntry: undefined as ((entryId: string) => void) | undefined,
     applySize: undefined as ((size: number) => void) | undefined,
+    /** Writes brush stroke opacity (0.01–1) into the engine and edge slider. */
+    applyOpacity: undefined as ((opacity: number) => void) | undefined,
     /** Writes fill / wand tolerance (1–255) into the engine. */
     applyTolerance: undefined as ((tolerance: number) => void) | undefined,
+    /** Switches fill / wand sampling between the current layer and every visible layer. */
+    applySampleAllLayers: undefined as ((allLayers: boolean) => void) | undefined,
+    /** Writes the next selection gesture's combine mode. */
+    applySelectionMode: undefined as ((mode: SelectionMode) => void) | undefined,
+    /** Selects the whole canvas. */
+    selectAll: undefined as (() => void) | undefined,
     /** Undoes one step. Used by the customizable canvas corners. */
     undo: undefined as (() => void) | undefined,
     /** Redoes one step. Used by the customizable canvas corners. */
@@ -166,6 +217,8 @@ export function createBoardBridge() {
   const apis = reactive({
     rail: undefined as RailApi | undefined,
     library: undefined as LibraryApi | undefined,
+    /** Floating brush parameter panel; registered by BrushParamsPanel.vue. */
+    brushParams: undefined as BrushParamsApi | undefined,
     /** Every mounted layer strip; both detail menus close together. */
     layerStrips: [] as LayerStripApi[],
     /** Right-click radial palette; registered by PopupPalette.vue. */

@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Re:Earth and contributors
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 //! Pixel blending — port of libmypaint's `brushmodes.c`.
 //!
 //! Coordinate / color conventions:
@@ -147,6 +152,20 @@ fn rr_at_aa(
 ///
 /// This is the function `TiledSurface::draw_dab` defaults to.
 pub fn draw_dab_default<S: TiledSurface + ?Sized>(surface: &mut S, dab: &Dab) -> bool {
+    draw_dab_with_mask_filter::<S, fn(i32, i32, u32, f32) -> u32>(surface, dab, None)
+}
+
+/// Renders one dab with an optional world-coordinate mask modulator
+/// `(wx, wy, mask_fix15, dab_opaque) -> modulated_mask_fix15` for paper grain.
+pub fn draw_dab_with_mask_filter<S, F>(
+    surface: &mut S,
+    dab: &Dab,
+    mut mask_filter: Option<F>,
+) -> bool
+where
+    S: TiledSurface + ?Sized,
+    F: FnMut(i32, i32, u32, f32) -> u32,
+{
     // libmypaint's draw_dab_internal rejects degenerate dabs outright —
     // mirror that so low-pressure ramps don't lay down a sub-pixel "smear"
     // hokusai used to render as a linear falloff. Without the hardness ≤ 0
@@ -255,6 +274,19 @@ pub fn draw_dab_default<S: TiledSurface + ?Sized>(surface: &mut S, dab: &Dab) ->
                 sn,
                 r_aa_start,
             );
+            if let Some(ref mut filter) = mask_filter {
+                let wx0 = tx * TILE_SIZE as i32;
+                let wy0 = ty * TILE_SIZE as i32;
+                mask_entries.retain_mut(|entry| {
+                    entry.2 = filter(
+                        wx0 + entry.0 as i32,
+                        wy0 + entry.1 as i32,
+                        entry.2,
+                        opaque_f,
+                    );
+                    entry.2 > 0
+                });
+            }
             if mask_entries.is_empty() {
                 continue;
             }

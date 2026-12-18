@@ -52,7 +52,7 @@
             "inputs": {}
         }, 
         "dabs_per_actual_radius": {
-            "base_value": 5.0, 
+            "base_value": 3.0, 
             "inputs": {}
         }, 
         "dabs_per_basic_radius": {
@@ -88,7 +88,7 @@
             "inputs": {}
         }, 
         "offset_by_random": {
-            "base_value": 1.6, 
+            "base_value": 0.9, 
             "inputs": {
                 "pressure": [
                     [
@@ -97,7 +97,7 @@
                     ], 
                     [
                         1.0, 
-                        -1.4
+                        -0.75
                     ]
                 ]
             }
@@ -116,11 +116,15 @@
                 "pressure": [
                     [
                         0, 
-                        0
+                        -0.15
+                    ], 
+                    [
+                        0.5, 
+                        0.25
                     ], 
                     [
                         1.0, 
-                        0.4
+                        0.55
                     ]
                 ]
             }
@@ -150,14 +154,29 @@
         }, 
         "radius_logarithmic": {
             "base_value": 0.7, 
-            "inputs": {}
+            "inputs": {
+                "pressure": [
+                    [
+                        0.0, 
+                        0.0
+                    ], 
+                    [
+                        0.4, 
+                        0.45
+                    ], 
+                    [
+                        1.0, 
+                        0.8
+                    ]
+                ]
+            }
         }, 
         "restore_color": {
             "base_value": 0.0, 
             "inputs": {}
         }, 
         "slow_tracking": {
-            "base_value": 2.0, 
+            "base_value": 0.0, 
             "inputs": {}
         }, 
         "slow_tracking_per_dab": {

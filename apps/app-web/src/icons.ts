@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2013-2023 Cole Bemis
+// SPDX-FileCopyrightText: Lucide Contributors
 //
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: MPL-2.0 AND ISC AND MIT
 
 /**
  * Tool / chrome icons.
@@ -27,6 +29,11 @@ export const SVG_PAINT_BUCKET = lucideSvgHtml(
 /** Lucide spray-can — aerosol + mist dots. */
 export const SVG_SPRAY_CAN = lucideSvgHtml(
   `<path d="M3 3h.01"/><path d="M7 5h.01"/><path d="M11 7h.01"/><path d="M3 7h.01"/><path d="M7 9h.01"/><path d="M3 11h.01"/><rect width="4" height="4" x="15" y="5"/><path d="m19 9 2 2v10c0 .6-.4 1-1 1h-6c-.6 0-1-.4-1-1V11l2-2"/><path d="m13 14 8-2"/><path d="m13 19 8-2"/>`,
+);
+
+/** Lucide droplet — watercolor / wet blender. */
+export const SVG_DROPLET = lucideSvgHtml(
+  `<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>`,
 );
 
 /** Lucide eraser. */
@@ -361,6 +368,60 @@ const MATERIAL_SVG: Record<string, string> = {
   image: SVG_IMAGE,
   drive_file_move: SVG_FOLDER_MOVE,
   restore_from_trash: SVG_RESTORE,
+  lock_open: lucideSvgHtml(
+    `<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>`,
+  ),
+  content_copy: lucideSvgHtml(
+    `<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`,
+  ),
+  flip_horizontal: lucideSvgHtml(
+    `<path d="M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3"/><path d="M12 20v2"/><path d="M12 14v2"/><path d="M12 8v2"/><path d="M12 2v2"/>`,
+  ),
+  flip_vertical: lucideSvgHtml(
+    `<path d="M21 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3"/><path d="M4 12H2"/><path d="M10 12H8"/><path d="M16 12h-2"/><path d="M22 12h-2"/>`,
+  ),
+  alpha_lock: lucideSvgHtml(
+    `<rect width="18" height="18" x="3" y="3" rx="2"/><rect width="6" height="6" x="3" y="3" fill="currentColor" stroke="none"/><rect width="6" height="6" x="15" y="3" fill="currentColor" stroke="none"/><rect width="6" height="6" x="9" y="9" fill="currentColor" stroke="none"/><rect width="6" height="6" x="3" y="15" fill="currentColor" stroke="none"/><rect width="6" height="6" x="15" y="15" fill="currentColor" stroke="none"/>`,
+  ),
+  clipping_mask: lucideSvgHtml(
+    `<polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>`,
+  ),
+  reference_layer: lucideSvgHtml(
+    `<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>`,
+  ),
+  select_alpha: SVG_SELECT_RECT,
+  fill_layer: SVG_PAINT_BUCKET,
+  stamp_visible: lucideSvgHtml(
+    `<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="M12 12v6"/><path d="M9 15h6"/>`,
+  ),
+  delete_hidden: lucideSvgHtml(
+    `<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="2" x2="22" y1="2" y2="22"/>`,
+  ),
+  sparkles: lucideSvgHtml(
+    `<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/>`,
+  ),
+  check: lucideSvgHtml(`<path d="M20 6 9 17l-5-5"/>`),
+  edit: lucideSvgHtml(
+    `<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>`,
+  ),
+  tag: lucideSvgHtml(
+    `<rect width="18" height="18" x="3" y="3" rx="3"/>`,
+  ),
+  spray_can: SVG_SPRAY_CAN,
+  droplet: SVG_DROPLET,
+  /** Droplet over stacked layers — fill / wand sample-all-layers toggle. */
+  sample_layers: lucideSvgHtml(
+    `<path d="M12 2.5c.4 2.2 1.8 3.6 3.2 4.8 1.2 1 1.8 2.2 1.8 3.5A5 5 0 0 1 12 15.8 5 5 0 0 1 7 10.8c0-1.3.6-2.5 1.8-3.5C10.2 6.1 11.6 4.7 12 2.5Z"/><path d="m3 16 9 4 9-4"/><path d="m3 19.5 9 4 9-4"/>`,
+  ),
+  star: lucideSvgHtml(
+    `<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>`,
+  ),
+  star_filled: lucideSvgHtml(
+    `<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/>`,
+  ),
+  grip_vertical: lucideSvgHtml(
+    `<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>`,
+  ),
 };
 
 /** Re-applies the caller's class onto a prebuilt Lucide span. */

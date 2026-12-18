@@ -66,6 +66,11 @@ export type CanvasViewportHandle = {
    * absolute zoom level so a window resize does not silently zoom out.
    */
   refreshBase(): void;
+  /**
+   * After dock / chrome reflow: keep absolute zoom and hold the paper on the
+   * same screen pixels (pan compensates for the stage-centre move).
+   */
+  relayoutPreservingScreen(beforeStage: DOMRect): void;
   /** Multiplies the zoom, optionally keeping a client point anchored. */
   zoomBy(factor: number, anchor?: { clientX: number; clientY: number }): void;
   /** Sets an absolute zoom, optionally keeping a client point anchored. */
@@ -339,6 +344,27 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     refreshBase(): void {
       invalidateStageBox();
       adopt(ask({ op: "refresh", lastFit: lastFitScale }));
+    },
+
+    /**
+     * Dock folds change stage size asymmetrically. Skip the "was fitted →
+     * re-centre" refresh branch, then shift pan by the stage-centre delta so
+     * the paper stays put on screen (e.g. 100% zoom, 0° rotation).
+     */
+    relayoutPreservingScreen(beforeStage: DOMRect): void {
+      endGesture();
+      invalidateStageBox();
+      // lastFit 0 → never treat as fitted, so absolute zoom/pan are kept.
+      adopt(ask({ op: "refresh", lastFit: 0 }));
+      invalidateStageBox();
+      const after = readStageBox();
+      const inv = 1 / shellScale();
+      const dx =
+        (after.left + after.width / 2 - (beforeStage.left + beforeStage.width / 2)) * inv;
+      const dy =
+        (after.top + after.height / 2 - (beforeStage.top + beforeStage.height / 2)) * inv;
+      if (dx === 0 && dy === 0) return;
+      adopt(ask({ op: "panBy", dx: -dx, dy: -dy }));
     },
 
     zoomBy(factor: number, anchor?: { clientX: number; clientY: number }): void {

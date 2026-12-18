@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
+/**
+ * Brush feel settings shared by the Settings UI, pointer session, and Rust core.
+ * Percentages live in `0..=100` for UI sliders and normalize to `0..=1` before
+ * crossing into `hcp-wasm`.
+ */
+
+import { reactive, watch } from "vue";
+
+const STORAGE_KEY = "hcp-brush-feel-v1";
+
+export type FeelSettingsState = {
+  /** Position stabilization strength (0 = raw tracking, 100 = strong inking). */
+  posSmoothing: number;
+  /** Independent pressure smoothing (0 = raw pressure, 100 = heavy damping). */
+  pressureSmoothing: number;
+  /** Start-of-stroke tip taper (0 = off). */
+  startTaper: number;
+  /** End-of-stroke flick taper (0 = off). */
+  endTaper: number;
+  /** Hold still on canvas to eyedropper; turn off for zero-deadzone sketching. */
+  longPressEyedropper: boolean;
+};
+
+/** Normalized feel config sent directly to `core_set_feel`. */
+export type EngineFeelConfig = {
+  posSmoothing: number;
+  pressureSmoothing: number;
+  startTaper: number;
+  endTaper: number;
+};
+
+const DEFAULT_FEEL: FeelSettingsState = {
+  posSmoothing: 0,
+  pressureSmoothing: 0,
+  startTaper: 0,
+  endTaper: 25,
+  longPressEyedropper: true,
+};
+
+/** Clamps a slider percentage into `0..=100`. */
+function clampPct(value: unknown, fallback: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
+
+/** Loads persisted feel knobs, falling back cleanly on corrupt or missing storage. */
+function loadFeel(): FeelSettingsState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_FEEL };
+    const parsed = JSON.parse(raw) as Partial<Record<keyof FeelSettingsState, unknown>>;
+    return {
+      posSmoothing: clampPct(parsed.posSmoothing, DEFAULT_FEEL.posSmoothing),
+      pressureSmoothing: clampPct(parsed.pressureSmoothing, DEFAULT_FEEL.pressureSmoothing),
+      startTaper: clampPct(parsed.startTaper, DEFAULT_FEEL.startTaper),
+      endTaper: clampPct(parsed.endTaper, DEFAULT_FEEL.endTaper),
+      longPressEyedropper:
+        typeof parsed.longPressEyedropper === "boolean"
+          ? parsed.longPressEyedropper
+          : DEFAULT_FEEL.longPressEyedropper,
+    };
+  } catch {
+    return { ...DEFAULT_FEEL };
+  }
+}
+
+/** Shared reactive feel store; read by the Settings dialog, pointer session, and host. */
+export const feelSettings = reactive<FeelSettingsState>(loadFeel());
+
+watch(
+  feelSettings,
+  () => {
+    feelSettings.posSmoothing = clampPct(feelSettings.posSmoothing, DEFAULT_FEEL.posSmoothing);
+    feelSettings.pressureSmoothing = clampPct(
+      feelSettings.pressureSmoothing,
+      DEFAULT_FEEL.pressureSmoothing,
+    );
+    feelSettings.startTaper = clampPct(feelSettings.startTaper, DEFAULT_FEEL.startTaper);
+    feelSettings.endTaper = clampPct(feelSettings.endTaper, DEFAULT_FEEL.endTaper);
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          posSmoothing: feelSettings.posSmoothing,
+          pressureSmoothing: feelSettings.pressureSmoothing,
+          startTaper: feelSettings.startTaper,
+          endTaper: feelSettings.endTaper,
+          longPressEyedropper: feelSettings.longPressEyedropper,
+        }),
+      );
+    } catch {
+      // Private browsing still keeps in-memory settings for the session.
+    }
+  },
+  { deep: true, flush: "sync" },
+);
+
+/** Returns the current normalized 0..1 feel config for the Rust brush core. */
+export function currentEngineFeel(): EngineFeelConfig {
+  return {
+    posSmoothing: feelSettings.posSmoothing / 100,
+    pressureSmoothing: feelSettings.pressureSmoothing / 100,
+    startTaper: feelSettings.startTaper / 100,
+    endTaper: feelSettings.endTaper / 100,
+  };
+}
+
+/** Pushes feel changes immediately into the active engine; returns an unsubscribe handle. */
+export function watchEngineFeel(apply: (config: EngineFeelConfig) => void): () => void {
+  apply(currentEngineFeel());
+  return watch(
+    () => [
+      feelSettings.posSmoothing,
+      feelSettings.pressureSmoothing,
+      feelSettings.startTaper,
+      feelSettings.endTaper,
+    ],
+    () => {
+      apply(currentEngineFeel());
+    },
+    { flush: "sync" },
+  );
+}
+
+/** Restores all brush feel knobs to their defaults. */
+export function resetFeelSettings(): void {
+  feelSettings.posSmoothing = DEFAULT_FEEL.posSmoothing;
+  feelSettings.pressureSmoothing = DEFAULT_FEEL.pressureSmoothing;
+  feelSettings.startTaper = DEFAULT_FEEL.startTaper;
+  feelSettings.endTaper = DEFAULT_FEEL.endTaper;
+  feelSettings.longPressEyedropper = DEFAULT_FEEL.longPressEyedropper;
+}
