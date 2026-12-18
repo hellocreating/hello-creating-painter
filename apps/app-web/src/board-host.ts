@@ -84,22 +84,28 @@ import {
 } from "./timelapse";
 import { isStatusDebugEnabled } from "./util/debug";
 import { saveBlobAs, type SaveFileKind } from "./util/download";
+import {
+  chordFromKeyboardEvent,
+  chordFromMouseEvent,
+  chordFromWheelEvent,
+  findShortcut,
+} from "./input/shortcut-map";
 
-/**
- * Single-letter tool shortcuts (lowercase key → rail entry). Photoshop/Krita
- * conventions where they exist, rail order elsewhere; unknown letters do nothing.
- */
-const TOOL_KEYS: Record<string, string> = {
-  b: "core.brush.round",
-  e: "core.eraser.hard",
-  g: "core.fill.bucket",
-  i: "core.eyedropper",
-  l: "core.line",
-  r: "core.shape.rect",
-  o: "core.shape.ellipse",
-  m: "core.select.rect",
-  v: "core.view.hand",
-  z: "core.view.zoom",
+/** Tool shortcuts open one rail entry. Other tools stay unbound until the user sets a key. */
+const TOOL_BY_SHORTCUT: Record<string, string> = {
+  "tool.brush": "core.brush.round",
+  "tool.eraser": "core.eraser.hard",
+  "tool.fill": "core.fill.bucket",
+  "tool.gradient": "core.fill.gradient",
+  "tool.eyedropper": "core.eyedropper",
+  "tool.line": "core.line",
+  "tool.rect": "core.shape.rect",
+  "tool.ellipse": "core.shape.ellipse",
+  "tool.selectRect": "core.select.rect",
+  "tool.selectLasso": "core.select.lasso",
+  "tool.selectWand": "core.select.wand",
+  "tool.hand": "core.view.hand",
+  "tool.zoom": "core.view.zoom",
 };
 
 export type BoardHostOptions = {
@@ -1652,6 +1658,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   let spaceDown = false;
+  /** Physical key that is currently holding the pan chord, so keyup can release it. */
+  let panHoldCode = "";
+  /** Last pointer over the stage, used when a key opens the radial palette. */
+  let lastPointer = { x: 0, y: 0 };
 
   /** True when typing in a field, so view shortcuts must not steal the key. */
   function isTextTarget(target: EventTarget | null): boolean {
@@ -1762,10 +1772,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }, 160);
   }
 
-  /** Wheel: ctrl/trackpad pinch zooms, shift or horizontal delta pans. */
+  /** Wheel: the bound zoom chord zooms; shift or a horizontal delta pans. */
   function onWheel(event: WheelEvent): void {
     if (bridge.apis.popup?.isOpen()) return;
     if (!stage.contains(event.target as Node)) return;
+    const chord = chordFromWheelEvent(event);
+    const action = chord ? findShortcut(chord) : null;
+    if (action && action.id !== "view.wheel") {
+      event.preventDefault();
+      runShortcut(action.id, event.clientX, event.clientY);
+      return;
+    }
+    if (!action) return;
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
     const deltaX = event.deltaX * unit;
@@ -1788,6 +1806,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       brushCursor.setVisible(false);
       return;
     }
+    lastPointer = { x: event.clientX, y: event.clientY };
     const paused = Boolean(stage.dataset.tool) || spaceDown || gestures.isPinching();
     if (paused) {
       brushCursor.setVisible(false);
@@ -2482,59 +2501,105 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     window.location.href = url.toString();
   });
 
-  /** View shortcuts and space-to-pan; ignored while typing in a field. */
-  const onKey = (event: KeyboardEvent) => {
-    if (document.documentElement.dataset.layoutEdit === "1") {
-      if (event.key === "Escape") setLayoutEdit(false);
-      event.preventDefault();
+  /** Marks the stage as ready to pan for as long as the hold chord stays down. */
+  function beginPanHold(code: string): void {
+    panHoldCode = code;
+    if (spaceDown) return;
+    spaceDown = true;
+    stage.classList.add("is-pan-ready");
+    brushCursor.setVisible(false);
+  }
+
+  /** Ends a keyboard or mouse hold-to-pan. */
+  function endPanHold(): void {
+    panHoldCode = "";
+    if (!spaceDown) return;
+    spaceDown = false;
+    stage.classList.remove("is-pan-ready");
+  }
+
+  /**
+   * Runs one shortcut. Wheel zoom stays in `onWheel` so a notch keeps its delta.
+   * Tool ids come from `TOOL_BY_SHORTCUT`.
+   */
+  function runShortcut(id: string, clientX: number, clientY: number): void {
+    const toolEntry = TOOL_BY_SHORTCUT[id];
+    if (toolEntry) {
+      applyEntry(toolEntry);
       return;
     }
-    if (event.key === "Escape" && engine.hasSelection?.()) {
-      event.preventDefault();
-      finishSelectionCommand(engine.clearSelection?.());
+    if (id === "file.save") {
+      if (leaveOrSaveBusy) return;
+      leaveOrSaveBusy = true;
+      void saveDocumentWithProgress()
+        .catch((err) => {
+          notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        })
+        .finally(() => {
+          leaveOrSaveBusy = false;
+        });
       return;
     }
-    const mod = event.metaKey || event.ctrlKey;
-    if (mod && event.key.toLowerCase() === "z" && !event.shiftKey) {
-      event.preventDefault();
+    if (id === "edit.undo") {
       performUndo();
       return;
     }
-    if (mod && (event.key.toLowerCase() === "y" || (event.key.toLowerCase() === "z" && event.shiftKey))) {
-      event.preventDefault();
+    if (id === "edit.redo") {
       performRedo();
       return;
     }
-    if (isTextTarget(event.target)) return;
-
-    // Selection commands. Keep them out of text fields and layout editing.
-    if (mod && !event.shiftKey && event.key.toLowerCase() === "a") {
-      event.preventDefault();
+    if (id === "brush.smaller" || id === "brush.larger") {
+      const current = engine.getParams().size;
+      const next = id === "brush.smaller" ? current / 1.18 : current * 1.18;
+      applySize(String(Math.min(128, Math.max(1, Math.round(next * 100) / 100))));
+      return;
+    }
+    if (id === "view.zoomIn") {
+      viewport.zoomBy(1.25);
+      noteView();
+      return;
+    }
+    if (id === "view.zoomOut") {
+      viewport.zoomBy(1 / 1.25);
+      noteView();
+      return;
+    }
+    if (id === "view.fit") {
+      fit();
+      noteView();
+      return;
+    }
+    if (id === "view.actual") {
+      viewport.setScale(1);
+      noteView();
+      return;
+    }
+    if (id === "view.popup") {
+      bridge.apis.popup?.openAt(clientX, clientY);
+      return;
+    }
+    if (id === "color.swap") {
+      bridge.actions.color?.swap();
+      return;
+    }
+    if (id === "select.all") {
       finishSelectionCommand(engine.selectAll?.());
       return;
     }
-    if (mod && !event.shiftKey && event.key.toLowerCase() === "d") {
-      event.preventDefault();
+    if (id === "select.clear") {
+      if (!engine.hasSelection?.()) return;
       finishSelectionCommand(engine.clearSelection?.());
       return;
     }
-    if (mod && event.shiftKey && event.key.toLowerCase() === "i") {
-      event.preventDefault();
+    if (id === "select.invert") {
       finishSelectionCommand(engine.invertSelection?.());
       return;
     }
-
-    // Layer commands. These mirror the strip's buttons so muscle memory from
-    // other still apps works: new, merge down, delete (still needs a confirm).
-    if (mod && event.shiftKey && event.key.toLowerCase() === "n") {
-      event.preventDefault();
+    if (id === "layer.add") {
       runLayerAction("add");
       return;
     }
-    if (mod && event.shiftKey && event.key.toLowerCase() === "e") {
-      event.preventDefault();
-      // Say why when nothing merged: a group directly below blocks the merge,
-      // and silently doing nothing reads like a broken shortcut.
+    if (id === "layer.mergeDown") {
       const merged = engine.mergeLayerDown(engine.activeLayerId());
       const remote = (engine as { runtimeNote?: string }).runtimeNote === "后台";
       if (!merged && !remote) {
@@ -2547,73 +2612,85 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       }
       return;
     }
-    if (mod && event.shiftKey && (event.key === "Backspace" || event.key === "Delete")) {
-      event.preventDefault();
-      runLayerAction("delete");
-      return;
-    }
+    if (id === "layer.delete") runLayerAction("delete");
+  }
 
-    if (event.code === "Space") {
-      if (!spaceDown) {
-        spaceDown = true;
-        stage.classList.add("is-pan-ready");
-        brushCursor.setVisible(false);
-      }
+  /** Key chords from the shortcut map. Undo and redo still work inside text fields. */
+  const onKey = (event: KeyboardEvent) => {
+    if (document.documentElement.dataset.layoutEdit === "1") {
+      if (event.key === "Escape") setLayoutEdit(false);
       event.preventDefault();
       return;
     }
-    if (mod) return;
-
-    // Brush size: bracket keys step by ratio so the same key feels right at 2px
-    // and at 100px, clamped to the range the size inputs expose.
-    if (event.key === "[" || event.key === "]") {
+    const chord = chordFromKeyboardEvent(event);
+    if (!chord) return;
+    const action = findShortcut(chord);
+    if (!action || action.kind === "wheel") return;
+    if (isTextTarget(event.target) && action.id !== "edit.undo" && action.id !== "edit.redo") return;
+    if (action.kind === "hold") {
+      if (!event.repeat) beginPanHold(event.code);
       event.preventDefault();
-      const current = engine.getParams().size;
-      const next = event.key === "[" ? current / 1.18 : current * 1.18;
-      applySize(String(Math.min(128, Math.max(1, Math.round(next * 100) / 100))));
       return;
     }
-
-    // Single-letter tool switches, the convention in every painting app.
-    const toolEntry = TOOL_KEYS[event.key.toLowerCase()];
-    if (toolEntry) {
-      event.preventDefault();
-      applyEntry(toolEntry);
-      return;
-    }
-
-    if (event.key === "0") {
-      event.preventDefault();
-      fit();
-      noteView();
-    } else if (event.key === "1") {
-      event.preventDefault();
-      viewport.setScale(1);
-      noteView();
-    } else if (event.key === "+" || event.key === "=") {
-      event.preventDefault();
-      viewport.zoomBy(1.25);
-      noteView();
-    } else if (event.key === "-" || event.key === "_") {
-      event.preventDefault();
-      viewport.zoomBy(1 / 1.25);
-      noteView();
-    }
+    event.preventDefault();
+    runShortcut(action.id, lastPointer.x, lastPointer.y);
   };
-  /** Releasing space ends pan readiness; a blur does too (alt-tab while held). */
+
+  /** Releasing the hold chord ends pan readiness; a blur does too. */
   const onKeyUp = (event: KeyboardEvent) => {
-    if (event.code !== "Space" || !spaceDown) return;
-    spaceDown = false;
-    stage.classList.remove("is-pan-ready");
+    if (!panHoldCode || event.code !== panHoldCode) return;
+    endPanHold();
   };
   const onBlur = () => {
     if (!spaceDown) return;
-    spaceDown = false;
-    stage.classList.remove("is-pan-ready");
+    endPanHold();
   };
+
+  /**
+   * Left/right button chords. A plain left click with no binding still paints.
+   * Zoom-tool right-click keeps zooming out; the palette opens from contextmenu.
+   */
+  const onShortcutPointerDown = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return;
+    const chord = chordFromMouseEvent(event);
+    if (!chord) return;
+    const action = findShortcut(chord);
+    if (!action || action.kind === "wheel") return;
+    if (action.kind === "hold") {
+      beginPanHold(`mouse-${chord.button}`);
+      return;
+    }
+    // Right button opens from contextmenu so a second click can move the palette.
+    if (action.id === "view.popup" && event.button === 2) return;
+    event.preventDefault();
+    event.stopPropagation();
+    runShortcut(action.id, event.clientX, event.clientY);
+  };
+
+  /** Releases a mouse-button hold-to-pan. */
+  const onShortcutPointerUp = (event: PointerEvent) => {
+    if (panHoldCode !== `mouse-${event.button}`) return;
+    endPanHold();
+  };
+
+  /** Hides the browser menu on the canvas and opens the palette when that chord is the right button. */
+  const onStageContextMenu = (event: MouseEvent) => {
+    if (!stage.contains(event.target as Node)) return;
+    event.preventDefault();
+    const chord = chordFromMouseEvent(event);
+    const action = chord ? findShortcut(chord) : null;
+    if (action?.id !== "view.popup") return;
+    bridge.apis.popup?.close();
+    runShortcut(action.id, event.clientX, event.clientY);
+  };
+
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onBlur);
+  stage.addEventListener("pointerdown", onShortcutPointerDown, true);
+  stage.addEventListener("pointerup", onShortcutPointerUp, true);
+  stage.addEventListener("pointercancel", onShortcutPointerUp, true);
+  stage.addEventListener("contextmenu", onStageContextMenu, true);
 
   // Window resizes refit the layout; coalesced to one rAF and skipped when stage
   // dimensions and chrome did not actually change (prevents resume double work).
@@ -2674,6 +2751,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("blur", onBlur);
+    stage.removeEventListener("pointerdown", onShortcutPointerDown, true);
+    stage.removeEventListener("pointerup", onShortcutPointerUp, true);
+    stage.removeEventListener("pointercancel", onShortcutPointerUp, true);
+    stage.removeEventListener("contextmenu", onStageContextMenu, true);
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("pagehide", onPageHide);
