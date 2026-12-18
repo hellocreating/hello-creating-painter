@@ -1499,6 +1499,16 @@ button.color-pair-slot.is-active {
   z-index: 2;
 }
 
+/* The paper rule sets background with !important on a more specific selector,
+   so the short tiled rule above loses and the white surface covers the tiles.
+   Strokes then look gone once zoom reaches the tiled threshold (150% on a
+   wide document). Match that specificity so the tiles stay visible. */
+.workspace.drawing-board .canvas-stage.is-tiled-viewport .canvas-stage-surface,
+#dockCenter .canvas-stage.is-tiled-viewport .canvas-stage-surface {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
 .canvas-stage.is-tiled-viewport .selection-actions-bar {
   pointer-events: auto;
 }
