@@ -298,18 +298,37 @@ button.color-pair-slot.is-active {
   box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 
-.filled-row {
-  display: flex;
+/* Shape fill sits in the same canvas corner as the tolerance and selection bars. */
+.filled-bar {
+  display: none;
+  position: absolute;
+  top: calc(36px + 8px);
+  right: 8px;
+  z-index: var(--ui-z-sheet);
   align-items: center;
-  gap: var(--ui-space-2);
+  gap: 8px;
+  height: 36px;
   margin: 0;
-  font-size: var(--ui-font-sm);
-  color: var(--ui-muted);
+  padding: 0 10px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-panel-glass);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  font-size: 13px;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
 }
 
-/* tool-opts 用负边距铺到面板边缘，行内文字自己补回 padding */
-.tool-opts .filled-row {
-  padding: 0 var(--ui-space-3);
+.filled-bar.is-on {
+  display: flex;
+}
+
+.filled-bar input {
+  accent-color: var(--ui-accent);
 }
 
 /* 粗细滑块：4px 轨道 + accent 拇指（§3.4 的默认几何，交给 UA 绘制） */
@@ -1563,6 +1582,7 @@ button.color-pair-slot.is-active {
 .mobile-palette-puck,
 .tolerance-bar,
 .selection-tool-bar,
+.filled-bar,
 .canvas-corner,
 .mobile-panel-rail,
 .mobile-corner-left,
@@ -1577,6 +1597,7 @@ button.color-pair-slot.is-active {
 .hcp-shell[data-ui-hidden="true"] .mobile-palette,
 .hcp-shell[data-ui-hidden="true"] .tolerance-bar,
 .hcp-shell[data-ui-hidden="true"] .selection-tool-bar,
+.hcp-shell[data-ui-hidden="true"] .filled-bar,
 .hcp-shell[data-ui-hidden="true"] .canvas-corner,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
 .hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
@@ -3944,19 +3965,22 @@ html[data-debug="1"] .engine-switch {
   background: var(--ui-line);
 }
 
-html[data-chrome="float"] .selection-tool-bar {
+html[data-chrome="float"] .selection-tool-bar,
+html[data-chrome="float"] .filled-bar.is-on {
   top: calc(36px + 8px);
   right: calc(8px + var(--float-puck-w) + 8px);
   height: 46px;
 }
 
 @media (max-width: 640px) {
-  .selection-tool-bar {
+  .selection-tool-bar,
+  .filled-bar.is-on {
     top: calc(36px + 8px + 36px + 8px);
     right: 8px;
   }
 
-  html[data-chrome="float"] .selection-tool-bar {
+  html[data-chrome="float"] .selection-tool-bar,
+  html[data-chrome="float"] .filled-bar.is-on {
     top: calc(36px + 8px + 46px + 8px);
     right: 8px;
     height: 46px;
@@ -3991,7 +4015,8 @@ html[data-chrome="float"] .selection-tool-bar {
   display: flex;
 }
 
-html[data-chrome="float"] .tolerance-bar.is-on {
+html[data-chrome="float"] .tolerance-bar.is-on,
+html[data-chrome="float"] .filled-bar.is-on {
   top: calc(36px + 8px);
   right: calc(8px + var(--float-puck-w) + 8px);
   height: 46px;
@@ -3999,12 +4024,14 @@ html[data-chrome="float"] .tolerance-bar.is-on {
 
 /* Narrow windows have no room beside the palette, so the bar sits under it. */
 @media (max-width: 640px) {
-  .tolerance-bar.is-on {
+  .tolerance-bar.is-on,
+  .filled-bar.is-on {
     top: calc(36px + 8px + 36px + 8px);
     right: 8px;
   }
 
-  html[data-chrome="float"] .tolerance-bar.is-on {
+  html[data-chrome="float"] .tolerance-bar.is-on,
+  html[data-chrome="float"] .filled-bar.is-on {
     top: calc(36px + 8px + 46px + 8px);
     right: 8px;
     height: 46px;
@@ -4369,10 +4396,8 @@ html[data-handset="1"] #dockCenter {
   font-weight: 700;
 }
 
-#dockRight[data-context="view"] .tool-opts,
 #dockRight[data-context="view"] .brush-pack,
-#dockRight[data-context="shape"] .brush-pack,
-#dockRight[data-context="brush"] .filled-row {
+#dockRight[data-context="shape"] .brush-pack {
   display: none;
 }
 
