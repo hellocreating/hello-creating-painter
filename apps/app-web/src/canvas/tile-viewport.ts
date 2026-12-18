@@ -17,6 +17,13 @@ import type { CanvasViewState } from "./viewport";
 /** Document-pixel edge length of one cached tile. */
 export const TILE_PX = 256;
 
+/**
+ * Zoom where the pixel grid starts. One document pixel is then 4 CSS px.
+ * Krita defaults to 2400%, but this canvas stops at 800%, so the grid has to
+ * appear earlier or it would never show.
+ */
+export const PIXEL_GRID_MIN_SCALE = 4;
+
 /** Upper bound on cached tiles (36 × 256×256×4 ≈ 9 MB). */
 const MAX_CACHED_TILES = 36;
 
@@ -480,6 +487,43 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
       });
   }
 
+  /**
+   * Strokes one-screen-pixel dividers on document pixel edges.
+   * `scale` is already applied by the caller, so line width is `1 / scale`.
+   */
+  function drawPixelGrid(
+    ctx: CanvasRenderingContext2D,
+    docW: number,
+    docH: number,
+    scale: number,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): void {
+    if (scale < PIXEL_GRID_MIN_SCALE) return;
+    const left = Math.max(0, Math.floor(x0));
+    const top = Math.max(0, Math.floor(y0));
+    const right = Math.min(docW, Math.ceil(x1));
+    const bottom = Math.min(docH, Math.ceil(y1));
+    if (right <= left || bottom <= top) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.strokeStyle = "rgba(176, 176, 176, 0.9)";
+    ctx.lineWidth = 1 / scale;
+    ctx.lineCap = "butt";
+    for (let x = left; x <= right; x += 1) {
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, bottom);
+    }
+    for (let y = top; y <= bottom; y += 1) {
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function scheduleRender(): void {
     if (renderRaf || !active) return;
     renderRaf = requestAnimationFrame(() => {
@@ -601,6 +645,8 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
         if (!entry) continue;
         tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
       }
+
+      drawPixelGrid(tileCtx!, docW, docH, view.scale, visX0, visY0, visX1, visY1);
 
       tileCtx!.restore();
     }
