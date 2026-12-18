@@ -15,6 +15,7 @@ mod filters;
 mod outline;
 mod persist;
 mod selection;
+mod undo_tiles;
 mod view;
 
 pub use blend::BlendMode;

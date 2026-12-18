@@ -496,6 +496,34 @@ pub unsafe extern "C" fn hcp_core_undo_label(
     unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
 }
 
+/// Writes JSON `{ rev, nextRev, undoDepth, redoDepth, undoLabel }` of the history cursor.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_history_state(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(text) = with_session(|session| session.history_state_json()) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
+}
+
+/// Ensures future forward edits allocate revisions strictly at or above `min_next`.
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_bump_next_rev(min_next: u64) -> i32 {
+    match with_session(|session| session.bump_next_rev(min_next)) {
+        Some(()) => HCP_OK,
+        None => HCP_BAD_INPUT,
+    }
+}
+
 /// Exports layers plus capped undo/redo as an `HCPD` blob.
 ///
 /// # Safety

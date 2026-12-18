@@ -276,6 +276,7 @@ pub unsafe extern "C" fn hcp_file_hcpcan_create_draft(
     background_len: usize,
     saved_at_ptr: *const u8,
     saved_at_len: usize,
+    head: u64,
     doc_ptr: *const u8,
     doc_len: usize,
     out_ptr: *mut u8,
@@ -290,15 +291,23 @@ pub unsafe extern "C" fn hcp_file_hcpcan_create_draft(
     ) else {
         return HCP_BAD_INPUT;
     };
-    let Ok(zip) = hcp_file::create_draft_zip_bytes(&document_id, width, height, &background, &saved_at, doc)
-    else {
+    let Ok(zip) = hcp_file::create_draft_zip_bytes(
+        &document_id,
+        width,
+        height,
+        &background,
+        &saved_at,
+        head,
+        doc,
+    ) else {
         return HCP_BAD_INPUT;
     };
     unsafe { write_out(&zip, out_ptr, out_len, needed) }
 }
 
-/// Binary project save: updates `manifest.json` + replaces `document.hcpd` without base64.
-/// Pass `head < 0` to keep the existing manifest head; read [`hcp_file_hcpcan_last_sha256`] for the hash.
+/// Binary project save: updates `manifest.json` + replaces `document.hcpd` (and optional `ops.jsonl`) without base64.
+/// Pass `head < 0` to keep the existing manifest head; pass `ops_len == 0` to preserve existing `ops.jsonl`.
+/// Read [`hcp_file_hcpcan_last_sha256`] for the hash.
 ///
 /// # Safety
 /// Input spans must be readable. `out` / `needed` follow `write_out`.
@@ -316,22 +325,26 @@ pub unsafe extern "C" fn hcp_file_hcpcan_put_document_bytes(
     saved_at_ptr: *const u8,
     saved_at_len: usize,
     head: i64,
+    ops_ptr: *const u8,
+    ops_len: usize,
     doc_ptr: *const u8,
     doc_len: usize,
     out_ptr: *mut u8,
     out_len: usize,
     needed: *mut usize,
 ) -> i32 {
-    let (Some(existing_zip), Some(document_id), Some(background), Some(saved_at), Some(doc)) = (
+    let (Some(existing_zip), Some(document_id), Some(background), Some(saved_at), Some(ops), Some(doc)) = (
         unsafe { read_bytes(existing_zip_ptr, existing_zip_len) },
         unsafe { read_text(document_id_ptr, document_id_len) },
         unsafe { read_text(background_ptr, background_len) },
         unsafe { read_text(saved_at_ptr, saved_at_len) },
+        unsafe { read_bytes(ops_ptr, ops_len) },
         unsafe { read_bytes(doc_ptr, doc_len) },
     ) else {
         return HCP_BAD_INPUT;
     };
     let head_override = if head >= 0 { Some(head as u64) } else { None };
+    let ops_override = if ops.is_empty() { None } else { Some(ops) };
     let Ok((zip, sha256)) = hcp_file::put_document_bytes(
         existing_zip,
         &document_id,
@@ -340,6 +353,7 @@ pub unsafe extern "C" fn hcp_file_hcpcan_put_document_bytes(
         &background,
         &saved_at,
         head_override,
+        ops_override,
         doc,
     ) else {
         if let Ok(mut slot) = HCPCAN_SHA256.lock() {
@@ -386,6 +400,27 @@ pub unsafe extern "C" fn hcp_file_hcpcan_read_document_bytes(
         return HCP_BAD_INPUT;
     };
     unsafe { write_out(&doc, out_ptr, out_len, needed) }
+}
+
+/// Inflates ONLY `ops.jsonl` from a `.hcpcan` archive.
+///
+/// # Safety
+/// Input span must be readable. `out` / `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_file_hcpcan_read_ops_bytes(
+    zip_ptr: *const u8,
+    zip_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(zip) = (unsafe { read_bytes(zip_ptr, zip_len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let Ok(ops) = hcp_file::read_ops_bytes(zip) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&ops, out_ptr, out_len, needed) }
 }
 
 /// Inflates ONLY `manifest.json` from a `.hcpcan` archive.
@@ -508,6 +543,7 @@ mod tests {
         let bg = "#ffffff";
         let saved_at = "2026-12-17T14:00:00.000Z";
         let payload = b"HCPD-ffi-payload";
+        let ops_jsonl = b"{\"rev\":7,\"parent\":0,\"kind\":\"stroke\",\"timelapse\":true,\"payload\":{}}\n";
 
         let mut needed = 0usize;
         let st = unsafe {
@@ -523,6 +559,8 @@ mod tests {
                 saved_at.as_ptr(),
                 saved_at.len(),
                 7,
+                ops_jsonl.as_ptr(),
+                ops_jsonl.len(),
                 payload.as_ptr(),
                 payload.len(),
                 std::ptr::null_mut(),
@@ -545,6 +583,8 @@ mod tests {
                 saved_at.as_ptr(),
                 saved_at.len(),
                 7,
+                ops_jsonl.as_ptr(),
+                ops_jsonl.len(),
                 payload.as_ptr(),
                 payload.len(),
                 zip.as_mut_ptr(),
@@ -596,6 +636,22 @@ mod tests {
         assert_eq!(manifest["savedAt"], saved_at);
         assert_eq!(manifest["head"], 7);
 
+        let mut out_ops = vec![0u8; 128];
+        let mut out_ops_len = 0usize;
+        assert_eq!(
+            unsafe {
+                hcp_file_hcpcan_read_ops_bytes(
+                    zip.as_ptr(),
+                    zip.len(),
+                    out_ops.as_mut_ptr(),
+                    out_ops.len(),
+                    &mut out_ops_len,
+                )
+            },
+            HCP_OK
+        );
+        assert_eq!(&out_ops[..out_ops_len], ops_jsonl);
+
         let mut draft_needed = 0usize;
         assert_eq!(
             unsafe {
@@ -608,6 +664,7 @@ mod tests {
                     bg.len(),
                     saved_at.as_ptr(),
                     saved_at.len(),
+                    7,
                     payload.as_ptr(),
                     payload.len(),
                     std::ptr::null_mut(),

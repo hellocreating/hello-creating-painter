@@ -41,6 +41,8 @@ import init, {
   core_stroke_batch,
   core_undo,
   core_undo_label,
+  core_history_state,
+  core_bump_next_rev,
   file_hcpcan_read_document_bytes,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
@@ -113,6 +115,8 @@ export type WorkerRequest =
   | { id: number; op: "setSampleAllLayers"; allLayers: boolean }
   | { id: number; op: "setSelectionMode"; mode: number }
   | { id: number; op: "history"; delta: number }
+  | { id: number; op: "historyState" }
+  | { id: number; op: "bumpNextRev"; minNext: number }
   | { id: number; op: "exportPsd" }
   | { id: number; op: "documentExportDraft" };
 
@@ -244,6 +248,10 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_set_tolerance(msg.value) };
       case "setSampleAllLayers":
         return { id: msg.id, ok: true, result: core_set_sample_all_layers(msg.allLayers) };
+      case "historyState":
+        return { id: msg.id, ok: true, result: core_history_state() };
+      case "bumpNextRev":
+        return { id: msg.id, ok: true, result: core_bump_next_rev(msg.minNext) };
       case "history": {
         let moved = 0;
         if (msg.delta < 0) {

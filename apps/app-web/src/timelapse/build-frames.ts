@@ -9,12 +9,15 @@
 import type { BrushTool, PointerSample } from "@hcp/brush-api";
 import type { HcpcanHistoryLine } from "@hcp/gallery";
 import { createCoreBrushEngine } from "../engine/core-engine";
+import { sampleFrameIndexes } from "./timing";
 
 export type TimelapseFrameBuildOptions = {
   width: number;
   height: number;
   background: string;
   lines: HcpcanHistoryLine[];
+  /** How many timelapse frames to keep. Omitted means keep every timelapse step. */
+  frameCount?: number;
   onProgress?: (done: number, total: number) => void;
 };
 
@@ -71,11 +74,24 @@ export async function buildTimelapseFrames(
   const work = document.createElement("canvas");
   work.width = width;
   work.height = height;
-  const engine = await createCoreBrushEngine({ canvas: work, width, height, background });
+  const engine = (await createCoreBrushEngine({ canvas: work, width, height, background })) as Awaited<
+    ReturnType<typeof createCoreBrushEngine>
+  > & {
+    whenIdle(): Promise<void>;
+    syncFullCanvas(): Promise<void>;
+    selectLayerAlpha?(id: string): Promise<boolean>;
+  };
   const frames: HTMLCanvasElement[] = [];
   let skipped = 0;
-  const replayable = lines.filter((line) => line.timelapse && line.kind !== "checkpoint");
+  const replayable = lines.filter((line) => line.kind !== "checkpoint");
+  const timelapseTotal = replayable.filter((line) => line.timelapse).length;
+  const keepCount = Math.min(
+    Math.max(1, Math.floor(options.frameCount ?? timelapseTotal)),
+    Math.max(1, timelapseTotal),
+  );
+  const keep = new Set(timelapseTotal > 0 ? sampleFrameIndexes(timelapseTotal, keepCount) : []);
   let done = 0;
+  let timelapseIndex = 0;
 
   for (const line of replayable) {
     let captured = false;
@@ -89,21 +105,29 @@ export async function buildTimelapseFrames(
       captured = false;
     }
     if (captured) {
-      const frame = document.createElement("canvas");
-      frame.width = width;
-      frame.height = height;
-      const ctx = frame.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(work, 0, 0);
-        frames.push(frame);
-      } else {
-        skipped += 1;
+      await engine.whenIdle();
+      await engine.syncFullCanvas();
+    }
+    if (captured && line.timelapse) {
+      if (keep.has(timelapseIndex)) {
+        const frame = document.createElement("canvas");
+        frame.width = width;
+        frame.height = height;
+        const ctx = frame.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(work, 0, 0);
+          frames.push(frame);
+        } else {
+          skipped += 1;
+        }
       }
-    } else {
+      timelapseIndex += 1;
+    } else if (!captured) {
       skipped += 1;
     }
     done += 1;
     onProgress?.(done, replayable.length);
+    if (done % 8 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   engine.destroy();
@@ -205,6 +229,25 @@ function replayLayer(
     case "parent":
       if (typeof payload.id !== "string") return false;
       return engine.setLayerParent?.(payload.id, typeof payload.parentId === "string" ? payload.parentId : "") ?? false;
+    case "selectRect":
+    case "selectLasso":
+    case "selectWand":
+    case "selectionPolygon":
+      // Pixel frames do not change when a selection is drawn; later clipped strokes
+      // still replay from their recorded samples.
+      return true;
+    case "selectionAll":
+      return engine.selectAll?.() ?? false;
+    case "selectionInvert":
+      return engine.invertSelection?.() ?? false;
+    case "selectionClear":
+      return engine.clearSelection?.() ?? false;
+    case "selectionAlpha": {
+      const alpha = engine as typeof engine & { selectLayerAlpha?(id: string): Promise<boolean> };
+      if (typeof payload.id !== "string" || !alpha.selectLayerAlpha) return false;
+      void alpha.selectLayerAlpha(payload.id);
+      return true;
+    }
     default:
       return false;
   }

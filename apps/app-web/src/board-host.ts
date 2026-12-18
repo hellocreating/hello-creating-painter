@@ -175,6 +175,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       height: number;
       background: string;
       bytes: Uint8Array;
+      head: number;
     }>;
     exportThumbBlob?(maxEdge?: number): Promise<Blob>;
     importHcpcanBytes?(zipBytes: Uint8Array): Promise<void>;
@@ -380,6 +381,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           await tiledCore.syncFullCanvas?.();
         }
       }
+      await alignHistoryCursor(restoredFromDraft ? openState.draftHead : openState.projectHead, openState.maxOplogRev);
       // Updating recent order does not need to block the first painted frame.
       void library.touchRecent(documentId).catch(() => {
         /* best-effort recent list update */
@@ -409,6 +411,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
+  /**
+   * Aligns the oplog head with the opened snapshot and keeps future revs above any discarded branch.
+   */
+  async function alignHistoryCursor(snapshotHead: number | null, maxOplogRev: number): Promise<void> {
+    const history = engine as typeof engine & {
+      historyState?: () => Promise<{ rev: number }>;
+      bumpNextRev?: (minNext: number) => Promise<void>;
+    };
+    if (history.bumpNextRev) await history.bumpNextRev(maxOplogRev + 1);
+    const rev = history.historyState ? (await history.historyState()).rev : (snapshotHead ?? 0);
+    await library.setHistoryHead(documentId, rev);
+  }
+
   const autosave = createAutosave({
     library,
     docId: documentId,
@@ -424,6 +439,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
 
   type PendingHistoryLine = {
+    rev: number;
+    parent: number;
     kind: "stroke" | "layer";
     payload: object;
     timelapse: boolean;
@@ -431,6 +448,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Strokes waiting for one zip write instead of a rewrite per pen-up. */
   const pendingHistory: PendingHistoryLine[] = [];
   let historyFlushTimer = 0;
+  /** Last noteEdit still reading the document revision. */
+  let historyNote: Promise<void> = Promise.resolve();
 
   /** Writes every queued history line in one zip pass. */
   async function flushPendingHistory(): Promise<void> {
@@ -438,9 +457,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       window.clearTimeout(historyFlushTimer);
       historyFlushTimer = 0;
     }
+    await historyNote;
     const lines = pendingHistory.splice(0);
     if (!lines.length) return;
-    await library.appendHistoryBatch(documentId, lines);
+    await library.appendHistoryCommitted(documentId, lines);
   }
 
   /**
@@ -471,29 +491,51 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   function noteEdit(): void {
     packageDirty = true;
     layerPixelsDirty = true;
+    historyNote = historyNote.then(() => recordCommittedEdit()).catch((err) => {
+      notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    });
+    autosave.schedule();
+    syncHistoryButtons();
+    // A stroke does not change the mask. Only the buttons need the new view.
+    requestAnimationFrame(() => selectionOverlay?.followView());
+  }
+
+  /**
+   * Queues one oplog line per edit that advanced the document revision.
+   * Selection lines stay out of the timelapse, but they still occupy a revision.
+   */
+  async function recordCommittedEdit(): Promise<void> {
     const history = engine as typeof engine & {
       takeStrokeRecord?: () => object | null;
       takeLayerRecords?: () => object[];
+      historyState?: () => Promise<{ rev: number; parent: number }>;
     };
     const stroke = history.takeStrokeRecord?.() ?? null;
     const layers = history.takeLayerRecords?.() ?? [];
+    if (!stroke && layers.length === 0) return;
+    const state = history.historyState ? await history.historyState() : { rev: 0, parent: 0 };
     if (stroke) {
       const recorded = stroke as { presetId?: string };
       const presetId = findEntry(activeEntryId)?.presetId || recorded.presetId;
       pendingHistory.push({
+        rev: state.rev,
+        parent: state.parent,
         kind: "stroke",
         payload: { ...stroke, ...(presetId ? { presetId } : {}) },
         timelapse: true,
       });
     }
     for (const record of layers) {
-      pendingHistory.push({ kind: "layer", payload: record, timelapse: true });
+      const selection = Boolean((record as { selection?: boolean }).selection);
+      pendingHistory.push({
+        rev: state.rev,
+        parent: state.parent,
+        kind: "layer",
+        payload: record,
+        timelapse: !selection,
+      });
     }
     scheduleHistoryFlush();
-    autosave.schedule();
-    syncHistoryButtons();
-    // A stroke does not change the mask. Only the buttons need the new view.
-    requestAnimationFrame(() => selectionOverlay?.followView());
   }
 
   const filledInput = root.querySelector<HTMLInputElement>("#filledInput");
@@ -915,6 +957,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           notify("该图层没有不透明像素，无法创建选区", "info");
           return;
         }
+        noteEdit();
         selectionOverlay?.sync();
         renderLayers({ thumbs: false });
       });
@@ -1494,9 +1537,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const count = Math.abs(logDelta);
       void (async () => {
         await flushPendingHistory();
-        for (let i = 0; i < count; i++) {
-          await library.stepHistory(documentId, dir);
-        }
+        const history = engine as typeof engine & {
+          historyState?: () => Promise<{ rev: number }>;
+        };
+        const rev = history.historyState ? (await history.historyState()).rev : 0;
+        await library.setHistoryHead(documentId, rev);
       })().catch((err) => {
         notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
       });
@@ -1678,8 +1723,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     noteView,
     syncToolbar: syncToolbarFromEngine,
     commitEdit: () => {
-      noteEdit();
       afterEngine(() => {
+        noteEdit();
         syncHistoryButtons();
         selectionOverlay?.sync();
       });
@@ -1872,8 +1917,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   function finishSelectionCommand(ok: boolean | undefined): void {
     if (!ok) return;
     afterEngine(() => {
+      noteEdit();
       selectionOverlay?.sync();
-      autosave.schedule();
       syncHistoryButtons();
     });
   }
@@ -2005,28 +2050,24 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Packs the current snapshot into an `.hcpcan` zip the gallery can open again.
    */
   async function exportHcpcanBlob(): Promise<Blob> {
-    if (!engine.exportSnapshot) throw new Error("当前引擎不能导出工程");
-    const snapshot = await engine.exportSnapshot({ previews: false });
-    const history = (snapshot.strokes || []).find((item) => {
-      if (!item || typeof item !== "object") return false;
-      const entry = item as { kind?: unknown; data?: unknown };
-      return entry.kind === "core-history-v1" && typeof entry.data === "string" && entry.data.length > 0;
-    }) as { data: string } | undefined;
-    if (!history) throw new Error("当前画面还不能写成工程文件");
-    const parsed = JSON.parse(
-      hcpcan(
-        JSON.stringify({
-          op: "create",
-          documentId,
-          width: snapshot.width,
-          height: snapshot.height,
-          background: snapshot.background,
-          documentBase64: history.data,
-        }),
-      ),
-    ) as { ok?: boolean; zipBase64?: string; error?: string };
-    if (!parsed.ok || !parsed.zipBase64) throw new Error(parsed.error || "无法导出 HCPCAN");
-    return new Blob([base64ToBytes(parsed.zipBase64) as BlobPart], { type: "application/octet-stream" });
+    await flushPendingHistory();
+    if (typeof tiledCore.exportProjectBytes !== "function") {
+      throw new Error("当前引擎不能导出工程");
+    }
+    const exported = await tiledCore.exportProjectBytes();
+    const saveCtx = await library.readProjectSaveContext(documentId);
+    const packed = putHcpcanDocumentBytes({
+      existingZip: saveCtx.existingZip,
+      docId: documentId,
+      width: exported.width,
+      height: exported.height,
+      background: exported.background,
+      savedAt: new Date().toISOString(),
+      head: exported.head,
+      opsBytes: saveCtx.opsBytes,
+      hcpdBytes: exported.bytes,
+    });
+    return new Blob([packed.zip as BlobPart], { type: "application/octet-stream" });
   }
 
   /**
@@ -2140,7 +2181,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
             height: exported.height,
             background: exported.background,
             savedAt,
-            head: saveCtx.head,
+            head: exported.head,
+            opsBytes: saveCtx.opsBytes,
             hcpd: hcpdBytes,
           });
         } catch {
@@ -2155,7 +2197,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
             height: retry.height,
             background: retry.background,
             savedAt,
-            head: retryCtx.head,
+            head: retry.head,
+            opsBytes: retryCtx.opsBytes,
             hcpdBytes: retry.bytes,
           });
         }
@@ -2167,7 +2210,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           height: exported.height,
           background: exported.background,
           savedAt,
-          head: saveCtx.head,
+          head: exported.head,
+          opsBytes: saveCtx.opsBytes,
           hcpdBytes,
         });
       }
@@ -2271,6 +2315,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
             progress.setProgress("正在清理草稿…", 0.35);
             await yieldForProgressPaint();
             await autosave.discard();
+            const savedHead = openState?.kind === "hcpcan" ? openState.projectHead : 0;
+            await library.setHistoryHead(documentId, savedHead ?? 0);
             packageDirty = false;
             progress.setProgress("正在返回图库…", 0.85);
             await yieldForProgressPaint();
@@ -2586,11 +2632,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const onVisibilityChange = () => {
     if (document.visibilityState === "hidden") {
       cancelLayerThumbIdle();
-      if (pendingHistory.length > 0) {
-        void flushPendingHistory().catch(() => {
+      void flushPendingHistory()
+        .then(() => autosave.flush())
+        .catch(() => {
           /* best-effort flush before mobile suspend */
         });
-      }
       return;
     }
     // Foreground resume: let the first frames stay interactive before idle jobs run.
@@ -2599,8 +2645,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       tileViewport.invalidateLayout();
     }
   };
+  const onPageHide = () => {
+    void flushPendingHistory()
+      .then(() => autosave.flush())
+      .catch(() => {
+        /* best-effort flush when the page is closing */
+      });
+  };
   window.addEventListener("resize", onResize);
   document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pagehide", onPageHide);
   // Crossing the narrow threshold changes the stage width without a second resize.
   const unwatchChrome = watchChrome(() => onResize());
 
@@ -2619,6 +2673,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     window.removeEventListener("blur", onBlur);
     window.removeEventListener("resize", onResize);
     document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("pagehide", onPageHide);
     stopBrowserFullscreen();
     unwatchChrome();
     unwatchFeel?.();

@@ -23,6 +23,7 @@ export {
   putHcpcanDocumentBytes,
   readHcpcanDocumentBytes,
   readHcpcanManifest,
+  readHcpcanOpsBytes,
 } from "./core";
 export { ALLOW_CROSS_FOLDER_COVER } from "./features";
 export type {

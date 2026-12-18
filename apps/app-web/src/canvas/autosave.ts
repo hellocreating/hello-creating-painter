@@ -25,6 +25,7 @@ export type DraftBytesEngine = BrushEngine & {
     height: number;
     background: string;
     bytes: Uint8Array;
+    head?: number;
   }>;
 };
 
@@ -126,6 +127,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
             height: draft.height,
             background: draft.background,
             savedAt,
+            head: draft.head ?? 0,
             hcpd: draft.bytes,
           });
         } catch {
@@ -147,6 +149,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
         hcpdBytes: zipBytes ? undefined : draft.bytes,
         zipBytes,
         view,
+        head: draft.head ?? 0,
       });
       return token === epoch;
     }

@@ -106,10 +106,10 @@ Rust 骨架检查（可选）：`npm run check:rust` / `cargo check --workspace`
 {id}.hcpcan
   manifest.json     # format/version/documentId/canvas{width,height,background}/head/saved{rev,docSha256}
   ops.jsonl         # 只追加的操作日志；每行 {rev,parent,kind,timelapse,payload}
-  document.hcpd     # 当前文档快照：HCPD v3 二进制（尺寸/纸色/图层 RGBA+蒙版 + 上限 16 步撤销栈）
+  document.hcpd     # 当前文档快照：HCPD v6 二进制（尺寸/纸色/稀疏图层 + 完整撤销/重做栈与版本游标）
 ```
 
-- `document.hcpd` 由 `hcp-document` 的 `persist.rs` 编解码（魔数 `HCPD`）；PSD 导入导出也走这份快照来回转。保存写完整版（含撤销栈，受步数与 2MB 上限约束），自动保存草稿写 `encode_draft`（不带撤销栈）。
+- `document.hcpd` 由 `hcp-document` 的 `persist.rs` 编解码（魔数 `HCPD`）；PSD 导入导出也走这份快照来回转。保存和自动保存草稿都写完整撤销/重做栈，重开后可以一直撤回到打开时的画面。读入仍兼容 HCPD v1–v5。
 
 - `ops.jsonl` 只追加：撤销/重做只改 `manifest.head`，已有行永不变。延时摄影按 `head` 回溯撤销栈，不另存帧。
 - `kind` 目前是 `stroke` / `layer` / `checkpoint`；`checkpoint` 表示此刻 `document.hcpd` 有效，并记 `docSha256`。
