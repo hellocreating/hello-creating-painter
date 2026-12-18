@@ -224,6 +224,103 @@ mod tests {
         assert_eq!(wide[1], 255);
         assert_eq!(wide[2], 0);
     }
+
+    #[test]
+    fn wand_preserves_an_enclosed_hole_in_the_outline() {
+        let mut document = Document::new(6, 6, [255, 255, 255, 255]).unwrap();
+        let id = document.active_id().to_string();
+        for y in 1..5 {
+            for x in 1..5 {
+                document.poke(&id, x, y, [0, 0, 0, 255]);
+            }
+        }
+        let source = document.composite().bytes;
+        let mask = mask_from_wand(&document, &source, 0.05, 0.05, 0);
+        assert_eq!(mask[0], 255);
+        assert_eq!(mask[2 * 6 + 2], 0);
+        assert!(document.replace_selection(mask));
+        assert_eq!(
+            document.selection_outline().expect("outline").len(),
+            2,
+            "the background and the enclosed black square need separate loops"
+        );
+    }
+
+    /// Sends a two-sample rectangle gesture to the session.
+    fn rect_select(session: &mut crate::Session, x0: f32, y0: f32, x1: f32, y1: f32) {
+        for (phase, x, y) in [
+            (crate::Phase::Begin, x0, y0),
+            (crate::Phase::End, x1, y1),
+        ] {
+            assert!(session.stroke(crate::Sample {
+                phase,
+                x,
+                y,
+                pressure: 1.0,
+                diameter: 1.0,
+                color: [0, 0, 0, 255],
+                color2: [0, 0, 0, 255],
+                erase: false,
+                tool: crate::Tool::SelectRect,
+                filled: false,
+                dtime: 0.016,
+                xtilt: 0.0,
+                ytilt: 0.0,
+            }));
+        }
+    }
+
+    #[test]
+    fn lasso_session_commits_the_drawn_polygon_and_its_outline() {
+        let mut session = crate::Session::open(10, 10, [255, 255, 255]).unwrap();
+        for (phase, x, y) in [
+            (crate::Phase::Begin, 0.1, 0.1),
+            (crate::Phase::Move, 0.9, 0.1),
+            (crate::Phase::Move, 0.1, 0.9),
+            (crate::Phase::End, 0.1, 0.9),
+        ] {
+            assert!(session.stroke(crate::Sample {
+                phase,
+                x,
+                y,
+                pressure: 1.0,
+                diameter: 1.0,
+                color: [0, 0, 0, 255],
+                color2: [0, 0, 0, 255],
+                erase: false,
+                tool: crate::Tool::SelectLasso,
+                filled: false,
+                dtime: 0.016,
+                xtilt: 0.0,
+                ytilt: 0.0,
+            }));
+        }
+        let mask = session.selection_mask();
+        assert_eq!(mask[2 * 10 + 2], 255, "inside the triangle must be selected");
+        assert_eq!(mask[2 * 10 + 8], 0, "the bounding-box corner must stay outside");
+        let loops = session.selection_outline().expect("outline");
+        assert!(loops[0].len() > 4, "a triangle is not a four-corner rectangle");
+        assert!(session.selection_outline_json().contains("\"loops\""));
+    }
+
+    #[test]
+    fn session_selection_modes_combine_rect_gestures() {
+        let mut session = crate::Session::open(10, 10, [255, 255, 255]).unwrap();
+        rect_select(&mut session, 0.1, 0.1, 0.3, 0.3);
+        assert_eq!(session.selection_mask()[2 * 10 + 2], 255);
+
+        session.set_selection_mode(crate::SelectionMode::Add);
+        rect_select(&mut session, 0.5, 0.5, 0.7, 0.7);
+        let mask = session.selection_mask();
+        assert_eq!(mask[2 * 10 + 2], 255);
+        assert_eq!(mask[6 * 10 + 6], 255);
+
+        session.set_selection_mode(crate::SelectionMode::Subtract);
+        rect_select(&mut session, 0.1, 0.1, 0.3, 0.3);
+        let mask = session.selection_mask();
+        assert_eq!(mask[2 * 10 + 2], 0);
+        assert_eq!(mask[6 * 10 + 6], 255);
+    }
 }
 
 fn pixel_index(norm: f32, limit: u32) -> u32 {

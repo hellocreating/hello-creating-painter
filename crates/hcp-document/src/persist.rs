@@ -119,8 +119,6 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     doc.next_id = next_id.max(1);
     doc.mask_editing = mask_editing;
     doc.selection = selection;
-    doc.selection_quad = None;
-    doc.selection_polygon = None;
     doc.undo = undo;
     doc.redo = redo;
     doc.live = None;
@@ -285,7 +283,7 @@ fn read_step(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<UndoStep, 
         2 => {
             let label = read_string(cur)?;
             let before = read_optional_mask(cur, width, height)?;
-            Ok(UndoStep::Selection { before, quad: None, polygon: None, label })
+            Ok(UndoStep::Selection { before, label })
         }
         _ => Err("bad step"),
     }

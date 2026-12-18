@@ -6,12 +6,12 @@
  * Marching ants for the document selection.
  *
  * Lives inside the transformed stage surface, so pan / zoom / rotation move it
- * with the paper. A lasso uses its stored polyline, a view-aligned marquee
- * uses its four corners, and anything else uses the axis-aligned bounds.
+ * with the paper. The outline comes from the selection mask in Rust, so lasso,
+ * magic wand, invert, and combined selections all show their real shape.
  * There is no dimming mask.
  */
 
-import type { WebBrushEngine } from "@hcp/brush-api";
+import type { SelectionLoop, WebBrushEngine } from "@hcp/brush-api";
 import { iconHtml } from "../icons";
 
 export type SelectionOverlayHandle = {
@@ -48,9 +48,9 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "selection-ants");
-  const antsDark = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+  const antsDark = document.createElementNS("http://www.w3.org/2000/svg", "path");
   antsDark.setAttribute("class", "ants-dark");
-  const antsLight = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+  const antsLight = document.createElementNS("http://www.w3.org/2000/svg", "path");
   antsLight.setAttribute("class", "ants-light");
   svg.append(antsDark, antsLight);
   root.appendChild(svg);
@@ -69,7 +69,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   surface.appendChild(root);
 
   let bounds: SelectionBounds | null = null;
-  let outline: { x: number; y: number }[] | null = null;
+  let outline: SelectionLoop[] | null = null;
   let docW = 0;
   let docH = 0;
   let cachedSurfaceW = 0;
@@ -95,12 +95,27 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     };
   }
 
+  /** Builds one SVG path from every closed outline loop. */
+  function outlinePath(loops: SelectionLoop[]): string {
+    return loops
+      .map((points) => {
+        const head = points[0];
+        if (!head) return "";
+        return `M${head.x},${head.y}${points
+          .slice(1)
+          .map((point) => `L${point.x},${point.y}`)
+          .join("")}Z`;
+      })
+      .filter(Boolean)
+      .join(" ");
+  }
+
   /** Writes the selection outline into both dash strokes. */
-  function placeAnts(points: { x: number; y: number }[]): void {
+  function placeAnts(loops: SelectionLoop[]): void {
     svg.setAttribute("viewBox", `0 0 ${docW} ${docH}`);
-    const spec = points.map((point) => `${point.x},${point.y}`).join(" ");
+    const spec = outlinePath(loops);
     for (const shape of [antsDark, antsLight]) {
-      shape.setAttribute("points", spec);
+      shape.setAttribute("d", spec);
     }
   }
 
@@ -126,15 +141,19 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     const height = cachedSurfaceH || surface.clientHeight || 1;
     cachedSurfaceW = width;
     cachedSurfaceH = height;
-    let anchor = outline[0]!;
+    const first = outline[0]?.[0];
+    if (!first) return;
+    let anchor = first;
     let best = -Infinity;
-    for (const point of outline) {
-      const lx = (point.x / docW - 0.5) * width;
-      const ly = (point.y / docH - 0.5) * height;
-      const screenY = lx * Math.sin(rotation) + ly * Math.cos(rotation);
-      if (screenY > best) {
-        best = screenY;
-        anchor = point;
+    for (const loop of outline) {
+      for (const point of loop) {
+        const lx = (point.x / docW - 0.5) * width;
+        const ly = (point.y / docH - 0.5) * height;
+        const screenY = lx * Math.sin(rotation) + ly * Math.cos(rotation);
+        if (screenY > best) {
+          best = screenY;
+          anchor = point;
+        }
       }
     }
     bar.style.left = `${(anchor.x / docW) * 100}%`;
@@ -180,7 +199,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     docH = size.height;
     cachedSurfaceW = surface.clientWidth || 0;
     cachedSurfaceH = surface.clientHeight || 0;
-    outline = engine.selectionPolygon?.() ?? engine.selectionQuad?.() ?? boundsOutline(bounds);
+    outline = engine.selectionOutline?.() ?? [boundsOutline(bounds)];
     root.hidden = false;
     placeAnts(outline);
     placeBar();

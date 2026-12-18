@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use hcp_document::{Document, EdgeMode, FilterOp, LayerView};
+use hcp_document::{Document, EdgeMode, FilterOp, LayerView, SelectionMode};
 use hokusai::{Brush, BrushState, TiledSurface};
 use serde_json::{json, Value};
 
@@ -333,6 +333,8 @@ pub struct Session {
     tolerance: u8,
     /// When true, fill and magic wand sample the visible composite. Otherwise they sample the current layer.
     sample_all_layers: bool,
+    /// How the next selection gesture combines with the current selection.
+    selection_mode: SelectionMode,
 }
 
 impl Session {
@@ -406,6 +408,7 @@ impl Session {
             reports: Vec::new(),
             tolerance: WAND_TOLERANCE,
             sample_all_layers: false,
+            selection_mode: SelectionMode::Replace,
         })
     }
 
@@ -417,6 +420,11 @@ impl Session {
     /// Chooses the fill and magic-wand sample. `true` reads every visible layer; `false` reads the current layer.
     pub fn set_sample_all_layers(&mut self, all_layers: bool) {
         self.sample_all_layers = all_layers;
+    }
+
+    /// Chooses how the next selection gesture combines with the current selection.
+    pub fn set_selection_mode(&mut self, mode: SelectionMode) {
+        self.selection_mode = mode;
     }
 
     /// Pixels fill and magic wand compare. Current-layer sampling ignores visibility and the reference flag.
@@ -535,7 +543,7 @@ impl Session {
                 if mask.iter().all(|&value| value == 0) {
                     return false;
                 }
-                self.document.replace_selection(mask)
+                self.document.apply_selection(mask, self.selection_mode)
             }
             Tool::SelectRect | Tool::SelectLasso => {
                 let (px, py) = self.to_px(sample.x, sample.y);
@@ -709,7 +717,7 @@ impl Session {
             return match select.tool {
                 Tool::SelectRect => {
                     let mask = mask_from_rect(width, height, select.start_x, select.start_y, px, py);
-                    self.document.replace_selection(mask)
+                    self.document.apply_selection(mask, self.selection_mode)
                 }
                 Tool::SelectLasso => {
                     match select.points.last() {
@@ -718,7 +726,7 @@ impl Session {
                     }
                     let outline = select.points;
                     let mask = mask_from_lasso(width, height, &outline);
-                    self.document.replace_selection_polygon(mask, outline)
+                    self.document.apply_selection(mask, self.selection_mode)
                 }
                 _ => false,
             };
@@ -1162,23 +1170,43 @@ impl Session {
         self.document.selection_bounds()
     }
 
-    /// View-aligned marquee corners in document pixels, when the selection is one.
-    pub fn selection_quad(&self) -> Option<[(f32, f32); 4]> {
-        self.document.selection_quad()
-    }
-
-    /// Closed lasso polyline in document pixels, when the selection is one.
-    pub fn selection_polygon(&self) -> Option<&[(f32, f32)]> {
-        self.document.selection_polygon()
-    }
-
     /// Selects the screen rectangle whose corners are already in document pixels.
     /// A later view rotation keeps this quad on the same pixels.
     pub fn select_view_rect(&mut self, quad: [(f32, f32); 4]) -> bool {
         let (width, height) = self.size();
         let mask = mask_from_lasso(width, height, &quad);
         self.select = None;
-        self.document.replace_selection_quad(mask, quad)
+        self.document.apply_selection(mask, self.selection_mode)
+    }
+
+    /// Selects the whole canvas. Keeps the active selection mode out of the decision.
+    pub fn select_all(&mut self) -> bool {
+        self.select = None;
+        self.document.select_all()
+    }
+
+    /// Closed boundary loops of the current selection, for marching ants.
+    pub fn selection_outline(&self) -> Option<Vec<Vec<(f32, f32)>>> {
+        self.document.selection_outline()
+    }
+
+    /// JSON `{ "loops": [[x, y, ...], ...] }` of the current selection boundary.
+    /// Both bindings return this exact shape so the shells share one parser.
+    pub fn selection_outline_json(&self) -> String {
+        let Some(loops) = self.selection_outline() else {
+            return "{\"loops\":[]}".to_string();
+        };
+        let encoded: Vec<String> = loops
+            .into_iter()
+            .map(|points| {
+                let nums: Vec<String> = points
+                    .into_iter()
+                    .flat_map(|(x, y)| [x.to_string(), y.to_string()])
+                    .collect();
+                format!("[{}]", nums.join(","))
+            })
+            .collect();
+        format!("{{\"loops\":[{}]}}", encoded.join(","))
     }
 
     /// Copies the A8 selection mask, or empty when none.

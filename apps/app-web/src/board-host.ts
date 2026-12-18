@@ -6,7 +6,13 @@
  * Still-image board host using inkmesh workspace chrome (Material icons + docks).
  */
 
-import type { BrushEngineId, DocumentSnapshot, DocumentView, LayerTagColor } from "@hcp/brush-api";
+import type {
+  BrushEngineId,
+  DocumentSnapshot,
+  DocumentView,
+  LayerTagColor,
+  SelectionMode,
+} from "@hcp/brush-api";
 import type { GalleryLibrary } from "@hcp/gallery";
 import {
   abcbruBlob,
@@ -52,7 +58,7 @@ import { createEdgeSliders, type EdgeSliderHandle } from "./chrome/edge-sliders"
 import { createPaintDodge } from "./chrome/paint-dodge";
 import { setIcon } from "./icons";
 import { shellScale } from "./shell-scale";
-import type { BoardBridge } from "./board/board-ui";
+import { storeSelectionMode, type BoardBridge } from "./board/board-ui";
 import { openExportFormatDialog, type ExportFormat } from "./board/export-dialog";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { setExpandOpen } from "./ui/expand-motion";
@@ -1289,6 +1295,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   bridge.actions.applyOpacity = (opacity) => applyOpacity(opacity);
   bridge.actions.applyTolerance = (tolerance) => applyTolerance(tolerance);
   bridge.actions.applySampleAllLayers = (allLayers) => applySampleAllLayers(allLayers);
+  bridge.actions.applySelectionMode = (mode) => applySelectionMode(mode);
+  bridge.actions.selectAll = () => finishSelectionCommand(engine.selectAll?.());
   bridge.actions.undo = () => performUndo();
   bridge.actions.redo = () => performRedo();
   bridge.actions.toggleBrushEraser = () => toggleBrushEraser();
@@ -1618,6 +1626,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     viewport,
     engine,
     paintTool,
+    selectionMode: () => bridge.ui.selectionMode,
     spaceDown: () => spaceDown,
     isPinching: () => gestures.isPinching(),
     dismissTransientUi: () => {
@@ -1805,6 +1814,25 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     } catch {
       // The in-memory mode still applies until reload.
     }
+  }
+
+  /** Stores the combine mode used by the next selection gesture. */
+  function applySelectionMode(mode: SelectionMode): void {
+    bridge.ui.selectionMode = mode;
+    storeSelectionMode(mode);
+  }
+
+  /**
+   * Refreshes selection chrome only after the engine job lands.
+   * Worker selection commands return before the mask and outline are current.
+   */
+  function finishSelectionCommand(ok: boolean | undefined): void {
+    if (!ok) return;
+    afterEngine(() => {
+      selectionOverlay?.sync();
+      autosave.schedule();
+      syncHistoryButtons();
+    });
   }
 
   /** Applies brush stroke opacity (0.01–1) from the O slider or brush params panel. */
@@ -2367,11 +2395,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (event.key === "Escape" && engine.hasSelection?.()) {
       event.preventDefault();
-      if (engine.clearSelection?.()) {
-        selectionOverlay?.sync();
-        autosave.schedule();
-        syncHistoryButtons();
-      }
+      finishSelectionCommand(engine.clearSelection?.());
       return;
     }
     const mod = event.metaKey || event.ctrlKey;
@@ -2386,6 +2410,23 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       return;
     }
     if (isTextTarget(event.target)) return;
+
+    // Selection commands. Keep them out of text fields and layout editing.
+    if (mod && !event.shiftKey && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      finishSelectionCommand(engine.selectAll?.());
+      return;
+    }
+    if (mod && !event.shiftKey && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      finishSelectionCommand(engine.clearSelection?.());
+      return;
+    }
+    if (mod && event.shiftKey && event.key.toLowerCase() === "i") {
+      event.preventDefault();
+      finishSelectionCommand(engine.invertSelection?.());
+      return;
+    }
 
     // Layer commands. These mirror the strip's buttons so muscle memory from
     // other still apps works: new, merge down, delete (still needs a confirm).

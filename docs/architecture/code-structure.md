@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-16 22:19 +0800  
+> **更新时间：** 2026-12-18 18:02 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -104,7 +104,7 @@ Workspace 成员（`Cargo.toml`）：
 
 | Crate | 职责 | 主要源 |
 |-------|------|--------|
-| `hcp-document` | 静图层、RGBA8、撤销、视图框 | `document.rs` `blend.rs` `view.rs` `persist.rs` |
+| `hcp-document` | 静图层、RGBA8、撤销、视图框、选区 mask/组合/轮廓 | `document.rs` `blend.rs` `view.rs` `persist.rs` `selection.rs` `outline.rs` |
 | `hcp-brush` | 会话；hokusai `.myb` dab；形状/填充/选区 | `session.rs` `presets.rs` `shape.rs` `fill.rs` … |
 | `hcp-brush-api` | 可替换笔刷引擎的 Rust trait 面 | `lib.rs` |
 | `hcp-file` | 内存编解码：`.hcpcan` / `.psd` / `.abcbru`；`.abccan` 只读 | `hcpcan.rs` `psd.rs` `abcbru.rs` `abccan.rs` |

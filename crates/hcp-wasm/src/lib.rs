@@ -645,23 +645,8 @@ mod bind {
         format!("#{r:02x}{g:02x}{b:02x}")
     }
 
-    /// JSON fragment `,"name":[x,y,...]` for a stored outline, or empty when absent.
-    fn flat_outline(points: Option<&[(f32, f32)]>, name: &str) -> String {
-        let Some(points) = points else {
-            return String::new();
-        };
-        if points.len() < 3 {
-            return String::new();
-        }
-        let nums: Vec<String> = points
-            .iter()
-            .flat_map(|(px, py)| [px.to_string(), py.to_string()])
-            .collect();
-        format!(",\"{name}\":[{}]", nums.join(","))
-    }
-
     /// JSON `{ active, x, y, width, height }` for the document selection.
-    /// A marquee adds `quad`; a lasso adds `polygon`. Both are document pixels.
+    /// The mask is the truth; display outlines come from `core_selection_outline`.
     #[wasm_bindgen]
     pub fn core_selection_info() -> String {
         let Ok(guard) = CORE.lock() else {
@@ -675,14 +660,49 @@ mod bind {
         }
         match session.selection_bounds() {
             Some((x, y, width, height)) => {
-                let quad = flat_outline(session.selection_quad().as_ref().map(|points| points.as_slice()), "quad");
-                let polygon = flat_outline(session.selection_polygon(), "polygon");
-                format!(
-                    "{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}{quad}{polygon}}}"
-                )
+                format!("{{\"active\":true,\"x\":{x},\"y\":{y},\"width\":{width},\"height\":{height}}}")
             }
             None => "{\"active\":false}".to_string(),
         }
+    }
+
+    /// JSON `{ "loops": [[x, y, ...], ...] }` of the selection boundary in document pixels.
+    /// Empty loops mean the mask is empty or too complex to outline safely.
+    #[wasm_bindgen]
+    pub fn core_selection_outline() -> String {
+        let Ok(guard) = CORE.lock() else {
+            return "{\"loops\":[]}".to_string();
+        };
+        let Some(session) = guard.as_ref() else {
+            return "{\"loops\":[]}".to_string();
+        };
+        session.selection_outline_json()
+    }
+
+    /// Sets how the next selection gesture combines with the current selection.
+    /// Codes: 0 replace, 1 add, 2 subtract, 3 intersect.
+    #[wasm_bindgen]
+    pub fn core_set_selection_mode(mode: u32) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_selection_mode(hcp_brush::SelectionMode::from_code(mode));
+        true
+    }
+
+    /// Selects the whole canvas.
+    #[wasm_bindgen]
+    pub fn core_selection_all() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.select_all()
     }
 
     /// Selects a view-aligned rectangle. `points` is `x,y` document pixels, four corners in order.

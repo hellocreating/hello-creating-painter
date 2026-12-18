@@ -9,7 +9,7 @@
  * pointer on the canvas means, and tells the host when a view or a stroke settled.
  */
 
-import type { BrushEngine, BrushTool, PointerSample } from "@hcp/brush-api";
+import type { BrushEngine, BrushTool, PointerSample, SelectionMode } from "@hcp/brush-api";
 import { feelSettings } from "./feel-settings";
 import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
@@ -86,6 +86,8 @@ export type CanvasPointerDeps = {
    * stage. The engine tool can lag behind the rail after a colour pick.
    */
   paintTool(): BrushTool | null;
+  /** Persistent mode for the next selection gesture. */
+  selectionMode(): SelectionMode;
 };
 
 export type CanvasPointerHandle = {
@@ -232,6 +234,17 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if ("tiltY" in event) sample.tiltY = event.tiltY;
     if (Number.isFinite(event.timeStamp)) sample.time = event.timeStamp;
     return sample;
+  }
+
+  /**
+   * Applies the persistent selection mode with the usual modifier override:
+   * Shift adds, Alt subtracts, and Shift+Alt intersects for this gesture only.
+   */
+  function effectiveSelectionMode(event: PointerEvent): SelectionMode {
+    if (event.shiftKey && event.altKey) return "intersect";
+    if (event.altKey) return "subtract";
+    if (event.shiftKey) return "add";
+    return deps.selectionMode();
   }
 
   /**
@@ -393,9 +406,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     selectDrag = null;
     clearSelectMarquee();
     if (event.type === "pointercancel") return;
-    const width = Math.abs(event.clientX - drag.x);
-    const height = Math.abs(event.clientY - drag.y);
-    if (width < 4 || height < 4) return;
+    // A click (no drag) submits an empty rectangle. Replace mode deselects;
+    // the other selection modes treat an empty mask as a no-op.
     const x0 = Math.min(drag.x, event.clientX);
     const y0 = Math.min(drag.y, event.clientY);
     const x1 = Math.max(drag.x, event.clientX);
@@ -508,10 +520,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
 
-    // Box select is a screen rectangle. Its corners are stored in document
-    // space on release, so the outline turns with the canvas afterwards.
+    // Box select is a screen rectangle. Its corners become a document-space
+    // mask on release, so the outline turns with the canvas afterwards.
     if (event.button === 0 && engine.getParams().tool === "selectRect" && engine.selectViewRect) {
       event.preventDefault();
+      engine.setSelectionMode?.(effectiveSelectionMode(event));
       selectDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
       queueSelectMarquee(event.clientX, event.clientY);
       capturePointer(event.currentTarget, event.pointerId);
@@ -564,6 +577,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
     activePointerId = event.pointerId;
     drawing = true;
+    if (tool === "selectLasso" || tool === "selectWand") {
+      engine.setSelectionMode?.(effectiveSelectionMode(event));
+    }
     if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
     engine.beginStroke(downSample);
     trackPaintDodge(event);

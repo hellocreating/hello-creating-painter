@@ -578,6 +578,89 @@ pub unsafe extern "C" fn hcp_core_selection_info(
     unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
 }
 
+/// Selection boundary JSON `{ "loops": [[x, y, ...], ...] }` derived from the mask.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_outline(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(text) = with_session(|session| session.selection_outline_json()) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(text.as_bytes(), out_ptr, out_len, needed) }
+}
+
+/// Sets how the next selection gesture combines with the current selection.
+/// Codes: 0 replace, 1 add, 2 subtract, 3 intersect.
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_set_selection_mode(mode: u32) -> i32 {
+    match with_session(|session| {
+        session.set_selection_mode(hcp_brush::SelectionMode::from_code(mode));
+        true
+    }) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Selects the whole canvas.
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_all() -> i32 {
+    match with_session(|session| session.select_all()) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Selects a view-aligned rectangle. `points` is eight `x,y` document-pixel values.
+///
+/// # Safety
+/// `points` must be readable for `points_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_selection_quad(points_ptr: *const u8, points_len: usize) -> i32 {
+    let Some(points) = (unsafe { read_text(points_ptr, points_len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let mut nums = [0.0f32; 8];
+    let mut count = 0usize;
+    for part in points.split(',') {
+        if count >= 8 {
+            break;
+        }
+        let Ok(value) = part.trim().parse::<f32>() else {
+            return HCP_BAD_INPUT;
+        };
+        nums[count] = value;
+        count += 1;
+    }
+    if count != 8 {
+        return HCP_BAD_INPUT;
+    }
+    let quad = [
+        (nums[0], nums[1]),
+        (nums[2], nums[3]),
+        (nums[4], nums[5]),
+        (nums[6], nums[7]),
+    ];
+    match with_session(|session| session.select_view_rect(quad)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
 /// Full A8 selection mask, or empty when none.
 ///
 /// # Safety

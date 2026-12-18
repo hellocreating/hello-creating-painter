@@ -119,6 +119,12 @@ export type BrushTool =
   | "selectLasso"
   | "selectWand";
 
+/** How the next selection gesture combines with the current document selection. */
+export type SelectionMode = "replace" | "add" | "subtract" | "intersect";
+
+/** One closed selection boundary loop in document pixels. */
+export type SelectionLoop = { x: number; y: number }[];
+
 /**
  * Serializable brush preset; the minimum field set a `.abcbru` file must carry.
  *
@@ -346,12 +352,14 @@ export interface BrushEngine {
   hasSelection?(): boolean;
   /** Optional: axis-aligned selection bounds in document pixels. */
   selectionBounds?(): { x: number; y: number; width: number; height: number } | null;
-  /** Optional: view-aligned marquee corners in document pixels. */
-  selectionQuad?(): { x: number; y: number }[] | null;
-  /** Optional: closed lasso polyline in document pixels. */
-  selectionPolygon?(): { x: number; y: number }[] | null;
+  /** Optional: closed boundary loops derived from the selection mask. */
+  selectionOutline?(): SelectionLoop[] | null;
   /** Optional: A8 selection mask copy, or null when none. */
   selectionMask?(): Uint8Array | null;
+  /** Optional: choose how the next selection gesture combines with the current one. */
+  setSelectionMode?(mode: SelectionMode): void;
+  /** Optional: select the whole canvas. */
+  selectAll?(): boolean;
   /** Optional: invert the document selection. */
   invertSelection?(): boolean;
   /** Optional: clear the document selection. */

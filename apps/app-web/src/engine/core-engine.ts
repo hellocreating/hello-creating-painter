@@ -17,6 +17,8 @@ import type {
   LayerSnapshot,
   LayerTagColor,
   PointerSample,
+  SelectionLoop,
+  SelectionMode,
   WebBrushEngine,
   WebBrushEngineOptions,
 } from "@hcp/brush-api";
@@ -44,12 +46,15 @@ import {
   core_set_feel,
   core_set_tolerance,
   core_set_sample_all_layers,
+  core_set_selection_mode,
   core_picked,
   core_redo,
   core_selection_clear,
   core_selection_info,
   core_selection_invert,
   core_selection_mask,
+  core_selection_all,
+  core_selection_outline,
   core_selection_polygon,
   core_stroke,
   core_stroke_batch,
@@ -158,6 +163,10 @@ class CoreBrushEngine implements WebBrushEngine {
   private layerCache: LayerAnswer = { ok: true, active: "", layers: [] };
   private selectionCache: SelectionInfo = { active: false };
   private maskCache: Uint8Array | null = null;
+  /** Boundary loops of the current selection, derived from the mask in Rust. */
+  private outlineCache: SelectionLoop[] | null = null;
+  /** Last selection mode sent to the paint session. */
+  private appliedSelectionMode: SelectionMode = "replace";
   private thumbUrl: { id: string; url: string } | null = null;
   private blitQueue: Presented[] = [];
   private blitRaf = 0;
@@ -260,6 +269,7 @@ class CoreBrushEngine implements WebBrushEngine {
       this.pushTolerance();
       this.appliedSampleAllLayers = null;
       this.pushSampleMode();
+      this.appliedSelectionMode = "replace";
       if (!options.deferInitialFrame) this.present();
     }
   }
@@ -281,6 +291,7 @@ class CoreBrushEngine implements WebBrushEngine {
     await this.pushTolerance(true);
     this.appliedSampleAllLayers = null;
     await this.pushSampleMode(true);
+    this.appliedSelectionMode = "replace";
     if (this.feelApplied) await this.pushFeel(true);
     await this.refreshLayerCache();
     await this.refreshUndoLabel();
@@ -302,6 +313,7 @@ class CoreBrushEngine implements WebBrushEngine {
     this.pushTolerance();
     this.appliedSampleAllLayers = null;
     this.pushSampleMode();
+    this.appliedSelectionMode = "replace";
     if (this.feelApplied) void this.pushFeel();
     if (!deferInitialFrame) this.present();
   }
@@ -468,7 +480,7 @@ class CoreBrushEngine implements WebBrushEngine {
     return Promise.resolve();
   }
 
-  /** Remembers selection info and, when one is active, its mask bytes. */
+  /** Remembers selection info and, when one is active, its mask bytes and outline loops. */
   private async refreshSelection(): Promise<void> {
     if (!this.remote) {
       this.selectionCache = selectionInfo();
@@ -478,10 +490,13 @@ class CoreBrushEngine implements WebBrushEngine {
     this.rememberSelection(info);
     if (!this.selectionCache.active) {
       this.maskCache = null;
+      this.outlineCache = null;
       return;
     }
     const mask = (await this.post({ op: "selectionMask" })) as Uint8Array;
     this.maskCache = mask?.length ? new Uint8Array(mask) : null;
+    const outline = String((await this.post({ op: "selectionOutline" })) ?? "");
+    this.outlineCache = parseSelectionOutline(outline);
   }
 
   /** Parses a selection JSON payload into the cache the overlay reads. */
@@ -1111,6 +1126,7 @@ class CoreBrushEngine implements WebBrushEngine {
         if (moved) await this.pullFrame();
         await this.refreshLayerCache();
         await this.refreshUndoLabel();
+        await this.refreshSelection();
         return moved;
       });
     }
@@ -1143,18 +1159,26 @@ class CoreBrushEngine implements WebBrushEngine {
     return { x: info.x, y: info.y, width: info.width, height: info.height };
   }
 
-  /** View-aligned marquee corners in document pixels, or null for other selections. */
-  selectionQuad(): { x: number; y: number }[] | null {
-    const info = this.remote ? this.selectionCache : selectionInfo();
-    if (!info.active) return null;
-    return pointsFromFlat(info.quad, 4);
+  /** Closed boundary loops of the current selection, derived from the mask. */
+  selectionOutline(): SelectionLoop[] | null {
+    if (!this.hasSelection()) return null;
+    if (this.remote) return this.outlineCache;
+    return parseSelectionOutline(core_selection_outline());
   }
 
-  /** Closed lasso polyline in document pixels, or null when the selection is not one. */
-  selectionPolygon(): { x: number; y: number }[] | null {
-    const info = this.remote ? this.selectionCache : selectionInfo();
-    if (!info.active) return null;
-    return pointsFromFlat(info.polygon, 3);
+  /**
+   * Chooses how the next selection gesture combines with the current one.
+   * The worker queue keeps this ahead of the stroke that follows it.
+   */
+  setSelectionMode(mode: SelectionMode): void {
+    if (this.appliedSelectionMode === mode) return;
+    this.appliedSelectionMode = mode;
+    const code = selectionModeCode(mode);
+    if (this.remote) {
+      void this.enqueue(() => this.post({ op: "setSelectionMode", mode: code }));
+      return;
+    }
+    core_set_selection_mode(code);
   }
 
   /**
@@ -1175,6 +1199,18 @@ class CoreBrushEngine implements WebBrushEngine {
     const ok = core_selection_polygon(payload);
     this.selectionCache = selectionInfo();
     return ok;
+  }
+
+  /** Selects the whole canvas. */
+  selectAll(): boolean {
+    if (this.remote) {
+      void this.enqueue(async () => {
+        await this.post({ op: "selectionAll" });
+        await this.refreshSelection();
+      });
+      return true;
+    }
+    return core_selection_all();
   }
 
   /** A8 selection mask copy, or null when none. */
@@ -1532,6 +1568,7 @@ class CoreBrushEngine implements WebBrushEngine {
           }
           await this.refreshLayerCache();
           await this.refreshUndoLabel();
+          await this.refreshSelection();
           await this.pullFrame();
         });
         this.reinstallBrush();
@@ -1550,6 +1587,7 @@ class CoreBrushEngine implements WebBrushEngine {
         await this.enqueue(async () => {
           await this.post({ op: "loadRgba", bytes: fallback });
           await this.refreshLayerCache();
+          await this.refreshSelection();
           await this.pullFrame();
         });
         this.reinstallBrush();
@@ -2133,21 +2171,39 @@ type SelectionInfo = {
   y?: number;
   width?: number;
   height?: number;
-  quad?: number[];
-  polygon?: number[];
 };
 
-/**
- * Pairs a flat `x,y` list into points.
- * Returns null when there are fewer than `min` points.
- */
-function pointsFromFlat(flat: number[] | undefined, min: number): { x: number; y: number }[] | null {
-  if (!flat || flat.length < min * 2) return null;
-  const points: { x: number; y: number }[] = [];
-  for (let i = 0; i + 1 < flat.length; i += 2) {
-    points.push({ x: flat[i] ?? 0, y: flat[i + 1] ?? 0 });
+/** Integer mode shared with the Rust selection session. */
+function selectionModeCode(mode: SelectionMode): number {
+  switch (mode) {
+    case "add":
+      return 1;
+    case "subtract":
+      return 2;
+    case "intersect":
+      return 3;
+    default:
+      return 0;
   }
-  return points.length >= min ? points : null;
+}
+
+/** Parses the Rust `{ "loops": [[x,y,...], ...] }` payload into closed polylines. */
+function parseSelectionOutline(raw: string): SelectionLoop[] | null {
+  try {
+    const parsed = JSON.parse(raw) as { loops?: number[][] };
+    const loops = (parsed.loops ?? [])
+      .map((flat) => {
+        const points: SelectionLoop = [];
+        for (let i = 0; i + 1 < flat.length; i += 2) {
+          points.push({ x: flat[i] ?? 0, y: flat[i + 1] ?? 0 });
+        }
+        return points;
+      })
+      .filter((points) => points.length >= 3);
+    return loops.length > 0 ? loops : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Parses `core_selection_info` JSON into a typed row. */

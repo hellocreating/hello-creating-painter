@@ -24,6 +24,7 @@ pub use view_cmd::view_command;
 pub use feel::FeelConfig;
 pub use fill::flood_fill;
 pub use grain::{builtin_grain, GrainBinding, GrainMap};
+pub use hcp_document::SelectionMode;
 pub use presets::{load_preset, preset_eats, preset_grain_spec, ALL_BUILTIN_PRESET_IDS};
 pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};

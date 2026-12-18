@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use crate::blend::{blend_pixel, BlendMode};
 use crate::filters::{apply_filter, FilterOp};
+use crate::outline::mask_outline;
+use crate::selection::{combine_masks, SelectionMode};
 
 /// In-memory undo depth. Each pixel step keeps a full-layer RGBA buffer; 64
 /// steps blew past phone RAM on large canvases. Persist still caps at 16.
@@ -277,10 +279,6 @@ pub(crate) enum UndoStep {
     /// Document-level selection mask before the edit (`None` = no selection).
     Selection {
         before: Option<Vec<u8>>,
-        /// View-aligned rectangle in document pixels, when the mask was one.
-        quad: Option<[(f32, f32); 4]>,
-        /// Closed lasso in document pixels, when the mask was one.
-        polygon: Option<Vec<(f32, f32)>>,
         label: String,
     },
 }
@@ -301,12 +299,6 @@ pub struct Document {
     pub(crate) mask_editing: bool,
     /// Document selection (A8, 255 = selected). `None` means the whole canvas is editable.
     pub(crate) selection: Option<Vec<u8>>,
-    /// Four corners of a view-aligned marquee, in document pixels.
-    /// Absent for lasso, wand, and invert. The mask is still the editable region.
-    pub(crate) selection_quad: Option<[(f32, f32); 4]>,
-    /// Closed lasso polyline in document pixels.
-    /// Absent for rect, wand, and invert. The mask is still the editable region.
-    pub(crate) selection_polygon: Option<Vec<(f32, f32)>>,
     /// Ephemeral snapshot for live filter/adjustment preview. Never serialized.
     pub(crate) filter_preview: Option<FilterPreview>,
     /// Original opacity before live slider preview so commit records a clean undo step.
@@ -339,8 +331,6 @@ impl Document {
             live: None,
             mask_editing: false,
             selection: None,
-            selection_quad: None,
-            selection_polygon: None,
             filter_preview: None,
             opacity_preview: None,
         };
@@ -1604,7 +1594,6 @@ impl Document {
         self.undo.clear();
         self.redo.clear();
         self.selection = None;
-        self.clear_selection_outline();
         self.mask_editing = false;
         self.live = None;
         self.filter_preview = None;
@@ -1637,7 +1626,6 @@ impl Document {
         self.layers[0].tag_color = 0;
         self.mask_editing = false;
         self.selection = None;
-        self.clear_selection_outline();
         self.active = 0;
         self.undo.clear();
         self.redo.clear();
@@ -1680,65 +1668,38 @@ impl Document {
         Some((min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
     }
 
-    /// Corners of a view-aligned marquee, in document pixels.
-    pub fn selection_quad(&self) -> Option<[(f32, f32); 4]> {
-        self.selection_quad
-    }
-
-    /// Closed lasso polyline in document pixels, when the selection is one.
-    pub fn selection_polygon(&self) -> Option<&[(f32, f32)]> {
-        self.selection_polygon.as_deref()
-    }
-
-    /// Forgets the marquee corners and the lasso polyline. The mask stays.
-    fn clear_selection_outline(&mut self) {
-        self.selection_quad = None;
-        self.selection_polygon = None;
+    /// Closed boundary loops of the current selection in document pixels.
+    /// `None` when nothing is selected or the outline is too complex to render.
+    pub fn selection_outline(&self) -> Option<Vec<Vec<(f32, f32)>>> {
+        mask_outline(self.selection.as_deref()?, self.width, self.height)
     }
 
     /// Replaces the selection mask (must be `width * height` bytes). Records undo.
     pub fn replace_selection(&mut self, mask: Vec<u8>) -> bool {
+        self.apply_selection(mask, SelectionMode::Replace)
+    }
+
+    /// Folds a freshly built mask into the current selection according to `mode`.
+    /// An empty result clears the selection; an identical result records no undo step.
+    pub fn apply_selection(&mut self, mask: Vec<u8>, mode: SelectionMode) -> bool {
         if self.live.is_some() {
             return false;
         }
         if mask.len() != (self.width * self.height) as usize {
             return false;
         }
-        if mask.iter().all(|&value| value == 0) {
-            self.clear_selection();
-            return true;
-        }
-        self.push_selection_undo("选区");
-        self.selection = Some(mask);
-        self.clear_selection_outline();
-        true
+        let next = combine_masks(self.selection.as_deref(), &mask, mode);
+        let label = if next.is_none() { "取消选区" } else { mode.label() };
+        self.set_selection(next, label)
     }
 
-    /// Same as `replace_selection`, then remembers the view-aligned corners.
-    /// The corners stay with undo so a later view rotation can redraw the same box.
-    pub fn replace_selection_quad(&mut self, mask: Vec<u8>, quad: [(f32, f32); 4]) -> bool {
-        if !self.replace_selection(mask) {
+    /// Selects the whole canvas. An existing full selection is already this state.
+    pub fn select_all(&mut self) -> bool {
+        if self.live.is_some() {
             return false;
         }
-        if self.selection.is_some() {
-            self.selection_quad = Some(quad);
-        }
-        true
-    }
-
-    /// Same as `replace_selection`, then remembers the closed lasso polyline.
-    /// The polyline stays with undo so the ants follow the gesture, not the bounds.
-    pub fn replace_selection_polygon(&mut self, mask: Vec<u8>, polygon: Vec<(f32, f32)>) -> bool {
-        if polygon.len() < 3 {
-            return self.replace_selection(mask);
-        }
-        if !self.replace_selection(mask) {
-            return false;
-        }
-        if self.selection.is_some() {
-            self.selection_polygon = Some(polygon);
-        }
-        true
+        let count = (self.width * self.height) as usize;
+        self.set_selection(Some(vec![255u8; count]), "全选")
     }
 
     /// Removes the selection so the whole canvas is editable again.
@@ -1746,13 +1707,7 @@ impl Document {
         if self.live.is_some() {
             return false;
         }
-        if self.selection.is_none() {
-            return false;
-        }
-        self.push_selection_undo("取消选区");
-        self.selection = None;
-        self.clear_selection_outline();
-        true
+        self.set_selection(None, "取消选区")
     }
 
     /// Inverts selected ↔ unselected. Creating a full-canvas selection when none exists.
@@ -1761,7 +1716,6 @@ impl Document {
             return false;
         }
         let count = (self.width * self.height) as usize;
-        self.push_selection_undo("反选");
         let next = match &self.selection {
             Some(sel) => {
                 let mut out = vec![0u8; count];
@@ -1776,8 +1730,16 @@ impl Document {
             }
             None => Some(vec![255u8; count]),
         };
+        self.set_selection(next, "反选")
+    }
+
+    /// Stores a new selection mask and records one undo step when it actually changes.
+    fn set_selection(&mut self, next: Option<Vec<u8>>, label: &str) -> bool {
+        if self.selection == next {
+            return false;
+        }
+        self.push_selection_undo(label);
         self.selection = next;
-        self.clear_selection_outline();
         true
     }
 
@@ -2114,8 +2076,6 @@ impl Document {
         self.redo.clear();
         self.push_undo(UndoStep::Selection {
             before: self.selection.clone(),
-            quad: self.selection_quad,
-            polygon: self.selection_polygon.clone(),
             label: label.to_string(),
         });
     }
@@ -2275,14 +2235,10 @@ impl Document {
                     label,
                 }
             }
-            UndoStep::Selection { before, quad, polygon, label } => {
+            UndoStep::Selection { before, label } => {
                 let current = std::mem::replace(&mut self.selection, before);
-                let current_quad = std::mem::replace(&mut self.selection_quad, quad);
-                let current_polygon = std::mem::replace(&mut self.selection_polygon, polygon);
                 UndoStep::Selection {
                     before: current,
-                    quad: current_quad,
-                    polygon: current_polygon,
                     label,
                 }
             }
@@ -2512,34 +2468,73 @@ mod tests {
     }
 
     #[test]
-    fn view_rect_quad_comes_back_on_redo() {
+    fn selection_modes_combine_and_undo_as_one_step() {
         let mut document = doc();
-        let mut mask = vec![0u8; 16];
-        mask[0] = 255;
-        let quad = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
-        assert!(document.replace_selection_quad(mask, quad));
-        assert_eq!(document.selection_quad(), Some(quad));
+        let mut first = vec![0u8; 16];
+        first[0] = 255;
+        assert!(document.apply_selection(first, SelectionMode::Replace));
+        assert_eq!(document.selection_mask().unwrap()[0], 255);
+
+        let mut second = vec![0u8; 16];
+        second[1] = 255;
+        assert!(document.apply_selection(second, SelectionMode::Add));
+        assert_eq!(document.selection_mask().unwrap()[0], 255);
+        assert_eq!(document.selection_mask().unwrap()[1], 255);
+        assert_eq!(document.peek_undo_label(), Some("加选"));
+
+        let mut remove = vec![0u8; 16];
+        remove[0] = 255;
+        assert!(document.apply_selection(remove, SelectionMode::Subtract));
+        assert_eq!(document.selection_mask().unwrap()[0], 0);
+        assert_eq!(document.selection_mask().unwrap()[1], 255);
+
+        assert!(document.invert_selection());
+        assert_eq!(document.selection_mask().unwrap()[1], 0);
+        assert_eq!(document.selection_mask().unwrap()[0], 255);
+
         assert!(document.undo().is_some());
-        assert!(document.selection_quad().is_none());
+        assert_eq!(document.selection_mask().unwrap()[1], 255);
         assert!(document.redo().is_some());
-        assert_eq!(document.selection_quad(), Some(quad));
+        assert_eq!(document.selection_mask().unwrap()[1], 0);
     }
 
     #[test]
-    fn lasso_polygon_comes_back_on_redo_and_drops_on_invert() {
+    fn selection_outline_follows_the_mask_and_returns_after_redo() {
         let mut document = doc();
         let mut mask = vec![0u8; 16];
         mask[0] = 255;
-        let polygon = vec![(0.0, 0.0), (3.0, 0.0), (1.0, 3.0)];
-        assert!(document.replace_selection_polygon(mask, polygon.clone()));
-        assert_eq!(document.selection_polygon(), Some(polygon.as_slice()));
-        assert!(document.selection_quad().is_none());
+        mask[1] = 255;
+        mask[4] = 255;
+        mask[5] = 255;
+        assert!(document.replace_selection(mask));
+        let outline = document.selection_outline().expect("outline");
+        assert_eq!(outline.len(), 1);
+        assert_eq!(outline[0], vec![(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]);
         assert!(document.undo().is_some());
-        assert!(document.selection_polygon().is_none());
+        assert!(document.selection_outline().is_none());
         assert!(document.redo().is_some());
-        assert_eq!(document.selection_polygon(), Some(polygon.as_slice()));
+        assert!(document.selection_outline().is_some());
         assert!(document.invert_selection());
-        assert!(document.selection_polygon().is_none());
+        let inverted = document.selection_outline().expect("inverted outline");
+        assert!(inverted.len() >= 1);
+    }
+
+    #[test]
+    fn select_all_and_empty_combine_results_are_reversible() {
+        let mut document = doc();
+        assert!(document.select_all());
+        assert_eq!(document.selection_bounds(), Some((0, 0, 4, 4)));
+        assert!(!document.select_all(), "a full selection is already selected");
+
+        let none = vec![0u8; 16];
+        assert!(!document.apply_selection(none.clone(), SelectionMode::Add));
+        assert!(document.apply_selection(none, SelectionMode::Replace));
+        assert!(document.selection_mask().is_none());
+
+        assert!(!document.apply_selection(vec![255u8; 16], SelectionMode::Subtract));
+        assert!(document.selection_mask().is_none());
+        assert!(document.undo().is_some());
+        assert_eq!(document.selection_bounds(), Some((0, 0, 4, 4)));
     }
 
     #[test]
