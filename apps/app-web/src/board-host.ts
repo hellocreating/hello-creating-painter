@@ -1525,14 +1525,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
-   * After the canvas has painted: move the history file head, autosave, and
-   * refresh layer chrome without rebuilding thumbnails on the hot path.
+   * After the canvas has painted: mark the package dirty, move the history
+   * file head, autosave, and refresh layer chrome without rebuilding
+   * thumbnails on the hot path. Undo and redo change the saved picture, so
+   * leaving the board must ask whether to keep them.
    */
   function flushHistoryChrome(): void {
     historyChromeRaf = 0;
     const logDelta = historyLogDelta;
     historyLogDelta = 0;
     if (logDelta) {
+      packageDirty = true;
       const dir: -1 | 1 = logDelta < 0 ? -1 : 1;
       const count = Math.abs(logDelta);
       void (async () => {
