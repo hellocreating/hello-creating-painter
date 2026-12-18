@@ -280,7 +280,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let canvasPointer: CanvasPointerHandle | null = null;
   /** Chrome hidden for canvas-first painting (also toggled by a four-finger tap). */
   let uiHidden = false;
-  /** True after this board entered browser fullscreen, so Escape restores the chrome. */
+  /** True while this board is showing the browser fullscreen surface. */
   let browserFullscreen = false;
   /** Coalesced size UI; must be initialized before any applyEntry → syncToolbar. */
   let pendingSizeUi: number | null = null;
@@ -1602,15 +1602,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       bridge.apis.popup?.close();
       setToolMenu(false);
     }
-    const toggle = root.querySelector<HTMLButtonElement>("#uiToggleBtn");
-    if (toggle) {
-      toggle.setAttribute("aria-pressed", hidden ? "true" : "false");
-      toggle.setAttribute("aria-label", hidden ? "退出全屏" : "全屏");
-      const label = toggle.querySelector<HTMLElement>("[data-ui-toggle-label]");
-      if (label) label.textContent = hidden ? "退出全屏" : "全屏";
-      const icon = toggle.querySelector<HTMLElement>(".ws-btn-icon");
-      if (icon) setIcon(icon, hidden ? "fullscreen_exit" : "fullscreen");
-    }
+    refitStage();
+  }
+
+  /** Re-measures the stage after the window or chrome size changes. */
+  function refitStage(): void {
     requestAnimationFrame(() => {
       lastResizeKey = "";
       engine.resizeToStage(stage);
@@ -1619,36 +1615,46 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   }
 
+  /** Writes 全屏 or 退出全屏 onto the settings-menu button from the browser state. */
+  function syncFullscreenButton(): void {
+    const active = Boolean(browserFullscreenElement());
+    const toggle = root.querySelector<HTMLButtonElement>("#uiToggleBtn");
+    if (!toggle) return;
+    toggle.setAttribute("aria-pressed", active ? "true" : "false");
+    toggle.setAttribute("aria-label", active ? "退出全屏" : "全屏");
+    toggle.dataset.tooltip = active ? "退出全屏" : "全屏";
+    const label = toggle.querySelector<HTMLElement>("[data-ui-toggle-label]");
+    if (label) label.textContent = active ? "退出全屏" : "全屏";
+    const icon = toggle.querySelector<HTMLElement>(".ws-btn-icon");
+    if (icon) setIcon(icon, active ? "fullscreen_exit" : "fullscreen");
+  }
+
   /**
-   * Enters browser fullscreen from the 全屏 click, then hides the chrome.
-   * A missing or refused API (iPhone Safari) still hides the chrome.
+   * Enters browser fullscreen from the 全屏 click and leaves the painting
+   * chrome visible. A missing or refused API leaves the window as it is.
    */
   function enterBoardFullscreen(): void {
     setTopbarMoreOpen(false);
     void enterBrowserFullscreen().then((entered) => {
       if (entered) browserFullscreen = true;
-      setUiHidden(true);
+      syncFullscreenButton();
+      refitStage();
     });
   }
 
-  /** Leaves browser fullscreen when we entered it, and shows the chrome again. */
+  /** Leaves browser fullscreen. Chrome hidden by a four-finger tap stays hidden. */
   function leaveBoardFullscreen(): void {
     const leavingBrowser = browserFullscreen || Boolean(browserFullscreenElement());
     browserFullscreen = false;
     if (leavingBrowser) void exitBrowserFullscreen();
-    setUiHidden(false);
+    syncFullscreenButton();
   }
 
-  /** Keeps the chrome in step when the browser enters or leaves fullscreen, including Escape and F11. */
+  /** Follows browser fullscreen enter and exit, including Escape and F11, without hiding the chrome. */
   function syncBrowserFullscreen(): void {
-    if (browserFullscreenElement()) {
-      browserFullscreen = true;
-      setUiHidden(true);
-      return;
-    }
-    if (!browserFullscreen) return;
-    browserFullscreen = false;
-    setUiHidden(false);
+    browserFullscreen = Boolean(browserFullscreenElement());
+    syncFullscreenButton();
+    refitStage();
   }
 
   let spaceDown = false;
@@ -2360,10 +2366,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   root.querySelector("#uiToggleBtn")?.addEventListener("click", () => {
-    if (uiHidden || browserFullscreenElement()) leaveBoardFullscreen();
+    if (browserFullscreenElement()) leaveBoardFullscreen();
     else enterBoardFullscreen();
   });
-  root.querySelector("#uiRestoreBtn")?.addEventListener("click", () => leaveBoardFullscreen());
+  root.querySelector("#uiRestoreBtn")?.addEventListener("click", () => setUiHidden(false));
   const stopBrowserFullscreen = onBrowserFullscreenChange(syncBrowserFullscreen);
   bindHistoryPress("#undoBtn", performUndo);
   bindHistoryPress("#redoBtn", performRedo);
