@@ -1202,6 +1202,13 @@ button.color-pair-slot.is-active {
   accent-color: var(--ui-accent);
 }
 
+/* Finger drag on the opacity bar: a taller hit strip, and the gesture stays
+   on the slider instead of turning into a page pan. */
+html[data-chrome="float"] .layer-detail-slider {
+  height: 44px;
+  touch-action: none;
+}
+
 /* Bottom drill-down rows (Sketchbook style). */
 .layer-detail-rows {
   display: flex;

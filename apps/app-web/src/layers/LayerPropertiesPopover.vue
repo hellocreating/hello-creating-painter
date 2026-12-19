@@ -344,6 +344,19 @@ function onGridAction(id: GridActionId): void {
   }
 }
 
+/** Marks the opacity drag so an external layer update cannot snap the thumb back. */
+function onOpacityPointerDown(event: PointerEvent): void {
+  opacityDragging = true;
+  const slider = event.currentTarget;
+  if (slider instanceof HTMLElement && event.pointerId != null) {
+    try {
+      slider.setPointerCapture(event.pointerId);
+    } catch {
+      // Capture can fail if the pointer already ended; the range still tracks the finger.
+    }
+  }
+}
+
 function onOpacityInput(): void {
   if (opacityPreviewRaf) return;
   opacityPreviewRaf = requestAnimationFrame(() => {
@@ -352,6 +365,7 @@ function onOpacityInput(): void {
   });
 }
 
+/** Writes the dragged opacity. Also used when a touch drag is cancelled mid-gesture. */
 function onOpacityCommit(): void {
   opacityDragging = false;
   if (opacityPreviewRaf) {
@@ -549,9 +563,10 @@ defineExpose({ panelEl, cancelActiveFilter });
           max="100"
           step="1"
           aria-label="图层不透明度"
-          @pointerdown="opacityDragging = true"
+          @pointerdown="onOpacityPointerDown"
           @input="onOpacityInput"
           @change="onOpacityCommit"
+          @pointercancel="onOpacityCommit"
         />
       </label>
 
