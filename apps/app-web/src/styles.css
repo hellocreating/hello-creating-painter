@@ -2439,6 +2439,19 @@ html[data-chrome="float"] {
   border-color: var(--ui-accent);
 }
 
+/* With a custom gallery background, the folder strip and its chips read as glass. */
+.gallery-shell.has-gallery-bg .gallery-folder-strip {
+  background: color-mix(in srgb, var(--ui-bg) 80%, transparent);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+}
+
+.gallery-shell.has-gallery-bg .gallery-folder-chip {
+  background: color-mix(in srgb, var(--ui-panel-2) 80%, transparent);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+}
+
 /* 文件夹封面（Sketchbook 式分类封面）：chip 左侧小方图替代文件夹图标。 */
 .gallery-folder-cover {
   width: 22px;
