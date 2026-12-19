@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * recent strip, trash and multi-select. Visual classes match the old DOM
  * gallery so styles.css keeps working unchanged.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   ALLOW_CROSS_FOLDER_COVER,
   DEFAULT_FOLDER_ID,
@@ -27,6 +27,16 @@ import { CANVAS_CHOICE_OPEN_FILE, pickCanvasSize } from "../ui/canvas-size-dialo
 import { askText } from "../ui/text-dialog";
 import { iconHtml } from "../icons";
 import SettingsDialog from "../ui/SettingsDialog.vue";
+import {
+  applyDocumentBackground,
+  clampBackgroundScale,
+  getGalleryBackgroundPlacement,
+  previewGalleryBackgroundPlacement,
+  restoreGalleryBackground,
+  saveGalleryBackgroundPlacement,
+} from "./gallery-background";
+import { backgroundAdjustActive, endBackgroundAdjust } from "./gallery-background-adjust";
+import { backgroundPickActive, endBackgroundPick } from "./gallery-background-pick";
 import type { GalleryOpenRequest } from "./open-request";
 
 const props = defineProps<{ library: GalleryLibrary }>();
@@ -47,8 +57,20 @@ const importInput = ref<HTMLInputElement | null>(null);
 let suppressFolderClick = false;
 /** Blocks the click that ends a slide-select from toggling the last card. */
 let suppressDocClick = false;
+/** Blocks the click that ends a rename long-press from opening the board. */
+let suppressDocRenameClick = false;
+let docPressTimer = 0;
+let docPressOrigin: { x: number; y: number } | null = null;
+/** Long press on a folder chip opens its cover picker; on a card it renames. */
+const LONG_PRESS_MS = 500;
+/** Movement beyond this many pixels turns the press into a scroll/drag. */
+const LONG_PRESS_SLOP = 10;
 /** Card where a shift-click range starts. */
 let selectionAnchorId: string | null = null;
+/** Scale shown on the background placement bar, as a percent. */
+const adjustScalePercent = ref(100);
+/** Active background drag, or null when the pointer is up. */
+let adjustDrag: { pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null = null;
 
 const inTrash = computed(() => currentFolderId.value === TRASH_FOLDER_ID);
 const selectionVisible = computed(() => selectMode.value);
@@ -108,8 +130,12 @@ async function refresh(): Promise<void> {
   covers.value = nextCovers;
 }
 
-/** Switches folders, dropping any multi-selection. */
+/** Switches folders, dropping any multi-selection. Trash works cannot become the background. */
 function openFolder(id: string): void {
+  if (backgroundPickActive.value && id === TRASH_FOLDER_ID) {
+    notify("回收站里的作品不能设为背景", "info");
+    return;
+  }
   if (suppressFolderClick) {
     // The click that ends a long press must not also switch folders.
     suppressFolderClick = false;
@@ -149,10 +175,33 @@ function selectAllVisible(): void {
   selectionAnchorId = ids[0] ?? null;
 }
 
-/** Click on a document card: select in select mode, open otherwise. */
+/** Uses the clicked work as the gallery background and leaves pick mode. */
+async function pickBackground(doc: GalleryDocument): Promise<void> {
+  if (doc.folderId === TRASH_FOLDER_ID || inTrash.value) {
+    notify("回收站里的作品不能设为背景", "info");
+    return;
+  }
+  try {
+    await applyDocumentBackground(props.library, doc);
+    endBackgroundPick();
+    notify("已设为图库背景", "info");
+  } catch (error) {
+    notify(`导入失败：${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
+/** Click on a document card: pick a background, select, or open. */
 function openDocument(doc: GalleryDocument, event?: MouseEvent): void {
   if (suppressDocClick) {
     suppressDocClick = false;
+    return;
+  }
+  if (suppressDocRenameClick) {
+    suppressDocRenameClick = false;
+    return;
+  }
+  if (backgroundPickActive.value) {
+    void pickBackground(doc);
     return;
   }
   if (selectMode.value) {
@@ -168,8 +217,12 @@ function openDocument(doc: GalleryDocument, event?: MouseEvent): void {
   emit("open-board", { kind: "open", docId: doc.id });
 }
 
-/** Recent strip opens directly, but not while selecting. */
+/** Recent strip opens directly, or sets the background while picking. */
 function openRecent(doc: GalleryDocument): void {
+  if (backgroundPickActive.value) {
+    void pickBackground(doc);
+    return;
+  }
   if (selectMode.value) return;
   emit("open-board", { kind: "open", docId: doc.id });
 }
@@ -342,8 +395,76 @@ function onDocPointerDown(event: PointerEvent, doc: GalleryDocument): void {
   window.addEventListener("pointercancel", onSelectPointerUp);
 }
 
-/** Toggles multi-select mode. */
+/** Asks for a new artwork name and writes it to the library index. */
+async function renameDocumentFlow(doc: GalleryDocument): Promise<void> {
+  if (inTrash.value || doc.folderId === TRASH_FOLDER_ID) return;
+  const name = await askText({
+    title: "重命名作品",
+    message: "新名称会显示在图库里。",
+    label: "作品名称",
+    value: doc.title,
+    confirmLabel: "保存",
+    validate: (value) => (value.trim() ? null : "名称不能为空"),
+  });
+  if (name == null) return;
+  try {
+    await props.library.renameDocument(doc.id, name);
+    await refresh();
+  } catch (error) {
+    notify(`重命名失败：${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
+/** Renames the single selected artwork from the selection bar. */
+function renameSelectedFlow(): void {
+  if (selectedIds.value.length !== 1) return;
+  const doc = docs.value.find((entry) => entry.id === selectedIds.value[0]);
+  if (doc) void renameDocumentFlow(doc);
+}
+
+/** Cancels a pending artwork long-press. */
+function cancelDocPress(): void {
+  window.clearTimeout(docPressTimer);
+  docPressTimer = 0;
+  docPressOrigin = null;
+}
+
+/** Long-press an artwork to rename it. Select mode keeps the press for 划选. */
+function onDocRenamePointerDown(event: PointerEvent, doc: GalleryDocument): void {
+  onDocPointerDown(event, doc);
+  if (backgroundPickActive.value || selectMode.value || inTrash.value || event.button !== 0) return;
+  cancelDocPress();
+  docPressOrigin = { x: event.clientX, y: event.clientY };
+  docPressTimer = window.setTimeout(() => {
+    docPressTimer = 0;
+    docPressOrigin = null;
+    suppressDocRenameClick = true;
+    window.setTimeout(() => {
+      suppressDocRenameClick = false;
+    }, 1500);
+    void renameDocumentFlow(doc);
+  }, LONG_PRESS_MS);
+}
+
+/** A dragged finger cancels the artwork rename press. */
+function onDocRenamePointerMove(event: PointerEvent): void {
+  if (!docPressOrigin) return;
+  const dx = event.clientX - docPressOrigin.x;
+  const dy = event.clientY - docPressOrigin.y;
+  if (Math.hypot(dx, dy) > LONG_PRESS_SLOP) cancelDocPress();
+}
+
+/** Desktop right-click renames an artwork. */
+function onDocContextMenu(event: MouseEvent, doc: GalleryDocument): void {
+  if (backgroundPickActive.value || selectMode.value || inTrash.value) return;
+  event.preventDefault();
+  cancelDocPress();
+  void renameDocumentFlow(doc);
+}
+
+/** Toggles multi-select mode. Background picking owns the next click, so selecting waits. */
 function toggleSelectMode(): void {
+  if (backgroundPickActive.value) return;
   selectMode.value = !selectMode.value;
   selectedIds.value = [];
   selectionAnchorId = null;
@@ -557,10 +678,7 @@ async function openCoverFlow(folderId: string): Promise<void> {
   }
 }
 
-/** Long press on a folder chip opens its cover picker (Sketchbook style). */
-const LONG_PRESS_MS = 500;
-/** Movement beyond this many pixels turns the press into a scroll/drag. */
-const LONG_PRESS_SLOP = 10;
+/** Folder long-press timer and the pointer origin that started it. */
 let pressTimer = 0;
 let pressOrigin: { x: number; y: number } | null = null;
 
@@ -627,12 +745,99 @@ function thumbPaperStyle(doc: GalleryDocument): Record<string, string> {
   };
 }
 
+/** Escape leaves background picking, or finishes background placement. */
+function onBackgroundPickKey(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  if (backgroundPickActive.value) endBackgroundPick();
+  if (backgroundAdjustActive.value) void finishBackgroundAdjust();
+}
+
+/** Starts a drag that moves the gallery background. */
+function onAdjustPointerDown(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  const placement = getGalleryBackgroundPlacement();
+  adjustDrag = {
+    pointerId: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    offsetX: placement.offsetX,
+    offsetY: placement.offsetY,
+  };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+/** Moves the background with the active drag. */
+function onAdjustPointerMove(event: PointerEvent): void {
+  if (!adjustDrag || event.pointerId !== adjustDrag.pointerId) return;
+  previewGalleryBackgroundPlacement({
+    ...getGalleryBackgroundPlacement(),
+    offsetX: adjustDrag.offsetX + (event.clientX - adjustDrag.x),
+    offsetY: adjustDrag.offsetY + (event.clientY - adjustDrag.y),
+  });
+}
+
+/** Saves the background position when the drag ends. */
+function onAdjustPointerUp(event: PointerEvent): void {
+  if (!adjustDrag || event.pointerId !== adjustDrag.pointerId) return;
+  adjustDrag = null;
+  void saveGalleryBackgroundPlacement(getGalleryBackgroundPlacement());
+}
+
+/** Wheel zoom while placing the background. */
+function onAdjustWheel(event: WheelEvent): void {
+  const placement = getGalleryBackgroundPlacement();
+  const next = clampBackgroundScale(placement.scale + (event.deltaY < 0 ? 0.05 : -0.05));
+  adjustScalePercent.value = Math.round(next * 100);
+  void saveGalleryBackgroundPlacement({ ...placement, scale: next });
+}
+
+/** Scale slider on the placement bar. */
+function onAdjustScaleInput(event: Event): void {
+  const next = clampBackgroundScale(Number((event.target as HTMLInputElement).value) / 100);
+  adjustScalePercent.value = Math.round(next * 100);
+  void saveGalleryBackgroundPlacement({ ...getGalleryBackgroundPlacement(), scale: next });
+}
+
+/** Saves the current placement and leaves background adjustment. */
+async function finishBackgroundAdjust(): Promise<void> {
+  adjustDrag = null;
+  await saveGalleryBackgroundPlacement(getGalleryBackgroundPlacement());
+  endBackgroundAdjust();
+}
+
+/** Entering pick mode drops multi-select and leaves the trash, which cannot supply a background. */
+watch(backgroundPickActive, (active) => {
+  if (!active) return;
+  selectMode.value = false;
+  selectedIds.value = [];
+  selectionAnchorId = null;
+  if (currentFolderId.value === TRASH_FOLDER_ID) {
+    currentFolderId.value = DEFAULT_FOLDER_ID;
+    void refresh();
+  }
+});
+
+/** Placement mode shows the current scale and drops multi-select. */
+watch(backgroundAdjustActive, (active) => {
+  if (!active) return;
+  selectMode.value = false;
+  selectedIds.value = [];
+  selectionAnchorId = null;
+  adjustScalePercent.value = Math.round(getGalleryBackgroundPlacement().scale * 100);
+});
+
 onMounted(() => {
   void refresh();
+  void restoreGalleryBackground();
+  window.addEventListener("keydown", onBackgroundPickKey);
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onBackgroundPickKey);
+  endBackgroundPick();
+  if (backgroundAdjustActive.value) void finishBackgroundAdjust();
   cancelFolderPress();
+  cancelDocPress();
   endSelectDrag(false);
   clearUrls();
 });
@@ -641,14 +846,19 @@ defineExpose({ refresh });
 </script>
 
 <template>
-  <div class="gallery-shell hcp-shell">
+  <div
+    class="gallery-shell hcp-shell"
+    :data-bg-picking="backgroundPickActive ? '1' : undefined"
+    :data-bg-adjusting="backgroundAdjustActive ? '1' : undefined"
+    :data-selecting="selectMode ? '1' : undefined"
+  >
     <header class="gallery-topbar">
       <div class="gallery-topbar-left">
         <h1>Hello Creating! Painter</h1>
         <p class="gallery-subtitle">图库</p>
       </div>
       <div class="gallery-topbar-right">
-        <SettingsDialog />
+        <SettingsDialog :library="library" />
         <button type="button" class="ws-btn" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
           <span class="ws-btn-icon" v-html="iconHtml('history')"></span><span>清除最近</span>
         </button>
@@ -739,7 +949,12 @@ defineExpose({ refresh });
         class="gallery-doc-card"
         :data-doc-id="doc.id"
         :class="{ 'is-selected': selectedIds.includes(doc.id) }"
-        @pointerdown="onDocPointerDown($event, doc)"
+        title="长按或右键重命名"
+        @pointerdown="onDocRenamePointerDown($event, doc)"
+        @pointermove="onDocRenamePointerMove"
+        @pointerup="cancelDocPress"
+        @pointercancel="cancelDocPress"
+        @contextmenu="onDocContextMenu($event, doc)"
         @click="openDocument(doc, $event)"
       >
         <span v-if="selectMode" class="gallery-select-mark" aria-hidden="true">{{ selectedIds.includes(doc.id) ? "✓" : "" }}</span>
@@ -759,10 +974,45 @@ defineExpose({ refresh });
     </div>
     </div>
 
+    <div v-if="backgroundPickActive" class="gallery-bg-pick-bar">
+      <span>点一张作品作为图库背景</span>
+      <button type="button" class="ws-btn" @click="endBackgroundPick">取消</button>
+    </div>
+
+    <div
+      v-if="backgroundAdjustActive"
+      class="gallery-bg-adjust-layer"
+      @pointerdown="onAdjustPointerDown"
+      @pointermove="onAdjustPointerMove"
+      @pointerup="onAdjustPointerUp"
+      @pointercancel="onAdjustPointerUp"
+      @wheel.prevent="onAdjustWheel"
+    ></div>
+    <div v-if="backgroundAdjustActive" class="gallery-bg-pick-bar gallery-bg-adjust-bar">
+      <span>拖动移动背景，滚轮缩放</span>
+      <label class="gallery-bg-adjust-scale">
+        <span>缩放</span>
+        <input
+          type="range"
+          min="25"
+          max="400"
+          step="1"
+          :value="adjustScalePercent"
+          aria-label="背景缩放"
+          @input="onAdjustScaleInput"
+        />
+        <span>{{ adjustScalePercent }}</span>
+      </label>
+      <button type="button" class="ws-btn" @click="finishBackgroundAdjust">完成</button>
+    </div>
+
     <div class="gallery-selection-bar" :class="{ hidden: !selectionVisible }">
       <span>已选 <strong>{{ selectedIds.length }}</strong></span>
       <button v-if="docs.length" type="button" class="ws-btn" @click="selectAllVisible">
         {{ allVisibleSelected ? "取消全选" : "全选" }}
+      </button>
+      <button v-if="!inTrash && selectedIds.length === 1" type="button" class="ws-btn" @click="renameSelectedFlow">
+        <span class="ws-btn-icon" v-html="iconHtml('edit')"></span><span>重命名</span>
       </button>
       <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="moveSelectedFlow">
         <span class="ws-btn-icon" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>

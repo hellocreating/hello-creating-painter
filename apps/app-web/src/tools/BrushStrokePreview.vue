@@ -11,9 +11,11 @@ SPDX-License-Identifier: MPL-2.0
  * Previews are painted once per `(presetKey, theme)` onto a single shared
  * offscreen canvas instead of mounting a GPU `<canvas>` and IntersectionObserver
  * for every card in the library. Supports soft feathered airbrush halos,
- * flow gradients, flat angled nibs, and dry-media grain stippling.
+ * flow gradients, flat angled nibs, dry-media grain stippling, and willow
+ * regions rasterized by the brush engine.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { core_willow_preview } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 import type { ToolEntry } from "./tool-set";
 
 const props = defineProps<{ entry: ToolEntry }>();
@@ -32,6 +34,8 @@ type PresetLook = {
   spray?: number;
   /** Flat calligraphy / impasto nib angle aspect. */
   flat?: boolean;
+  /** Closed willow region, rasterized by the same fill the brush paints. */
+  leaf?: boolean;
 };
 
 /** Preview appearance per engine preset; unknown presets read as the round pen. */
@@ -56,13 +60,24 @@ const PRESET_LOOK: Record<string, PresetLook> = {
   "classic/blender-soft": { base: 9.5, alpha: 0.44, taper: 0.22, blur: 7.5, flowFade: true },
   "classic/marker": { base: 8.5, alpha: 0.88, taper: 0.08, flat: true },
   "classic/calligraphy": { base: 6.8, alpha: 1, taper: 0.9, flat: true },
+  "classic/willow": { base: 6.4, alpha: 0.9, taper: 0, leaf: true },
+  "classic/willow-edge": { base: 6.2, alpha: 1, taper: 0, leaf: true },
+  "classic/willow-fine": { base: 3.6, alpha: 1, taper: 0, leaf: true },
+  "classic/willow-dual": { base: 7.2, alpha: 0.42, taper: 0, leaf: true },
+  "classic/willow-blur": { base: 8.4, alpha: 0.58, taper: 0, leaf: true },
   "classic/eraser": { base: 5.5, alpha: 0.9, taper: 0.2 },
   "classic/eraser-soft": { base: 6.5, alpha: 0.5, taper: 0.4, blur: 4 },
 };
 
 const PREVIEW_W = 220;
 const PREVIEW_H = 56;
+/** Taller canvas so the willow region bulge stays visible. */
+const LEAF_PREVIEW_H = 88;
+/** How far the sample stroke swings off the closing line, in preview pixels. */
+const WILLOW_PREVIEW_AMP = 22;
 
+/** Bumped when thumbnail drawing changes so a hot reload does not reuse old strokes. */
+const PREVIEW_REV = "willow-region-1";
 const previewCache = new Map<string, string>();
 let scratchCanvas: HTMLCanvasElement | null = null;
 let cachedTheme = "";
@@ -84,27 +99,71 @@ function currentInk(): { theme: string; ink: string } {
   return { theme, ink: cachedInk };
 }
 
+/** Reads a CSS ink color into straight RGBA. Unknown formats paint white. */
+function inkRgba(ink: string): [number, number, number, number] {
+  const rgb = ink.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+  if (rgb) {
+    const alpha = rgb[4] === undefined ? 255 : Math.round(Number(rgb[4]) * 255);
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), alpha];
+  }
+  const hex = ink.trim().match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    const value = Number.parseInt(hex[1]!, 16);
+    return [(value >> 16) & 255, (value >> 8) & 255, value & 255, 255];
+  }
+  return [255, 255, 255, 255];
+}
+
+/**
+ * Rasterizes the real willow region for one library card.
+ *
+ * The sample path is the same S used by other brush previews. The engine closes
+ * it back to the press point, so each lobe bulges off that closing line.
+ */
+function paintWillowPreview(
+  ctx: CanvasRenderingContext2D,
+  presetKey: string,
+  ink: string,
+  width: number,
+  height: number,
+  dpr: number,
+): void {
+  const path: number[] = [];
+  const steps = 64;
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    path.push((16 + t * (PREVIEW_W - 32)) * dpr);
+    path.push((LEAF_PREVIEW_H / 2 + Math.sin(t * Math.PI * 2) * WILLOW_PREVIEW_AMP) * dpr);
+  }
+  const [red, green, blue, alpha] = inkRgba(ink);
+  const pixels = core_willow_preview(presetKey, width, height, path, red, green, blue, alpha);
+  if (pixels.length !== width * height * 4) return;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+}
+
 /** Paints and caches one preset preview on a single reused scratch canvas. */
 function renderPresetPreview(presetKey: string): string {
   const { theme, ink } = currentInk();
-  const cacheKey = `${theme}|${presetKey}`;
+  const cacheKey = `${PREVIEW_REV}|${theme}|${presetKey}`;
   const hit = previewCache.get(cacheKey);
   if (hit) return hit;
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   if (!scratchCanvas) scratchCanvas = document.createElement("canvas");
   const targetW = Math.round(PREVIEW_W * dpr);
-  const targetH = Math.round(PREVIEW_H * dpr);
   if (scratchCanvas.width !== targetW) scratchCanvas.width = targetW;
-  if (scratchCanvas.height !== targetH) scratchCanvas.height = targetH;
 
   const ctx = scratchCanvas.getContext("2d");
   if (!ctx) return "";
   ctx.save();
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
 
   const look = PRESET_LOOK[presetKey] ?? PRESET_LOOK["classic/pen"]!;
+  const previewH = look.leaf ? LEAF_PREVIEW_H : PREVIEW_H;
+  const targetH = Math.round(previewH * dpr);
+  if (scratchCanvas.height !== targetH) scratchCanvas.height = targetH;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, PREVIEW_W, previewH);
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineCap = look.flat ? "butt" : "round";
@@ -112,7 +171,9 @@ function renderPresetPreview(presetKey: string): string {
   ctx.shadowColor = look.blur ? ink : "transparent";
   ctx.shadowBlur = look.blur ?? 0;
 
-  if (look.spray) {
+  if (look.leaf) {
+    paintWillowPreview(ctx, presetKey, ink, targetW, targetH, dpr);
+  } else if (look.spray) {
     const dots = 150;
     for (let i = 0; i < dots; i += 1) {
       const t = i / dots;
@@ -198,11 +259,18 @@ const previewSrc = computed(() => {
   const key = props.entry.presetId ?? "classic/pen";
   return renderPresetPreview(key);
 });
+
+/** Willow region thumbnails keep their drawn proportions instead of stretching flat. */
+const leafPreview = computed(() => {
+  const key = props.entry.presetId ?? "";
+  return PRESET_LOOK[key]?.leaf === true;
+});
 </script>
 
 <template>
   <img
     class="brush-library-stroke"
+    :class="{ 'is-leaf': leafPreview }"
     :src="previewSrc"
     alt=""
     aria-hidden="true"

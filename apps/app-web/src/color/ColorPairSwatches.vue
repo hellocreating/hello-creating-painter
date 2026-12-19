@@ -7,8 +7,9 @@ SPDX-License-Identifier: MPL-2.0
 <!--
   Vue port of color-pair-control.ts: Krita-style stacked fg/bg swatches.
   Click the rear swatch to swap it into the front (and select it); click the
-  front to select it. No separate swap control — both dock and mobile sheet
-  share this component so they cannot drift apart.
+  front swatch to switch which of foreground and background the picker edits.
+  No separate swap control — both dock and mobile sheet share this component
+  so they cannot drift apart.
 -->
 <script setup lang="ts">
 import { computed } from "vue";
@@ -20,15 +21,18 @@ const props = defineProps<{ bridge: BoardBridge }>();
 const snap = computed(() => props.bridge.ui.colorPair);
 
 /**
- * Brings the clicked colour to the front and makes it the edit target.
- * Clicking the rear swatch swaps colours first; clicking the front only
- * selects it (so an in-place bg edit from another surface can return to fg).
+ * Rear swatch swaps that colour to the front and selects foreground.
+ * Front swatch toggles the picker between foreground and background
+ * without swapping the two colours.
  */
 function activate(slot: ColorSlot): void {
   if (slot === "bg") {
     props.bridge.actions.color?.swap();
+    props.bridge.actions.color?.selectSlot("fg");
+    return;
   }
-  props.bridge.actions.color?.selectSlot("fg");
+  const next: ColorSlot = snap.value.activeSlot === "fg" ? "bg" : "fg";
+  props.bridge.actions.color?.selectSlot(next);
 }
 </script>
 
@@ -51,8 +55,8 @@ function activate(slot: ColorSlot): void {
       class="color-pair-slot is-fg"
       data-slot="fg"
       :class="{ 'is-active': snap.activeSlot === 'fg' }"
-      title="前景色"
-      aria-label="前景色"
+      title="切换前景和后景"
+      aria-label="切换前景和后景"
       :aria-pressed="snap.activeSlot === 'fg'"
       @click="activate('fg')"
     >

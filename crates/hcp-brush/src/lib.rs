@@ -13,11 +13,13 @@ mod fill;
 mod grain;
 mod mypaint_stroke;
 mod presets;
+mod quick_shape;
 mod selection;
 mod session;
 mod shape;
 mod surface;
 mod view_cmd;
+mod willow;
 
 pub use view_cmd::view_command;
 
@@ -29,6 +31,58 @@ pub use presets::{load_preset, preset_eats, preset_grain_spec, ALL_BUILTIN_PRESE
 pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 pub use surface::DirtyRect;
+
+/// Rasterizes one willow preset along `path` into a transparent RGBA buffer.
+///
+/// The path is closed back to its first point, the same region a finished willow
+/// stroke fills. Returns `None` when the preset is not a willow region, the
+/// buffer is empty, or the path cannot form a region. Paper grain uses the
+/// preset's built-in map; a missing map paints the region without tooth.
+pub fn paint_willow_preview(
+    preset_id: &str,
+    width: u32,
+    height: u32,
+    path: &[(f32, f32)],
+    color: [u8; 4],
+) -> Option<Vec<u8>> {
+    let style = presets::willow_leaf_style(preset_id)?;
+    if width == 0 || height == 0 || path.len() < 2 {
+        return None;
+    }
+    let expected = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    let mut pixels = vec![0u8; expected];
+    let points: Vec<willow::LeafPoint> = path
+        .iter()
+        .map(|&(x, y)| willow::LeafPoint { x, y })
+        .collect();
+    let grain = willow_preview_grain(preset_id, style);
+    willow::paint_leaf_color(
+        &mut pixels,
+        width,
+        height,
+        &points,
+        color,
+        style,
+        grain.as_ref(),
+        false,
+    )?;
+    Some(pixels)
+}
+
+/// Built-in grain for a willow preview. `None` when the preset has no tooth.
+fn willow_preview_grain(preset_id: &str, style: willow::LeafStyle) -> Option<GrainBinding> {
+    if !style.grain {
+        return None;
+    }
+    let (grain_id, scale, strength) = presets::preset_grain_spec(preset_id)?;
+    Some(GrainBinding {
+        map: builtin_grain(grain_id)?,
+        scale,
+        strength,
+    })
+}
 
 /// Covers a disk in a straight-RGBA buffer. `erase` clears alpha inside the disk.
 pub fn stamp_disk(
@@ -971,7 +1025,7 @@ mod feel_regression {
 
     /// Every built-in preset must parse, load into `Session`, and paint visible pixels.
     #[test]
-    fn all_eighteen_builtin_presets_load_and_paint() {
+    fn all_builtin_presets_load_and_paint() {
         for &preset in ALL_BUILTIN_PRESET_IDS {
             assert!(load_preset(preset).is_some(), "missing preset {preset}");
             let mut session = Session::open(96, 48, [255, 255, 255]).unwrap();
@@ -991,6 +1045,55 @@ mod feel_regression {
             let ink = ink_sum(&session.layer_rgba(&id).unwrap());
             assert!(ink > 50, "{preset} painted too little ink: {ink}");
         }
+    }
+
+    /// A willow stroke fills the region closed by the line from start back to the tip.
+    #[test]
+    fn willow_stroke_fills_the_closed_region() {
+        let paint = |pressure_at: fn(usize) -> f32| {
+            let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+            assert!(session.set_brush("classic/willow"));
+            let id = session.active_id().to_string();
+            session.stroke(mk_sample(Phase::Begin, 0.20, 0.28, pressure_at(0), 22.0, 6.0));
+            for i in 1..=10 {
+                let y = 0.28 + 0.44 * (i as f32 / 10.0);
+                session.stroke(mk_sample(Phase::Move, 0.20, y, pressure_at(i), 22.0, 0.016));
+            }
+            for i in 1..=10 {
+                let x = 0.20 + 0.40 * (i as f32 / 10.0);
+                session.stroke(mk_sample(Phase::Move, x, 0.72, pressure_at(10 + i), 22.0, 0.016));
+            }
+            session.stroke(mk_sample(Phase::End, 0.60, 0.28, pressure_at(21), 8.0, 0.016));
+            session.layer_rgba(&id).unwrap()
+        };
+        let steady = paint(|_| 0.9);
+        let varied = paint(|i| if i % 2 == 0 { 0.25 } else { 0.95 });
+        let inside = steady[((64 * 256 + 100) * 4 + 3) as usize];
+        let outside = steady[((8 * 256 + 8) * 4 + 3) as usize];
+        assert!(inside > 96, "willow should fill the closed region, got {inside}");
+        assert!(outside < 16, "outside the region should stay empty, got {outside}");
+        assert_eq!(steady, varied, "willow fill must ignore stylus pressure");
+    }
+
+    /// Moving the tip grows the filled region, and the finished stroke undoes in one step.
+    #[test]
+    fn willow_live_region_follows_the_tip() {
+        let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+        assert!(session.set_brush("classic/willow"));
+        let id = session.active_id().to_string();
+        session.stroke(mk_sample(Phase::Begin, 0.20, 0.30, 0.8, 22.0, 6.0));
+        session.stroke(mk_sample(Phase::Move, 0.20, 0.70, 0.8, 22.0, 0.016));
+        session.stroke(mk_sample(Phase::Move, 0.36, 0.70, 0.8, 22.0, 0.016));
+        let before = session.layer_rgba(&id).unwrap()[((64 * 256 + 78) * 4 + 3) as usize];
+        session.stroke(mk_sample(Phase::Move, 0.62, 0.70, 0.8, 22.0, 0.016));
+        session.stroke(mk_sample(Phase::Move, 0.62, 0.30, 0.8, 22.0, 0.016));
+        let after = session.layer_rgba(&id).unwrap()[((64 * 256 + 78) * 4 + 3) as usize];
+        assert!(
+            after > before,
+            "continuing the stroke should fill more of the region ({before} -> {after})"
+        );
+        session.stroke(mk_sample(Phase::End, 0.62, 0.30, 0.8, 22.0, 0.016));
+        assert_eq!(session.undo_depth(), 1);
     }
 
     /// Flow airbrush must scale ink smoothly with stylus pressure while keeping soft buildup.

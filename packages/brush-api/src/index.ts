@@ -290,6 +290,22 @@ export interface BrushEngine {
   addSample(sample: PointerSample): void;
   endStroke(sample?: PointerSample): void;
   cancelStroke(): void;
+  /**
+   * Optional: after a freehand brush/eraser stroke pauses, ask the core to
+   * redraw it as a recognized shape. The shell does not classify.
+   * `perfect` snaps ellipses, rectangles, and triangles on mouse holds.
+   */
+  quickShapeHold?(snapAngle: boolean, perfect?: boolean): Promise<boolean> | boolean;
+  /** Optional: drag a shape that `quickShapeHold` already locked. */
+  quickShapeDrag?(sample: PointerSample, snapAngle: boolean, magnet15?: boolean): void;
+  /** Optional: drop a locked shape and the open stroke. */
+  quickShapeCancel?(): void;
+  /** Optional: snap the locked shape to a circle, square, or equilateral triangle. */
+  quickShapePerfect?(): void;
+  /** Optional: JSON snapshot of the locked shape, nodes in normalized coordinates. */
+  quickShapeSnapshot?(): Promise<string> | string;
+  /** Optional: apply a JSON edit command and redraw the locked shape. */
+  quickShapeApply?(command: string): Promise<boolean> | boolean;
   listLayers(): LayerInfo[];
   activeLayerId(): string;
   setActiveLayer(id: string): void;

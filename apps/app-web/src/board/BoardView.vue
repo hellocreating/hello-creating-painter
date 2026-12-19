@@ -36,7 +36,6 @@ import type { BoardBridge } from "./board-ui";
 
 const props = defineProps<{
   engineId: BrushEngineId;
-  docTitle: string;
   debugStatus: boolean;
   bridge: BoardBridge;
 }>();
@@ -159,27 +158,38 @@ defineExpose({ rootEl });
 <template>
   <div ref="rootEl" class="hcp-shell room-screen">
     <div class="collab-shell">
-      <header class="collab-topbar">
-        <div class="collab-topbar-left">
-          <h1 class="board-doc-title" data-doc-title title="点击重命名">{{ docTitle }}</h1>
-          <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
-        </div>
-        <div class="collab-topbar-right">
-          <button type="button" id="saveBtn" class="ws-btn" data-tooltip="保存" aria-label="保存">
-            <span class="ws-btn-icon" v-html="iconHtml('save')"></span><span>保存</span>
-          </button>
-          <label class="ws-btn engine-switch">
-            <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>
-            <span>引擎</span>
-            <select id="engineSelect" v-model="engineChoice" class="engine-select" aria-label="笔刷引擎">
-              <option value="core">core</option>
-              <option value="stub">stub</option>
-            </select>
-          </label>
-        </div>
-      </header>
-      <!-- Dock S/O: filled by edge-sliders from the saved hcp-so-bars slots. -->
-      <div id="soToolbar" class="so-toolbar" role="toolbar" aria-label="粗细和不透明度"></div>
+      <!-- Desktop only: brush size replaces the old title bar. Float chrome hides this strip. -->
+      <div class="board-toolstrip">
+        <div id="soToolbar" class="so-toolbar" role="toolbar" aria-label="粗细和不透明度"></div>
+        <button
+          type="button"
+          id="quickShapeBtn"
+          class="ws-btn angle-snap-btn"
+          aria-pressed="true"
+          aria-label="停笔成型"
+          data-tooltip="停笔成型"
+        >
+          <span v-html="iconHtml('quick_shape')"></span>
+        </button>
+        <button
+          type="button"
+          id="angleSnapBtn"
+          class="ws-btn angle-snap-btn"
+          aria-pressed="true"
+          aria-label="角度吸附"
+          data-tooltip="角度吸附"
+        >
+          <span class="angle-snap-icon" v-html="iconHtml('lock')"></span>
+        </button>
+        <label class="ws-btn engine-switch">
+          <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>
+          <span>引擎</span>
+          <select id="engineSelect" v-model="engineChoice" class="engine-select" aria-label="笔刷引擎">
+            <option value="core">core</option>
+            <option value="stub">stub</option>
+          </select>
+        </label>
+      </div>
       <div id="layoutEditBar" class="layout-edit-bar" :hidden="!bridge.ui.layoutEdit">
         <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。点画布三个角的按钮，可以填入撤销、重做或切换橡皮/笔。此状态下不能绘画。</p>
         <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
@@ -190,11 +200,50 @@ defineExpose({ rootEl });
         <aside id="dockLeft" data-dock-slot="left">
           <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
+          <!-- Float S/O stay inside the left rail, under the tools. -->
+          <div id="soFloat" class="so-float">
+            <button type="button" class="so-virtual" data-so="size" aria-label="粗细">
+              <span class="so-virtual-value" data-so-value>8</span>
+              <span class="so-virtual-mark" aria-hidden="true">px</span>
+            </button>
+            <button type="button" class="so-virtual" data-so="opacity" aria-label="不透明度">
+              <span class="so-virtual-value" data-so-value>100</span>
+              <span class="so-virtual-mark" aria-hidden="true">%</span>
+            </button>
+            <button
+              type="button"
+              id="mobileQuickShapeBtn"
+              class="ws-btn angle-snap-btn"
+              aria-pressed="true"
+              aria-label="停笔成型"
+              data-tooltip="停笔成型"
+            >
+              <span v-html="iconHtml('quick_shape')"></span>
+            </button>
+            <button
+              type="button"
+              id="mobileAngleSnapBtn"
+              class="ws-btn angle-snap-btn"
+              aria-pressed="true"
+              aria-label="角度吸附"
+              data-tooltip="角度吸附"
+            >
+              <span class="angle-snap-icon" v-html="iconHtml('lock')"></span>
+            </button>
+          </div>
         </aside>
+
+        <!-- Precise slider stays outside the frosted rail so overflow and backdrop-filter cannot clip or shift it. -->
+        <div id="soPrecise" class="so-precise" hidden>
+          <span data-so-precise-label>粗细</span>
+          <input type="range" data-so-precise-range min="0" max="1000" step="1" aria-label="粗细" />
+          <input type="number" data-so-precise-num min="1" max="128" step="1" aria-label="精确数值" />
+        </div>
 
         <div id="dockCenter" data-dock-slot="center">
           <CanvasCorners :bridge="bridge" />
           <div class="studio-cluster" id="studioCluster">
+            <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
             <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
               <span v-html="iconHtml('undo')"></span>
             </button>
@@ -205,35 +254,54 @@ defineExpose({ rootEl });
             <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>
             </button>
-            <div class="topbar-more">
+            <div class="studio-more">
               <button
                 type="button"
-                id="topbarMoreBtn"
-                class="ws-btn studio-cluster-btn topbar-more-btn"
-                data-tooltip="设置"
-                aria-label="设置"
+                id="studioMoreBtn"
+                class="ws-btn studio-cluster-btn"
+                data-tooltip="更多"
+                aria-label="更多"
                 aria-haspopup="true"
                 aria-expanded="false"
-                aria-controls="topbarMoreMenu"
+                aria-controls="studioMoreFold"
               >
-                <span v-html="iconHtml('settings')"></span>
+                <span v-html="iconHtml('menu')"></span>
               </button>
-              <div id="topbarMoreMenu" class="topbar-more-menu ui-expand is-sheet" data-expand="closed">
-                <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
-                  <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
+              <div id="studioMoreFold" class="studio-more-menu ui-expand is-sheet" data-expand="closed" aria-hidden="true" inert>
+                <div class="topbar-more">
+                  <button
+                    type="button"
+                    id="topbarMoreBtn"
+                    class="ws-btn studio-more-item topbar-more-btn"
+                    data-tooltip="设置"
+                    aria-label="设置"
+                    aria-haspopup="true"
+                    aria-expanded="false"
+                    aria-controls="topbarMoreMenu"
+                  >
+                    <span v-html="iconHtml('settings')"></span><span>设置</span>
+                  </button>
+                  <div id="topbarMoreMenu" class="topbar-more-menu ui-expand is-sheet" data-expand="closed">
+                    <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
+                      <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
+                    </button>
+                    <button type="button" id="exportBtn" class="ws-btn" data-tooltip="选择格式并下载当前作品" aria-label="导出">
+                      <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出</span>
+                    </button>
+                    <button type="button" id="timelapseExportBtn" class="ws-btn" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
+                      <span class="ws-btn-icon" v-html="iconHtml('movie')"></span><span>延时摄影</span>
+                    </button>
+                    <SettingsDialog :bridge="bridge" />
+                  </div>
+                </div>
+                <button type="button" id="saveBtn" class="ws-btn studio-more-item" data-tooltip="保存" aria-label="保存">
+                  <span v-html="iconHtml('save')"></span><span>保存</span>
                 </button>
-                <button type="button" id="exportBtn" class="ws-btn" data-tooltip="选择格式并下载当前作品" aria-label="导出">
-                  <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出</span>
+                <button type="button" id="backGalleryBtn" class="ws-btn studio-more-item" data-tooltip="返回图库" aria-label="返回图库">
+                  <span v-html="iconHtml('arrow_back')"></span><span>返回图库</span>
                 </button>
-                <button type="button" id="timelapseExportBtn" class="ws-btn" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
-                  <span class="ws-btn-icon" v-html="iconHtml('movie')"></span><span>延时摄影</span>
-                </button>
-                <SettingsDialog :bridge="bridge" />
               </div>
             </div>
-            <button type="button" id="backGalleryBtn" class="ws-btn studio-cluster-btn" data-tooltip="返回图库" aria-label="返回图库">
-              <span v-html="iconHtml('arrow_back')"></span>
-            </button>
           </div>
           <MobilePalette :bridge="bridge" />
           <SelectionBar :bridge="bridge" />
@@ -295,8 +363,10 @@ defineExpose({ rootEl });
                 <button type="button" class="canvas-mask-badge" data-mask-badge title="点击退出蒙版编辑" hidden>
                   <span class="canvas-mask-badge-icon" v-html="iconHtml('contrast')"></span><span>蒙版</span>
                 </button>
+                <div id="quickShapeBar" class="quick-shape-bar" hidden></div>
                 <div id="canvasStageSurface" class="canvas-stage-surface">
                   <canvas id="drawCanvas" width="1920" height="1080"></canvas>
+                  <div id="quickShapeLayer" class="quick-shape-layer" hidden></div>
                 </div>
                 <canvas id="tileViewportCanvas" class="tile-viewport-canvas" hidden></canvas>
               </div>
@@ -354,23 +424,6 @@ defineExpose({ rootEl });
         </aside>
 
         <MobileLayers :bridge="bridge" />
-
-        <!-- Float S/O sits outside the tool scroller so a collapsed rail still leaves both buttons. -->
-        <div id="soFloat" class="so-float">
-          <button type="button" class="so-virtual" data-so="size" aria-label="粗细">
-            <span class="so-virtual-mark" aria-hidden="true">S</span>
-            <span class="so-virtual-value" data-so-value>8</span>
-          </button>
-          <button type="button" class="so-virtual" data-so="opacity" aria-label="不透明度">
-            <span class="so-virtual-mark" aria-hidden="true">O</span>
-            <span class="so-virtual-value" data-so-value>100%</span>
-          </button>
-          <div id="soPrecise" class="so-precise" hidden>
-            <span data-so-precise-label>粗细</span>
-            <input type="range" data-so-precise-range min="0" max="1000" step="1" aria-label="粗细" />
-            <input type="number" data-so-precise-num min="1" max="128" step="1" aria-label="精确数值" />
-          </div>
-        </div>
 
         <div id="mobileSizeBar" class="mobile-size-bar">
           <input id="handsetBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />

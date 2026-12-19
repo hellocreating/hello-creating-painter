@@ -21,7 +21,8 @@ use serde_json::{json, Value};
 use crate::feel::{FeelConfig, StrokeFeel};
 use crate::grain::{builtin_grain, GrainBinding, GrainMap};
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
-use crate::presets::preset_grain_spec;
+use crate::presets::{preset_grain_spec, preset_taper_floor, willow_leaf_style};
+use crate::willow::{self, LeafPoint};
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
 use crate::{flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
@@ -149,6 +150,8 @@ struct StrokeRuntime {
     bounds: Option<DirtyRect>,
     /// Per-stroke feel pipeline (position smoothing, pressure smoothing, taper).
     feel: StrokeFeel,
+    /// Feel sliders from the shell, before any preset taper floor is applied.
+    user_feel: FeelConfig,
     /// True once at least one dab landed on the open surface during this stroke.
     painted_any: bool,
     /// Active preset id (`classic/pen`, …) so custom grain overrides rebind live.
@@ -182,6 +185,7 @@ impl StrokeRuntime {
             hardness_override: None,
             bounds: None,
             feel: StrokeFeel::default(),
+            user_feel: FeelConfig::default(),
             painted_any: false,
             active_preset_id: "classic/pen".to_string(),
             custom_grains: HashMap::new(),
@@ -317,6 +321,28 @@ struct SelectDrag {
     points: Vec<(f32, f32)>,
 }
 
+/// A freehand stroke that has locked into a recognized quick shape.
+struct QuickLive {
+    /// Shape used as the drag base. Perfecting or editing replaces this.
+    origin: crate::quick_shape::QuickShape,
+    /// Last shape actually painted, used by the edit snapshot.
+    current: crate::quick_shape::QuickShape,
+    /// Pointer in document pixels when the shape locked.
+    anchor: crate::quick_shape::QPoint,
+    /// Latest drag pointer, so an angle-snap toggle can redraw without a new move.
+    pointer: crate::quick_shape::QPoint,
+    /// Style of the stroke being redrawn.
+    sample: Sample,
+    /// Seconds the freehand stroke took, spread across the redrawn path.
+    duration: f64,
+    /// True after the shape was perfected or edited, so replay does not reclassify.
+    frozen: bool,
+    /// Last angle-snap flag, reused when an edit redraws without a new pointer.
+    snap_angle: bool,
+    /// Last 15° magnet flag from a touch drag.
+    magnet_15: bool,
+}
+
 /// The document a shell is painting. Only one stroke is open at a time.
 pub struct Session {
     document: Document,
@@ -335,6 +361,18 @@ pub struct Session {
     sample_all_layers: bool,
     /// How the next selection gesture combines with the current selection.
     selection_mode: SelectionMode,
+    /// Raw brush/eraser samples of the open stroke, used when a hold asks for a shape.
+    quick_samples: Vec<Sample>,
+    /// Locked shape preview, if the current stroke has already recognized.
+    quick_live: Option<QuickLive>,
+    /// Union of pixels this open stroke has shown, kept after the host consumes dirty rects.
+    quick_extent: Option<DirtyRect>,
+    /// Smoothed path of an open willow region. Empty when the stroke is not a willow region.
+    willow_path: Vec<LeafPoint>,
+    /// Latest sample of the open willow stroke, used for color and erase mode.
+    willow_sample: Option<Sample>,
+    /// True while `stroke_many` is collecting willow samples for one redraw.
+    willow_batch: bool,
 }
 
 impl Session {
@@ -361,6 +399,7 @@ impl Session {
                 self.stroke.install(brush);
                 self.stroke.active_preset_id = other.to_string();
                 self.stroke.bind_grain_for(other);
+                self.apply_feel();
                 true
             }
         }
@@ -386,7 +425,21 @@ impl Session {
     }
 
     /// Updates stroke feel settings (position smoothing, pressure smoothing, taper).
+    ///
+    /// Leaf ribbons ignore these taper floors and shape both tips themselves.
+    /// Switching brushes restores the sliders the shell last sent.
     pub fn set_feel(&mut self, config: FeelConfig) {
+        self.stroke.user_feel = config.sanitized();
+        self.apply_feel();
+    }
+
+    /// Applies the shell feel. A preset taper floor, if any, still raises the tips.
+    fn apply_feel(&mut self) {
+        let mut config = self.stroke.user_feel;
+        if let Some((start, end)) = preset_taper_floor(&self.stroke.active_preset_id) {
+            config.start_taper = config.start_taper.max(start);
+            config.end_taper = config.end_taper.max(end);
+        }
         self.stroke.feel.set_config(config);
     }
 
@@ -419,6 +472,12 @@ impl Session {
             tolerance: WAND_TOLERANCE,
             sample_all_layers: false,
             selection_mode: SelectionMode::Replace,
+            quick_samples: Vec::new(),
+            quick_live: None,
+            quick_extent: None,
+            willow_path: Vec::new(),
+            willow_sample: None,
+            willow_batch: false,
         })
     }
 
@@ -470,13 +529,21 @@ impl Session {
     }
 
     /// Feeds several samples in order. Brush dab spacing stays inside hokusai.
+    ///
+    /// A willow stroke records every sample first and redraws the closed region
+    /// once at the end of the batch, so a high-rate pen does not repaint per event.
     pub fn stroke_many(&mut self, samples: &[Sample]) -> bool {
         if samples.is_empty() {
             return false;
         }
         let mut ok = true;
+        self.willow_batch = true;
         for sample in samples {
             ok = self.stroke(*sample) && ok;
+        }
+        self.willow_batch = false;
+        if self.willow_sample.is_some() && self.quick_live.is_none() {
+            self.redraw_willow();
         }
         ok
     }
@@ -492,6 +559,334 @@ impl Session {
                 true
             }
         }
+    }
+
+    /// Tries to replace the open freehand stroke with a recognized shape.
+    ///
+    /// Returns false when no brush stroke is open or the samples are not a
+    /// supported shape. Failure leaves the freehand pixels untouched.
+    /// `perfect` immediately snaps an ellipse, rectangle, or triangle to its
+    /// regular form. Mouse holds pass true; touch holds pass false.
+    pub fn quick_shape_hold(&mut self, snap_angle: bool, perfect: bool) -> bool {
+        if self.quick_live.is_some() || self.last.is_none() || self.quick_samples.len() < 4 {
+            return false;
+        }
+        // Willow presets already fill the live region from start to tip.
+        if willow_leaf_style(&self.stroke.active_preset_id).is_some() {
+            return false;
+        }
+        let tool = self.quick_samples[0].tool;
+        if !matches!(tool, Tool::Brush | Tool::Eraser) && !self.quick_samples[0].erase {
+            return false;
+        }
+        let (width, height) = self.size();
+        let points: Vec<crate::quick_shape::QPoint> = self
+            .quick_samples
+            .iter()
+            .map(|sample| {
+                crate::quick_shape::QPoint::new(
+                    sample.x.clamp(0.0, 1.0) * width as f32,
+                    sample.y.clamp(0.0, 1.0) * height as f32,
+                )
+            })
+            .collect();
+        let Some(mut shape) = crate::quick_shape::recognize(&points, snap_angle) else {
+            return false;
+        };
+        if perfect {
+            shape = crate::quick_shape::perfect_shape(&shape);
+        }
+        let last = *self.quick_samples.last().expect("samples checked");
+        let anchor = crate::quick_shape::QPoint::new(
+            last.x.clamp(0.0, 1.0) * width as f32,
+            last.y.clamp(0.0, 1.0) * height as f32,
+        );
+        let duration = self
+            .quick_samples
+            .iter()
+            .skip(1)
+            .map(|sample| sample.dtime.max(0.0))
+            .sum::<f64>()
+            .clamp(0.02, 8.0);
+        self.quick_live = Some(QuickLive {
+            origin: shape.clone(),
+            current: shape,
+            anchor,
+            pointer: anchor,
+            sample: last,
+            duration,
+            frozen: perfect,
+            snap_angle,
+            magnet_15: false,
+        });
+        if self.replay_quick_shape(snap_angle) {
+            true
+        } else {
+            self.quick_live = None;
+            false
+        }
+    }
+
+    /// Moves the locked shape with the pointer. `x` and `y` are normalized.
+    ///
+    /// Returns false when no shape is locked. A successful drag restores the
+    /// stroke base and redraws with the current brush. `magnet_15` snaps rotation
+    /// to 15° while a second finger is down.
+    pub fn quick_shape_drag(&mut self, x: f32, y: f32, snap_angle: bool, magnet_15: bool) -> bool {
+        if self.quick_live.is_none() {
+            return false;
+        }
+        let (width, height) = self.size();
+        if let Some(live) = self.quick_live.as_mut() {
+            live.pointer = crate::quick_shape::QPoint::new(
+                x.clamp(0.0, 1.0) * width as f32,
+                y.clamp(0.0, 1.0) * height as f32,
+            );
+            live.snap_angle = snap_angle;
+            live.magnet_15 = magnet_15;
+            // A redraw at the hold point must keep a just-perfected shape.
+            // Only a real drag releases that freeze and follows the pointer.
+            if live.pointer.dist(live.anchor) > 0.5 {
+                live.frozen = false;
+            }
+        }
+        self.replay_quick_shape(snap_angle)
+    }
+
+    /// Snaps the locked shape to a circle, square, or equilateral triangle.
+    pub fn quick_shape_perfect(&mut self) -> bool {
+        let Some(live) = self.quick_live.as_ref() else {
+            return false;
+        };
+        let next = crate::quick_shape::perfect_shape(&live.current);
+        let snap = live.snap_angle;
+        if let Some(live) = self.quick_live.as_mut() {
+            live.origin = next.clone();
+            live.current = next;
+            live.anchor = live.pointer;
+            live.frozen = true;
+            live.magnet_15 = false;
+        }
+        self.replay_quick_shape(snap)
+    }
+
+    /// JSON snapshot of the locked shape, with nodes in normalized 0..1 coordinates.
+    pub fn quick_shape_snapshot(&self) -> Option<String> {
+        let live = self.quick_live.as_ref()?;
+        let (width, height) = self.size();
+        let nodes: Vec<serde_json::Value> = crate::quick_shape::shape_nodes(&live.current)
+            .into_iter()
+            .map(|point| {
+                serde_json::json!([
+                    point.x / width.max(1) as f32,
+                    point.y / height.max(1) as f32
+                ])
+            })
+            .collect();
+        Some(
+            serde_json::json!({
+                "kind": crate::quick_shape::shape_kind(&live.current),
+                "nodes": nodes,
+            })
+            .to_string(),
+        )
+    }
+
+    /// Applies an edit command to the locked shape and redraws it.
+    ///
+    /// The command is JSON: move a node, scale around the center, convert kind,
+    /// or replace the shape from a snapshot. Coordinates are normalized.
+    pub fn quick_shape_apply(&mut self, command: &str) -> bool {
+        let Some(live) = self.quick_live.as_ref() else {
+            return false;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(command) else {
+            return false;
+        };
+        let (width, height) = self.size();
+        let current = live.current.clone();
+        let snap = live.snap_angle;
+        let next = match value.get("op").and_then(|op| op.as_str()) {
+            Some("node") => {
+                let index = value.get("index").and_then(|item| item.as_u64()).unwrap_or(0) as usize;
+                let x = value.get("x").and_then(|item| item.as_f64()).unwrap_or(0.0) as f32;
+                let y = value.get("y").and_then(|item| item.as_f64()).unwrap_or(0.0) as f32;
+                crate::quick_shape::move_node(
+                    &current,
+                    index,
+                    crate::quick_shape::QPoint::new(x * width as f32, y * height as f32),
+                )
+            }
+            Some("scale") => {
+                let factor = value.get("factor").and_then(|item| item.as_f64()).unwrap_or(1.0) as f32;
+                crate::quick_shape::scale_shape(&current, factor)
+            }
+            Some("convert") => {
+                let kind = value.get("kind").and_then(|item| item.as_str()).unwrap_or("");
+                let Some(converted) = crate::quick_shape::convert_shape(&current, kind) else {
+                    return false;
+                };
+                converted
+            }
+            _ => {
+                let Some(parsed) = shape_from_normalized(&value, width, height) else {
+                    return false;
+                };
+                parsed
+            }
+        };
+        if let Some(live) = self.quick_live.as_mut() {
+            live.origin = next.clone();
+            live.current = next;
+            live.anchor = live.pointer;
+            live.frozen = true;
+        }
+        self.replay_quick_shape(snap)
+    }
+
+    /// Drops a locked shape and the open stroke, restoring the pen-down pixels.
+    pub fn quick_shape_cancel(&mut self) -> bool {
+        if self.quick_live.is_none() && self.quick_samples.is_empty() {
+            return false;
+        }
+        self.reset_gesture();
+        true
+    }
+
+    /// Restores the stroke base and paints `shape` with the current brush.
+    fn replay_quick_shape(&mut self, snap_angle: bool) -> bool {
+        let Some(live) = self.quick_live.as_ref() else {
+            return false;
+        };
+        let sample = live.sample;
+        let duration = live.duration;
+        let moved = live.pointer.dist(live.anchor) > 0.5;
+        let magnet = live.magnet_15;
+        let frozen = live.frozen;
+        let shape = if frozen {
+            live.origin.clone()
+        } else if moved {
+            crate::quick_shape::drag_shape(
+                &live.origin,
+                live.anchor,
+                live.pointer,
+                snap_angle,
+                magnet,
+            )
+        } else {
+            // Still at the hold point: honor the current snap by recognizing again.
+            let (width, height) = self.size();
+            let points: Vec<crate::quick_shape::QPoint> = self
+                .quick_samples
+                .iter()
+                .map(|item| {
+                    crate::quick_shape::QPoint::new(
+                        item.x.clamp(0.0, 1.0) * width as f32,
+                        item.y.clamp(0.0, 1.0) * height as f32,
+                    )
+                })
+                .collect();
+            crate::quick_shape::recognize(&points, snap_angle).unwrap_or_else(|| live.origin.clone())
+        };
+        if let Some(live) = self.quick_live.as_mut() {
+            live.current = shape.clone();
+            if !frozen && !moved {
+                live.origin = shape.clone();
+            }
+        }
+        self.flush_pending_brush();
+        // The shell already presented the freehand or previous preview. Restoring
+        // the stroke base erases those pixels, so that rectangle must be reported
+        // again or the canvas keeps the old ink beside the new shape.
+        let stale = self.quick_extent.or(self.stroke.bounds);
+        self.stroke.surface.clear();
+        self.document.restore_stroke_base();
+        if let Some(rect) = stale {
+            self.push_report(rect);
+        }
+        let spacing = self.quick_spacing(sample.diameter);
+        let path = crate::quick_shape::sample_shape(&shape, spacing);
+        if path.len() < 2 {
+            return false;
+        }
+        if !self.reopen_brush_surface(&sample) {
+            return false;
+        }
+        let sources = self.quick_samples.clone();
+        let (width, height) = self.size();
+        self.stroke.brush_state.reset();
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
+        self.stroke.style = None;
+        self.stroke.surface.begin_atomic();
+        let steps = path.len() - 1;
+        for (index, point) in path.iter().enumerate() {
+            let frac = index as f32 / steps as f32;
+            let (pressure, xtilt, ytilt) = sample_along(&sources, width, height, frac);
+            let mut dab = sample;
+            dab.xtilt = xtilt;
+            dab.ytilt = ytilt;
+            let dt = if index == 0 {
+                5.001
+            } else {
+                (duration / steps as f64).max(0.0001)
+            };
+            let filtered = if index == 0 {
+                self.stroke.feel.begin(point.x, point.y, pressure, dt)
+            } else {
+                self.stroke
+                    .feel
+                    .move_to(point.x, point.y, pressure, sample.diameter, dt)
+            };
+            self.stroke
+                .dab_px(&dab, filtered.x, filtered.y, filtered.pressure, filtered.dtime);
+        }
+        self.stroke.surface.end_atomic();
+        self.stroke
+            .brush
+            .finish_stroke(&mut self.stroke.brush_state, &mut self.stroke.surface);
+        self.flush_surface();
+        self.last = Some((sample.x, sample.y));
+        true
+    }
+
+    /// Reopens the tile surface on the restored stroke base without a new undo step.
+    fn reopen_brush_surface(&mut self, sample: &Sample) -> bool {
+        let (width, height) = self.size();
+        self.stroke.bounds = None;
+        self.stroke.style = None;
+        let erasing = sample.erase || matches!(sample.tool, Tool::Eraser);
+        if self.document.writes_mask() {
+            let Some(mask) = self.document.stroke_base_mask_shared().cloned() else {
+                return false;
+            };
+            self.stroke
+                .surface
+                .begin_mask_stroke(mask, erasing, width, height);
+            self.painting_brush = false;
+        } else if erasing {
+            self.stroke.surface.set_grain(None);
+            self.stroke.surface.begin_erase_stroke(width, height);
+            self.painting_brush = false;
+        } else {
+            let active = self.stroke.active_preset_id.clone();
+            self.stroke.bind_grain_for(&active);
+            let Some(pixels) = self.document.stroke_base_pixels_shared().cloned() else {
+                return false;
+            };
+            self.stroke
+                .surface
+                .begin_color_stroke(pixels, width, height);
+            self.painting_brush = true;
+        }
+        true
+    }
+
+    /// Dab spacing for a redraw, following the preset density and the current diameter.
+    fn quick_spacing(&self, diameter: f32) -> f32 {
+        let radius = (diameter * 0.5).max(0.5);
+        let dabs = self.stroke.dabs_actual_base.max(1.0);
+        (radius / dabs).clamp(0.75, 8.0)
     }
 
     /// Diagnostic: how many live references share the stroke-base pixel buffer.
@@ -527,6 +922,12 @@ impl Session {
         self.shape = None;
         self.select = None;
         self.painting_brush = false;
+        self.quick_samples.clear();
+        self.quick_live = None;
+        self.quick_extent = None;
+        self.willow_path.clear();
+        self.willow_sample = None;
+        self.willow_batch = false;
         self.reports.clear();
         self.stroke.surface.clear();
         self.stroke.brush_state.reset();
@@ -542,6 +943,11 @@ impl Session {
         self.last = None;
         self.shape = None;
         self.select = None;
+        self.quick_samples.clear();
+        self.quick_live = None;
+        self.quick_extent = None;
+        self.willow_path.clear();
+        self.willow_sample = None;
         match sample.tool {
             Tool::Eyedropper => {
                 self.picked = self.sample_color(sample.x, sample.y);
@@ -606,8 +1012,17 @@ impl Session {
         }
     }
 
+    /// True when the active preset paints a closed willow region instead of dabs.
+    fn willow_leaf_active(&self, sample: &Sample) -> bool {
+        (matches!(sample.tool, Tool::Brush | Tool::Eraser) || sample.erase)
+            && willow_leaf_style(&self.stroke.active_preset_id).is_some()
+    }
+
     /// Starts a brush stroke, in the layer color buffer or in its mask.
     fn begin_brush(&mut self, sample: Sample) -> bool {
+        if self.willow_leaf_active(&sample) {
+            return self.begin_willow(sample);
+        }
         if !self.document.begin_stroke() {
             return false;
         }
@@ -656,6 +1071,7 @@ impl Session {
         self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
         self.stroke.surface.end_atomic();
         self.last = Some((sample.x, sample.y));
+        self.quick_samples.push(sample);
         true
     }
 
@@ -679,6 +1095,16 @@ impl Session {
         }
         if self.last.is_none() {
             return false;
+        }
+        // A locked shape owns the stroke. Late freehand moves must not paint over it.
+        if self.quick_live.is_some() {
+            return true;
+        }
+        if self.willow_sample.is_some() {
+            return self.move_willow(sample);
+        }
+        if matches!(sample.tool, Tool::Brush | Tool::Eraser) || sample.erase {
+            self.quick_samples.push(sample);
         }
         if self.stroke.surface.dirty_tile_count() > 0 || self.painting_brush || self.surface_open() {
             let (width, height) = self.size();
@@ -745,6 +1171,25 @@ impl Session {
         if !open {
             return false;
         }
+        if self.quick_live.take().is_some() {
+            // The preview is already on the layer. Commit it as one stroke.
+            self.flush_pending_brush();
+            self.stroke.surface.clear();
+            self.stroke.brush_state.reset();
+            self.stroke.feel.reset();
+            self.stroke.painted_any = false;
+            self.stroke.style = None;
+            self.painting_brush = false;
+            self.quick_samples.clear();
+            self.willow_path.clear();
+            self.willow_sample = None;
+            self.document.end_stroke();
+            return true;
+        }
+        if self.willow_sample.is_some() {
+            return self.finish_willow(sample);
+        }
+        self.quick_samples.clear();
         if self.painting_brush || self.stroke.surface.target() != crate::surface::SurfaceTarget::Color {
             let (width, height) = self.size();
             let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
@@ -778,6 +1223,197 @@ impl Session {
         // document decide whether it adds an undo step.
         self.document.end_stroke();
         true
+    }
+
+    /// Opens a willow region and records the first smoothed point.
+    fn begin_willow(&mut self, sample: Sample) -> bool {
+        if !self.document.begin_stroke() {
+            return false;
+        }
+        let (width, height) = self.size();
+        self.stroke.surface.clear();
+        self.stroke.bounds = None;
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
+        self.painting_brush = false;
+        let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+        let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+        let pt = self.stroke.feel.begin(x_px, y_px, 1.0, sample.dtime.max(5.001));
+        self.willow_path.clear();
+        self.willow_path.push(LeafPoint { x: pt.x, y: pt.y });
+        self.willow_sample = Some(sample);
+        self.last = Some((sample.x, sample.y));
+        self.quick_samples.push(sample);
+        if !self.willow_batch {
+            self.redraw_willow();
+        }
+        true
+    }
+
+    /// Appends one smoothed point. Pressure and the size slider do not change the region.
+    fn move_willow(&mut self, sample: Sample) -> bool {
+        let (width, height) = self.size();
+        let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+        let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+        let dt = if sample.dtime <= 0.0 { 0.0001 } else { sample.dtime };
+        let pt = self
+            .stroke
+            .feel
+            .move_to(x_px, y_px, 1.0, sample.diameter, dt);
+        if self
+            .willow_path
+            .last()
+            .is_none_or(|prev| (prev.x - pt.x).hypot(prev.y - pt.y) >= 0.35)
+        {
+            self.willow_path.push(LeafPoint { x: pt.x, y: pt.y });
+        }
+        self.willow_sample = Some(sample);
+        self.quick_samples.push(sample);
+        self.last = Some((sample.x, sample.y));
+        if !self.willow_batch {
+            self.redraw_willow();
+        }
+        true
+    }
+
+    /// Draws the final closed region, including the pen-up point, then commits one undo step.
+    fn finish_willow(&mut self, sample: Sample) -> bool {
+        let (width, height) = self.size();
+        let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+        let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+        if self
+            .willow_path
+            .last()
+            .is_none_or(|prev| (prev.x - x_px).hypot(prev.y - y_px) >= 0.2)
+        {
+            self.willow_path.push(LeafPoint { x: x_px, y: y_px });
+        }
+        self.willow_sample = Some(sample);
+        self.redraw_willow();
+        self.quick_samples.clear();
+        self.willow_path.clear();
+        self.willow_sample = None;
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
+        self.document.end_stroke();
+        true
+    }
+
+    /// Restores the previous willow rectangle from the stroke base and paints the current region.
+    fn redraw_willow(&mut self) -> bool {
+        let Some(sample) = self.willow_sample else {
+            return false;
+        };
+        let Some(style) = willow_leaf_style(&self.stroke.active_preset_id) else {
+            return false;
+        };
+        let erase = sample.erase || matches!(sample.tool, Tool::Eraser);
+        let stale = self.quick_extent;
+        if let Some(rect) = stale {
+            self.restore_stroke_rect(rect);
+            self.push_report(rect);
+        }
+        let path = self.willow_path.clone();
+        let grain = self.leaf_grain(style);
+        let painted = if self.document.writes_mask() {
+            let reveal = false;
+            let mut touched = None;
+            self.document.paint_mask_unclipped(|mask, w, h| {
+                touched = willow::paint_leaf_mask(
+                    mask,
+                    w,
+                    h,
+                    &path,
+                    style,
+                    grain.as_ref(),
+                    reveal,
+                );
+            });
+            if let Some(rect) = touched {
+                self.document
+                    .clip_open_mask(Some((rect.x, rect.y, rect.width, rect.height)));
+            }
+            touched
+        } else {
+            let mut touched = None;
+            self.document.paint_unclipped(|pixels, w, h| {
+                touched = willow::paint_leaf_color(
+                    pixels,
+                    w,
+                    h,
+                    &path,
+                    sample.color,
+                    style,
+                    grain.as_ref(),
+                    erase,
+                );
+            });
+            if let Some(rect) = touched {
+                self.document
+                    .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+            }
+            touched
+        };
+        if let Some(rect) = painted {
+            self.stroke.painted_any = true;
+            self.push_report(rect);
+        }
+        painted.is_some()
+    }
+
+    /// Grain binding for a leaf preset, if that preset uses paper tooth.
+    fn leaf_grain(&self, style: willow::LeafStyle) -> Option<GrainBinding> {
+        if !style.grain {
+            return None;
+        }
+        let preset_id = self.stroke.active_preset_id.as_str();
+        let override_key = format!("preset:{preset_id}");
+        if let Some(map) = self.stroke.custom_grains.get(&override_key) {
+            return Some(GrainBinding {
+                map: map.clone(),
+                scale: 1.0,
+                strength: 0.60,
+            });
+        }
+        let (grain_id, scale, strength) = preset_grain_spec(preset_id)?;
+        let map = self
+            .stroke
+            .custom_grains
+            .get(grain_id)
+            .cloned()
+            .or_else(|| builtin_grain(grain_id))?;
+        Some(GrainBinding {
+            map,
+            scale,
+            strength,
+        })
+    }
+
+    /// Copies one rectangle of the shared stroke base back onto the open layer or mask.
+    ///
+    /// The base is borrowed through its `Arc`, so a live willow redraw does not
+    /// clone the whole layer just to restore the previous region.
+    fn restore_stroke_rect(&mut self, rect: DirtyRect) {
+        let Some(clipped) = rect.clamp_to(self.size().0, self.size().1) else {
+            return;
+        };
+        if self.document.writes_mask() {
+            let Some(base) = self.document.stroke_base_mask_shared().cloned() else {
+                return;
+            };
+            let width = self.size().0;
+            self.document.paint_mask_unclipped(|mask, _, _| {
+                copy_mask_rect(mask, &base, width, clipped);
+            });
+            return;
+        }
+        let Some(base) = self.document.stroke_base_pixels_shared().cloned() else {
+            return;
+        };
+        let width = self.size().0;
+        self.document.paint_unclipped(|pixels, _, _| {
+            copy_color_rect(pixels, &base, width, clipped);
+        });
     }
 
     /// Flushes deferred tiles, catches up tracking lag, and stamps a tap dot if
@@ -878,6 +1514,12 @@ impl Session {
         }
         self.document
             .note_touched(rect.x, rect.y, rect.width, rect.height);
+        if self.last.is_some() {
+            self.quick_extent = Some(match self.quick_extent {
+                Some(existing) => existing.union(rect),
+                None => rect,
+            });
+        }
         if let Some(last) = self.reports.last_mut() {
             // Same tile row band: extend instead of queueing a second upload.
             if last.y == rect.y && last.height == rect.height {
@@ -1492,6 +2134,20 @@ fn copy_rect_out(pixels: &[u8], doc_w: u32, rect: DirtyRect) -> Vec<u8> {
     out
 }
 
+/// Copies one straight-RGBA rectangle from the stroke base into the live layer.
+fn copy_color_rect(pixels: &mut [u8], base: &[u8], doc_w: u32, rect: DirtyRect) {
+    let row_bytes = (rect.width as usize) * 4;
+    for row in 0..rect.height {
+        let y = rect.y + row;
+        let start = ((y * doc_w + rect.x) * 4) as usize;
+        let end = start + row_bytes;
+        if end > pixels.len() || end > base.len() {
+            break;
+        }
+        pixels[start..end].copy_from_slice(&base[start..end]);
+    }
+}
+
 /// Writes one rectangle of straight RGBA back into a layer buffer.
 fn copy_rect_in(pixels: &mut [u8], doc_w: u32, rect: DirtyRect, rgba: &[u8]) {
     let row_bytes = (rect.width as usize) * 4;
@@ -1603,6 +2259,224 @@ fn parse_filter_op(command: &Value) -> Option<FilterOp> {
     }
 }
 
+/// Copies one mask rectangle from the stroke base back onto the open mask.
+fn copy_mask_rect(mask: &mut [u8], base: &[u8], doc_w: u32, rect: DirtyRect) {
+    let width = doc_w as usize;
+    for row in 0..rect.height as usize {
+        let y = rect.y as usize + row;
+        let start = y * width + rect.x as usize;
+        let end = start + rect.width as usize;
+        if end <= mask.len() && end <= base.len() {
+            mask[start..end].copy_from_slice(&base[start..end]);
+        }
+    }
+}
+
+/// Pressure and tilt of the freehand stroke at arc-length fraction `frac`.
+///
+/// Mouse samples with pressure at or below zero replay as the default 0.5.
+fn sample_along(samples: &[Sample], width: u32, height: u32, frac: f32) -> (f32, f32, f32) {
+    if samples.is_empty() {
+        return (0.5, 0.0, 0.0);
+    }
+    let mut lengths = Vec::with_capacity(samples.len());
+    let mut total = 0.0;
+    lengths.push(0.0);
+    for pair in samples.windows(2) {
+        let ax = pair[0].x.clamp(0.0, 1.0) * width as f32;
+        let ay = pair[0].y.clamp(0.0, 1.0) * height as f32;
+        let bx = pair[1].x.clamp(0.0, 1.0) * width as f32;
+        let by = pair[1].y.clamp(0.0, 1.0) * height as f32;
+        total += (bx - ax).hypot(by - ay);
+        lengths.push(total);
+    }
+    let target = total * frac.clamp(0.0, 1.0);
+    let mut index = 0;
+    while index + 1 < lengths.len() && lengths[index + 1] < target {
+        index += 1;
+    }
+    let sample = samples[index.min(samples.len() - 1)];
+    let pressure = if sample.pressure > 0.0 {
+        sample.pressure.min(1.0)
+    } else {
+        0.5
+    };
+    (pressure, sample.xtilt, sample.ytilt)
+}
+
 fn fail(error: &str) -> String {
     json!({ "ok": false, "error": error }).to_string()
+}
+
+/// Rebuilds a quick shape from a snapshot whose nodes are normalized 0..1.
+fn shape_from_normalized(
+    value: &serde_json::Value,
+    width: u32,
+    height: u32,
+) -> Option<crate::quick_shape::QuickShape> {
+    let kind = value.get("kind")?.as_str()?;
+    let nodes = value.get("nodes")?.as_array()?;
+    let pixels: Vec<serde_json::Value> = nodes
+        .iter()
+        .filter_map(|node| {
+            let pair = node.as_array()?;
+            let x = pair.first()?.as_f64()? as f32 * width as f32;
+            let y = pair.get(1)?.as_f64()? as f32 * height as f32;
+            Some(serde_json::json!([x, y]))
+        })
+        .collect();
+    let text = serde_json::json!({ "kind": kind, "nodes": pixels }).to_string();
+    crate::quick_shape::shape_from_json(&text)
+}
+
+#[cfg(test)]
+mod quick_shape_session_tests {
+    use super::*;
+
+    /// One brush sample in normalized coordinates.
+    fn dab(phase: Phase, x: f32, y: f32) -> Sample {
+        Sample {
+            phase,
+            x,
+            y,
+            pressure: 0.8,
+            diameter: 6.0,
+            color: [20, 20, 20, 255],
+            color2: [255, 255, 255, 255],
+            erase: false,
+            tool: Tool::Brush,
+            filled: false,
+            dtime: if matches!(phase, Phase::Begin) { 6.0 } else { 0.016 },
+            xtilt: 0.0,
+            ytilt: 0.0,
+        }
+    }
+
+    /// Draws a slightly wavy horizontal stroke and leaves the pen down.
+    fn draw_wavy_line(session: &mut Session) {
+        assert!(session.stroke(dab(Phase::Begin, 0.15, 0.50)));
+        for i in 1..18 {
+            let t = i as f32 / 18.0;
+            let y = 0.50 + if i % 2 == 0 { 0.008 } else { -0.007 };
+            assert!(session.stroke(dab(Phase::Move, 0.15 + 0.7 * t, y)));
+        }
+    }
+
+    #[test]
+    fn shaped_stroke_undoes_in_one_step() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        let before = session.frame();
+        draw_wavy_line(&mut session);
+        assert!(session.quick_shape_hold(true, false));
+        assert!(session.stroke(dab(Phase::End, 0.85, 0.50)));
+        assert_ne!(session.frame(), before);
+        assert_eq!(session.undo_depth(), 1);
+        assert!(session.undo());
+        assert_eq!(session.frame(), before);
+    }
+
+    #[test]
+    fn willow_hold_keeps_the_filled_region() {
+        let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+        assert!(session.set_brush("classic/willow"));
+        let id = session.active_id().to_string();
+        let mut begin = dab(Phase::Begin, 0.20, 0.30);
+        begin.diameter = 22.0;
+        assert!(session.stroke(begin));
+        for i in 1..12 {
+            let y = 0.30 + 0.40 * (i as f32 / 12.0);
+            let mut mv = dab(Phase::Move, 0.20, y);
+            mv.diameter = 22.0;
+            assert!(session.stroke(mv));
+        }
+        let mut across = dab(Phase::Move, 0.62, 0.70);
+        across.diameter = 22.0;
+        assert!(session.stroke(across));
+        session.flush_pending_brush();
+        let before = session.layer_rgba(&id).unwrap();
+        assert!(!session.quick_shape_hold(true, false));
+        assert_eq!(session.layer_rgba(&id).unwrap(), before);
+        let mut end = dab(Phase::End, 0.62, 0.30);
+        end.diameter = 22.0;
+        assert!(session.stroke(end));
+        assert_eq!(session.undo_depth(), 1);
+        assert!(session.undo());
+        let cleared = session.layer_rgba(&id).unwrap();
+        assert!(cleared.chunks_exact(4).all(|px| px[3] == 0));
+    }
+
+    #[test]
+    fn willow_eraser_clears_the_filled_region() {
+        let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+        assert!(session.set_brush("classic/willow"));
+        let id = session.active_id().to_string();
+        let mut begin = dab(Phase::Begin, 0.20, 0.30);
+        begin.diameter = 22.0;
+        assert!(session.stroke(begin));
+        let mut down = dab(Phase::Move, 0.20, 0.70);
+        down.diameter = 22.0;
+        assert!(session.stroke(down));
+        let mut across = dab(Phase::Move, 0.62, 0.70);
+        across.diameter = 22.0;
+        assert!(session.stroke(across));
+        let mut end = dab(Phase::End, 0.62, 0.30);
+        end.diameter = 22.0;
+        assert!(session.stroke(end));
+        let filled = session.layer_rgba(&id).unwrap()[((64 * 256 + 100) * 4 + 3) as usize];
+        assert!(filled > 96, "setup fill missing: {filled}");
+
+        let mut erase_begin = dab(Phase::Begin, 0.28, 0.40);
+        erase_begin.tool = Tool::Eraser;
+        erase_begin.erase = true;
+        erase_begin.diameter = 22.0;
+        assert!(session.stroke(erase_begin));
+        let mut erase_move = dab(Phase::Move, 0.28, 0.62);
+        erase_move.tool = Tool::Eraser;
+        erase_move.erase = true;
+        assert!(session.stroke(erase_move));
+        let mut erase_across = dab(Phase::Move, 0.50, 0.62);
+        erase_across.tool = Tool::Eraser;
+        erase_across.erase = true;
+        assert!(session.stroke(erase_across));
+        let mut erase_end = dab(Phase::End, 0.50, 0.40);
+        erase_end.tool = Tool::Eraser;
+        erase_end.erase = true;
+        assert!(session.stroke(erase_end));
+        let erased = session.layer_rgba(&id).unwrap()[((64 * 256 + 100) * 4 + 3) as usize];
+        assert!(erased < 40, "willow eraser should clear the region, got {erased}");
+    }
+
+    #[test]
+    fn rejected_hold_keeps_the_freehand_pixels() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        assert!(session.stroke(dab(Phase::Begin, 0.2, 0.2)));
+        for i in 1..30 {
+            let t = i as f32;
+            let x = 0.2 + t * 0.015;
+            let y = 0.35 + (t * 0.7).sin() * 0.18;
+            assert!(session.stroke(dab(Phase::Move, x, y)));
+        }
+        session.flush_pending_brush();
+        let freehand = session.frame();
+        assert!(!session.quick_shape_hold(true, false));
+        assert_eq!(session.frame(), freehand);
+    }
+
+    #[test]
+    fn edited_shape_still_undoes_in_one_step() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        let before = session.frame();
+        draw_wavy_line(&mut session);
+        assert!(session.quick_shape_hold(true, false));
+        let snap = session.quick_shape_snapshot().expect("snapshot");
+        assert!(snap.contains("\"kind\":\"line\""));
+        assert!(session.quick_shape_apply(
+            "{\"op\":\"node\",\"index\":1,\"x\":0.80,\"y\":0.62}"
+        ));
+        assert!(session.stroke(dab(Phase::End, 0.80, 0.62)));
+        assert_ne!(session.frame(), before);
+        assert_eq!(session.undo_depth(), 1);
+        assert!(session.undo());
+        assert_eq!(session.frame(), before);
+    }
 }

@@ -36,7 +36,7 @@ UI 是否真的变好，只看四条，不看「像不像某某软件」：
 | 块 | 桌面 | 移动 |
 |---|---|---|
 | 图层入口 | 右栏列表；不显示角上的图层按钮 | 角按钮打开图层 sheet |
-| 粗细 / 不透明度 | 顶栏下方横条，0–2 条，本机 `hcp-so-bars` | 两颗按钮：按住上下拖，轻点出精确条 |
+| 粗细 / 不透明度 | 顶栏下方横条，0–2 条，本机 `hcp-so-bars` | 左侧工具栏底部两颗按钮：按住上下拖，轻点出精确条 |
 | 指针 | 悬停、键盘 | 触控笔与手指；不依赖 hover |
 | 绘制时的重活 | 面板可以更及时刷新 | 缩略图、历史、自动保存留在 idle，不挡落笔 |
 
@@ -64,7 +64,7 @@ UI 是否真的变好，只看四条，不看「像不像某某软件」：
 | 桌面布局 | 左工具轨 + 中画布 + 右 dock（调色 / 粗细 / 图层） | `board-host.ts` |
 | 移动布局 | 手机、平板及触屏无 hover 设备（`data-chrome="float"`）：右栏隐藏，右上合集下方调色 puck + 图层抽屉；桌面 UA 无论窗口多窄都保持侧边栏 dock（见下「APP 化桌面壳」） | `platform.ts`、`styles.css`、`layers/layer-drawer.ts` |
 | 移动浮窗 | 调色 sheet + 图层抽屉，`onOpenChange` 互斥 | `color/mobile-palette.ts`、`layers/layer-drawer.ts` |
-| 调色面板 | 叠放前景/背景圆角色块（点后块换到前面）+ 模式下拉同排 + 取色面 + 最近色条；粗细行左侧有直径预览环 | `color/ColorPairSwatches.vue`、`ui/brush-size-preview.ts`、`board-host.ts` |
+| 调色面板 | 叠放前景/背景圆角色块（点后块换到前面，点前块切换前景/后景选中）+ 模式下拉同排 + 取色面 + 最近色条；粗细行左侧有直径预览环 | `color/ColorPairSwatches.vue`、`ui/brush-size-preview.ts`、`board-host.ts` |
 | 手势 | `canvas/touch-gestures.ts`（2026-12-09）：两指捏合 / 拖动 / 扭转 + 2/3/4 指点按，捕获相先于笔刷 | `apps/app-web/src/canvas/touch-gestures.ts` |
 
 **结论（2026-12-15 更新）：token 收敛与深浅主题已落地；剩余的是上下文化（P2）、移动端热区与动效。**
@@ -169,7 +169,7 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 |---|---|
 | **左下** | 撤销 / 重做（最频繁） |
 | **右上合集下** | 调色 puck（圆角）；图层入口在合集内 |
-| 顶部合集 | 撤销、重做、图层、设置、返回图库 |
+| 顶部合集 | 撤销、重做、图层、三条杠；向下小窗里是设置、保存、返回图库 |
 
 **实现**：移动端新增 `.mobile-corner-left` 容器（`position: fixed; left: calc(12px + env(safe-area-inset-left)); bottom: ...`），与现有 puck 对称。
 

@@ -40,6 +40,11 @@ pub const ALL_BUILTIN_PRESET_IDS: &[&str] = &[
     "classic/blender-soft",
     "classic/marker",
     "classic/calligraphy",
+    "classic/willow",
+    "classic/willow-edge",
+    "classic/willow-fine",
+    "classic/willow-dual",
+    "classic/willow-blur",
 ];
 
 /// Optional built-in grain spec `(grain_id, scale, strength)` associated with a preset.
@@ -54,6 +59,21 @@ pub fn preset_grain_spec(id: &str) -> Option<(&'static str, f32, f32)> {
         "classic/watercolor" => Some(("rough-charcoal", 0.8, 0.28)),
         _ => None,
     }
+}
+
+/// Style for a preset that paints a closed willow region.
+///
+/// Returns `None` for ordinary dab presets.
+pub fn willow_leaf_style(id: &str) -> Option<crate::willow::LeafStyle> {
+    crate::willow::leaf_style(id)
+}
+
+/// Minimum start/end taper a preset keeps even when the global feel sliders are lower.
+///
+/// Willow regions do not use stroke taper, so they no longer raise this floor.
+/// Other presets return `None` and keep the user's feel settings unchanged.
+pub fn preset_taper_floor(_id: &str) -> Option<(f32, f32)> {
+    None
 }
 
 /// Loads a preset by the id the shell stores on a tool entry.
@@ -81,6 +101,11 @@ pub fn load_preset(id: &str) -> Option<Brush> {
         "classic/canvas-dry" => return Some(canvas_dry_brush()),
         "classic/watercolor" => return Some(watercolor_brush()),
         "classic/blender-soft" => return Some(blender_soft_brush()),
+        "classic/willow" => return Some(willow_brush()),
+        "classic/willow-edge" => return Some(willow_edge_brush()),
+        "classic/willow-fine" => return Some(willow_fine_brush()),
+        "classic/willow-dual" => return Some(willow_dual_brush()),
+        "classic/willow-blur" => return Some(willow_blur_brush()),
         _ => return None,
     };
     hokusai::myb::from_str(myb).ok()
@@ -105,9 +130,14 @@ pub fn preset_eats(id: &str) -> &'static str {
         | "classic/chalk"
         | "classic/grain-spray"
         | "classic/canvas-dry"
-        | "classic/marker"
+        |         "classic/marker"
         | "classic/marker_fat"
         | "classic/brush" => "吃压力",
+        "classic/willow"
+        | "classic/willow-edge"
+        | "classic/willow-fine"
+        | "classic/willow-dual"
+        | "classic/willow-blur" => "定宽",
         _ => "",
     }
 }
@@ -486,5 +516,84 @@ fn blender_soft_brush() -> Brush {
     );
     set_const(&mut brush, BrushSetting::Smudge, 0.92);
     set_const(&mut brush, BrushSetting::SmudgeLength, 0.85);
+    brush
+}
+
+/// Dab fallback kept for library loading. The willow presets fill a closed
+/// region in `willow.rs`; this nib is what a shell would see if it asked for
+/// the `.myb` without going through the session.
+/// Shared willow nib: hard ink, hairline at light pressure, full width when pressed.
+fn willow_base() -> Brush {
+    let mut brush = hokusai::myb::from_str(PEN).expect("pen");
+    set_const(&mut brush, BrushSetting::Hardness, 0.92);
+    set_const(&mut brush, BrushSetting::AntiAliasing, 1.0);
+    set_const(&mut brush, BrushSetting::DabsPerActualRadius, 3.8);
+    set_const(&mut brush, BrushSetting::DabsPerBasicRadius, 0.2);
+    set_const(&mut brush, BrushSetting::Radius, 1.0);
+    push_curve(
+        &mut brush,
+        BrushSetting::Radius,
+        BrushInput::Pressure,
+        vec![(0.0, -2.05), (0.22, -1.15), (0.55, -0.18), (1.0, 0.42)],
+    );
+    set_const(&mut brush, BrushSetting::Opaque, 1.0);
+    set_const(&mut brush, BrushSetting::OpaqueMultiply, 0.0);
+    push_curve(
+        &mut brush,
+        BrushSetting::OpaqueMultiply,
+        BrushInput::Pressure,
+        vec![(0.0, 0.0), (0.04, 0.94), (1.0, 1.0)],
+    );
+    brush
+}
+
+/// Classic willow (经典柳叶笔): closed region from the press point back to the tip.
+fn willow_brush() -> Brush {
+    willow_base()
+}
+
+/// Edge willow (排边柳叶): the same closed region with a harder, crisper rim.
+fn willow_edge_brush() -> Brush {
+    let mut brush = willow_base();
+    set_const(&mut brush, BrushSetting::Hardness, 0.99);
+    set_const(&mut brush, BrushSetting::AntiAliasing, 0.55);
+    brush
+}
+
+/// Fine leaf (细形叶): the same closed region with a tighter edge.
+fn willow_fine_brush() -> Brush {
+    let mut brush = willow_base();
+    set_const(&mut brush, BrushSetting::Radius, 0.42);
+    brush
+}
+
+/// Dual-band willow (双色横版): the closed fill stays solid, and the closing edge reads lighter in the middle.
+///
+/// The engine still paints one foreground color. The lighter center applies only
+/// to the outline, so the filled region stays one tone.
+fn willow_dual_brush() -> Brush {
+    let mut brush = willow_base();
+    set_const(&mut brush, BrushSetting::EllipticalDabRatio, 1.85);
+    set_const(&mut brush, BrushSetting::Opaque, 0.78);
+    push_curve(
+        &mut brush,
+        BrushSetting::Opaque,
+        BrushInput::Pressure,
+        vec![(0.0, -0.35), (0.5, -0.08), (1.0, 0.12)],
+    );
+    brush
+}
+
+/// Blur willow (模糊柳叶): a soft-edged closed region for shading rather than line art.
+fn willow_blur_brush() -> Brush {
+    let mut brush = willow_base();
+    set_const(&mut brush, BrushSetting::Hardness, 0.2);
+    set_const(&mut brush, BrushSetting::Opaque, 0.62);
+    push_curve(
+        &mut brush,
+        BrushSetting::Opaque,
+        BrushInput::Pressure,
+        vec![(0.0, -0.45), (0.5, -0.1), (1.0, 0.2)],
+    );
     brush
 }

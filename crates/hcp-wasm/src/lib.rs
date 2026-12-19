@@ -340,6 +340,107 @@ mod bind {
         true
     }
 
+    /// Recognizes the open freehand stroke and redraws it as a shape.
+    /// Returns false when the samples are not a supported quick shape.
+    /// `perfect` snaps ellipses, rectangles, and triangles to regular forms.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_hold(snap_angle: bool, perfect: bool) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_hold(snap_angle, perfect)
+    }
+
+    /// Moves a locked quick shape. `x` and `y` are normalized document coordinates.
+    /// `magnet_15` snaps rotation to the nearest 15 degrees.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_drag(x: f32, y: f32, snap_angle: bool, magnet_15: bool) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_drag(x, y, snap_angle, magnet_15)
+    }
+
+    /// Snaps the locked shape to a circle, square, or equilateral triangle.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_perfect() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_perfect()
+    }
+
+    /// JSON snapshot of the locked shape, or an empty string when none is locked.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_snapshot() -> String {
+        let Ok(guard) = CORE.lock() else {
+            return String::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return String::new();
+        };
+        session.quick_shape_snapshot().unwrap_or_default()
+    }
+
+    /// Applies a JSON edit command to the locked shape and redraws it.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_apply(command: &str) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_apply(command)
+    }
+
+    /// Drops a locked quick shape and cancels the open stroke.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_cancel() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_cancel()
+    }
+
+    /// Paints a willow library thumbnail. Does not read or change the open document.
+    ///
+    /// `path_xy` is interleaved `x, y` samples. The returned buffer is straight
+    /// RGBA, or empty when the preset is not a willow region.
+    #[wasm_bindgen]
+    pub fn core_willow_preview(
+        preset_id: &str,
+        width: u32,
+        height: u32,
+        path_xy: &[f32],
+        red: u8,
+        green: u8,
+        blue: u8,
+        alpha: u8,
+    ) -> Vec<u8> {
+        if path_xy.len() < 4 || path_xy.len() % 2 != 0 {
+            return Vec::new();
+        }
+        let mut path = Vec::with_capacity(path_xy.len() / 2);
+        for pair in path_xy.chunks_exact(2) {
+            path.push((pair[0], pair[1]));
+        }
+        hcp_brush::paint_willow_preview(preset_id, width, height, &path, [red, green, blue, alpha])
+            .unwrap_or_default()
+    }
+
     /// Feeds one pointer sample. `phase` is 0 begin, 1 move, 2 end, 3 cancel.
     /// `dtime` is seconds; `xtilt` / `ytilt` use libmypaint's -1..1 range.
     /// `red2..alpha2` is the gradient end color (ignored by other tools).

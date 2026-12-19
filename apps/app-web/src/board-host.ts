@@ -35,8 +35,10 @@ import {
 import { createEngineById } from "./engine-registry";
 import { PersistBridge } from "./engine/persist-bridge";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
-import { watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
+import { watch } from "vue";
+import { feelSettings, watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
+import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-shape-edit";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import {
@@ -74,7 +76,6 @@ import { watchChrome } from "./platform";
 import { confirmAction } from "./ui/confirm";
 import { openDialog } from "./ui/dialog";
 import { notify } from "./ui/feedback";
-import { startInlineEdit } from "./ui/inline-edit";
 import { openProgressDialog, yieldForProgressPaint } from "./ui/progress-dialog";
 import {
   countReplayableStrokes,
@@ -287,6 +288,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let edgeSliders: EdgeSliderHandle | null = null;
   /** Stroke routing; assigned once the chrome exists (callbacks above may read it). */
   let canvasPointer: CanvasPointerHandle | null = null;
+  /** Edit bar for a quick shape that stayed open after pen-up. */
+  let quickShapeEdit: QuickShapeEditHandle | null = null;
   /** Chrome hidden for canvas-first painting (also toggled by a four-finger tap). */
   let uiHidden = false;
   /** True while this board is showing the browser fullscreen surface. */
@@ -558,6 +561,39 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const topbarMore = root.querySelector<HTMLElement>(".topbar-more");
   const topbarMoreMenu = root.querySelector<HTMLElement>("#topbarMoreMenu");
   const topbarMoreBtn = root.querySelector<HTMLButtonElement>("#topbarMoreBtn");
+  const studioCluster = root.querySelector<HTMLElement>("#studioCluster");
+  const studioMoreBtn = root.querySelector<HTMLButtonElement>("#studioMoreBtn");
+  const studioMoreFold = root.querySelector<HTMLElement>("#studioMoreFold");
+
+  /**
+   * Opens or closes the small popup under the three-bar button.
+   * The popup holds settings, save, and back. Closing it also closes settings.
+   */
+  function setStudioMoreOpen(open: boolean): void {
+    studioMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      studioCluster?.classList.add("is-more-open");
+      if (!studioMoreFold) return;
+      studioMoreFold.setAttribute("aria-hidden", "false");
+      studioMoreFold.removeAttribute("inert");
+      setExpandOpen(studioMoreFold, true, "sheet");
+      return;
+    }
+    setTopbarMoreOpen(false);
+    if (!studioMoreFold) {
+      studioCluster?.classList.remove("is-more-open");
+      return;
+    }
+    setExpandOpen(studioMoreFold, false, "sheet", {
+      afterClosed: () => {
+        // Re-opened during leave — keep the cluster unclipped.
+        if (studioMoreFold.dataset.expand === "open") return;
+        studioMoreFold.setAttribute("aria-hidden", "true");
+        studioMoreFold.setAttribute("inert", "");
+        studioCluster?.classList.remove("is-more-open");
+      },
+    });
+  }
 
   /**
    * Opens or closes the settings gear menu with matching open/close sheet motion.
@@ -1324,6 +1360,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   function applyEntry(entryId: string): void {
     if (document.documentElement.dataset.layoutEdit === "1") return;
+    quickShapeEdit?.commit();
     const entry = findEntry(entryId);
     if (!entry) return;
     activeEntryId = entry.id;
@@ -1609,6 +1646,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Undo one step (coalesced with same-frame repeats). */
   function performUndo(): void {
+    quickShapeEdit?.commit();
     queueHistoryStep(-1);
   }
 
@@ -1734,6 +1772,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       closeLayerDetails();
       viewport.beginGesture();
     },
+    holdsQuickShape(): boolean {
+      return canvasPointer?.isQuickShapeLocked() ?? false;
+    },
+    onQuickShapeFinger(down: boolean): void {
+      if (!canvasPointer?.isQuickShapeLocked()) return;
+      if (down && !canvasPointer.quickShapeDragged()) canvasPointer.perfectQuickShape();
+      canvasPointer.setQuickMagnet(down && canvasPointer.quickShapeDragged());
+    },
     /** One pinch step: drag by the midpoint, zoom and rotate around it. */
     onPinch(change): void {
       // Gesture deltas arrive in client (visual) px; pinchBy wants stage px.
@@ -1780,6 +1826,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     engine,
     paintTool,
     selectionMode: () => bridge.ui.selectionMode,
+    /** Dock chrome with a diameter tool: Shift+drag may resize instead of paint. */
+    canShiftResize: () =>
+      document.documentElement.dataset.chrome === "dock" && sizeChromeEnabled(),
+    /** Reuses applySize so the S bar, engine, and cursor stay on one path. */
+    applyBrushSize: (size) => applySize(String(size)),
     spaceDown: () => spaceDown,
     isPinching: () => gestures.isPinching(),
     dismissTransientUi: () => {
@@ -1797,6 +1848,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     hideCursor: () => brushCursor.setVisible(false),
     notePaintPoint: (clientX, clientY) => paintDodge.note(clientX, clientY),
     endPaintDodge: () => paintDodge.end(),
+    onQuickShapePending: () => quickShapeEdit?.showPending(),
+    quickShapeEditing: () => quickShapeEdit?.isEditing() ?? false,
+    commitQuickShape: () => quickShapeEdit?.commit(),
+  });
+
+  quickShapeEdit = createQuickShapeEdit({
+    stage,
+    surface,
+    engine,
+    commitStroke: () => canvasPointer?.commitQuickShape(),
   });
 
   selectionOverlay = createSelectionOverlay({
@@ -2437,6 +2498,99 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   root.querySelector("#uiRestoreBtn")?.addEventListener("click", () => setUiHidden(false));
   const stopBrowserFullscreen = onBrowserFullscreenChange(syncBrowserFullscreen);
+  /** Paints a pair of drawing-chrome toggles from one remembered feel flag. */
+  function syncFeelButtons(on: boolean, ids: string[]): void {
+    for (const id of ids) {
+      const btn = root.querySelector<HTMLButtonElement>(id);
+      if (!btn) continue;
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.classList.toggle("is-on", on);
+    }
+  }
+
+  /** Keeps both angle-snap buttons pressed, and swaps each lock icon open or shut. */
+  function syncAngleSnapButtons(): void {
+    const on = feelSettings.angleSnap;
+    syncFeelButtons(on, ["#angleSnapBtn", "#mobileAngleSnapBtn"]);
+    for (const icon of root.querySelectorAll<HTMLElement>("#angleSnapBtn .angle-snap-icon, #mobileAngleSnapBtn .angle-snap-icon")) {
+      setIcon(icon, on ? "lock" : "lock_open");
+    }
+  }
+
+  let snapRailTimer = 0;
+  let snapRailReady = false;
+
+  /** Drops a pending hide so a second toggle can reverse the rail motion. */
+  function clearSnapRailTimer(): void {
+    if (!snapRailTimer) return;
+    window.clearTimeout(snapRailTimer);
+    snapRailTimer = 0;
+  }
+
+  /** Removes the collapsed angle-snap button from the rail after the height motion. */
+  function hideCollapsedSnap(snap: HTMLButtonElement): void {
+    snap.hidden = true;
+    snap.classList.remove("is-rail-collapsed");
+  }
+
+  /** Keeps both quick-shape buttons pressed, and animates the rail angle-snap in or out. */
+  function syncQuickShapeButtons(): void {
+    const on = feelSettings.quickShape;
+    syncFeelButtons(on, ["#quickShapeBtn", "#mobileQuickShapeBtn"]);
+    const snap = root.querySelector<HTMLButtonElement>("#mobileAngleSnapBtn");
+    if (!snap) return;
+    clearSnapRailTimer();
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!snapRailReady || reduce) {
+      snap.hidden = !on;
+      snap.classList.remove("is-rail-collapsed");
+      snapRailReady = true;
+      return;
+    }
+    if (on) {
+      snap.hidden = false;
+      snap.classList.add("is-rail-collapsed");
+      void snap.offsetHeight;
+      requestAnimationFrame(() => {
+        if (feelSettings.quickShape) snap.classList.remove("is-rail-collapsed");
+      });
+      return;
+    }
+    snap.hidden = false;
+    snap.classList.add("is-rail-collapsed");
+    snapRailTimer = window.setTimeout(() => {
+      snapRailTimer = 0;
+      if (!feelSettings.quickShape) hideCollapsedSnap(snap);
+    }, 220);
+  }
+
+  /** Flips the remembered angle snap and refreshes the drawing-chrome buttons. */
+  function toggleAngleSnap(): void {
+    feelSettings.angleSnap = !feelSettings.angleSnap;
+    syncAngleSnapButtons();
+  }
+
+  /** Flips hold-to-shape and refreshes the drawing-chrome buttons. */
+  function toggleQuickShape(): void {
+    feelSettings.quickShape = !feelSettings.quickShape;
+    syncQuickShapeButtons();
+  }
+
+  syncAngleSnapButtons();
+  syncQuickShapeButtons();
+  root.querySelector("#angleSnapBtn")?.addEventListener("click", toggleAngleSnap);
+  root.querySelector("#mobileAngleSnapBtn")?.addEventListener("click", toggleAngleSnap);
+  root.querySelector("#quickShapeBtn")?.addEventListener("click", toggleQuickShape);
+  root.querySelector("#mobileQuickShapeBtn")?.addEventListener("click", toggleQuickShape);
+  watch(
+    () => feelSettings.angleSnap,
+    () => syncAngleSnapButtons(),
+  );
+  watch(
+    () => feelSettings.quickShape,
+    () => syncQuickShapeButtons(),
+  );
+
   bindHistoryPress("#undoBtn", performUndo);
   bindHistoryPress("#redoBtn", performRedo);
   bindHistoryPress("#mobileUndoBtn", performUndo);
@@ -2486,6 +2640,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   root.querySelector("#layoutEditDone")?.addEventListener("click", () => setLayoutEdit(false));
 
+  /** Opens or closes the popup under the three-bar button. */
+  studioMoreBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setStudioMoreOpen(studioMoreBtn?.getAttribute("aria-expanded") !== "true");
+  });
+
   /** Opens the float topbar menu that holds theme, fullscreen, and layout edit. */
   topbarMoreBtn?.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -2501,6 +2661,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (!(target instanceof Node)) return;
     if (topbarMore?.classList.contains("is-open") && !topbarMore.contains(target)) {
       setTopbarMoreOpen(false);
+    }
+    if (
+      studioCluster?.classList.contains("is-more-open") &&
+      !studioMoreFold?.contains(target) &&
+      !studioMoreBtn?.contains(target)
+    ) {
+      setStudioMoreOpen(false);
     }
     if (document.documentElement.dataset.toolMenu !== "open") return;
     if (document.documentElement.dataset.layoutEdit === "1") return;
@@ -2530,18 +2697,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       notify(`返回图库失败：${err instanceof Error ? err.message : String(err)}`, "error");
     });
   });
-  root.querySelector("[data-doc-title]")?.addEventListener("click", (event) => {
-    const titleEl = event.currentTarget as HTMLElement;
-    startInlineEdit(titleEl, {
-      value: docTitle,
-      onCommit: (next) => {
-        docTitle = next;
-        titleEl.textContent = docTitle;
-        noteEdit();
-      },
-    });
-  });
-
   /**
    * Engine switch: only `core` and `stub` exist now, and the choice lives in the
    * URL so a reload picks it up. `stub` is a deliberate debugging fallback.
@@ -2799,6 +2954,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   return () => {
     paintDodge.end();
     canvasPointer?.destroy();
+    quickShapeEdit?.destroy();
     selectionOverlay?.destroy();
     unmountDocks();
     window.removeEventListener("keydown", onKey);

@@ -5,8 +5,9 @@
 /**
  * Size and opacity chrome for the board.
  *
- * Dock shows a compact horizontal bar under the top bar. Float chrome uses two
- * buttons: drag up/down to change the value, tap to open a precise slider.
+ * Dock shows a compact horizontal bar in the top strip. Float chrome uses two
+ * buttons at the foot of the left rail: drag up/down to change the value, tap
+ * to open a precise slider.
  * Both skins write the same brush size and opacity the host already owns.
  */
 
@@ -205,7 +206,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     });
     floatRoot?.querySelectorAll<HTMLElement>("[data-so-value]").forEach((node) => {
       const kind = node.closest<HTMLElement>("[data-so]")?.dataset.so === "opacity" ? "opacity" : "size";
-      node.textContent = kind === "size" ? formatSlot("size") : `${formatSlot("opacity")}%`;
+      node.textContent = formatSlot(kind);
     });
     if (precise && preciseKind && !precise.hidden) {
       const range = precise.querySelector<HTMLInputElement>("[data-so-precise-range]");
@@ -446,7 +447,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       else writeSlot("opacity", startT + delta);
       paintCard(kind);
       const value = button.querySelector("[data-so-value]");
-      if (value) value.textContent = kind === "size" ? formatSlot("size") : `${formatSlot("opacity")}%`;
+      if (value) value.textContent = formatSlot(kind);
     };
     /** Ends the drag, or opens the precise slider when the finger barely moved. */
     const onUp = (): void => {

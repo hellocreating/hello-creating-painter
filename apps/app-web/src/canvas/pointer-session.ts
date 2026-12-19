@@ -3,16 +3,19 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Canvas pointer session: zoom marquee, pan, long-press eyedropper, and strokes.
+ * Canvas pointer session: zoom marquee, pan, long-press eyedropper, strokes,
+ * and the desktop Shift-drag that changes brush size without painting.
  *
  * The host owns keys, chrome, and autosave. This module only decides what a
  * pointer on the canvas means, and tells the host when a view or a stroke settled.
  */
 
+import { watch } from "vue";
 import type { BrushEngine, BrushTool, PointerSample, SelectionMode } from "@hcp/brush-api";
 import { feelSettings } from "./feel-settings";
 import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
+import { sizeToT, tToSize } from "../chrome/so-bars";
 import type { CanvasViewportHandle } from "./viewport";
 
 /** Strokes that should fade chrome they are about to draw through. */
@@ -43,6 +46,11 @@ const HOLD_PICK_SLOP = 4;
 const HOLD_PICK_SLOP_PEN = 2;
 /** A drag smaller than this on either side stays a click-to-zoom. */
 const ZOOM_MARQUEE_MIN_PX = 8;
+/**
+ * Horizontal CSS pixels that sweep the S-bar log size from 1 to 128.
+ * Matches the mobile virtual-slider travel so the two gestures feel related.
+ */
+const SHIFT_SIZE_TRAVEL_PX = 180;
 
 /** Pointer waiting to become either a stroke or a temporary eyedropper. */
 type ArmedPress = {
@@ -88,6 +96,20 @@ export type CanvasPointerDeps = {
   paintTool(): BrushTool | null;
   /** Persistent mode for the next selection gesture. */
   selectionMode(): SelectionMode;
+  /**
+   * True on dock chrome when the active tool uses brush diameter.
+   * Float chrome, fill, selection, and view tools stay off so Shift still
+   * adds to a selection and pan/zoom keep the pointer.
+   */
+  canShiftResize?(): boolean;
+  /** Writes diameter through the host size path (S bar / engine). */
+  applyBrushSize?(size: number): void;
+  /** A locked shape was released and is waiting for edit or commit. */
+  onQuickShapePending?(): void;
+  /** True while the edit handles own the canvas pointer. */
+  quickShapeEditing?(): boolean;
+  /** Commits a shape that is waiting after pen-up. */
+  commitQuickShape?(): void;
 };
 
 export type CanvasPointerHandle = {
@@ -98,6 +120,18 @@ export type CanvasPointerHandle = {
    * painting a dot, and cancels a stroke that already started.
    */
   cancel(): void;
+  /** True after hold recognition locked the open stroke. */
+  isQuickShapeLocked(): boolean;
+  /** True after the locked shape has moved away from the hold point. */
+  quickShapeDragged(): boolean;
+  /** Second finger is down during a locked drag: rotate in 15° steps. */
+  setQuickMagnet(on: boolean): void;
+  /** Snaps the locked shape when a second finger lands without a drag. */
+  perfectQuickShape(): void;
+  /** Ends a shape that stayed open after pen-up. */
+  commitQuickShape(): void;
+  /** True while a released shape is waiting to be edited or committed. */
+  isQuickShapePending(): boolean;
   /** Drops listeners and any overlay. */
   destroy(): void;
 };
@@ -112,6 +146,35 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let drawing = false;
   let activePointerId: number | null = null;
   let armed: ArmedPress | null = null;
+  /** True after the core locked the open stroke into a shape. */
+  let quickShaped = false;
+  /** True while a hold request is in flight, so late moves wait for the answer. */
+  let quickHoldPending = false;
+  let quickHoldTimer = 0;
+  let quickStillX = 0;
+  let quickStillY = 0;
+  let quickMoved = false;
+  let quickLastSample: PointerSample | null = null;
+  let quickBuffered: PointerSample[] = [];
+  /** Pointer-up arrived while the hold request was still in flight. */
+  let quickRelease: PointerSample | null = null;
+  /** Mouse holds snap to a regular form; touch and pen keep the drawn proportions. */
+  let quickPointerType = "mouse";
+  /** True after the locked shape has been dragged. */
+  let quickDragged = false;
+  /** True while a second finger asks for 15° rotation. */
+  let quickMagnet = false;
+  /** True after pen-up left the shaped stroke open for editing. */
+  let quickPending = false;
+  /** Last sample of the shaped stroke, used to commit it later. */
+  let quickCommitSample: PointerSample | null = null;
+  const stopAngleSnapWatch = watch(
+    () => feelSettings.angleSnap,
+    () => {
+      if (!quickShaped || !quickLastSample) return;
+      engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap, quickMagnet);
+    },
+  );
   let panPointerId: number | null = null;
   let lastPanX = 0;
   let lastPanY = 0;
@@ -143,6 +206,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     raf: number;
   } | null = null;
   let zoomMarquee: HTMLElement | null = null;
+  /** Live Shift-drag size gesture. Null when the pointer is not resizing. */
+  let sizeDrag: { pointerId: number; startX: number; startSize: number } | null = null;
+  /**
+   * Pointer still held after the size gesture ended (Shift released).
+   * Remaining movement must not start a stroke.
+   */
+  let sizeDragSpentId: number | null = null;
   /**
    * Ring buffer of recent numeric samples to dedupe `pointerrawupdate` vs `pointermove`
    * without allocating per-sample strings at 120–240 Hz.
@@ -274,6 +344,107 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (samples.length === 0) return;
     engine.beginStroke(samples[0]);
     for (let i = 1; i < samples.length; i += 1) engine.addSample(samples[i]);
+    quickMoved = samples.length > 1;
+    quickLastSample = samples[samples.length - 1] ?? null;
+  }
+
+  /** Clears the stillness timer and any shape lock for the stroke that just ended. */
+  function resetQuickShape(): void {
+    if (quickHoldTimer) window.clearTimeout(quickHoldTimer);
+    quickHoldTimer = 0;
+    quickShaped = false;
+    quickHoldPending = false;
+    quickMoved = false;
+    quickBuffered = [];
+    quickRelease = null;
+    quickDragged = false;
+    quickMagnet = false;
+  }
+
+  /** Ends a shaped stroke that stayed open after pen-up. */
+  function commitQuickShape(): void {
+    if (!quickPending) return;
+    const sample = quickCommitSample ?? quickLastSample ?? undefined;
+    engine.endStroke(sample);
+    quickPending = false;
+    quickCommitSample = null;
+    resetSeenSamples();
+    resetQuickShape();
+    activePointerId = null;
+    drawing = false;
+    deps.commitEdit();
+  }
+
+  /** Leaves the shaped stroke open and shows the edit entry. */
+  function holdQuickShapeForEdit(sample: PointerSample): void {
+    quickPending = true;
+    quickCommitSample = sample;
+    resetSeenSamples();
+    activePointerId = null;
+    drawing = false;
+    quickShaped = false;
+    quickMagnet = false;
+    deps.onQuickShapePending?.();
+  }
+
+  /**
+   * Restarts the hold clock after the stroke has moved past the eyedropper slop.
+   * A still press that never drew stays on the long-press eyedropper instead.
+   */
+  function armQuickHold(event: PointerEvent): void {
+    if (!feelSettings.quickShape || !quickMoved || quickShaped || quickHoldPending) return;
+    if (!LONG_PRESS_PICK_TOOLS.has(engine.getParams().tool)) return;
+    const slop = event.pointerType === "pen" ? HOLD_PICK_SLOP_PEN : HOLD_PICK_SLOP;
+    const moved = Math.hypot(event.clientX - quickStillX, event.clientY - quickStillY);
+    if (moved >= slop || quickHoldTimer === 0) {
+      quickStillX = event.clientX;
+      quickStillY = event.clientY;
+      if (quickHoldTimer) window.clearTimeout(quickHoldTimer);
+      quickHoldTimer = window.setTimeout(() => {
+        quickHoldTimer = 0;
+        void tryQuickHold();
+      }, feelSettings.quickShapeHoldMs);
+    }
+  }
+
+  /** Asks the core to recognize the paused stroke. Failure keeps freehand drawing. */
+  async function tryQuickHold(): Promise<void> {
+    if (!drawing || quickShaped || !engine.quickShapeHold) return;
+    quickHoldPending = true;
+    let ok = false;
+    try {
+      ok = Boolean(await engine.quickShapeHold(feelSettings.angleSnap, quickPointerType === "mouse"));
+    } finally {
+      quickHoldPending = false;
+    }
+    const buffered = quickBuffered;
+    quickBuffered = [];
+    if (ok && (drawing || quickRelease)) {
+      quickShaped = true;
+      const tip = quickRelease ?? quickLastSample;
+      if (tip && quickRelease == null) {
+        engine.quickShapeDrag?.(tip, feelSettings.angleSnap, quickMagnet);
+      }
+    } else if (drawing) {
+      for (const sample of buffered) engine.addSample(sample);
+    }
+    const release = quickRelease;
+    quickRelease = null;
+    if (release) finishQuickStroke(release);
+  }
+
+  /** After a hold that finished later than pointer-up, keep a locked shape open for editing. */
+  function finishQuickStroke(sample: PointerSample): void {
+    if (quickShaped) {
+      holdQuickShapeForEdit(sample);
+      return;
+    }
+    engine.endStroke(sample);
+    resetSeenSamples();
+    resetQuickShape();
+    activePointerId = null;
+    drawing = false;
+    deps.commitEdit();
   }
 
   /**
@@ -468,6 +639,48 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     deps.noteView();
   }
 
+  /**
+   * True when this press should resize instead of paint.
+   * Mouse or pen, Shift without other modifiers, dock chrome, diameter tool.
+   */
+  function canStartShiftSize(event: PointerEvent): boolean {
+    if (!deps.canShiftResize?.() || !deps.applyBrushSize) return false;
+    if (event.pointerType === "touch") return false;
+    if (event.button !== 0) return false;
+    if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+    return true;
+  }
+
+  /**
+   * Maps horizontal travel onto the S-bar log size.
+   * Left of the press thins the brush; right thickens it.
+   */
+  function sizeFromShiftDrag(startSize: number, deltaX: number): number {
+    return tToSize(sizeToT(startSize) + deltaX / SHIFT_SIZE_TRAVEL_PX);
+  }
+
+  /**
+   * Ends the size gesture. When the button is still down, the pointer stays
+   * spent until release so a leftover drag does not paint.
+   */
+  function endSizeDrag(keepSpent: boolean): void {
+    if (!sizeDrag) return;
+    if (keepSpent) sizeDragSpentId = sizeDrag.pointerId;
+    sizeDrag = null;
+  }
+
+  /** Shift released while the button is still down: stop resizing, do not paint. */
+  function onSizeDragKeyUp(event: KeyboardEvent): void {
+    if (event.key !== "Shift" || !sizeDrag) return;
+    endSizeDrag(true);
+  }
+
+  /** Window blur ends a live size drag the same way releasing Shift does. */
+  function onSizeDragBlur(): void {
+    if (!sizeDrag) return;
+    endSizeDrag(true);
+  }
+
   /** Drops a pending long-press without sampling or painting. */
   function clearArmed(): void {
     if (!armed) return;
@@ -482,8 +695,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    */
   function onPointerDown(event: PointerEvent): void {
     if (deps.isPinching()) return;
+    if (deps.quickShapeEditing?.()) return;
+    if (quickPending) commitQuickShape();
     resetSeenSamples();
     deps.dismissTransientUi();
+    quickPointerType = event.pointerType || "mouse";
     // The highlighted brush is what the user is holding. A pick can leave the
     // engine on the eyedropper while the rail still shows the brush, and then
     // every drag samples colour instead of painting.
@@ -531,6 +747,20 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
 
+    // Desktop Shift+left drag changes size and must not start a stroke.
+    // Pan, zoom, and box-select already returned above.
+    if (canStartShiftSize(event)) {
+      event.preventDefault();
+      sizeDragSpentId = null;
+      sizeDrag = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startSize: engine.getParams().size,
+      };
+      capturePointer(event.currentTarget, event.pointerId);
+      return;
+    }
+
     // Primary contact only. Touch/pen often report button 0; ignore barrel/eraser tips.
     if (event.button !== 0) return;
 
@@ -549,6 +779,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     event.preventDefault();
     capturePointer(event.currentTarget, event.pointerId);
     const tool = engine.getParams().tool;
+    resetQuickShape();
     if (LONG_PRESS_PICK_TOOLS.has(tool) && feelSettings.longPressEyedropper) {
       // Delay the stroke so a still hold can sample colour instead of dotting.
       const sample = downSample;
@@ -587,6 +818,15 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Pans the view or grows the zoom rectangle. Returns true when the event was used. */
   function onViewDrag(event: PointerEvent): boolean {
+    if (sizeDrag && sizeDrag.pointerId === event.pointerId) {
+      if (!event.shiftKey) {
+        endSizeDrag(true);
+        return true;
+      }
+      deps.applyBrushSize?.(sizeFromShiftDrag(sizeDrag.startSize, event.clientX - sizeDrag.startX));
+      return true;
+    }
+    if (sizeDragSpentId === event.pointerId) return true;
     if (selectDrag && selectDrag.pointerId === event.pointerId) {
       queueSelectMarquee(event.clientX, event.clientY);
       return true;
@@ -614,6 +854,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    * View drags are ignored so a pan does not also paint.
    */
   function onDrawMove(event: PointerEvent): void {
+    if (sizeDrag && sizeDrag.pointerId === event.pointerId) return;
+    if (sizeDragSpentId === event.pointerId) return;
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) return;
     if (panPointerId === event.pointerId) return;
     if (lassoPreview && lassoPreview.pointerId === event.pointerId) {
@@ -644,6 +886,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       activePointerId = event.pointerId;
       drawing = true;
       drawSamples(samples);
+      quickStillX = event.clientX;
+      quickStillY = event.clientY;
+      armQuickHold(event);
       trackPaintDodge(event);
       return;
     }
@@ -651,6 +896,19 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (toolPicking || engine.getParams().tool === "eyedropper") {
       // Keep resampling under the tip. The eyedropper does not paint a stroke.
       sampleColor(sampleFromEvent(event));
+      return;
+    }
+    if (quickHoldPending) {
+      quickBuffered.push(...freshSamples(samplesFromEvent(event)));
+      quickLastSample = sampleFromEvent(event);
+      return;
+    }
+    if (quickShaped) {
+      const sample = sampleFromEvent(event);
+      quickLastSample = sample;
+      quickDragged = true;
+      engine.quickShapeDrag?.(sample, feelSettings.angleSnap, quickMagnet);
+      trackPaintDodge(event);
       return;
     }
     const activeTool = engine.getParams().tool;
@@ -661,6 +919,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
+    quickMoved = true;
+    quickLastSample = sampleFromEvent(event);
+    armQuickHold(event);
     trackPaintDodge(event);
   }
 
@@ -715,9 +976,18 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     onDrawMove(event as PointerEvent);
   }
 
-  /** Ends the active stroke, pan, or zoom-tool drag. */
+  /** Ends the active stroke, pan, zoom-tool drag, or Shift size gesture. */
   function onPointerUp(event: PointerEvent): void {
     clearPaintDodge();
+    if (sizeDrag && sizeDrag.pointerId === event.pointerId) {
+      endSizeDrag(false);
+      sizeDragSpentId = null;
+      return;
+    }
+    if (sizeDragSpentId === event.pointerId) {
+      sizeDragSpentId = null;
+      return;
+    }
     if (lassoPreview && lassoPreview.pointerId === event.pointerId) clearLassoPreview();
     if (selectDrag && selectDrag.pointerId === event.pointerId) {
       finishSelectDrag(event);
@@ -787,8 +1057,23 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       });
       return;
     }
-    engine.endStroke(sampleFromEvent(event));
+    const upSample = sampleFromEvent(event);
+    if (quickHoldTimer) {
+      window.clearTimeout(quickHoldTimer);
+      quickHoldTimer = 0;
+    }
+    if (quickHoldPending) {
+      quickRelease = upSample;
+      return;
+    }
+    if (quickShaped) {
+      holdQuickShapeForEdit(upSample);
+      clearPaintDodge();
+      return;
+    }
+    engine.endStroke(upSample);
     resetSeenSamples();
+    resetQuickShape();
     activePointerId = null;
     drawing = false;
     deps.commitEdit();
@@ -806,14 +1091,40 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   // that releases off the canvas leaves the engine on the eyedropper.
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerUp);
+  window.addEventListener("keyup", onSizeDragKeyUp);
+  window.addEventListener("blur", onSizeDragBlur);
 
   return {
     isDrawing(): boolean {
       return drawing;
     },
+    isQuickShapeLocked(): boolean {
+      return quickShaped;
+    },
+    quickShapeDragged(): boolean {
+      return quickDragged;
+    },
+    setQuickMagnet(on: boolean): void {
+      quickMagnet = on;
+      if (quickShaped && quickLastSample) {
+        engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap, quickMagnet);
+      }
+    },
+    perfectQuickShape(): void {
+      if (!quickShaped) return;
+      engine.quickShapePerfect?.();
+    },
+    commitQuickShape,
+    isQuickShapePending(): boolean {
+      return quickPending;
+    },
     /** Drops an in-flight press or stroke because a second finger took over. */
     cancel(): void {
+      if (quickPending) commitQuickShape();
       clearArmed();
+      resetQuickShape();
+      endSizeDrag(false);
+      sizeDragSpentId = null;
       if (toolPicking) toolPicking = false;
       if (selectDrag) {
         selectDrag = null;
@@ -833,6 +1144,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     /** Removes listeners and any zoom overlay. */
     destroy(): void {
       clearArmed();
+      resetQuickShape();
+      stopAngleSnapWatch();
+      endSizeDrag(false);
+      sizeDragSpentId = null;
       toolPicking = false;
       zoomDrag = null;
       clearZoomMarquee();
@@ -849,6 +1164,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       }
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("keyup", onSizeDragKeyUp);
+      window.removeEventListener("blur", onSizeDragBlur);
     },
   };
 }

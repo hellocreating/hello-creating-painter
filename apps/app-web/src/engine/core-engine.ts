@@ -60,6 +60,12 @@ import {
   core_selection_polygon,
   core_stroke,
   core_stroke_batch,
+  core_quick_shape_hold,
+  core_quick_shape_drag,
+  core_quick_shape_cancel,
+  core_quick_shape_perfect,
+  core_quick_shape_snapshot,
+  core_quick_shape_apply,
   core_undo,
   core_undo_label,
   core_history_state,
@@ -800,6 +806,122 @@ class CoreBrushEngine implements WebBrushEngine {
     if (tool === "selectRect" || tool === "selectLasso" || tool === "selectWand") {
       this.layerRecords.push({ action: tool, selection: true });
     }
+    this.brushFrom = null;
+  }
+
+  /**
+   * Flushes pending freehand samples, then asks the core to lock a quick shape.
+   * Returns whether recognition succeeded. Failure leaves the freehand stroke.
+   */
+  async quickShapeHold(snapAngle: boolean, perfect = false): Promise<boolean> {
+    if (!this.painting || !this.usingBrush) return false;
+    this.flushBrushMoves();
+    if (this.remote) {
+      const presented = (await this.enqueue(() =>
+        this.remote!.enqueueQuickShape({ id: 0, op: "quickShapeHold", snapAngle, perfect }),
+      )) as Presented & { painted?: boolean };
+      this.queueBlit(presented);
+      return Boolean(presented.painted);
+    }
+    const painted = core_quick_shape_hold(snapAngle, perfect);
+    this.collectDirty();
+    const rects = this.pendingRects;
+    this.pendingRects = [];
+    for (const rect of rects) this.presentRect(rect);
+    return painted;
+  }
+
+  /** Drags the locked quick shape. Ignored until `quickShapeHold` succeeds. */
+  quickShapeDrag(sample: PointerSample, snapAngle: boolean, magnet15 = false): void {
+    if (!this.painting || !this.usingBrush) return;
+    this.flushBrushMoves();
+    if (this.remote) {
+      void this.enqueue(async () => {
+        const presented = (await this.remote!.enqueueQuickShape({
+          id: 0,
+          op: "quickShapeDrag",
+          x: sample.x,
+          y: sample.y,
+          snapAngle,
+          magnet15,
+        })) as Presented;
+        this.queueBlit(presented);
+      });
+      return;
+    }
+    core_quick_shape_drag(sample.x, sample.y, snapAngle, magnet15);
+    this.collectDirty();
+    const rects = this.pendingRects;
+    this.pendingRects = [];
+    for (const rect of rects) this.presentRect(rect);
+  }
+
+  /** Snaps the locked shape to its regular form and redraws it. */
+  quickShapePerfect(): void {
+    if (!this.painting) return;
+    if (this.remote) {
+      void this.enqueue(async () => {
+        const presented = (await this.remote!.enqueueQuickShape({
+          id: 0,
+          op: "quickShapePerfect",
+        })) as Presented;
+        this.queueBlit(presented);
+      });
+      return;
+    }
+    core_quick_shape_perfect();
+    this.collectDirty();
+    const rects = this.pendingRects;
+    this.pendingRects = [];
+    for (const rect of rects) this.presentRect(rect);
+  }
+
+  /** Reads the locked shape snapshot. Empty when nothing is locked. */
+  async quickShapeSnapshot(): Promise<string> {
+    if (this.remote) {
+      const text = await this.enqueue(() =>
+        this.remote!.enqueueQuickShape({ id: 0, op: "quickShapeSnapshot" }),
+      );
+      return typeof text === "string" ? text : "";
+    }
+    return core_quick_shape_snapshot();
+  }
+
+  /** Applies a node, scale, or kind edit to the locked shape. */
+  async quickShapeApply(command: string): Promise<boolean> {
+    if (!this.painting) return false;
+    if (this.remote) {
+      const presented = (await this.enqueue(() =>
+        this.remote!.enqueueQuickShape({ id: 0, op: "quickShapeApply", command }),
+      )) as Presented & { painted?: boolean };
+      this.queueBlit(presented);
+      return Boolean(presented.painted);
+    }
+    const painted = core_quick_shape_apply(command);
+    this.collectDirty();
+    const rects = this.pendingRects;
+    this.pendingRects = [];
+    for (const rect of rects) this.presentRect(rect);
+    return painted;
+  }
+
+  /** Cancels a locked quick shape and the open stroke. */
+  quickShapeCancel(): void {
+    if (!this.painting) return;
+    this.moveCount = 0;
+    this.lastQueued = null;
+    if (this.remote) {
+      void this.enqueue(async () => {
+        const presented = (await this.remote!.enqueueQuickShape({
+          id: 0,
+          op: "quickShapeCancel",
+        })) as Presented;
+        this.queueBlit(presented);
+      });
+    } else {
+      core_quick_shape_cancel();
+    }
+    this.painting = false;
     this.brushFrom = null;
   }
 
