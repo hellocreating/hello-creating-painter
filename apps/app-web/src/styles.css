@@ -4818,7 +4818,9 @@ html[data-chrome="float"] #mobileAngleSnapBtn {
 html[data-handset="1"] #mobileQuickShapeBtn .tool-lucide-icon svg,
 html[data-chrome="float"] #mobileQuickShapeBtn .tool-lucide-icon svg,
 html[data-handset="1"] #mobileAngleSnapBtn .tool-lucide-icon svg,
-html[data-chrome="float"] #mobileAngleSnapBtn .tool-lucide-icon svg {
+html[data-chrome="float"] #mobileAngleSnapBtn .tool-lucide-icon svg,
+html[data-handset="1"] #mobileAngleSnapBtn .angle-snap-icon svg,
+html[data-chrome="float"] #mobileAngleSnapBtn .angle-snap-icon svg {
   width: 22px;
   height: 22px;
 }

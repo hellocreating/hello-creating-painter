@@ -2476,9 +2476,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
-  /** Keeps both angle-snap buttons pressed when the shared feel flag is on. */
+  /** Keeps both angle-snap buttons pressed, and swaps the rail lock open or shut. */
   function syncAngleSnapButtons(): void {
-    syncFeelButtons(feelSettings.angleSnap, ["#angleSnapBtn", "#mobileAngleSnapBtn"]);
+    const on = feelSettings.angleSnap;
+    syncFeelButtons(on, ["#angleSnapBtn", "#mobileAngleSnapBtn"]);
+    const icon = root.querySelector<HTMLElement>("#mobileAngleSnapBtn .angle-snap-icon");
+    if (icon) setIcon(icon, on ? "lock" : "lock_open");
   }
 
   /** Keeps both quick-shape buttons pressed when hold-to-shape is on. */

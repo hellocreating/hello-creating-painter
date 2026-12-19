@@ -238,7 +238,7 @@ defineExpose({ rootEl });
               aria-label="角度吸附"
               data-tooltip="角度吸附"
             >
-              <span v-html="iconHtml('lock')"></span>
+              <span class="angle-snap-icon" v-html="iconHtml('lock')"></span>
             </button>
           </div>
         </aside>
