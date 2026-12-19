@@ -341,28 +341,66 @@ mod bind {
     }
 
     /// Recognizes the open freehand stroke and redraws it as a shape.
-    /// Returns false when the samples are not a line, ellipse, or rectangle.
+    /// Returns false when the samples are not a supported quick shape.
+    /// `perfect` snaps ellipses, rectangles, and triangles to regular forms.
     #[wasm_bindgen]
-    pub fn core_quick_shape_hold(snap_angle: bool) -> bool {
+    pub fn core_quick_shape_hold(snap_angle: bool, perfect: bool) -> bool {
         let Ok(mut guard) = CORE.lock() else {
             return false;
         };
         let Some(session) = guard.as_mut() else {
             return false;
         };
-        session.quick_shape_hold(snap_angle)
+        session.quick_shape_hold(snap_angle, perfect)
     }
 
     /// Moves a locked quick shape. `x` and `y` are normalized document coordinates.
+    /// `magnet_15` snaps rotation to the nearest 15 degrees.
     #[wasm_bindgen]
-    pub fn core_quick_shape_drag(x: f32, y: f32, snap_angle: bool) -> bool {
+    pub fn core_quick_shape_drag(x: f32, y: f32, snap_angle: bool, magnet_15: bool) -> bool {
         let Ok(mut guard) = CORE.lock() else {
             return false;
         };
         let Some(session) = guard.as_mut() else {
             return false;
         };
-        session.quick_shape_drag(x, y, snap_angle)
+        session.quick_shape_drag(x, y, snap_angle, magnet_15)
+    }
+
+    /// Snaps the locked shape to a circle, square, or equilateral triangle.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_perfect() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_perfect()
+    }
+
+    /// JSON snapshot of the locked shape, or an empty string when none is locked.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_snapshot() -> String {
+        let Ok(guard) = CORE.lock() else {
+            return String::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return String::new();
+        };
+        session.quick_shape_snapshot().unwrap_or_default()
+    }
+
+    /// Applies a JSON edit command to the locked shape and redraws it.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_apply(command: &str) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_apply(command)
     }
 
     /// Drops a locked quick shape and cancels the open stroke.

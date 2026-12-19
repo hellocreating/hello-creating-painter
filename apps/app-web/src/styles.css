@@ -1530,6 +1530,62 @@ html[data-chrome="float"] .layer-detail-slider {
   font-size: var(--ui-icon-sm);
 }
 
+/* Edit entry and kind buttons for a released quick shape. */
+.quick-shape-bar {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 32;
+  display: flex;
+  gap: 6px;
+  transform: translateX(-50%);
+  padding: 4px;
+  border: 1px solid var(--ui-line-strong);
+  background: var(--ui-panel-glass);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+}
+
+.quick-shape-bar[hidden],
+.quick-shape-layer[hidden] {
+  display: none;
+}
+
+.quick-shape-edit-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-font-xs);
+  cursor: pointer;
+}
+
+.quick-shape-edit-btn[data-active="true"] {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent-strong);
+}
+
+.quick-shape-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.quick-shape-node {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  padding: 0;
+  border: 2px solid var(--ui-accent);
+  border-radius: 50%;
+  background: var(--ui-panel);
+  cursor: grab;
+  pointer-events: auto;
+}
+
 /* Mask mode: tint the paper edge so the drawing target is never ambiguous. */
 .canvas-stage[data-mask-editing="true"] .canvas-stage-surface {
   outline: 2px solid var(--ui-accent);

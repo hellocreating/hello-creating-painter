@@ -90,7 +90,18 @@ export class PaintBridge {
    * redraw before the freehand samples that belong to the same stroke.
    */
   enqueueQuickShape(
-    request: Extract<WorkerRequest, { op: "quickShapeHold" | "quickShapeDrag" | "quickShapeCancel" }>,
+    request: Extract<
+      WorkerRequest,
+      {
+        op:
+          | "quickShapeHold"
+          | "quickShapeDrag"
+          | "quickShapeCancel"
+          | "quickShapePerfect"
+          | "quickShapeSnapshot"
+          | "quickShapeApply";
+      }
+    >,
   ): Promise<unknown> {
     return this.request(request);
   }

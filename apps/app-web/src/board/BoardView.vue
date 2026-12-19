@@ -351,8 +351,10 @@ defineExpose({ rootEl });
                 <button type="button" class="canvas-mask-badge" data-mask-badge title="点击退出蒙版编辑" hidden>
                   <span class="canvas-mask-badge-icon" v-html="iconHtml('contrast')"></span><span>蒙版</span>
                 </button>
+                <div id="quickShapeBar" class="quick-shape-bar" hidden></div>
                 <div id="canvasStageSurface" class="canvas-stage-surface">
                   <canvas id="drawCanvas" width="1920" height="1080"></canvas>
+                  <div id="quickShapeLayer" class="quick-shape-layer" hidden></div>
                 </div>
                 <canvas id="tileViewportCanvas" class="tile-viewport-canvas" hidden></canvas>
               </div>

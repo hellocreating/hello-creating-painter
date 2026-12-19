@@ -38,6 +38,7 @@ import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { watch } from "vue";
 import { feelSettings, watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
+import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-shape-edit";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import {
@@ -288,6 +289,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let edgeSliders: EdgeSliderHandle | null = null;
   /** Stroke routing; assigned once the chrome exists (callbacks above may read it). */
   let canvasPointer: CanvasPointerHandle | null = null;
+  /** Edit bar for a quick shape that stayed open after pen-up. */
+  let quickShapeEdit: QuickShapeEditHandle | null = null;
   /** Chrome hidden for canvas-first painting (also toggled by a four-finger tap). */
   let uiHidden = false;
   /** True while this board is showing the browser fullscreen surface. */
@@ -1325,6 +1328,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   function applyEntry(entryId: string): void {
     if (document.documentElement.dataset.layoutEdit === "1") return;
+    quickShapeEdit?.commit();
     const entry = findEntry(entryId);
     if (!entry) return;
     activeEntryId = entry.id;
@@ -1610,6 +1614,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Undo one step (coalesced with same-frame repeats). */
   function performUndo(): void {
+    quickShapeEdit?.commit();
     queueHistoryStep(-1);
   }
 
@@ -1735,6 +1740,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       closeLayerDetails();
       viewport.beginGesture();
     },
+    holdsQuickShape(): boolean {
+      return canvasPointer?.isQuickShapeLocked() ?? false;
+    },
+    onQuickShapeFinger(down: boolean): void {
+      if (!canvasPointer?.isQuickShapeLocked()) return;
+      if (down && !canvasPointer.quickShapeDragged()) canvasPointer.perfectQuickShape();
+      canvasPointer.setQuickMagnet(down && canvasPointer.quickShapeDragged());
+    },
     /** One pinch step: drag by the midpoint, zoom and rotate around it. */
     onPinch(change): void {
       // Gesture deltas arrive in client (visual) px; pinchBy wants stage px.
@@ -1803,6 +1816,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     hideCursor: () => brushCursor.setVisible(false),
     notePaintPoint: (clientX, clientY) => paintDodge.note(clientX, clientY),
     endPaintDodge: () => paintDodge.end(),
+    onQuickShapePending: () => quickShapeEdit?.showPending(),
+    quickShapeEditing: () => quickShapeEdit?.isEditing() ?? false,
+    commitQuickShape: () => quickShapeEdit?.commit(),
+  });
+
+  quickShapeEdit = createQuickShapeEdit({
+    stage,
+    surface,
+    engine,
+    commitStroke: () => canvasPointer?.commitQuickShape(),
   });
 
   selectionOverlay = createSelectionOverlay({
@@ -2852,6 +2875,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   return () => {
     paintDodge.end();
     canvasPointer?.destroy();
+    quickShapeEdit?.destroy();
     selectionOverlay?.destroy();
     unmountDocks();
     window.removeEventListener("keydown", onKey);

@@ -104,6 +104,12 @@ export type CanvasPointerDeps = {
   canShiftResize?(): boolean;
   /** Writes diameter through the host size path (S bar / engine). */
   applyBrushSize?(size: number): void;
+  /** A locked shape was released and is waiting for edit or commit. */
+  onQuickShapePending?(): void;
+  /** True while the edit handles own the canvas pointer. */
+  quickShapeEditing?(): boolean;
+  /** Commits a shape that is waiting after pen-up. */
+  commitQuickShape?(): void;
 };
 
 export type CanvasPointerHandle = {
@@ -114,6 +120,18 @@ export type CanvasPointerHandle = {
    * painting a dot, and cancels a stroke that already started.
    */
   cancel(): void;
+  /** True after hold recognition locked the open stroke. */
+  isQuickShapeLocked(): boolean;
+  /** True after the locked shape has moved away from the hold point. */
+  quickShapeDragged(): boolean;
+  /** Second finger is down during a locked drag: rotate in 15° steps. */
+  setQuickMagnet(on: boolean): void;
+  /** Snaps the locked shape when a second finger lands without a drag. */
+  perfectQuickShape(): void;
+  /** Ends a shape that stayed open after pen-up. */
+  commitQuickShape(): void;
+  /** True while a released shape is waiting to be edited or committed. */
+  isQuickShapePending(): boolean;
   /** Drops listeners and any overlay. */
   destroy(): void;
 };
@@ -140,11 +158,21 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let quickBuffered: PointerSample[] = [];
   /** Pointer-up arrived while the hold request was still in flight. */
   let quickRelease: PointerSample | null = null;
+  /** Mouse holds snap to a regular form; touch and pen keep the drawn proportions. */
+  let quickPointerType = "mouse";
+  /** True after the locked shape has been dragged. */
+  let quickDragged = false;
+  /** True while a second finger asks for 15° rotation. */
+  let quickMagnet = false;
+  /** True after pen-up left the shaped stroke open for editing. */
+  let quickPending = false;
+  /** Last sample of the shaped stroke, used to commit it later. */
+  let quickCommitSample: PointerSample | null = null;
   const stopAngleSnapWatch = watch(
     () => feelSettings.angleSnap,
     () => {
       if (!quickShaped || !quickLastSample) return;
-      engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap);
+      engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap, quickMagnet);
     },
   );
   let panPointerId: number | null = null;
@@ -329,6 +357,34 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     quickMoved = false;
     quickBuffered = [];
     quickRelease = null;
+    quickDragged = false;
+    quickMagnet = false;
+  }
+
+  /** Ends a shaped stroke that stayed open after pen-up. */
+  function commitQuickShape(): void {
+    if (!quickPending) return;
+    const sample = quickCommitSample ?? quickLastSample ?? undefined;
+    engine.endStroke(sample);
+    quickPending = false;
+    quickCommitSample = null;
+    resetSeenSamples();
+    resetQuickShape();
+    activePointerId = null;
+    drawing = false;
+    deps.commitEdit();
+  }
+
+  /** Leaves the shaped stroke open and shows the edit entry. */
+  function holdQuickShapeForEdit(sample: PointerSample): void {
+    quickPending = true;
+    quickCommitSample = sample;
+    resetSeenSamples();
+    activePointerId = null;
+    drawing = false;
+    quickShaped = false;
+    quickMagnet = false;
+    deps.onQuickShapePending?.();
   }
 
   /**
@@ -357,7 +413,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     quickHoldPending = true;
     let ok = false;
     try {
-      ok = Boolean(await engine.quickShapeHold(feelSettings.angleSnap));
+      ok = Boolean(await engine.quickShapeHold(feelSettings.angleSnap, quickPointerType === "mouse"));
     } finally {
       quickHoldPending = false;
     }
@@ -366,7 +422,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (ok && (drawing || quickRelease)) {
       quickShaped = true;
       const tip = quickRelease ?? quickLastSample;
-      if (tip && quickRelease == null) engine.quickShapeDrag?.(tip, feelSettings.angleSnap);
+      if (tip && quickRelease == null) {
+        engine.quickShapeDrag?.(tip, feelSettings.angleSnap, quickMagnet);
+      }
     } else if (drawing) {
       for (const sample of buffered) engine.addSample(sample);
     }
@@ -375,8 +433,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (release) finishQuickStroke(release);
   }
 
-  /** Commits the stroke after a hold that finished later than pointer-up. */
+  /** After a hold that finished later than pointer-up, keep a locked shape open for editing. */
   function finishQuickStroke(sample: PointerSample): void {
+    if (quickShaped) {
+      holdQuickShapeForEdit(sample);
+      return;
+    }
     engine.endStroke(sample);
     resetSeenSamples();
     resetQuickShape();
@@ -633,8 +695,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    */
   function onPointerDown(event: PointerEvent): void {
     if (deps.isPinching()) return;
+    if (deps.quickShapeEditing?.()) return;
+    if (quickPending) commitQuickShape();
     resetSeenSamples();
     deps.dismissTransientUi();
+    quickPointerType = event.pointerType || "mouse";
     // The highlighted brush is what the user is holding. A pick can leave the
     // engine on the eyedropper while the rail still shows the brush, and then
     // every drag samples colour instead of painting.
@@ -841,7 +906,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (quickShaped) {
       const sample = sampleFromEvent(event);
       quickLastSample = sample;
-      engine.quickShapeDrag?.(sample, feelSettings.angleSnap);
+      quickDragged = true;
+      engine.quickShapeDrag?.(sample, feelSettings.angleSnap, quickMagnet);
       trackPaintDodge(event);
       return;
     }
@@ -1000,6 +1066,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       quickRelease = upSample;
       return;
     }
+    if (quickShaped) {
+      holdQuickShapeForEdit(upSample);
+      clearPaintDodge();
+      return;
+    }
     engine.endStroke(upSample);
     resetSeenSamples();
     resetQuickShape();
@@ -1027,8 +1098,29 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     isDrawing(): boolean {
       return drawing;
     },
+    isQuickShapeLocked(): boolean {
+      return quickShaped;
+    },
+    quickShapeDragged(): boolean {
+      return quickDragged;
+    },
+    setQuickMagnet(on: boolean): void {
+      quickMagnet = on;
+      if (quickShaped && quickLastSample) {
+        engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap, quickMagnet);
+      }
+    },
+    perfectQuickShape(): void {
+      if (!quickShaped) return;
+      engine.quickShapePerfect?.();
+    },
+    commitQuickShape,
+    isQuickShapePending(): boolean {
+      return quickPending;
+    },
     /** Drops an in-flight press or stroke because a second finger took over. */
     cancel(): void {
+      if (quickPending) commitQuickShape();
       clearArmed();
       resetQuickShape();
       endSizeDrag(false);

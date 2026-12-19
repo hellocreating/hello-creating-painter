@@ -321,10 +321,12 @@ struct SelectDrag {
     points: Vec<(f32, f32)>,
 }
 
-/// A freehand stroke that has locked into a line, ellipse, or rectangle.
+/// A freehand stroke that has locked into a recognized quick shape.
 struct QuickLive {
-    /// Shape recognized at hold time. Drag always starts from this, not from the last preview.
+    /// Shape used as the drag base. Perfecting or editing replaces this.
     origin: crate::quick_shape::QuickShape,
+    /// Last shape actually painted, used by the edit snapshot.
+    current: crate::quick_shape::QuickShape,
     /// Pointer in document pixels when the shape locked.
     anchor: crate::quick_shape::QPoint,
     /// Latest drag pointer, so an angle-snap toggle can redraw without a new move.
@@ -333,6 +335,12 @@ struct QuickLive {
     sample: Sample,
     /// Seconds the freehand stroke took, spread across the redrawn path.
     duration: f64,
+    /// True after the shape was perfected or edited, so replay does not reclassify.
+    frozen: bool,
+    /// Last angle-snap flag, reused when an edit redraws without a new pointer.
+    snap_angle: bool,
+    /// Last 15° magnet flag from a touch drag.
+    magnet_15: bool,
 }
 
 /// The document a shell is painting. Only one stroke is open at a time.
@@ -555,9 +563,11 @@ impl Session {
 
     /// Tries to replace the open freehand stroke with a recognized shape.
     ///
-    /// Returns false when no brush stroke is open or the samples are not a line,
-    /// ellipse, or rectangle. Failure leaves the freehand pixels untouched.
-    pub fn quick_shape_hold(&mut self, snap_angle: bool) -> bool {
+    /// Returns false when no brush stroke is open or the samples are not a
+    /// supported shape. Failure leaves the freehand pixels untouched.
+    /// `perfect` immediately snaps an ellipse, rectangle, or triangle to its
+    /// regular form. Mouse holds pass true; touch holds pass false.
+    pub fn quick_shape_hold(&mut self, snap_angle: bool, perfect: bool) -> bool {
         if self.quick_live.is_some() || self.last.is_none() || self.quick_samples.len() < 4 {
             return false;
         }
@@ -576,9 +586,12 @@ impl Session {
                 )
             })
             .collect();
-        let Some(shape) = crate::quick_shape::recognize(&points, snap_angle) else {
+        let Some(mut shape) = crate::quick_shape::recognize(&points, snap_angle) else {
             return false;
         };
+        if perfect {
+            shape = crate::quick_shape::perfect_shape(&shape);
+        }
         let last = *self.quick_samples.last().expect("samples checked");
         let anchor = crate::quick_shape::QPoint::new(
             last.x.clamp(0.0, 1.0) * width as f32,
@@ -592,11 +605,15 @@ impl Session {
             .sum::<f64>()
             .clamp(0.02, 8.0);
         self.quick_live = Some(QuickLive {
-            origin: shape,
+            origin: shape.clone(),
+            current: shape,
             anchor,
             pointer: anchor,
             sample: last,
             duration,
+            frozen: perfect,
+            snap_angle,
+            magnet_15: false,
         });
         if self.replay_quick_shape(snap_angle) {
             true
@@ -609,8 +626,9 @@ impl Session {
     /// Moves the locked shape with the pointer. `x` and `y` are normalized.
     ///
     /// Returns false when no shape is locked. A successful drag restores the
-    /// stroke base and redraws with the current brush.
-    pub fn quick_shape_drag(&mut self, x: f32, y: f32, snap_angle: bool) -> bool {
+    /// stroke base and redraws with the current brush. `magnet_15` snaps rotation
+    /// to 15° while a second finger is down.
+    pub fn quick_shape_drag(&mut self, x: f32, y: f32, snap_angle: bool, magnet_15: bool) -> bool {
         if self.quick_live.is_none() {
             return false;
         }
@@ -620,8 +638,106 @@ impl Session {
                 x.clamp(0.0, 1.0) * width as f32,
                 y.clamp(0.0, 1.0) * height as f32,
             );
+            live.snap_angle = snap_angle;
+            live.magnet_15 = magnet_15;
+            // A redraw at the hold point must keep a just-perfected shape.
+            // Only a real drag releases that freeze and follows the pointer.
+            if live.pointer.dist(live.anchor) > 0.5 {
+                live.frozen = false;
+            }
         }
         self.replay_quick_shape(snap_angle)
+    }
+
+    /// Snaps the locked shape to a circle, square, or equilateral triangle.
+    pub fn quick_shape_perfect(&mut self) -> bool {
+        let Some(live) = self.quick_live.as_ref() else {
+            return false;
+        };
+        let next = crate::quick_shape::perfect_shape(&live.current);
+        let snap = live.snap_angle;
+        if let Some(live) = self.quick_live.as_mut() {
+            live.origin = next.clone();
+            live.current = next;
+            live.anchor = live.pointer;
+            live.frozen = true;
+            live.magnet_15 = false;
+        }
+        self.replay_quick_shape(snap)
+    }
+
+    /// JSON snapshot of the locked shape, with nodes in normalized 0..1 coordinates.
+    pub fn quick_shape_snapshot(&self) -> Option<String> {
+        let live = self.quick_live.as_ref()?;
+        let (width, height) = self.size();
+        let nodes: Vec<serde_json::Value> = crate::quick_shape::shape_nodes(&live.current)
+            .into_iter()
+            .map(|point| {
+                serde_json::json!([
+                    point.x / width.max(1) as f32,
+                    point.y / height.max(1) as f32
+                ])
+            })
+            .collect();
+        Some(
+            serde_json::json!({
+                "kind": crate::quick_shape::shape_kind(&live.current),
+                "nodes": nodes,
+            })
+            .to_string(),
+        )
+    }
+
+    /// Applies an edit command to the locked shape and redraws it.
+    ///
+    /// The command is JSON: move a node, scale around the center, convert kind,
+    /// or replace the shape from a snapshot. Coordinates are normalized.
+    pub fn quick_shape_apply(&mut self, command: &str) -> bool {
+        let Some(live) = self.quick_live.as_ref() else {
+            return false;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(command) else {
+            return false;
+        };
+        let (width, height) = self.size();
+        let current = live.current.clone();
+        let snap = live.snap_angle;
+        let next = match value.get("op").and_then(|op| op.as_str()) {
+            Some("node") => {
+                let index = value.get("index").and_then(|item| item.as_u64()).unwrap_or(0) as usize;
+                let x = value.get("x").and_then(|item| item.as_f64()).unwrap_or(0.0) as f32;
+                let y = value.get("y").and_then(|item| item.as_f64()).unwrap_or(0.0) as f32;
+                crate::quick_shape::move_node(
+                    &current,
+                    index,
+                    crate::quick_shape::QPoint::new(x * width as f32, y * height as f32),
+                )
+            }
+            Some("scale") => {
+                let factor = value.get("factor").and_then(|item| item.as_f64()).unwrap_or(1.0) as f32;
+                crate::quick_shape::scale_shape(&current, factor)
+            }
+            Some("convert") => {
+                let kind = value.get("kind").and_then(|item| item.as_str()).unwrap_or("");
+                let Some(converted) = crate::quick_shape::convert_shape(&current, kind) else {
+                    return false;
+                };
+                converted
+            }
+            _ => {
+                let Some(parsed) = shape_from_normalized(&value, width, height) else {
+                    return false;
+                };
+                parsed
+            }
+        };
+        if let Some(live) = self.quick_live.as_mut() {
+            live.origin = next.clone();
+            live.current = next;
+            live.anchor = live.pointer;
+            live.frozen = true;
+        }
+        self.replay_quick_shape(snap)
     }
 
     /// Drops a locked shape and the open stroke, restoring the pen-down pixels.
@@ -641,8 +757,18 @@ impl Session {
         let sample = live.sample;
         let duration = live.duration;
         let moved = live.pointer.dist(live.anchor) > 0.5;
-        let shape = if moved {
-            crate::quick_shape::drag_shape(&live.origin, live.anchor, live.pointer, snap_angle)
+        let magnet = live.magnet_15;
+        let frozen = live.frozen;
+        let shape = if frozen {
+            live.origin.clone()
+        } else if moved {
+            crate::quick_shape::drag_shape(
+                &live.origin,
+                live.anchor,
+                live.pointer,
+                snap_angle,
+                magnet,
+            )
         } else {
             // Still at the hold point: honor the current snap by recognizing again.
             let (width, height) = self.size();
@@ -656,8 +782,14 @@ impl Session {
                     )
                 })
                 .collect();
-            crate::quick_shape::recognize(&points, snap_angle).unwrap_or(live.origin)
+            crate::quick_shape::recognize(&points, snap_angle).unwrap_or_else(|| live.origin.clone())
         };
+        if let Some(live) = self.quick_live.as_mut() {
+            live.current = shape.clone();
+            if !frozen && !moved {
+                live.origin = shape.clone();
+            }
+        }
         self.flush_pending_brush();
         // The shell already presented the freehand or previous preview. Restoring
         // the stroke base erases those pixels, so that rectangle must be reported
@@ -2175,6 +2307,27 @@ fn fail(error: &str) -> String {
     json!({ "ok": false, "error": error }).to_string()
 }
 
+/// Rebuilds a quick shape from a snapshot whose nodes are normalized 0..1.
+fn shape_from_normalized(
+    value: &serde_json::Value,
+    width: u32,
+    height: u32,
+) -> Option<crate::quick_shape::QuickShape> {
+    let kind = value.get("kind")?.as_str()?;
+    let nodes = value.get("nodes")?.as_array()?;
+    let pixels: Vec<serde_json::Value> = nodes
+        .iter()
+        .filter_map(|node| {
+            let pair = node.as_array()?;
+            let x = pair.first()?.as_f64()? as f32 * width as f32;
+            let y = pair.get(1)?.as_f64()? as f32 * height as f32;
+            Some(serde_json::json!([x, y]))
+        })
+        .collect();
+    let text = serde_json::json!({ "kind": kind, "nodes": pixels }).to_string();
+    crate::quick_shape::shape_from_json(&text)
+}
+
 #[cfg(test)]
 mod quick_shape_session_tests {
     use super::*;
@@ -2213,7 +2366,7 @@ mod quick_shape_session_tests {
         let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
         let before = session.frame();
         draw_wavy_line(&mut session);
-        assert!(session.quick_shape_hold(true));
+        assert!(session.quick_shape_hold(true, false));
         assert!(session.stroke(dab(Phase::End, 0.85, 0.50)));
         assert_ne!(session.frame(), before);
         assert_eq!(session.undo_depth(), 1);
@@ -2236,7 +2389,7 @@ mod quick_shape_session_tests {
             mv.diameter = 22.0;
             assert!(session.stroke(mv));
         }
-        assert!(session.quick_shape_hold(true));
+        assert!(session.quick_shape_hold(true, false));
         let layer = session.layer_rgba(&id).unwrap();
         let start = (0..128)
             .filter(|&y| layer[(y * 256 + 44) * 4 + 3] > 96)
@@ -2266,7 +2419,25 @@ mod quick_shape_session_tests {
         }
         session.flush_pending_brush();
         let freehand = session.frame();
-        assert!(!session.quick_shape_hold(true));
+        assert!(!session.quick_shape_hold(true, false));
         assert_eq!(session.frame(), freehand);
+    }
+
+    #[test]
+    fn edited_shape_still_undoes_in_one_step() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        let before = session.frame();
+        draw_wavy_line(&mut session);
+        assert!(session.quick_shape_hold(true, false));
+        let snap = session.quick_shape_snapshot().expect("snapshot");
+        assert!(snap.contains("\"kind\":\"line\""));
+        assert!(session.quick_shape_apply(
+            "{\"op\":\"node\",\"index\":1,\"x\":0.80,\"y\":0.62}"
+        ));
+        assert!(session.stroke(dab(Phase::End, 0.80, 0.62)));
+        assert_ne!(session.frame(), before);
+        assert_eq!(session.undo_depth(), 1);
+        assert!(session.undo());
+        assert_eq!(session.frame(), before);
     }
 }

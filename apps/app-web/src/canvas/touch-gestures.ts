@@ -28,6 +28,13 @@ export type TouchGestureHandlers = {
    */
   onGestureStart(): void;
   /**
+   * True when a locked quick shape should take the second finger instead of
+   * starting a pinch. Unlocked strokes still cancel.
+   */
+  holdsQuickShape?(): boolean;
+  /** Second finger landed or lifted while a quick shape owns the gesture. */
+  onQuickShapeFinger?(down: boolean): void;
+  /**
    * Incremental pinch step for the current frame. `scale` is the distance
    * ratio, `rotation` is the twist since the last step (already 0 until the
    * 3° arm threshold is crossed), `clientX/Y` is the two-finger midpoint.
@@ -83,6 +90,10 @@ export function createTouchGestures(
   const points = new Map<number, TouchPoint>();
 
   let pinching = false;
+  /** True while the second finger is editing a locked quick shape, not pinching. */
+  let quickShapeFinger = false;
+  /** Suppresses the two-finger undo tap after a quick-shape second finger. */
+  let quickShapeGesture = false;
   let pinchDistance = 1;
   let pinchAngle = 0;
   let pinchMidX = 0;
@@ -137,6 +148,12 @@ export function createTouchGestures(
     if (!gestureStartedAt) gestureStartedAt = performance.now();
     gestureMaxFingers = Math.max(gestureMaxFingers, points.size);
     if (points.size < 2) return;
+    if (handlers.holdsQuickShape?.()) {
+      quickShapeFinger = true;
+      quickShapeGesture = true;
+      handlers.onQuickShapeFinger?.(true);
+      return;
+    }
     pinching = true;
     handlers.onGestureStart();
     beginPinch();
@@ -180,7 +197,7 @@ export function createTouchGestures(
    * `touch.identifier` matches the pointer id for a touch contact.
    */
   function onTouchMove(event: TouchEvent): void {
-    if (!pinching || points.size !== 2) return;
+    if (quickShapeFinger || !pinching || points.size !== 2) return;
     let matched = false;
     for (let i = 0; i < event.touches.length; i += 1) {
       const touch = event.touches.item(i);
@@ -213,7 +230,7 @@ export function createTouchGestures(
     point.x = event.clientX;
     point.y = event.clientY;
     // Three or more fingers park the view; only a pair drives it.
-    if (!pinching || points.size !== 2) return;
+    if (quickShapeFinger || !pinching || points.size !== 2) return;
     emitPinch();
   }
 
@@ -224,7 +241,13 @@ export function createTouchGestures(
   function onPointerUp(event: PointerEvent): void {
     if (!points.has(event.pointerId)) return;
     points.delete(event.pointerId);
-    if (points.size > 0) {
+    if (quickShapeFinger) {
+      if (points.size < 2) {
+        quickShapeFinger = false;
+        handlers.onQuickShapeFinger?.(false);
+      }
+      if (points.size > 0) return;
+    } else if (points.size > 0) {
       if (points.size === 2) {
         // Dropped from three fingers to two: rebase so the view does not jump.
         beginPinch();
@@ -236,10 +259,13 @@ export function createTouchGestures(
     const fingers = gestureMaxFingers;
     const moved = gestureMoved;
     const tapped =
+      !quickShapeGesture &&
       !moved &&
       elapsed < TAP_MAX_MS &&
       (fingers === 2 || fingers === 3 || fingers === 4);
     pinching = false;
+    quickShapeFinger = false;
+    quickShapeGesture = false;
     pinchRotating = false;
     pinchTravel = 0;
     positionsFromTouch = false;

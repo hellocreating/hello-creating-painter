@@ -4,8 +4,9 @@
 
 //! Hold-to-shape recognition for a finished freehand polyline.
 //!
-//! The shell only asks for a shape. Classification, angle snap, and arc-length
-//! sampling stay here so every platform redraws the same line, ellipse, or box.
+//! The shell only asks for a shape. Classification, perfect forms, 15° magnets,
+//! node edits, angle snap, and arc-length sampling stay here so every platform
+//! redraws the same outline.
 
 /// One point in document pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,11 +27,15 @@ impl QPoint {
     }
 }
 
-/// A recognized stroke that can be redrawn and then dragged.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A recognized stroke that can be redrawn, dragged, and edited by its nodes.
+#[derive(Clone, Debug, PartialEq)]
 pub enum QuickShape {
     /// Open segment. Drag pivots around `a`.
     Line { a: QPoint, b: QPoint },
+    /// Open circular arc through `a`, `via`, and `b`.
+    Arc { a: QPoint, via: QPoint, b: QPoint },
+    /// Open chain of straight segments. Drag scales around the centroid.
+    Polyline { points: Vec<QPoint> },
     /// Circle or ellipse. `rot` is the major-axis angle in radians.
     Ellipse {
         cx: f32,
@@ -39,15 +44,20 @@ pub enum QuickShape {
         ry: f32,
         rot: f32,
     },
+    /// Three corners. Drag scales and rotates around the centroid.
+    Triangle { corners: [QPoint; 3] },
+    /// Four corners that are not a rectangle. Drag matches a rectangle.
+    Quad { corners: [QPoint; 4] },
     /// Four corners in order. Drag scales and rotates around the center.
     Rect { corners: [QPoint; 4] },
 }
 
-/// Classifies `points` as a line, ellipse, or rectangle.
+/// Classifies `points` as a line, arc, polyline, triangle, rectangle, quad, or ellipse.
 ///
-/// Returns `None` when the stroke is too short or does not resemble one of the
-/// four shapes. `snap_angle` only pulls a nearly axis-aligned or 45° result
-/// onto that angle; a clearly tilted gesture keeps the recognized angle.
+/// Open strokes prefer a straight line, then a polyline with clear corners, then
+/// a smooth arc. Closed strokes prefer a triangle, then a rectangle, then a
+/// general quad, then an ellipse. Scribbles return `None`.
+/// `snap_angle` only pulls a nearly axis-aligned or 45° result onto that angle.
 pub fn recognize(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
     let cleaned = dedup(points, 0.6);
     if cleaned.len() < 4 {
@@ -60,10 +70,22 @@ pub fn recognize(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
     }
     let closed = span < (length * 0.22).max(14.0) && span < bbox_diag(&cleaned) * 0.45;
     if !closed {
-        return fit_line(&cleaned, snap_angle);
+        if let Some(line) = fit_line(&cleaned, snap_angle) {
+            return Some(line);
+        }
+        if let Some(poly) = fit_polyline(&cleaned) {
+            return Some(poly);
+        }
+        return fit_arc(&cleaned, snap_angle);
+    }
+    if let Some(triangle) = fit_triangle(&cleaned, snap_angle) {
+        return Some(triangle);
     }
     if let Some(rect) = fit_rect(&cleaned, snap_angle) {
         return Some(rect);
+    }
+    if let Some(quad) = fit_quad(&cleaned, snap_angle) {
+        return Some(quad);
     }
     fit_ellipse(&cleaned, snap_angle)
 }
@@ -73,40 +95,65 @@ pub fn recognize(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
 /// A closed shape repeats the first point at the end so the stroke meets.
 pub fn sample_shape(shape: &QuickShape, spacing: f32) -> Vec<QPoint> {
     let step = spacing.max(0.75);
-    match *shape {
-        QuickShape::Line { a, b } => sample_line(a, b, step),
+    match shape {
+        QuickShape::Line { a, b } => sample_line(*a, *b, step),
+        QuickShape::Arc { a, via, b } => sample_arc(*a, *via, *b, step),
+        QuickShape::Polyline { points } => sample_polyline(points, step, false),
         QuickShape::Ellipse {
             cx,
             cy,
             rx,
             ry,
             rot,
-        } => sample_ellipse(cx, cy, rx.max(1.0), ry.max(1.0), rot, step),
-        QuickShape::Rect { corners } => sample_rect(corners, step),
+        } => sample_ellipse(*cx, *cy, rx.max(1.0), ry.max(1.0), *rot, step),
+        QuickShape::Triangle { corners } => sample_polyline(corners, step, true),
+        QuickShape::Quad { corners } | QuickShape::Rect { corners } => sample_rect(*corners, step),
     }
 }
 
 /// Moves a recognized shape with the current pointer.
 ///
-/// A line keeps its start and follows `pointer`. An ellipse or rectangle keeps
-/// the center captured at hold time, then scales and rotates so `pointer`
-/// tracks `anchor` (the pointer position when the shape locked).
+/// A line keeps its start and follows `pointer`. Every other shape keeps the
+/// center captured at hold time, then scales and rotates so `pointer` tracks
+/// `anchor`. `magnet_15` snaps the resulting orientation to the nearest 15°.
+/// `snap_angle` still only pulls a nearly 0/45/90° result when the magnet is off.
 pub fn drag_shape(
     shape: &QuickShape,
     anchor: QPoint,
     pointer: QPoint,
     snap_angle: bool,
+    magnet_15: bool,
 ) -> QuickShape {
-    match *shape {
+    match shape {
         QuickShape::Line { a, .. } => {
             let mut angle = (pointer.y - a.y).atan2(pointer.x - a.x);
-            if snap_angle {
-                angle = snap_radians(angle);
-            }
+            angle = orient_angle(angle, snap_angle, magnet_15);
             let len = a.dist(pointer).max(1.0);
             QuickShape::Line {
-                a,
+                a: *a,
                 b: QPoint::new(a.x + angle.cos() * len, a.y + angle.sin() * len),
+            }
+        }
+        QuickShape::Arc { a, via, b } => {
+            let center = arc_center(*a, *via, *b).unwrap_or_else(|| midpoint(*a, *b));
+            let (scale, delta) = drag_scale_rotate(center, anchor, pointer);
+            let delta = orient_delta(center, *a, delta, snap_angle, magnet_15);
+            QuickShape::Arc {
+                a: transform_point(*a, center, scale, delta),
+                via: transform_point(*via, center, scale, delta),
+                b: transform_point(*b, center, scale, delta),
+            }
+        }
+        QuickShape::Polyline { points } => {
+            let center = centroid(points);
+            let (scale, delta) = drag_scale_rotate(center, anchor, pointer);
+            let pivot = points.first().copied().unwrap_or(center);
+            let delta = orient_delta(center, pivot, delta, snap_angle, magnet_15);
+            QuickShape::Polyline {
+                points: points
+                    .iter()
+                    .map(|point| transform_point(*point, center, scale, delta))
+                    .collect(),
             }
         }
         QuickShape::Ellipse {
@@ -116,37 +163,347 @@ pub fn drag_shape(
             ry,
             rot,
         } => {
-            let center = QPoint::new(cx, cy);
+            let center = QPoint::new(*cx, *cy);
             let (scale, delta) = drag_scale_rotate(center, anchor, pointer);
-            let mut next_rot = rot + delta;
-            if snap_angle {
-                next_rot = snap_radians(next_rot);
-            }
+            let mut next_rot = *rot + delta;
+            next_rot = orient_angle(next_rot, snap_angle, magnet_15);
             QuickShape::Ellipse {
-                cx,
-                cy,
-                rx: (rx * scale).max(1.0),
-                ry: (ry * scale).max(1.0),
+                cx: *cx,
+                cy: *cy,
+                rx: (*rx * scale).max(1.0),
+                ry: (*ry * scale).max(1.0),
                 rot: next_rot,
             }
         }
-        QuickShape::Rect { corners } => {
-            let center = rect_center(corners);
+        QuickShape::Triangle { corners } => {
+            let center = centroid(corners);
             let (scale, delta) = drag_scale_rotate(center, anchor, pointer);
-            let mut next = corners;
+            let delta = orient_delta(center, corners[0], delta, snap_angle, magnet_15);
+            let mut next = *corners;
             for corner in &mut next {
-                let dx = corner.x - center.x;
-                let dy = corner.y - center.y;
-                let cos = delta.cos();
-                let sin = delta.sin();
-                corner.x = center.x + (dx * cos - dy * sin) * scale;
-                corner.y = center.y + (dx * sin + dy * cos) * scale;
+                *corner = transform_point(*corner, center, scale, delta);
             }
-            if snap_angle {
+            QuickShape::Triangle { corners: next }
+        }
+        QuickShape::Quad { corners } => {
+            let center = rect_center(*corners);
+            let (scale, delta) = drag_scale_rotate(center, anchor, pointer);
+            let delta = orient_delta(center, corners[0], delta, snap_angle, magnet_15);
+            let mut next = *corners;
+            for corner in &mut next {
+                *corner = transform_point(*corner, center, scale, delta);
+            }
+            QuickShape::Quad { corners: next }
+        }
+        QuickShape::Rect { corners } => {
+            let center = rect_center(*corners);
+            let (scale, delta) = drag_scale_rotate(center, anchor, pointer);
+            let mut next = *corners;
+            for corner in &mut next {
+                *corner = transform_point(*corner, center, scale, delta);
+            }
+            if magnet_15 {
+                next = magnet_rect(next);
+            } else if snap_angle {
                 next = snap_rect(next);
             }
             QuickShape::Rect { corners: next }
         }
+    }
+}
+
+/// Snaps a locked shape to its regular form when one exists.
+///
+/// An ellipse becomes a circle, a rectangle becomes a square, and a triangle
+/// becomes equilateral. Lines, arcs, polylines, and skewed quads stay as drawn.
+pub fn perfect_shape(shape: &QuickShape) -> QuickShape {
+    match shape {
+        QuickShape::Ellipse { cx, cy, rx, ry, rot } => {
+            let radius = ((*rx + *ry) * 0.5).max(1.0);
+            QuickShape::Ellipse {
+                cx: *cx,
+                cy: *cy,
+                rx: radius,
+                ry: radius,
+                rot: *rot,
+            }
+        }
+        QuickShape::Rect { corners } => QuickShape::Rect {
+            corners: square_corners(*corners),
+        },
+        QuickShape::Triangle { corners } => QuickShape::Triangle {
+            corners: equilateral_corners(*corners),
+        },
+        other => other.clone(),
+    }
+}
+
+/// Editable handles for `shape`, in document pixels.
+///
+/// A line has two ends, an arc adds a bend, polygons list every vertex, and an
+/// ellipse uses the four axis tips.
+pub fn shape_nodes(shape: &QuickShape) -> Vec<QPoint> {
+    match shape {
+        QuickShape::Line { a, b } => vec![*a, *b],
+        QuickShape::Arc { a, via, b } => vec![*a, *via, *b],
+        QuickShape::Polyline { points } => points.clone(),
+        QuickShape::Ellipse {
+            cx,
+            cy,
+            rx,
+            ry,
+            rot,
+        } => {
+            let cos = rot.cos();
+            let sin = rot.sin();
+            vec![
+                QPoint::new(cx + rx * cos, cy + rx * sin),
+                QPoint::new(cx - ry * sin, cy + ry * cos),
+                QPoint::new(cx - rx * cos, cy - rx * sin),
+                QPoint::new(cx + ry * sin, cy - ry * cos),
+            ]
+        }
+        QuickShape::Triangle { corners } => corners.to_vec(),
+        QuickShape::Quad { corners } | QuickShape::Rect { corners } => corners.to_vec(),
+    }
+}
+
+/// Moves one handle and rebuilds the shape. Unknown indexes leave the shape unchanged.
+pub fn move_node(shape: &QuickShape, index: usize, point: QPoint) -> QuickShape {
+    match shape {
+        QuickShape::Line { a, b } => match index {
+            0 => QuickShape::Line { a: point, b: *b },
+            1 => QuickShape::Line { a: *a, b: point },
+            _ => shape.clone(),
+        },
+        QuickShape::Arc { a, via, b } => match index {
+            0 => QuickShape::Arc {
+                a: point,
+                via: *via,
+                b: *b,
+            },
+            1 => QuickShape::Arc {
+                a: *a,
+                via: point,
+                b: *b,
+            },
+            2 => QuickShape::Arc {
+                a: *a,
+                via: *via,
+                b: point,
+            },
+            _ => shape.clone(),
+        },
+        QuickShape::Polyline { points } => {
+            let mut next = points.clone();
+            if let Some(slot) = next.get_mut(index) {
+                *slot = point;
+            }
+            QuickShape::Polyline { points: next }
+        }
+        QuickShape::Ellipse { cx, cy, rot, .. } => {
+            let center = QPoint::new(*cx, *cy);
+            let radius = center.dist(point).max(1.0);
+            let mut next = shape.clone();
+            if let QuickShape::Ellipse { rx, ry, .. } = &mut next {
+                if index % 2 == 0 {
+                    *rx = radius;
+                } else {
+                    *ry = radius;
+                }
+            }
+            let _ = rot;
+            next
+        }
+        QuickShape::Triangle { corners } => {
+            let mut next = *corners;
+            if index < 3 {
+                next[index] = point;
+            }
+            QuickShape::Triangle { corners: next }
+        }
+        QuickShape::Quad { corners } => {
+            let mut next = *corners;
+            if index < 4 {
+                next[index] = point;
+            }
+            QuickShape::Quad { corners: next }
+        }
+        QuickShape::Rect { corners } => {
+            let mut next = *corners;
+            if index < 4 {
+                next[index] = point;
+            }
+            // A dragged rectangle corner keeps the opposite corner fixed and
+            // restores right angles, so the outline stays a rectangle.
+            QuickShape::Rect {
+                corners: rect_from_dragged_corner(next, index),
+            }
+        }
+    }
+}
+
+/// Uniformly scales `shape` around its center by `factor`.
+pub fn scale_shape(shape: &QuickShape, factor: f32) -> QuickShape {
+    let scale = factor.clamp(0.15, 8.0);
+    let center = shape_center(shape);
+    map_points(shape, |point| {
+        QPoint::new(
+            center.x + (point.x - center.x) * scale,
+            center.y + (point.y - center.y) * scale,
+        )
+    })
+}
+
+/// Rebuilds `shape` as `kind` when that conversion is allowed.
+///
+/// `kind` is one of `line`, `arc`, `polyline`, `ellipse`, `circle`, `triangle`,
+/// `quad`, `rect`, or `square`.
+pub fn convert_shape(shape: &QuickShape, kind: &str) -> Option<QuickShape> {
+    match kind {
+        "line" => {
+            let nodes = shape_nodes(shape);
+            let a = *nodes.first()?;
+            let b = *nodes.last()?;
+            Some(QuickShape::Line { a, b })
+        }
+        "arc" => {
+            let nodes = shape_nodes(shape);
+            let a = *nodes.first()?;
+            let b = *nodes.last()?;
+            let mid = midpoint(a, b);
+            let via = match shape {
+                QuickShape::Arc { via, .. } => *via,
+                _ => {
+                    let dx = b.x - a.x;
+                    let dy = b.y - a.y;
+                    let len = dx.hypot(dy).max(1.0);
+                    QPoint::new(mid.x - dy / len * len * 0.25, mid.y + dx / len * len * 0.25)
+                }
+            };
+            Some(QuickShape::Arc { a, via, b })
+        }
+        "polyline" => {
+            let mut points = shape_nodes(shape);
+            if points.len() >= 2 && points.first() == points.last() {
+                points.pop();
+            }
+            if points.len() < 2 {
+                return None;
+            }
+            Some(QuickShape::Polyline { points })
+        }
+        "ellipse" | "circle" => {
+            let (cx, cy, rx, ry, rot) = ellipse_from_shape(shape)?;
+            let shape = QuickShape::Ellipse { cx, cy, rx, ry, rot };
+            if kind == "circle" {
+                Some(perfect_shape(&shape))
+            } else {
+                Some(shape)
+            }
+        }
+        "triangle" => {
+            let nodes = closed_vertices(shape)?;
+            if nodes.len() < 3 {
+                return None;
+            }
+            Some(QuickShape::Triangle {
+                corners: [nodes[0], nodes[1], nodes[2]],
+            })
+        }
+        "quad" | "rect" | "square" => {
+            let corners = quad_from_shape(shape)?;
+            let shape = if kind == "quad" {
+                QuickShape::Quad { corners }
+            } else {
+                QuickShape::Rect {
+                    corners: if kind == "square" {
+                        square_corners(corners)
+                    } else {
+                        order_corners(corners)
+                    },
+                }
+            };
+            Some(shape)
+        }
+        _ => None,
+    }
+}
+
+/// Stable kind name used by the edit bar and the JSON snapshot.
+pub fn shape_kind(shape: &QuickShape) -> &'static str {
+    match shape {
+        QuickShape::Line { .. } => "line",
+        QuickShape::Arc { .. } => "arc",
+        QuickShape::Polyline { .. } => "polyline",
+        QuickShape::Ellipse { rx, ry, .. } if (rx - ry).abs() <= 0.6 => "circle",
+        QuickShape::Ellipse { .. } => "ellipse",
+        QuickShape::Triangle { .. } => "triangle",
+        QuickShape::Quad { .. } => "quad",
+        QuickShape::Rect { corners } if is_square(*corners) => "square",
+        QuickShape::Rect { .. } => "rect",
+    }
+}
+
+/// Compact JSON snapshot: kind plus node coordinates in document pixels.
+#[cfg(test)]
+pub fn shape_to_json(shape: &QuickShape) -> String {
+    let nodes: Vec<serde_json::Value> = shape_nodes(shape)
+        .into_iter()
+        .map(|point| serde_json::json!([point.x, point.y]))
+        .collect();
+    serde_json::json!({ "kind": shape_kind(shape), "nodes": nodes }).to_string()
+}
+
+/// Rebuilds a shape from `shape_to_json`. Returns `None` when the payload is incomplete.
+pub fn shape_from_json(text: &str) -> Option<QuickShape> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let kind = value.get("kind")?.as_str()?;
+    let nodes = value.get("nodes")?.as_array()?;
+    let points: Vec<QPoint> = nodes
+        .iter()
+        .filter_map(|node| {
+            let pair = node.as_array()?;
+            Some(QPoint::new(
+                pair.first()?.as_f64()? as f32,
+                pair.get(1)?.as_f64()? as f32,
+            ))
+        })
+        .collect();
+    match kind {
+        "line" if points.len() >= 2 => Some(QuickShape::Line {
+            a: points[0],
+            b: points[1],
+        }),
+        "arc" if points.len() >= 3 => Some(QuickShape::Arc {
+            a: points[0],
+            via: points[1],
+            b: points[2],
+        }),
+        "polyline" if points.len() >= 2 => Some(QuickShape::Polyline { points }),
+        "ellipse" | "circle" if points.len() >= 4 => ellipse_from_nodes(&points),
+        "triangle" if points.len() >= 3 => Some(QuickShape::Triangle {
+            corners: [points[0], points[1], points[2]],
+        }),
+        "quad" if points.len() >= 4 => Some(QuickShape::Quad {
+            corners: [points[0], points[1], points[2], points[3]],
+        }),
+        "rect" | "square" if points.len() >= 4 => Some(QuickShape::Rect {
+            corners: [points[0], points[1], points[2], points[3]],
+        }),
+        _ => None,
+    }
+}
+
+/// Center used for edit-time uniform scale.
+pub fn shape_center(shape: &QuickShape) -> QPoint {
+    match shape {
+        QuickShape::Line { a, b } => midpoint(*a, *b),
+        QuickShape::Arc { a, via, b } => arc_center(*a, *via, *b).unwrap_or_else(|| midpoint(*a, *b)),
+        QuickShape::Polyline { points } => centroid(points),
+        QuickShape::Ellipse { cx, cy, .. } => QPoint::new(*cx, *cy),
+        QuickShape::Triangle { corners } => centroid(corners),
+        QuickShape::Quad { corners } | QuickShape::Rect { corners } => rect_center(*corners),
     }
 }
 
@@ -213,6 +570,197 @@ fn fit_line(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
     })
 }
 
+/// Fits an open stroke to a few straight segments with sharp corners.
+fn fit_polyline(points: &[QPoint]) -> Option<QuickShape> {
+    let length = path_length(points);
+    let simple = rdp(points, (length * 0.03).max(3.2));
+    if simple.len() < 3 || simple.len() > 6 {
+        return None;
+    }
+    let simple_len = path_length(&simple);
+    if length > simple_len * 1.16 {
+        return None;
+    }
+    for window in simple.windows(2) {
+        if window[0].dist(window[1]) < 10.0 {
+            return None;
+        }
+    }
+    let mut sharp = 0;
+    for triple in simple.windows(3) {
+        // A sampled arc can simplify to several mild bends. A polyline needs a real corner.
+        if turn_amount(triple[0], triple[1], triple[2]) >= 0.62 {
+            sharp += 1;
+        } else {
+            return None;
+        }
+    }
+    if sharp == 0 {
+        return None;
+    }
+    let mut err = 0.0;
+    for point in points {
+        let mut best = f32::MAX;
+        for window in simple.windows(2) {
+            best = best.min(point_segment_dist(*point, window[0], window[1]));
+        }
+        err += best;
+    }
+    err /= points.len().max(1) as f32;
+    if err > (length * 0.035).max(3.5) {
+        return None;
+    }
+    Some(QuickShape::Polyline { points: simple })
+}
+
+/// Fits a smooth open bend to the circle through the ends and the farthest sample.
+fn fit_arc(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
+    let a = points[0];
+    let b = *points.last()?;
+    let chord = a.dist(b);
+    if chord < 12.0 {
+        return None;
+    }
+    let length = path_length(points);
+    if length < chord * 1.06 || length > chord * 2.4 {
+        return None;
+    }
+    let mut via = points[points.len() / 2];
+    let mut best = 0.0;
+    for point in points {
+        let dist = point_line_dist(*point, a, b);
+        if dist > best {
+            best = dist;
+            via = *point;
+        }
+    }
+    if best < (chord * 0.08).max(4.0) {
+        return None;
+    }
+    let (center, radius) = circumcircle(a, via, b)?;
+    if radius < 8.0 || radius > chord * 8.0 {
+        return None;
+    }
+    let mut err = 0.0;
+    for point in points {
+        err += (point.dist(center) - radius).abs();
+    }
+    err /= points.len().max(1) as f32;
+    if err > (radius * 0.12).max(3.5) {
+        return None;
+    }
+    let mut arc = QuickShape::Arc { a, via, b };
+    if snap_angle {
+        arc = snap_arc(arc);
+    }
+    Some(arc)
+}
+
+/// Fits a closed stroke to a triangle when three corners dominate the outline.
+fn fit_triangle(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
+    let diag = bbox_diag(points).max(1.0);
+    let mut loop_pts = points.to_vec();
+    if loop_pts.len() >= 2 && loop_pts[0].dist(*loop_pts.last()?) < diag * 0.12 {
+        loop_pts.pop();
+    }
+    let simple = rdp_closed(&loop_pts, (diag * 0.05).max(2.8));
+    if simple.len() < 3 || simple.len() > 6 {
+        return None;
+    }
+    let corners = strongest_n(&simple, 3)?;
+    if corners.iter().any(|corner| {
+        corners
+            .iter()
+            .filter(|other| other.dist(*corner) < 8.0)
+            .count()
+            > 1
+    }) {
+        return None;
+    }
+    let mut fitted = order_triangle(corners);
+    if edge_error_n(points, &fitted) > diag * 0.07 {
+        return None;
+    }
+    // A rounded loop sits far inside its corner triangle.
+    if edge_error_n(points, &fitted) > 0.0 && polygon_fill_ratio(points, &fitted) < 0.42 {
+        return None;
+    }
+    if snap_angle {
+        fitted = snap_polygon3(fitted);
+    }
+    Some(QuickShape::Triangle { corners: fitted })
+}
+
+/// Fits a closed stroke to a rectangle when the simplified outline has four corners.
+fn fit_rect(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
+    let fitted = fit_quad_corners(points)?;
+    if !rect_like(&fitted) {
+        return None;
+    }
+    let diag = bbox_diag(points).max(1.0);
+    if edge_error(points, &fitted) > diag * 0.06 {
+        return None;
+    }
+    let mut fitted = fitted;
+    if snap_angle {
+        fitted = snap_rect(fitted);
+    }
+    Some(QuickShape::Rect { corners: fitted })
+}
+
+/// Fits a closed four-corner stroke that is not rectangle-like.
+fn fit_quad(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
+    let mut fitted = fit_quad_corners(points)?;
+    if rect_like(&fitted) {
+        return None;
+    }
+    let diag = bbox_diag(points).max(1.0);
+    let edges = edge_error(points, &fitted);
+    if edges > diag * 0.07 {
+        return None;
+    }
+    // Prefer the ellipse only when the loop hugs a smooth oval better than these edges.
+    if let Some(radial) = ellipse_radial_error(points) {
+        if radial * diag < edges {
+            return None;
+        }
+    }
+    if snap_angle {
+        fitted = snap_rect(fitted);
+    }
+    Some(QuickShape::Quad { corners: fitted })
+}
+
+/// Shared four-corner extraction for rectangles and general quads.
+fn fit_quad_corners(points: &[QPoint]) -> Option<[QPoint; 4]> {
+    let diag = bbox_diag(points).max(1.0);
+    let mut loop_pts = points.to_vec();
+    if loop_pts.len() >= 2 && loop_pts[0].dist(*loop_pts.last()?) < diag * 0.12 {
+        loop_pts.pop();
+    }
+    let simple = rdp_closed(&loop_pts, (diag * 0.045).max(2.5));
+    if simple.len() < 4 || simple.len() > 8 {
+        return None;
+    }
+    let corners = strongest_corners(&simple)?;
+    let ordered = order_corners(corners);
+    // An ellipse can simplify to four extrema. Those turns are too soft for a quad.
+    for i in 0..4 {
+        let prev = ordered[(i + 3) % 4];
+        let cur = ordered[i];
+        let next = ordered[(i + 1) % 4];
+        if turn_amount(prev, cur, next) < 0.62 {
+            return None;
+        }
+    }
+    for i in 0..4 {
+        if ordered[i].dist(ordered[(i + 1) % 4]) < 8.0 {
+            return None;
+        }
+    }
+    Some(ordered)
+}
+
 /// Distance from `point` to the infinite line through `a` and `b`.
 fn point_line_dist(point: QPoint, a: QPoint, b: QPoint) -> f32 {
     let dx = b.x - a.x;
@@ -221,38 +769,19 @@ fn point_line_dist(point: QPoint, a: QPoint, b: QPoint) -> f32 {
     ((point.x - a.x) * dy - (point.y - a.y) * dx).abs() / len
 }
 
-/// Fits a closed stroke to a rectangle when the simplified outline has four corners.
-fn fit_rect(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
-    let diag = bbox_diag(points).max(1.0);
-    let mut loop_pts = points.to_vec();
-    if loop_pts.len() >= 2 && loop_pts[0].dist(*loop_pts.last()?) < diag * 0.12 {
-        loop_pts.pop();
-    }
-    let simple = rdp_closed(&loop_pts, (diag * 0.045).max(2.5));
-    let corners = simple;
-    if corners.len() < 4 || corners.len() > 8 {
-        return None;
-    }
-    let corners = strongest_corners(&corners)?;
-    if !rect_like(&corners) {
-        return None;
-    }
-    let mut fitted = order_corners(corners);
-    // Reject a rounded loop: ellipse points sit well inside a tight rectangle,
-    // but a real box keeps most samples near the four edges.
-    if edge_error(points, &fitted) > diag * 0.06 {
-        return None;
-    }
-    if snap_angle {
-        fitted = snap_rect(fitted);
-    }
-    Some(QuickShape::Rect { corners: fitted })
-}
-
 /// Keeps the four sharpest turns of a simplified closed outline.
 fn strongest_corners(points: &[QPoint]) -> Option<[QPoint; 4]> {
     if points.len() == 4 {
         return Some([points[0], points[1], points[2], points[3]]);
+    }
+    let picked = strongest_n(points, 4)?;
+    Some([picked[0], picked[1], picked[2], picked[3]])
+}
+
+/// Keeps the `count` sharpest turns, rejecting a weak corner.
+fn strongest_n(points: &[QPoint], count: usize) -> Option<Vec<QPoint>> {
+    if points.len() < count {
+        return None;
     }
     let mut scored: Vec<(f32, QPoint)> = points
         .iter()
@@ -264,10 +793,10 @@ fn strongest_corners(points: &[QPoint]) -> Option<[QPoint; 4]> {
         })
         .collect();
     scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    if scored.len() < 4 || scored[3].0 < 0.45 {
+    if scored.len() < count || scored[count - 1].0 < 0.42 {
         return None;
     }
-    Some([scored[0].1, scored[1].1, scored[2].1, scored[3].1])
+    Some(scored.into_iter().take(count).map(|item| item.1).collect())
 }
 
 /// Absolute turning sine at `b`, from 0 (straight) to 1 (right angle or sharper).
@@ -335,21 +864,50 @@ fn order_corners(corners: [QPoint; 4]) -> [QPoint; 4] {
     ordered
 }
 
+/// Orders three corners counter-clockwise around their centroid.
+fn order_triangle(corners: Vec<QPoint>) -> [QPoint; 3] {
+    let mut ordered = [corners[0], corners[1], corners[2]];
+    let center = centroid(&ordered);
+    ordered.sort_by(|p, q| {
+        let ap = (p.y - center.y).atan2(p.x - center.x);
+        let aq = (q.y - center.y).atan2(q.x - center.x);
+        ap.partial_cmp(&aq).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    ordered
+}
+
 /// Centroid of four corners.
 fn rect_center(corners: [QPoint; 4]) -> QPoint {
+    centroid(&corners)
+}
+
+/// Average of the given points.
+fn centroid(points: &[QPoint]) -> QPoint {
+    let n = points.len().max(1) as f32;
     QPoint::new(
-        corners.iter().map(|p| p.x).sum::<f32>() / 4.0,
-        corners.iter().map(|p| p.y).sum::<f32>() / 4.0,
+        points.iter().map(|p| p.x).sum::<f32>() / n,
+        points.iter().map(|p| p.y).sum::<f32>() / n,
     )
 }
 
-/// Mean distance from samples to the nearest rectangle edge, relative check later.
+/// Midpoint of a segment.
+fn midpoint(a: QPoint, b: QPoint) -> QPoint {
+    QPoint::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5)
+}
+
+/// Mean distance from samples to the nearest rectangle edge.
 fn edge_error(points: &[QPoint], corners: &[QPoint; 4]) -> f32 {
+    edge_error_n(points, corners)
+}
+
+/// Mean distance from samples to the nearest edge of a closed polygon.
+fn edge_error_n(points: &[QPoint], corners: &[QPoint]) -> f32 {
     let mut sum = 0.0;
+    let n = corners.len().max(1);
     for point in points {
         let mut best = f32::MAX;
-        for i in 0..4 {
-            best = best.min(point_segment_dist(*point, corners[i], corners[(i + 1) % 4]));
+        for i in 0..n {
+            best = best.min(point_segment_dist(*point, corners[i], corners[(i + 1) % n]));
         }
         sum += best;
     }
@@ -366,6 +924,32 @@ fn point_segment_dist(point: QPoint, a: QPoint, b: QPoint) -> f32 {
     }
     let t = (((point.x - a.x) * dx + (point.y - a.y) * dy) / len2).clamp(0.0, 1.0);
     point.dist(QPoint::new(a.x + dx * t, a.y + dy * t))
+}
+
+/// Mean absolute radial miss of the covariance ellipse, or `None` if it cannot be fit.
+fn ellipse_radial_error(points: &[QPoint]) -> Option<f32> {
+    let shape = fit_ellipse(points, false)?;
+    let QuickShape::Ellipse {
+        cx,
+        cy,
+        rx,
+        ry,
+        rot,
+    } = shape
+    else {
+        return None;
+    };
+    let cos = rot.cos();
+    let sin = rot.sin();
+    let mut err = 0.0;
+    for point in points {
+        let dx = point.x - cx;
+        let dy = point.y - cy;
+        let u = dx * cos + dy * sin;
+        let v = -dx * sin + dy * cos;
+        err += ((u / rx.max(1.0)).hypot(v / ry.max(1.0)) - 1.0).abs();
+    }
+    Some(err / points.len().max(1) as f32)
 }
 
 /// Fits a closed stroke to an ellipse via the sample covariance.
@@ -413,7 +997,6 @@ fn fit_ellipse(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
     if err > 0.18 {
         return None;
     }
-    // Keep the longer axis as rx so rotation describes the major axis.
     let (rx, ry, axis) = if max_u >= max_v {
         (max_u, max_v, rot)
     } else {
@@ -494,14 +1077,51 @@ fn rdp_mark(points: &[QPoint], start: usize, end: usize, epsilon: f32, keep: &mu
 
 /// Snaps an angle to the nearest 0/45/90° only when it is already close.
 fn snap_radians(angle: f32) -> f32 {
+    snap_to_step(angle, 45.0, 8.0)
+}
+
+/// Snaps an angle to the nearest 15°.
+fn magnet_radians(angle: f32) -> f32 {
     let deg = angle.to_degrees();
-    let step = 45.0;
+    let nearest = (deg / 15.0).round() * 15.0;
+    nearest.to_radians()
+}
+
+/// Applies the 15° magnet, otherwise the optional 45° snap.
+fn orient_angle(angle: f32, snap_angle: bool, magnet_15: bool) -> f32 {
+    if magnet_15 {
+        magnet_radians(angle)
+    } else if snap_angle {
+        snap_radians(angle)
+    } else {
+        angle
+    }
+}
+
+/// Adjusts a drag rotation so the tracked corner lands on the snapped heading.
+fn orient_delta(
+    center: QPoint,
+    tracked: QPoint,
+    delta: f32,
+    snap_angle: bool,
+    magnet_15: bool,
+) -> f32 {
+    if !magnet_15 && !snap_angle {
+        return delta;
+    }
+    let heading = (tracked.y - center.y).atan2(tracked.x - center.x) + delta;
+    orient_angle(heading, snap_angle, magnet_15) - (heading - delta)
+}
+
+/// Shared snap helper. `window_deg` of 180 always snaps.
+fn snap_to_step(angle: f32, step: f32, window_deg: f32) -> f32 {
+    let deg = angle.to_degrees();
     let nearest = (deg / step).round() * step;
     let mut delta = (deg - nearest).abs();
     if delta > 180.0 {
         delta = 360.0 - delta;
     }
-    if delta <= 8.0 {
+    if delta <= window_deg {
         nearest.to_radians()
     } else {
         angle
@@ -510,24 +1130,68 @@ fn snap_radians(angle: f32) -> f32 {
 
 /// Rotates a rectangle so its first edge snaps when that edge is already close.
 fn snap_rect(corners: [QPoint; 4]) -> [QPoint; 4] {
+    rotate_rect_edge(corners, false)
+}
+
+/// Rotates a rectangle so its first edge lands on the nearest 15°.
+fn magnet_rect(corners: [QPoint; 4]) -> [QPoint; 4] {
+    rotate_rect_edge(corners, true)
+}
+
+/// Rotates `corners` around the center so the first edge follows snap or magnet.
+fn rotate_rect_edge(corners: [QPoint; 4], magnet: bool) -> [QPoint; 4] {
     let ordered = order_corners(corners);
     let edge = (ordered[1].y - ordered[0].y).atan2(ordered[1].x - ordered[0].x);
-    let snapped = snap_radians(edge);
+    let snapped = if magnet {
+        magnet_radians(edge)
+    } else {
+        snap_radians(edge)
+    };
     let delta = snapped - edge;
     if delta.abs() < 1e-4 {
         return ordered;
     }
     let center = rect_center(ordered);
-    let cos = delta.cos();
-    let sin = delta.sin();
     let mut next = ordered;
     for corner in &mut next {
-        let dx = corner.x - center.x;
-        let dy = corner.y - center.y;
-        corner.x = center.x + dx * cos - dy * sin;
-        corner.y = center.y + dx * sin + dy * cos;
+        *corner = transform_point(*corner, center, 1.0, delta);
     }
     next
+}
+
+/// Snaps a triangle so its first edge follows the 45° rule.
+fn snap_polygon3(corners: [QPoint; 3]) -> [QPoint; 3] {
+    let edge = (corners[1].y - corners[0].y).atan2(corners[1].x - corners[0].x);
+    let snapped = snap_radians(edge);
+    let delta = snapped - edge;
+    if delta.abs() < 1e-4 {
+        return corners;
+    }
+    let center = centroid(&corners);
+    [
+        transform_point(corners[0], center, 1.0, delta),
+        transform_point(corners[1], center, 1.0, delta),
+        transform_point(corners[2], center, 1.0, delta),
+    ]
+}
+
+/// Snaps an arc by rotating it so the chord follows the 45° rule.
+fn snap_arc(shape: QuickShape) -> QuickShape {
+    let QuickShape::Arc { a, via, b } = shape else {
+        return shape;
+    };
+    let edge = (b.y - a.y).atan2(b.x - a.x);
+    let snapped = snap_radians(edge);
+    let delta = snapped - edge;
+    if delta.abs() < 1e-4 {
+        return QuickShape::Arc { a, via, b };
+    }
+    let center = midpoint(a, b);
+    QuickShape::Arc {
+        a: transform_point(a, center, 1.0, delta),
+        via: transform_point(via, center, 1.0, delta),
+        b: transform_point(b, center, 1.0, delta),
+    }
 }
 
 /// Scale and rotation from the hold anchor to the current pointer, around `center`.
@@ -537,6 +1201,18 @@ fn drag_scale_rotate(center: QPoint, anchor: QPoint, pointer: QPoint) -> (f32, f
     let a0 = (anchor.y - center.y).atan2(anchor.x - center.x);
     let a1 = (pointer.y - center.y).atan2(pointer.x - center.x);
     ((now / base).clamp(0.15, 8.0), a1 - a0)
+}
+
+/// Scales and rotates `point` around `center`.
+fn transform_point(point: QPoint, center: QPoint, scale: f32, delta: f32) -> QPoint {
+    let dx = point.x - center.x;
+    let dy = point.y - center.y;
+    let cos = delta.cos();
+    let sin = delta.sin();
+    QPoint::new(
+        center.x + (dx * cos - dy * sin) * scale,
+        center.y + (dx * sin + dy * cos) * scale,
+    )
 }
 
 /// Even samples along a segment, including both ends.
@@ -549,6 +1225,23 @@ fn sample_line(a: QPoint, b: QPoint, spacing: f32) -> Vec<QPoint> {
             QPoint::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
         })
         .collect()
+}
+
+/// Even samples along an open or closed polyline.
+fn sample_polyline(points: &[QPoint], spacing: f32, closed: bool) -> Vec<QPoint> {
+    if points.len() < 2 {
+        return points.to_vec();
+    }
+    let mut out = Vec::new();
+    let last = if closed { points.len() } else { points.len() - 1 };
+    for i in 0..last {
+        let a = points[i];
+        let b = points[(i + 1) % points.len()];
+        let part = sample_line(a, b, spacing);
+        let skip = if out.is_empty() { 0 } else { 1 };
+        out.extend(part.into_iter().skip(skip));
+    }
+    out
 }
 
 /// Even samples around an ellipse, closed at the start point.
@@ -569,15 +1262,284 @@ fn sample_ellipse(cx: f32, cy: f32, rx: f32, ry: f32, rot: f32, spacing: f32) ->
 
 /// Even samples around a rectangle, closed at the first corner.
 fn sample_rect(corners: [QPoint; 4], spacing: f32) -> Vec<QPoint> {
-    let mut out = Vec::new();
-    for i in 0..4 {
-        let a = corners[i];
-        let b = corners[(i + 1) % 4];
-        let part = sample_line(a, b, spacing);
-        let skip = if out.is_empty() { 0 } else { 1 };
-        out.extend(part.into_iter().skip(skip));
+    sample_polyline(&corners, spacing, true)
+}
+
+/// Samples the circular arc from `a` to `b` that passes through `via`.
+fn sample_arc(a: QPoint, via: QPoint, b: QPoint, spacing: f32) -> Vec<QPoint> {
+    let Some((center, radius)) = circumcircle(a, via, b) else {
+        return sample_line(a, b, spacing);
+    };
+    let start = (a.y - center.y).atan2(a.x - center.x);
+    let mid = (via.y - center.y).atan2(via.x - center.x);
+    let end = (b.y - center.y).atan2(b.x - center.x);
+    let sweep = arc_sweep(start, mid, end);
+    let arc_len = (radius * sweep.abs()).max(spacing);
+    let steps = ((arc_len / spacing).ceil() as usize).max(4);
+    (0..=steps)
+        .map(|i| {
+            let t = start + sweep * (i as f32 / steps as f32);
+            QPoint::new(center.x + radius * t.cos(), center.y + radius * t.sin())
+        })
+        .collect()
+}
+
+/// Signed sweep from `start` to `end` that passes `mid`.
+fn arc_sweep(start: f32, mid: f32, end: f32) -> f32 {
+    let ccw = wrap_tau(end - start);
+    let mid_ccw = wrap_tau(mid - start);
+    if mid_ccw <= ccw + 1e-3 {
+        ccw
+    } else {
+        ccw - std::f32::consts::TAU
     }
-    out
+}
+
+/// Wraps an angle into `[0, TAU)`.
+fn wrap_tau(angle: f32) -> f32 {
+    let mut value = angle % std::f32::consts::TAU;
+    if value < 0.0 {
+        value += std::f32::consts::TAU;
+    }
+    value
+}
+
+/// Circle through three points. `None` when they are nearly collinear.
+fn circumcircle(a: QPoint, b: QPoint, c: QPoint) -> Option<(QPoint, f32)> {
+    let d = 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+    if d.abs() < 1e-3 {
+        return None;
+    }
+    let a2 = a.x * a.x + a.y * a.y;
+    let b2 = b.x * b.x + b.y * b.y;
+    let c2 = c.x * c.x + c.y * c.y;
+    let ux = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
+    let uy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
+    let center = QPoint::new(ux, uy);
+    Some((center, center.dist(a).max(1.0)))
+}
+
+/// Center of the arc, if the three points define a circle.
+fn arc_center(a: QPoint, via: QPoint, b: QPoint) -> Option<QPoint> {
+    circumcircle(a, via, b).map(|item| item.0)
+}
+
+/// Makes a rectangle into a square that keeps the center and the first-edge heading.
+fn square_corners(corners: [QPoint; 4]) -> [QPoint; 4] {
+    let ordered = order_corners(corners);
+    let center = rect_center(ordered);
+    let width = ordered[0].dist(ordered[1]);
+    let height = ordered[1].dist(ordered[2]);
+    let side = ((width + height) * 0.5).max(2.0);
+    let angle = (ordered[1].y - ordered[0].y).atan2(ordered[1].x - ordered[0].x);
+    let hx = angle.cos() * side * 0.5;
+    let hy = angle.sin() * side * 0.5;
+    let vx = -angle.sin() * side * 0.5;
+    let vy = angle.cos() * side * 0.5;
+    [
+        QPoint::new(center.x - hx - vx, center.y - hy - vy),
+        QPoint::new(center.x + hx - vx, center.y + hy - vy),
+        QPoint::new(center.x + hx + vx, center.y + hy + vy),
+        QPoint::new(center.x - hx + vx, center.y - hy + vy),
+    ]
+}
+
+/// True when a rectangle's sides are nearly equal.
+fn is_square(corners: [QPoint; 4]) -> bool {
+    let ordered = order_corners(corners);
+    let width = ordered[0].dist(ordered[1]);
+    let height = ordered[1].dist(ordered[2]);
+    (width - height).abs() <= width.max(height) * 0.06
+}
+
+/// Rebuilds an equilateral triangle with the same centroid and first-edge heading.
+fn equilateral_corners(corners: [QPoint; 3]) -> [QPoint; 3] {
+    let ordered = order_triangle(corners.to_vec());
+    let center = centroid(&ordered);
+    let side = (ordered[0].dist(ordered[1]) + ordered[1].dist(ordered[2]) + ordered[2].dist(ordered[0]))
+        / 3.0;
+    let angle = (ordered[1].y - ordered[0].y).atan2(ordered[1].x - ordered[0].x);
+    let radius = side / 3.0_f32.sqrt();
+    let mut next = [QPoint::new(0.0, 0.0); 3];
+    for (i, slot) in next.iter_mut().enumerate() {
+        let t = angle + std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 3.0;
+        *slot = QPoint::new(center.x + radius * t.cos(), center.y + radius * t.sin());
+    }
+    next
+}
+
+/// Keeps a rectangle rectangular after one corner moves, opposite corner fixed.
+fn rect_from_dragged_corner(corners: [QPoint; 4], index: usize) -> [QPoint; 4] {
+    if index >= 4 {
+        return order_corners(corners);
+    }
+    let ordered = order_corners(corners);
+    // After ordering, the moved point may no longer sit at `index`. Rebuild from
+    // the dragged point and the farthest opposite corner of the previous box.
+    let dragged = corners[index];
+    let opposite = ordered
+        .iter()
+        .copied()
+        .max_by(|a, b| {
+            a.dist(dragged)
+                .partial_cmp(&b.dist(dragged))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .unwrap_or(ordered[(index + 2) % 4]);
+    let angle = (ordered[1].y - ordered[0].y).atan2(ordered[1].x - ordered[0].x);
+    let cos = angle.cos();
+    let sin = angle.sin();
+    let dx = dragged.x - opposite.x;
+    let dy = dragged.y - opposite.y;
+    let local_x = dx * cos + dy * sin;
+    let local_y = -dx * sin + dy * cos;
+    let a = opposite;
+    let b = QPoint::new(opposite.x + local_x * cos, opposite.y + local_x * sin);
+    let c = dragged;
+    let d = QPoint::new(opposite.x - local_y * sin, opposite.y + local_y * cos);
+    order_corners([a, b, c, d])
+}
+
+/// Applies `map` to every defining point of `shape`.
+fn map_points(shape: &QuickShape, map: impl Fn(QPoint) -> QPoint) -> QuickShape {
+    match shape {
+        QuickShape::Line { a, b } => QuickShape::Line {
+            a: map(*a),
+            b: map(*b),
+        },
+        QuickShape::Arc { a, via, b } => QuickShape::Arc {
+            a: map(*a),
+            via: map(*via),
+            b: map(*b),
+        },
+        QuickShape::Polyline { points } => QuickShape::Polyline {
+            points: points.iter().copied().map(map).collect(),
+        },
+        QuickShape::Ellipse {
+            cx,
+            cy,
+            rx,
+            ry,
+            rot,
+        } => {
+            let center = map(QPoint::new(*cx, *cy));
+            let axis = map(QPoint::new(cx + rx * rot.cos(), cy + rx * rot.sin()));
+            let scale = center.dist(axis) / rx.max(1.0);
+            QuickShape::Ellipse {
+                cx: center.x,
+                cy: center.y,
+                rx: (*rx * scale).max(1.0),
+                ry: (*ry * scale).max(1.0),
+                rot: *rot,
+            }
+        }
+        QuickShape::Triangle { corners } => QuickShape::Triangle {
+            corners: [map(corners[0]), map(corners[1]), map(corners[2])],
+        },
+        QuickShape::Quad { corners } => QuickShape::Quad {
+            corners: [map(corners[0]), map(corners[1]), map(corners[2]), map(corners[3])],
+        },
+        QuickShape::Rect { corners } => QuickShape::Rect {
+            corners: [map(corners[0]), map(corners[1]), map(corners[2]), map(corners[3])],
+        },
+    }
+}
+
+/// Ellipse parameters that bound `shape`.
+fn ellipse_from_shape(shape: &QuickShape) -> Option<(f32, f32, f32, f32, f32)> {
+    if let QuickShape::Ellipse { cx, cy, rx, ry, rot } = shape {
+        return Some((*cx, *cy, *rx, *ry, *rot));
+    }
+    let nodes = shape_nodes(shape);
+    if nodes.len() < 2 {
+        return None;
+    }
+    let center = shape_center(shape);
+    let mut rx: f32 = 1.0;
+    let mut ry: f32 = 1.0;
+    for point in &nodes {
+        rx = rx.max((point.x - center.x).abs());
+        ry = ry.max((point.y - center.y).abs());
+    }
+    Some((center.x, center.y, rx.max(4.0), ry.max(4.0), 0.0))
+}
+
+/// Rebuilds an ellipse from its four axis nodes.
+fn ellipse_from_nodes(points: &[QPoint]) -> Option<QuickShape> {
+    let cx = points.iter().map(|p| p.x).sum::<f32>() / points.len() as f32;
+    let cy = points.iter().map(|p| p.y).sum::<f32>() / points.len() as f32;
+    let rx = QPoint::new(cx, cy).dist(points[0]).max(1.0);
+    let ry = QPoint::new(cx, cy).dist(points[1]).max(1.0);
+    let rot = (points[0].y - cy).atan2(points[0].x - cx);
+    Some(QuickShape::Ellipse { cx, cy, rx, ry, rot })
+}
+
+/// Vertices of a closed shape, without a repeated start point.
+fn closed_vertices(shape: &QuickShape) -> Option<Vec<QPoint>> {
+    let mut nodes = shape_nodes(shape);
+    if nodes.len() >= 2 && nodes.first() == nodes.last() {
+        nodes.pop();
+    }
+    if nodes.len() < 3 {
+        None
+    } else {
+        Some(nodes)
+    }
+}
+
+/// Four corners taken from a shape, or a bounding quad when it has fewer vertices.
+fn quad_from_shape(shape: &QuickShape) -> Option<[QPoint; 4]> {
+    match shape {
+        QuickShape::Quad { corners } | QuickShape::Rect { corners } => Some(*corners),
+        QuickShape::Triangle { corners } => {
+            let mid = midpoint(corners[0], corners[1]);
+            Some(order_corners([corners[0], mid, corners[1], corners[2]]))
+        }
+        _ => {
+            let center = shape_center(shape);
+            let nodes = shape_nodes(shape);
+            let mut rx: f32 = 8.0;
+            let mut ry: f32 = 8.0;
+            for point in nodes {
+                rx = rx.max((point.x - center.x).abs());
+                ry = ry.max((point.y - center.y).abs());
+            }
+            Some([
+                QPoint::new(center.x - rx, center.y - ry),
+                QPoint::new(center.x + rx, center.y - ry),
+                QPoint::new(center.x + rx, center.y + ry),
+                QPoint::new(center.x - rx, center.y + ry),
+            ])
+        }
+    }
+}
+
+/// Rough filled-area ratio of samples versus the corner polygon, used to reject circles.
+fn polygon_fill_ratio(points: &[QPoint], corners: &[QPoint]) -> f32 {
+    let mut inside = 0;
+    for point in points {
+        if point_in_polygon(*point, corners) {
+            inside += 1;
+        }
+    }
+    inside as f32 / points.len().max(1) as f32
+}
+
+/// Even-odd point-in-polygon test.
+fn point_in_polygon(point: QPoint, corners: &[QPoint]) -> bool {
+    let mut inside = false;
+    let mut j = corners.len() - 1;
+    for i in 0..corners.len() {
+        let a = corners[i];
+        let b = corners[j];
+        let crosses = (a.y > point.y) != (b.y > point.y)
+            && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y).max(1e-4) + a.x;
+        if crosses {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }
 
 #[cfg(test)]
@@ -636,6 +1598,72 @@ mod tests {
                     90.0 + x * rot.cos() - y * rot.sin(),
                     90.0 + x * rot.sin() + y * rot.cos(),
                 ));
+            }
+        }
+        out.push(out[0]);
+        out
+    }
+
+    /// Open circular arc from 200° to 340°.
+    fn arc_points() -> Vec<QPoint> {
+        (0..28)
+            .map(|i| {
+                let t = (200.0 + i as f32 * 5.0).to_radians();
+                QPoint::new(80.0 + 36.0 * t.cos(), 80.0 + 36.0 * t.sin())
+            })
+            .collect()
+    }
+
+    /// Open L made of two long segments.
+    fn polyline_points() -> Vec<QPoint> {
+        let mut out = Vec::new();
+        for i in 0..16 {
+            out.push(QPoint::new(20.0 + i as f32 * 5.0, 24.0));
+        }
+        for i in 1..16 {
+            out.push(QPoint::new(95.0, 24.0 + i as f32 * 5.0));
+        }
+        out
+    }
+
+    /// Closed triangle with a light wobble.
+    fn triangle_points() -> Vec<QPoint> {
+        let corners = [
+            QPoint::new(40.0, 110.0),
+            QPoint::new(120.0, 110.0),
+            QPoint::new(80.0, 30.0),
+        ];
+        let mut out = Vec::new();
+        for i in 0..3 {
+            let a = corners[i];
+            let b = corners[(i + 1) % 3];
+            for step in 0..12 {
+                let t = step as f32 / 12.0;
+                out.push(QPoint::new(
+                    a.x + (b.x - a.x) * t,
+                    a.y + (b.y - a.y) * t + if step % 2 == 0 { 0.4 } else { -0.3 },
+                ));
+            }
+        }
+        out.push(out[0]);
+        out
+    }
+
+    /// Closed skewed quad that is clearly not a rectangle.
+    fn quad_points() -> Vec<QPoint> {
+        let corners = [
+            QPoint::new(30.0, 40.0),
+            QPoint::new(130.0, 28.0),
+            QPoint::new(118.0, 110.0),
+            QPoint::new(22.0, 96.0),
+        ];
+        let mut out = Vec::new();
+        for i in 0..4 {
+            let a = corners[i];
+            let b = corners[(i + 1) % 4];
+            for step in 0..10 {
+                let t = step as f32 / 10.0;
+                out.push(QPoint::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
             }
         }
         out.push(out[0]);
@@ -716,5 +1744,97 @@ mod tests {
     #[test]
     fn scribble_is_rejected() {
         assert!(recognize(&scribble(), true).is_none());
+    }
+
+    #[test]
+    fn open_bend_is_an_arc() {
+        let shape = recognize(&arc_points(), false).expect("arc");
+        assert!(matches!(shape, QuickShape::Arc { .. }), "{shape:?}");
+    }
+
+    #[test]
+    fn sharp_corner_is_a_polyline() {
+        let shape = recognize(&polyline_points(), false).expect("polyline");
+        assert!(matches!(shape, QuickShape::Polyline { .. }), "{shape:?}");
+    }
+
+    #[test]
+    fn closed_triangle_is_recognized() {
+        let shape = recognize(&triangle_points(), false).expect("triangle");
+        assert!(matches!(shape, QuickShape::Triangle { .. }), "{shape:?}");
+    }
+
+    #[test]
+    fn skewed_quad_is_not_forced_into_a_rect() {
+        let shape = recognize(&quad_points(), false).expect("quad");
+        assert!(matches!(shape, QuickShape::Quad { .. }), "{shape:?}");
+    }
+
+    #[test]
+    fn perfect_ellipse_and_rect_equalize_their_sides() {
+        let ellipse = perfect_shape(&QuickShape::Ellipse {
+            cx: 40.0,
+            cy: 40.0,
+            rx: 30.0,
+            ry: 12.0,
+            rot: 0.2,
+        });
+        let QuickShape::Ellipse { rx, ry, .. } = ellipse else {
+            panic!("ellipse");
+        };
+        assert!((rx - ry).abs() < 0.01, "{rx} {ry}");
+        let square = perfect_shape(&recognize(&rect_points(0.0), false).expect("rect"));
+        let QuickShape::Rect { corners } = square else {
+            panic!("rect");
+        };
+        let width = corners[0].dist(corners[1]);
+        let height = corners[1].dist(corners[2]);
+        assert!((width - height).abs() < 1.0, "{width} {height}");
+        let tri = perfect_shape(&recognize(&triangle_points(), false).expect("triangle"));
+        let QuickShape::Triangle { corners } = tri else {
+            panic!("triangle");
+        };
+        let a = corners[0].dist(corners[1]);
+        let b = corners[1].dist(corners[2]);
+        let c = corners[2].dist(corners[0]);
+        assert!((a - b).abs() < 1.2 && (b - c).abs() < 1.2, "{a} {b} {c}");
+        let json = shape_to_json(&tri);
+        assert_eq!(shape_from_json(&json).as_ref(), Some(&tri));
+    }
+
+    #[test]
+    fn dragging_a_rect_corner_keeps_a_rectangle() {
+        let rect = recognize(&rect_points(0.0), false).expect("rect");
+        let moved = move_node(&rect, 0, QPoint::new(20.0, 20.0));
+        let QuickShape::Rect { corners } = moved else {
+            panic!("expected rect, got {moved:?}");
+        };
+        for i in 0..4 {
+            let prev = corners[(i + 3) % 4];
+            let cur = corners[i];
+            let next = corners[(i + 1) % 4];
+            assert!(corner_cosine(prev, cur, next).abs() < 0.2, "{corners:?}");
+        }
+    }
+
+    #[test]
+    fn magnet_drag_lands_on_fifteen_degrees() {
+        let line = QuickShape::Line {
+            a: QPoint::new(0.0, 0.0),
+            b: QPoint::new(40.0, 0.0),
+        };
+        let dragged = drag_shape(
+            &line,
+            QPoint::new(40.0, 0.0),
+            QPoint::new(40.0, 12.0),
+            false,
+            true,
+        );
+        let QuickShape::Line { a, b } = dragged else {
+            panic!("line");
+        };
+        let deg = (b.y - a.y).atan2(b.x - a.x).to_degrees();
+        let nearest = (deg / 15.0).round() * 15.0;
+        assert!((deg - nearest).abs() < 0.2, "{deg}");
     }
 }
