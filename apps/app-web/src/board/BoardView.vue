@@ -165,9 +165,6 @@ defineExpose({ rootEl });
           <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
         </div>
         <div class="collab-topbar-right">
-          <button type="button" id="saveBtn" class="ws-btn" data-tooltip="保存" aria-label="保存">
-            <span class="ws-btn-icon" v-html="iconHtml('save')"></span><span>保存</span>
-          </button>
           <label class="ws-btn engine-switch">
             <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>
             <span>引擎</span>
@@ -289,6 +286,9 @@ defineExpose({ rootEl });
                 <SettingsDialog :bridge="bridge" />
               </div>
             </div>
+            <button type="button" id="saveBtn" class="ws-btn studio-cluster-btn" data-tooltip="保存" aria-label="保存">
+              <span v-html="iconHtml('save')"></span>
+            </button>
             <button type="button" id="backGalleryBtn" class="ws-btn studio-cluster-btn" data-tooltip="返回图库" aria-label="返回图库">
               <span v-html="iconHtml('arrow_back')"></span>
             </button>

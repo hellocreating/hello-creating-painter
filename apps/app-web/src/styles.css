@@ -4394,7 +4394,7 @@ html[data-chrome="float"] .filled-bar.is-on {
   height: 18px;
 }
 
-/* 画布右上角合集：撤销、重做、图层、设置、返回图库。 */
+/* 画布右上角合集：撤销、重做、图层、设置、保存、返回图库。 */
 #dockCenter {
   position: relative;
 }
@@ -4478,11 +4478,6 @@ html[data-chrome="float"] .topbar-more-menu {
   top: calc(100% + 6px);
 }
 
-/* Icon-only #saveBtn: hide the label; keep the glyph. */
-html[data-chrome="float"] #saveBtn > span:not(.ws-btn-icon) {
-  display: none;
-}
-
 /* 窄屏 float 顶栏按钮只留图标（tooltip/aria-label 仍在），避免文字挤换行。 */
 html[data-chrome="float"] .gallery-topbar-right .ws-btn > span:not(.ws-btn-icon) {
   display: none;
@@ -4490,8 +4485,7 @@ html[data-chrome="float"] .gallery-topbar-right .ws-btn > span:not(.ws-btn-icon)
 
 /* Icon-only topbar chrome: square hit target, Lucide centred. The shared
  * .ws-btn-icon margin-right / vertical-align:-3px looked crooked once the
- * label was hidden (board save + gallery actions). */
-html[data-chrome="float"] #saveBtn,
+ * label was hidden (gallery actions). */
 html[data-chrome="float"] .gallery-topbar-right .ws-btn {
   width: 44px;
   height: 44px;
@@ -4499,7 +4493,6 @@ html[data-chrome="float"] .gallery-topbar-right .ws-btn {
   justify-content: center;
 }
 
-html[data-chrome="float"] #saveBtn .ws-btn-icon,
 html[data-chrome="float"] .gallery-topbar-right .ws-btn .ws-btn-icon {
   display: inline-flex;
   align-items: center;
@@ -4510,7 +4503,6 @@ html[data-chrome="float"] .gallery-topbar-right .ws-btn .ws-btn-icon {
   font-size: 0;
 }
 
-html[data-chrome="float"] #saveBtn .ws-btn-icon .tool-lucide-icon svg,
 html[data-chrome="float"] .gallery-topbar-right .ws-btn .ws-btn-icon .tool-lucide-icon svg {
   width: 22px;
   height: 22px;
