@@ -32,6 +32,14 @@ type PresetLook = {
   spray?: number;
   /** Flat calligraphy / impasto nib angle aspect. */
   flat?: boolean;
+  /** Filled willow-leaf silhouette, matching the library thumbnail style. */
+  leaf?: boolean;
+  /** Maximum half-width of that leaf, in preview pixels. */
+  leafHalf?: number;
+  /** Draw a brighter center band inside the leaf. */
+  centerBand?: boolean;
+  /** Stroke a visible rim around the leaf. */
+  outline?: boolean;
 };
 
 /** Preview appearance per engine preset; unknown presets read as the round pen. */
@@ -56,13 +64,13 @@ const PRESET_LOOK: Record<string, PresetLook> = {
   "classic/blender-soft": { base: 9.5, alpha: 0.44, taper: 0.22, blur: 7.5, flowFade: true },
   "classic/marker": { base: 8.5, alpha: 0.88, taper: 0.08, flat: true },
   "classic/calligraphy": { base: 6.8, alpha: 1, taper: 0.9, flat: true },
-  "classic/willow": { base: 6.4, alpha: 1, taper: 0.96 },
-  "classic/willow-edge": { base: 6.2, alpha: 1, taper: 0.98 },
-  "classic/willow-fine": { base: 3.6, alpha: 1, taper: 0.98 },
-  "classic/willow-dual": { base: 7.2, alpha: 0.82, taper: 0.92, flat: true },
-  "classic/willow-texture": { base: 6.6, alpha: 0.9, taper: 0.94, grain: 0.55 },
-  "classic/willow-blur": { base: 8.4, alpha: 0.55, taper: 0.8, blur: 6 },
-  "classic/willow-overlay": { base: 6.5, alpha: 0.88, taper: 0.9, grain: 0.7 },
+  "classic/willow": { base: 6.4, alpha: 0.9, taper: 0, leaf: true, leafHalf: 18 },
+  "classic/willow-edge": { base: 6.2, alpha: 1, taper: 0, leaf: true, leafHalf: 16.5 },
+  "classic/willow-fine": { base: 3.6, alpha: 1, taper: 0, leaf: true, leafHalf: 11 },
+  "classic/willow-dual": { base: 7.2, alpha: 0.42, taper: 0, leaf: true, leafHalf: 18.5, blur: 6, centerBand: true },
+  "classic/willow-texture": { base: 6.6, alpha: 0.9, taper: 0, leaf: true, leafHalf: 17, grain: 0.62 },
+  "classic/willow-blur": { base: 8.4, alpha: 0.58, taper: 0, leaf: true, leafHalf: 18.5, blur: 8 },
+  "classic/willow-overlay": { base: 6.5, alpha: 0.88, taper: 0, leaf: true, leafHalf: 16.5, outline: true, grain: 0.28 },
   "classic/willow-burst": { base: 7.4, alpha: 0.8, taper: 0.2, spray: 1.15 },
   "classic/eraser": { base: 5.5, alpha: 0.9, taper: 0.2 },
   "classic/eraser-soft": { base: 6.5, alpha: 0.5, taper: 0.4, blur: 4 },
@@ -70,7 +78,11 @@ const PRESET_LOOK: Record<string, PresetLook> = {
 
 const PREVIEW_W = 220;
 const PREVIEW_H = 56;
+/** Taller canvas so the willow leaf keeps a plump silhouette. */
+const LEAF_PREVIEW_H = 88;
 
+/** Bumped when thumbnail drawing changes so a hot reload does not reuse old strokes. */
+const PREVIEW_REV = "willow-leaf-2";
 const previewCache = new Map<string, string>();
 let scratchCanvas: HTMLCanvasElement | null = null;
 let cachedTheme = "";
@@ -92,27 +104,116 @@ function currentInk(): { theme: string; ink: string } {
   return { theme, ink: cachedInk };
 }
 
+/** One sample on the willow-leaf centerline, including its local half-width. */
+function willowLeafSample(t: number, half: number): { x: number; y: number; w: number; nx: number; ny: number } {
+  const amp = 15;
+  const x = 16 + t * (PREVIEW_W - 32);
+  const y = LEAF_PREVIEW_H / 2 + Math.sin(t * Math.PI * 2) * amp;
+  const ends = Math.sin(Math.max(0, Math.min(1, t)) * Math.PI);
+  const waist = 0.22 + 0.78 * Math.abs(Math.sin(t * Math.PI * 2));
+  const w = half * Math.pow(Math.max(0, ends), 0.62) * waist;
+  const t2 = Math.min(1, t + 0.012);
+  const x2 = 16 + t2 * (PREVIEW_W - 32);
+  const y2 = LEAF_PREVIEW_H / 2 + Math.sin(t2 * Math.PI * 2) * amp;
+  const dx = x2 - x;
+  const dy = y2 - y;
+  const len = Math.hypot(dx, dy) || 1;
+  return { x, y, w, nx: -dy / len, ny: dx / len };
+}
+
+/** Traces the closed willow-leaf outline used by the library thumbnail. */
+function traceWillowLeaf(ctx: CanvasRenderingContext2D, half: number): void {
+  const steps = 72;
+  const upper: Array<{ x: number; y: number }> = [];
+  const lower: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const sample = willowLeafSample(i / steps, half);
+    upper.push({ x: sample.x + sample.nx * sample.w, y: sample.y + sample.ny * sample.w });
+    lower.push({ x: sample.x - sample.nx * sample.w, y: sample.y - sample.ny * sample.w });
+  }
+  ctx.beginPath();
+  ctx.moveTo(upper[0]!.x, upper[0]!.y);
+  for (let i = 1; i < upper.length; i += 1) ctx.lineTo(upper[i]!.x, upper[i]!.y);
+  for (let i = lower.length - 1; i >= 0; i -= 1) ctx.lineTo(lower[i]!.x, lower[i]!.y);
+  ctx.closePath();
+}
+
+/** Paints one willow preset as a filled leaf, with optional soft edge, grain, band, or rim. */
+function paintWillowLeaf(ctx: CanvasRenderingContext2D, look: PresetLook, ink: string): void {
+  const half = look.leafHalf ?? 15;
+  ctx.fillStyle = ink;
+  ctx.strokeStyle = ink;
+  ctx.shadowColor = look.blur ? ink : "transparent";
+  ctx.shadowBlur = look.blur ?? 0;
+  ctx.globalAlpha = look.alpha;
+  traceWillowLeaf(ctx, half);
+  ctx.fill();
+
+  if (look.centerBand) {
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 0.96;
+    traceWillowLeaf(ctx, half * 0.38);
+    ctx.fill();
+  }
+
+  if (look.grain) {
+    ctx.shadowBlur = 0;
+    ctx.save();
+    traceWillowLeaf(ctx, half);
+    ctx.clip();
+    const count = Math.round(28 + look.grain * 36);
+    for (let k = 0; k < count; k += 1) {
+      const t = seededRand(k * 5 + 3);
+      const sample = willowLeafSample(t, half);
+      const side = (seededRand(k * 5 + 4) - 0.5) * 1.6;
+      ctx.globalCompositeOperation = k % 2 === 0 ? "destination-out" : "source-over";
+      ctx.globalAlpha = look.grain * (k % 2 === 0 ? 0.45 : 0.28);
+      ctx.beginPath();
+      ctx.arc(
+        sample.x + sample.nx * sample.w * side,
+        sample.y + sample.ny * sample.w * side,
+        0.55 + seededRand(k * 5 + 5) * 1.05,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  if (look.outline) {
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = Math.min(1, look.alpha + 0.08);
+    ctx.lineWidth = 1.35;
+    ctx.lineJoin = "round";
+    traceWillowLeaf(ctx, half);
+    ctx.stroke();
+  }
+}
+
 /** Paints and caches one preset preview on a single reused scratch canvas. */
 function renderPresetPreview(presetKey: string): string {
   const { theme, ink } = currentInk();
-  const cacheKey = `${theme}|${presetKey}`;
+  const cacheKey = `${PREVIEW_REV}|${theme}|${presetKey}`;
   const hit = previewCache.get(cacheKey);
   if (hit) return hit;
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   if (!scratchCanvas) scratchCanvas = document.createElement("canvas");
   const targetW = Math.round(PREVIEW_W * dpr);
-  const targetH = Math.round(PREVIEW_H * dpr);
   if (scratchCanvas.width !== targetW) scratchCanvas.width = targetW;
-  if (scratchCanvas.height !== targetH) scratchCanvas.height = targetH;
 
   const ctx = scratchCanvas.getContext("2d");
   if (!ctx) return "";
   ctx.save();
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
 
   const look = PRESET_LOOK[presetKey] ?? PRESET_LOOK["classic/pen"]!;
+  const previewH = look.leaf ? LEAF_PREVIEW_H : PREVIEW_H;
+  const targetH = Math.round(previewH * dpr);
+  if (scratchCanvas.height !== targetH) scratchCanvas.height = targetH;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, PREVIEW_W, previewH);
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineCap = look.flat ? "butt" : "round";
@@ -120,7 +221,9 @@ function renderPresetPreview(presetKey: string): string {
   ctx.shadowColor = look.blur ? ink : "transparent";
   ctx.shadowBlur = look.blur ?? 0;
 
-  if (look.spray) {
+  if (look.leaf) {
+    paintWillowLeaf(ctx, look, ink);
+  } else if (look.spray) {
     const dots = 150;
     for (let i = 0; i < dots; i += 1) {
       const t = i / dots;
@@ -206,11 +309,18 @@ const previewSrc = computed(() => {
   const key = props.entry.presetId ?? "classic/pen";
   return renderPresetPreview(key);
 });
+
+/** Willow leaf thumbnails keep their drawn proportions instead of stretching flat. */
+const leafPreview = computed(() => {
+  const key = props.entry.presetId ?? "";
+  return PRESET_LOOK[key]?.leaf === true;
+});
 </script>
 
 <template>
   <img
     class="brush-library-stroke"
+    :class="{ 'is-leaf': leafPreview }"
     :src="previewSrc"
     alt=""
     aria-hidden="true"
