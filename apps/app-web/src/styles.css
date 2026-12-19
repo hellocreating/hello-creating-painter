@@ -3879,8 +3879,11 @@ html[data-debug="1"] .engine-switch {
   line-height: 1.6;
 }
 
-.settings-section-title + .settings-section-text + .settings-section-title {
-  margin-top: 22px;
+/* A later function block in the same settings page starts after a divider. */
+.settings-body .settings-section-title:not(:first-child) {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ui-line);
 }
 
 .settings-field {
