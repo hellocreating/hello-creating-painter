@@ -4807,6 +4807,29 @@ html[data-chrome="float"] #mobileQuickShapeBtn,
 html[data-handset="1"] #mobileAngleSnapBtn,
 html[data-chrome="float"] #mobileAngleSnapBtn {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-hit-touch);
+  height: var(--ui-hit-touch);
+  min-height: var(--ui-hit-touch);
+  padding: 0;
+}
+
+html[data-handset="1"] #mobileQuickShapeBtn .tool-lucide-icon svg,
+html[data-chrome="float"] #mobileQuickShapeBtn .tool-lucide-icon svg,
+html[data-handset="1"] #mobileAngleSnapBtn .tool-lucide-icon svg,
+html[data-chrome="float"] #mobileAngleSnapBtn .tool-lucide-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+html[data-platform="android"] #mobileQuickShapeBtn,
+html[data-platform="android"] #mobileAngleSnapBtn,
+html[data-platform="harmony"] #mobileQuickShapeBtn,
+html[data-platform="harmony"] #mobileAngleSnapBtn {
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
 }
 
 .angle-snap-btn[aria-pressed="true"],

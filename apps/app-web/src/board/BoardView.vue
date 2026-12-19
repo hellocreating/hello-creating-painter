@@ -226,8 +226,9 @@ defineExpose({ rootEl });
               class="ws-btn angle-snap-btn"
               aria-pressed="true"
               aria-label="停笔成型"
+              data-tooltip="停笔成型"
             >
-              停笔成型
+              <span v-html="iconHtml('quick_shape')"></span>
             </button>
             <button
               type="button"
@@ -235,8 +236,9 @@ defineExpose({ rootEl });
               class="ws-btn angle-snap-btn"
               aria-pressed="true"
               aria-label="角度吸附"
+              data-tooltip="角度吸附"
             >
-              角度吸附
+              <span v-html="iconHtml('angle_snap')"></span>
             </button>
           </div>
         </aside>
