@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * recent strip, trash and multi-select. Visual classes match the old DOM
  * gallery so styles.css keeps working unchanged.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   ALLOW_CROSS_FOLDER_COVER,
   DEFAULT_FOLDER_ID,
@@ -27,7 +27,8 @@ import { CANVAS_CHOICE_OPEN_FILE, pickCanvasSize } from "../ui/canvas-size-dialo
 import { askText } from "../ui/text-dialog";
 import { iconHtml } from "../icons";
 import SettingsDialog from "../ui/SettingsDialog.vue";
-import { restoreGalleryBackground } from "./gallery-background";
+import { applyDocumentBackground, restoreGalleryBackground } from "./gallery-background";
+import { backgroundPickActive, endBackgroundPick } from "./gallery-background-pick";
 import type { GalleryOpenRequest } from "./open-request";
 
 const props = defineProps<{ library: GalleryLibrary }>();
@@ -117,8 +118,12 @@ async function refresh(): Promise<void> {
   covers.value = nextCovers;
 }
 
-/** Switches folders, dropping any multi-selection. */
+/** Switches folders, dropping any multi-selection. Trash works cannot become the background. */
 function openFolder(id: string): void {
+  if (backgroundPickActive.value && id === TRASH_FOLDER_ID) {
+    notify("回收站里的作品不能设为背景", "info");
+    return;
+  }
   if (suppressFolderClick) {
     // The click that ends a long press must not also switch folders.
     suppressFolderClick = false;
@@ -158,7 +163,22 @@ function selectAllVisible(): void {
   selectionAnchorId = ids[0] ?? null;
 }
 
-/** Click on a document card: select in select mode, open otherwise. */
+/** Uses the clicked work as the gallery background and leaves pick mode. */
+async function pickBackground(doc: GalleryDocument): Promise<void> {
+  if (doc.folderId === TRASH_FOLDER_ID || inTrash.value) {
+    notify("回收站里的作品不能设为背景", "info");
+    return;
+  }
+  try {
+    await applyDocumentBackground(props.library, doc);
+    endBackgroundPick();
+    notify("已设为图库背景", "info");
+  } catch (error) {
+    notify(`导入失败：${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
+/** Click on a document card: pick a background, select, or open. */
 function openDocument(doc: GalleryDocument, event?: MouseEvent): void {
   if (suppressDocClick) {
     suppressDocClick = false;
@@ -166,6 +186,10 @@ function openDocument(doc: GalleryDocument, event?: MouseEvent): void {
   }
   if (suppressDocRenameClick) {
     suppressDocRenameClick = false;
+    return;
+  }
+  if (backgroundPickActive.value) {
+    void pickBackground(doc);
     return;
   }
   if (selectMode.value) {
@@ -181,8 +205,12 @@ function openDocument(doc: GalleryDocument, event?: MouseEvent): void {
   emit("open-board", { kind: "open", docId: doc.id });
 }
 
-/** Recent strip opens directly, but not while selecting. */
+/** Recent strip opens directly, or sets the background while picking. */
 function openRecent(doc: GalleryDocument): void {
+  if (backgroundPickActive.value) {
+    void pickBackground(doc);
+    return;
+  }
   if (selectMode.value) return;
   emit("open-board", { kind: "open", docId: doc.id });
 }
@@ -392,7 +420,7 @@ function cancelDocPress(): void {
 /** Long-press an artwork to rename it. Select mode keeps the press for 划选. */
 function onDocRenamePointerDown(event: PointerEvent, doc: GalleryDocument): void {
   onDocPointerDown(event, doc);
-  if (selectMode.value || inTrash.value || event.button !== 0) return;
+  if (backgroundPickActive.value || selectMode.value || inTrash.value || event.button !== 0) return;
   cancelDocPress();
   docPressOrigin = { x: event.clientX, y: event.clientY };
   docPressTimer = window.setTimeout(() => {
@@ -416,14 +444,15 @@ function onDocRenamePointerMove(event: PointerEvent): void {
 
 /** Desktop right-click renames an artwork. */
 function onDocContextMenu(event: MouseEvent, doc: GalleryDocument): void {
-  if (selectMode.value || inTrash.value) return;
+  if (backgroundPickActive.value || selectMode.value || inTrash.value) return;
   event.preventDefault();
   cancelDocPress();
   void renameDocumentFlow(doc);
 }
 
-/** Toggles multi-select mode. */
+/** Toggles multi-select mode. Background picking owns the next click, so selecting waits. */
 function toggleSelectMode(): void {
+  if (backgroundPickActive.value) return;
   selectMode.value = !selectMode.value;
   selectedIds.value = [];
   selectionAnchorId = null;
@@ -704,12 +733,32 @@ function thumbPaperStyle(doc: GalleryDocument): Record<string, string> {
   };
 }
 
+/** Escape leaves background picking without changing the stored image. */
+function onBackgroundPickKey(event: KeyboardEvent): void {
+  if (event.key === "Escape" && backgroundPickActive.value) endBackgroundPick();
+}
+
+/** Entering pick mode drops multi-select and leaves the trash, which cannot supply a background. */
+watch(backgroundPickActive, (active) => {
+  if (!active) return;
+  selectMode.value = false;
+  selectedIds.value = [];
+  selectionAnchorId = null;
+  if (currentFolderId.value === TRASH_FOLDER_ID) {
+    currentFolderId.value = DEFAULT_FOLDER_ID;
+    void refresh();
+  }
+});
+
 onMounted(() => {
   void refresh();
   void restoreGalleryBackground();
+  window.addEventListener("keydown", onBackgroundPickKey);
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onBackgroundPickKey);
+  endBackgroundPick();
   cancelFolderPress();
   cancelDocPress();
   endSelectDrag(false);
@@ -720,7 +769,7 @@ defineExpose({ refresh });
 </script>
 
 <template>
-  <div class="gallery-shell hcp-shell">
+  <div class="gallery-shell hcp-shell" :data-bg-picking="backgroundPickActive ? '1' : undefined">
     <header class="gallery-topbar">
       <div class="gallery-topbar-left">
         <h1>Hello Creating! Painter</h1>
@@ -841,6 +890,11 @@ defineExpose({ refresh });
         </div>
       </button>
     </div>
+    </div>
+
+    <div v-if="backgroundPickActive" class="gallery-bg-pick-bar">
+      <span>点一张作品作为图库背景</span>
+      <button type="button" class="ws-btn" @click="endBackgroundPick">取消</button>
     </div>
 
     <div class="gallery-selection-bar" :class="{ hidden: !selectionVisible }">

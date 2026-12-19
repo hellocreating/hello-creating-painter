@@ -78,6 +78,11 @@ function hide(): void {
   open.value = false;
 }
 
+/** Closes settings so the gallery page can be used to pick a background work. */
+function closeForGalleryPick(): void {
+  open.value = false;
+}
+
 /**
  * Enters layout-edit mode from the 布局 page. The board takes over with its
  * own banner and 完成 button, so the settings window closes first.
@@ -192,7 +197,7 @@ onBeforeUnmount(() => {
                 选择深色、浅色或跟随系统。默认深色；选择会记住，图库与画板共用。
               </p>
               <ThemeToggle />
-              <GalleryBackgroundSettings v-if="library" :library="library" />
+              <GalleryBackgroundSettings v-if="library" :library="library" @pick-from-gallery="closeForGalleryPick" />
               <template v-if="bridge && isDesktop">
                 <h3 class="settings-section-title">右键调色盘</h3>
                 <p class="settings-section-text">

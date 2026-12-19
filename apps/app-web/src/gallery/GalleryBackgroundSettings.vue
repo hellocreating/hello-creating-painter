@@ -10,8 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * clear it, and set brightness from 0 (plain gallery) to 100 (full image).
  */
 import { onMounted, ref } from "vue";
-import type { GalleryDocument, GalleryLibrary } from "@hcp/gallery";
-import { pickCover, type CoverItem } from "../ui/cover-dialog";
+import type { GalleryLibrary } from "@hcp/gallery";
 import { openDialog } from "../ui/dialog";
 import { notify } from "../ui/feedback";
 import {
@@ -22,8 +21,10 @@ import {
   saveGalleryBackground,
   showGalleryBackground,
 } from "./gallery-background";
+import { beginBackgroundPick } from "./gallery-background-pick";
 
 const props = defineProps<{ library: GalleryLibrary }>();
+const emit = defineEmits<{ (e: "pick-from-gallery"): void }>();
 
 const hasImage = ref(false);
 const brightness = ref(100);
@@ -49,20 +50,9 @@ async function commitImage(blob: Blob): Promise<void> {
   showGalleryBackground(prepared, nextBrightness);
 }
 
-/** Collects live gallery works that have a thumbnail, across every folder. */
-async function libraryItems(): Promise<{ items: CoverItem[]; urls: string[]; docs: GalleryDocument[] }> {
-  const docs: GalleryDocument[] = [];
-  for (const folder of props.library.listFolders()) {
-    docs.push(...props.library.listDocuments(folder.id));
-  }
-  const items: CoverItem[] = [];
-  const urls: string[] = [];
-  for (const doc of docs) {
-    const url = await props.library.thumbObjectUrl(doc);
-    if (url) urls.push(url);
-    items.push({ id: doc.id, title: doc.title, url });
-  }
-  return { items, urls, docs };
+/** True when at least one live gallery work can be chosen as the background. */
+function hasLiveDocuments(): boolean {
+  return props.library.listFolders().some((folder) => props.library.listDocuments(folder.id).length > 0);
 }
 
 /** Asks whether the background comes from the gallery or from a file. */
@@ -80,45 +70,22 @@ async function chooseSource(): Promise<"library" | "file" | null> {
   return null;
 }
 
-/** Opens the gallery thumbnail grid and stores the chosen preview as the background. */
-async function importFromLibrary(): Promise<void> {
-  const { items, urls, docs } = await libraryItems();
-  try {
-    if (!items.length) {
-      notify("图库里还没有作品，先新建或导入一张再设背景", "info");
-      return;
-    }
-    const choice = await pickCover({
-      title: "图库背景",
-      message: "选一张作品作为图库背景。",
-      items,
-      confirmLabel: "设为背景",
-    });
-    if (!choice || choice.kind !== "pick") return;
-    const doc = docs.find((entry) => entry.id === choice.id);
-    if (!doc) return;
-    const url = await props.library.thumbObjectUrl(doc);
-    if (!url) {
-      notify("这张作品没有预览，换一张再试", "warn");
-      return;
-    }
-    try {
-      const blob = await fetch(url).then((response) => response.blob());
-      await commitImage(blob);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  } finally {
-    for (const url of urls) URL.revokeObjectURL(url);
+/** Closes settings and lets the user click a work on the gallery page. */
+function importFromLibrary(): void {
+  if (!hasLiveDocuments()) {
+    notify("图库里还没有作品，先新建或导入一张再设背景", "info");
+    return;
   }
+  beginBackgroundPick();
+  emit("pick-from-gallery");
 }
 
-/** Starts the import flow: source choice, then gallery grid or the system picker. */
+/** Starts the import flow: source choice, then the gallery page or the system picker. */
 async function onImportClick(): Promise<void> {
   try {
     const source = await chooseSource();
     if (source === "library") {
-      await importFromLibrary();
+      importFromLibrary();
       return;
     }
     if (source === "file") fileInput.value?.click();

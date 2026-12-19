@@ -2600,7 +2600,8 @@ html[data-chrome="float"] {
   color: var(--ui-muted);
 }
 
-.gallery-selection-bar {
+.gallery-selection-bar,
+.gallery-bg-pick-bar {
   position: fixed;
   left: 50%;
   bottom: calc(16px + env(safe-area-inset-bottom));
@@ -2613,6 +2614,12 @@ html[data-chrome="float"] {
   border: 1px solid var(--ui-line);
   z-index: var(--ui-z-float);
   font-size: var(--ui-font-sm);
+}
+
+/* While picking a background, a work click sets the image instead of opening the board. */
+.gallery-shell[data-bg-picking="1"] .gallery-doc-card,
+.gallery-shell[data-bg-picking="1"] .gallery-recent-card {
+  cursor: pointer;
 }
 
 .gallery-bottombar {
@@ -2659,7 +2666,8 @@ html[data-handset="1"] .gallery-doc-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-html[data-chrome="float"] .gallery-selection-bar {
+html[data-chrome="float"] .gallery-selection-bar,
+html[data-chrome="float"] .gallery-bg-pick-bar {
   bottom: calc(80px + env(safe-area-inset-bottom));
 }
 

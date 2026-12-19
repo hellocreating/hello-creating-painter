@@ -8,6 +8,8 @@
  * image as stored; 0 hides it and leaves the ordinary gallery background.
  */
 
+import type { GalleryDocument, GalleryLibrary } from "@hcp/gallery";
+
 const DB_NAME = "hcp-gallery-background";
 const STORE = "background";
 const RECORD_KEY = "current";
@@ -148,6 +150,28 @@ export function showGalleryBackground(blob: Blob | null, brightness: number): vo
   }
   objectUrl = URL.createObjectURL(blob);
   applyGalleryBackground(objectUrl, brightness);
+}
+
+/**
+ * Stores a gallery work's thumbnail as the background. Keeps the current
+ * brightness when a background is already saved; a first pick starts at 100.
+ */
+export async function applyDocumentBackground(
+  library: GalleryLibrary,
+  doc: GalleryDocument,
+): Promise<void> {
+  const url = await library.thumbObjectUrl(doc);
+  if (!url) throw new Error("这张作品没有预览，换一张再试");
+  try {
+    const blob = await fetch(url).then((response) => response.blob());
+    const prepared = await prepareBackgroundBlob(blob);
+    const saved = await loadGalleryBackground();
+    const brightness = saved ? saved.brightness : 100;
+    await saveGalleryBackground({ blob: prepared, brightness });
+    showGalleryBackground(prepared, brightness);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** Loads the saved background and paints it. Safe to call when the gallery mounts. */
