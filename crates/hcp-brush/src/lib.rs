@@ -32,6 +32,58 @@ pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 pub use surface::DirtyRect;
 
+/// Rasterizes one willow preset along `path` into a transparent RGBA buffer.
+///
+/// The path is closed back to its first point, the same region a finished willow
+/// stroke fills. Returns `None` when the preset is not a willow region, the
+/// buffer is empty, or the path cannot form a region. Paper grain uses the
+/// preset's built-in map; a missing map paints the region without tooth.
+pub fn paint_willow_preview(
+    preset_id: &str,
+    width: u32,
+    height: u32,
+    path: &[(f32, f32)],
+    color: [u8; 4],
+) -> Option<Vec<u8>> {
+    let style = presets::willow_leaf_style(preset_id)?;
+    if width == 0 || height == 0 || path.len() < 2 {
+        return None;
+    }
+    let expected = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    let mut pixels = vec![0u8; expected];
+    let points: Vec<willow::LeafPoint> = path
+        .iter()
+        .map(|&(x, y)| willow::LeafPoint { x, y })
+        .collect();
+    let grain = willow_preview_grain(preset_id, style);
+    willow::paint_leaf_color(
+        &mut pixels,
+        width,
+        height,
+        &points,
+        color,
+        style,
+        grain.as_ref(),
+        false,
+    )?;
+    Some(pixels)
+}
+
+/// Built-in grain for a willow preview. `None` when the preset has no tooth.
+fn willow_preview_grain(preset_id: &str, style: willow::LeafStyle) -> Option<GrainBinding> {
+    if !style.grain {
+        return None;
+    }
+    let (grain_id, scale, strength) = presets::preset_grain_spec(preset_id)?;
+    Some(GrainBinding {
+        map: builtin_grain(grain_id)?,
+        scale,
+        strength,
+    })
+}
+
 /// Covers a disk in a straight-RGBA buffer. `erase` clears alpha inside the disk.
 pub fn stamp_disk(
     pixels: &mut [u8],

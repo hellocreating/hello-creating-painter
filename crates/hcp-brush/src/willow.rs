@@ -504,6 +504,35 @@ mod tests {
     }
 
     #[test]
+    fn s_path_bulges_away_from_the_closing_line() {
+        let mut path = Vec::new();
+        for i in 0..48 {
+            let t = i as f32 / 47.0;
+            path.push(LeafPoint {
+                x: 16.0 + t * 188.0,
+                y: 44.0 + (t * std::f32::consts::PI * 2.0).sin() * 22.0,
+            });
+        }
+        let mut pixels = vec![0u8; 220 * 88 * 4];
+        let style = leaf_style("classic/willow").unwrap();
+        paint_leaf_color(
+            &mut pixels,
+            220,
+            88,
+            &path,
+            [255, 255, 255, 255],
+            style,
+            None,
+            false,
+        );
+        // Left lobe hangs below the closing line; the right lobe rises above it.
+        assert!(inked(&pixels, 220, 63, 56), "left lobe should fill below the midline");
+        assert!(!inked(&pixels, 220, 63, 28), "left lobe should stay off the upper side");
+        assert!(inked(&pixels, 220, 157, 32), "right lobe should fill above the midline");
+        assert!(!inked(&pixels, 220, 157, 60), "right lobe should stay off the lower side");
+    }
+
+    #[test]
     fn c_path_fills_the_inside_and_draws_the_closing_edge() {
         let mut pixels = vec![0u8; 140 * 110 * 4];
         let style = leaf_style("classic/willow").unwrap();

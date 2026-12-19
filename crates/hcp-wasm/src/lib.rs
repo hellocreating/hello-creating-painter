@@ -415,6 +415,32 @@ mod bind {
         session.quick_shape_cancel()
     }
 
+    /// Paints a willow library thumbnail. Does not read or change the open document.
+    ///
+    /// `path_xy` is interleaved `x, y` samples. The returned buffer is straight
+    /// RGBA, or empty when the preset is not a willow region.
+    #[wasm_bindgen]
+    pub fn core_willow_preview(
+        preset_id: &str,
+        width: u32,
+        height: u32,
+        path_xy: &[f32],
+        red: u8,
+        green: u8,
+        blue: u8,
+        alpha: u8,
+    ) -> Vec<u8> {
+        if path_xy.len() < 4 || path_xy.len() % 2 != 0 {
+            return Vec::new();
+        }
+        let mut path = Vec::with_capacity(path_xy.len() / 2);
+        for pair in path_xy.chunks_exact(2) {
+            path.push((pair[0], pair[1]));
+        }
+        hcp_brush::paint_willow_preview(preset_id, width, height, &path, [red, green, blue, alpha])
+            .unwrap_or_default()
+    }
+
     /// Feeds one pointer sample. `phase` is 0 begin, 1 move, 2 end, 3 cancel.
     /// `dtime` is seconds; `xtilt` / `ytilt` use libmypaint's -1..1 range.
     /// `red2..alpha2` is the gradient end color (ignored by other tools).
