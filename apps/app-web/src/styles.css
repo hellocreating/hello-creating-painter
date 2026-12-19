@@ -4929,7 +4929,9 @@ html[data-handset="1"] #dockLeft #chromeShelfMount {
   overflow-y: auto;
 }
 
-.so-virtual {
+/* 必须压过 collab-workspace 的 `.room-screen button` 圆角，否则粗细/不透明度仍是方钮。 */
+.room-screen button.so-virtual,
+button.so-virtual {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -4939,7 +4941,7 @@ html[data-handset="1"] #dockLeft #chromeShelfMount {
   margin: 0;
   padding: 0;
   border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-card);
+  border-radius: 50%;
   background: var(--ui-panel-2);
   color: var(--ui-text);
   touch-action: none;
