@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use crate::feel::{FeelConfig, StrokeFeel};
 use crate::grain::{builtin_grain, GrainBinding, GrainMap};
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
-use crate::presets::preset_grain_spec;
+use crate::presets::{preset_grain_spec, preset_taper_floor};
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
 use crate::{flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
@@ -149,6 +149,8 @@ struct StrokeRuntime {
     bounds: Option<DirtyRect>,
     /// Per-stroke feel pipeline (position smoothing, pressure smoothing, taper).
     feel: StrokeFeel,
+    /// Feel sliders from the shell, before any preset taper floor is applied.
+    user_feel: FeelConfig,
     /// True once at least one dab landed on the open surface during this stroke.
     painted_any: bool,
     /// Active preset id (`classic/pen`, …) so custom grain overrides rebind live.
@@ -182,6 +184,7 @@ impl StrokeRuntime {
             hardness_override: None,
             bounds: None,
             feel: StrokeFeel::default(),
+            user_feel: FeelConfig::default(),
             painted_any: false,
             active_preset_id: "classic/pen".to_string(),
             custom_grains: HashMap::new(),
@@ -361,6 +364,7 @@ impl Session {
                 self.stroke.install(brush);
                 self.stroke.active_preset_id = other.to_string();
                 self.stroke.bind_grain_for(other);
+                self.apply_feel();
                 true
             }
         }
@@ -386,7 +390,21 @@ impl Session {
     }
 
     /// Updates stroke feel settings (position smoothing, pressure smoothing, taper).
+    ///
+    /// Willow presets raise start and end taper to their own floor. Switching back
+    /// to another brush restores the sliders the shell last sent.
     pub fn set_feel(&mut self, config: FeelConfig) {
+        self.stroke.user_feel = config.sanitized();
+        self.apply_feel();
+    }
+
+    /// Applies the shell feel, then lifts taper for presets that require a leaf tip.
+    fn apply_feel(&mut self) {
+        let mut config = self.stroke.user_feel;
+        if let Some((start, end)) = preset_taper_floor(&self.stroke.active_preset_id) {
+            config.start_taper = config.start_taper.max(start);
+            config.end_taper = config.end_taper.max(end);
+        }
         self.stroke.feel.set_config(config);
     }
 

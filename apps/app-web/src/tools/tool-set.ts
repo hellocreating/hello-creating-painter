@@ -87,6 +87,14 @@ const PRESET_ICONS: Record<string, ToolIconMeta> = {
   "core.brush.blender_soft": { icon: "droplet", svgHtml: SVG_DROPLET },
   "core.brush.marker": { icon: "border_color", svgHtml: SVG_HIGHLIGHTER },
   "core.brush.calligraphy": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.willow": { icon: "edit", svgHtml: SVG_PEN },
+  "core.brush.willow_edge": { icon: "edit", svgHtml: SVG_PEN },
+  "core.brush.willow_fine": { icon: "edit", svgHtml: SVG_PEN },
+  "core.brush.willow_dual": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.willow_texture": { icon: "edit", svgHtml: SVG_PENCIL },
+  "core.brush.willow_blur": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.willow_overlay": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.willow_burst": { icon: "spray_can", svgHtml: SVG_SPRAY_CAN },
 };
 
 /**
@@ -120,6 +128,15 @@ export const BRUSH_PRESETS: BrushPreset[] = [
   // 马克与书法 (Marker & Calligraphy)
   { id: "core.brush.marker", label: "马克笔 · 吃压力", tool: "brush", presetId: "classic/marker", icon: "border_color" },
   { id: "core.brush.calligraphy", label: "毛笔", tool: "brush", presetId: "classic/calligraphy", icon: "brush" },
+  // 柳叶笔：普通笔刷，只出现在笔刷库分类里，不另占工具轨按钮。
+  { id: "core.brush.willow", label: "经典柳叶笔", tool: "brush", presetId: "classic/willow", icon: "edit" },
+  { id: "core.brush.willow_edge", label: "排边柳叶", tool: "brush", presetId: "classic/willow-edge", icon: "edit" },
+  { id: "core.brush.willow_fine", label: "细形叶", tool: "brush", presetId: "classic/willow-fine", icon: "edit" },
+  { id: "core.brush.willow_dual", label: "双色横版", tool: "brush", presetId: "classic/willow-dual", icon: "brush" },
+  { id: "core.brush.willow_texture", label: "纹理柳叶", tool: "brush", presetId: "classic/willow-texture", icon: "edit" },
+  { id: "core.brush.willow_blur", label: "模糊柳叶", tool: "brush", presetId: "classic/willow-blur", icon: "brush" },
+  { id: "core.brush.willow_overlay", label: "叠加描边", tool: "brush", presetId: "classic/willow-overlay", icon: "brush" },
+  { id: "core.brush.willow_burst", label: "放射对话组", tool: "brush", presetId: "classic/willow-burst", icon: "spray_can" },
 ];
 
 /** Built-in brush library categories (cannot be deleted, only hidden or reordered). */
@@ -182,6 +199,31 @@ export const BUILTIN_BRUSH_CATEGORIES: ReadonlyArray<BuiltinBrushCategoryDef> = 
     id: "marker_calligraphy",
     label: "马克与书法",
     defaultBrushIds: ["core.brush.marker", "core.brush.calligraphy"],
+  },
+  {
+    id: "willow_classic",
+    label: "经典柳叶笔",
+    defaultBrushIds: [
+      "core.brush.willow",
+      "core.brush.willow_edge",
+      "core.brush.willow_fine",
+      "core.brush.willow_dual",
+    ],
+  },
+  {
+    id: "willow_texture",
+    label: "纹理柳叶",
+    defaultBrushIds: ["core.brush.willow_texture", "core.brush.willow_overlay"],
+  },
+  {
+    id: "willow_blur",
+    label: "模糊柳叶",
+    defaultBrushIds: ["core.brush.willow_blur"],
+  },
+  {
+    id: "willow_burst",
+    label: "放射对话组",
+    defaultBrushIds: ["core.brush.willow_burst"],
   },
 ];
 

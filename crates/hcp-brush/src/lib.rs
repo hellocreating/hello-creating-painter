@@ -971,7 +971,7 @@ mod feel_regression {
 
     /// Every built-in preset must parse, load into `Session`, and paint visible pixels.
     #[test]
-    fn all_eighteen_builtin_presets_load_and_paint() {
+    fn all_builtin_presets_load_and_paint() {
         for &preset in ALL_BUILTIN_PRESET_IDS {
             assert!(load_preset(preset).is_some(), "missing preset {preset}");
             let mut session = Session::open(96, 48, [255, 255, 255]).unwrap();
@@ -991,6 +991,28 @@ mod feel_regression {
             let ink = ink_sum(&session.layer_rgba(&id).unwrap());
             assert!(ink > 50, "{preset} painted too little ink: {ink}");
         }
+    }
+
+    /// Classic willow keeps a thinner start than the stroke body at constant pressure.
+    #[test]
+    fn willow_stroke_starts_thinner_than_its_body() {
+        let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+        assert!(session.set_brush("classic/willow"));
+        let id = session.active_id().to_string();
+        session.stroke(mk_sample(Phase::Begin, 0.12, 0.5, 0.9, 22.0, 6.0));
+        for i in 1..=16 {
+            let x = 0.12 + 0.76 * (i as f32 / 16.0);
+            session.stroke(mk_sample(Phase::Move, x, 0.5, 0.9, 22.0, 0.016));
+        }
+        session.stroke(mk_sample(Phase::End, 0.88, 0.5, 0.9, 22.0, 0.016));
+        let layer = session.layer_rgba(&id).unwrap();
+        let start = col_width(&layer, 256, 128, 40);
+        let mid = col_width(&layer, 256, 128, 128);
+        assert!(start > 0 && mid > 0, "willow must paint: start {start} mid {mid}");
+        assert!(
+            start < mid,
+            "willow start should taper thinner than the body ({start} vs {mid})"
+        );
     }
 
     /// Flow airbrush must scale ink smoothly with stylus pressure while keeping soft buildup.
