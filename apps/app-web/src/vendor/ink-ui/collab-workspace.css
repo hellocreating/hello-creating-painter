@@ -1778,11 +1778,13 @@ body.is-dock-split-dragging * {
 }
 .popup-palette-tool-ring {
   display: block;
-  pointer-events: auto;
+  /* The ring SVG covers the center picker; only the tool wedges should catch the pointer. */
+  pointer-events: none;
 }
 .popup-palette-tool-seg {
   fill: transparent;
   cursor: pointer;
+  pointer-events: all;
 }
 .popup-palette-tool-seg:hover {
   fill: var(--ui-panel-3);
