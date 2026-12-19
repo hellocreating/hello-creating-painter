@@ -687,6 +687,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /**
    * Rebuilds layer preview PNGs only when pixels changed, the strip is visible,
    * and the user is neither mid-stroke nor in the foreground resume grace window.
+   * Also fills previews for paint layers that have never been the active row.
    */
   function scheduleLayerThumbs(): void {
     if (layerThumbIdle || !layerPixelsDirty) return;
@@ -705,8 +706,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const preview = (engine as { previewLayer?: (id: string, max: number) => Promise<string | null> }).previewLayer;
       void (async () => {
         if (preview) {
-          const id = engine.activeLayerId();
-          if (id) await preview.call(engine, id, 96);
+          const activeId = engine.activeLayerId();
+          const known = new Map(bridge.ui.layers.map((layer) => [layer.id, layer.thumbnail]));
+          // Refresh the active row, and fill any paint row that has never had a preview.
+          // A new work selects the empty layer, so the white base would otherwise stay blank.
+          for (const layer of engine.listLayers()) {
+            if (layer.kind === "group") continue;
+            if (layer.id !== activeId && known.get(layer.id)) continue;
+            const url = await preview.call(engine, layer.id, 96);
+            if (url) known.set(layer.id, url);
+          }
+          bridge.ui.layers = bridge.ui.layers.map((layer) => ({
+            ...layer,
+            thumbnail: known.get(layer.id) ?? layer.thumbnail,
+          }));
         }
         layerPixelsDirty = false;
         renderLayers({ thumbs: true });
