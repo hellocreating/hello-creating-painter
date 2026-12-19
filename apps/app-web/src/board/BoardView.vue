@@ -169,7 +169,7 @@ defineExpose({ rootEl });
           aria-label="停笔成型"
           data-tooltip="停笔成型"
         >
-          停笔成型
+          <span v-html="iconHtml('quick_shape')"></span>
         </button>
         <button
           type="button"
@@ -179,7 +179,7 @@ defineExpose({ rootEl });
           aria-label="角度吸附"
           data-tooltip="角度吸附"
         >
-          角度吸附
+          <span class="angle-snap-icon" v-html="iconHtml('lock')"></span>
         </button>
         <label class="ws-btn engine-switch">
           <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>

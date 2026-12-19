@@ -4858,9 +4858,21 @@ html[data-chrome="dock"] .so-toolbar {
 
 html[data-chrome="dock"] #quickShapeBtn,
 html[data-chrome="dock"] #angleSnapBtn {
-  display: flex;
-  width: max-content;
-  margin: 4px 10px 4px 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  margin: 4px 6px 4px 0;
+}
+
+html[data-chrome="dock"] #quickShapeBtn .tool-lucide-icon svg,
+html[data-chrome="dock"] #angleSnapBtn .tool-lucide-icon svg,
+html[data-chrome="dock"] #angleSnapBtn .angle-snap-icon svg {
+  width: 18px;
+  height: 18px;
 }
 
 html[data-handset="1"] #mobileQuickShapeBtn,

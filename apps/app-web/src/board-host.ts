@@ -2508,12 +2508,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
-  /** Keeps both angle-snap buttons pressed, and swaps the rail lock open or shut. */
+  /** Keeps both angle-snap buttons pressed, and swaps each lock icon open or shut. */
   function syncAngleSnapButtons(): void {
     const on = feelSettings.angleSnap;
     syncFeelButtons(on, ["#angleSnapBtn", "#mobileAngleSnapBtn"]);
-    const icon = root.querySelector<HTMLElement>("#mobileAngleSnapBtn .angle-snap-icon");
-    if (icon) setIcon(icon, on ? "lock" : "lock_open");
+    for (const icon of root.querySelectorAll<HTMLElement>("#angleSnapBtn .angle-snap-icon, #mobileAngleSnapBtn .angle-snap-icon")) {
+      setIcon(icon, on ? "lock" : "lock_open");
+    }
   }
 
   let snapRailTimer = 0;
