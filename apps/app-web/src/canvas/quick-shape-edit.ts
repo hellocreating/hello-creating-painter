@@ -86,11 +86,14 @@ export function createQuickShapeEdit(options: {
   commitStroke(): void;
 }): QuickShapeEditHandle {
   const { stage, surface, engine, commitStroke } = options;
-  const bar = stage.querySelector<HTMLElement>("#quickShapeBar");
-  const layer = surface.querySelector<HTMLElement>("#quickShapeLayer");
-  if (!bar || !layer) {
+  const barMount = stage.querySelector<HTMLElement>("#quickShapeBar");
+  const layerMount = surface.querySelector<HTMLElement>("#quickShapeLayer");
+  if (!barMount || !layerMount) {
     throw new Error("board markup missing quick shape edit mounts");
   }
+  // Nested painters run later, so keep the narrowed mounts in consts TypeScript still trusts.
+  const bar = barMount;
+  const layer = layerMount;
 
   let open = false;
   let editing = false;
@@ -221,19 +224,20 @@ export function createQuickShapeEdit(options: {
 
   /** Moves the grabbed node, or scales the shape from the outline drag. */
   function onLayerMove(event: PointerEvent): void {
-    if (!drag || !editing) return;
+    const current = drag;
+    if (!current || !editing) return;
     const point = surfacePoint(event);
-    if (drag.mode === "node") {
-      queueApply(JSON.stringify({ op: "node", index: drag.index, x: point.x, y: point.y }));
+    if (current.mode === "node") {
+      queueApply(JSON.stringify({ op: "node", index: current.index, x: point.x, y: point.y }));
       return;
     }
-    const dist = Math.hypot(point.x - drag.cx, point.y - drag.cy) || drag.startDist;
-    const factor = dist / drag.startDist;
-    const nodes = drag.nodes.map((node) => [
-      drag.cx + (node[0] - drag.cx) * factor,
-      drag.cy + (node[1] - drag.cy) * factor,
+    const dist = Math.hypot(point.x - current.cx, point.y - current.cy) || current.startDist;
+    const factor = dist / current.startDist;
+    const nodes = current.nodes.map((node) => [
+      current.cx + (node[0] - current.cx) * factor,
+      current.cy + (node[1] - current.cy) * factor,
     ]);
-    queueApply(JSON.stringify({ kind: drag.kind, nodes }));
+    queueApply(JSON.stringify({ kind: current.kind, nodes }));
   }
 
   /** Ends the current node or scale drag. */
