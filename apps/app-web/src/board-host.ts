@@ -2484,9 +2484,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (icon) setIcon(icon, on ? "lock" : "lock_open");
   }
 
-  /** Keeps both quick-shape buttons pressed when hold-to-shape is on. */
+  /** Keeps both quick-shape buttons pressed, and hides the rail angle-snap while hold-to-shape is off. */
   function syncQuickShapeButtons(): void {
-    syncFeelButtons(feelSettings.quickShape, ["#quickShapeBtn", "#mobileQuickShapeBtn"]);
+    const on = feelSettings.quickShape;
+    syncFeelButtons(on, ["#quickShapeBtn", "#mobileQuickShapeBtn"]);
+    const snap = root.querySelector<HTMLButtonElement>("#mobileAngleSnapBtn");
+    if (snap) snap.hidden = !on;
   }
 
   /** Flips the remembered angle snap and refreshes the drawing-chrome buttons. */

@@ -4836,6 +4836,12 @@ html[data-platform="harmony"] #mobileAngleSnapBtn {
   min-height: 48px;
 }
 
+/* 上面的 ID 规则把按钮设成 flex，会盖掉 hidden。停笔成型关闭时收起角度吸附，左栏跟着变短。 */
+html[data-handset="1"] #mobileAngleSnapBtn[hidden],
+html[data-chrome="float"] #mobileAngleSnapBtn[hidden] {
+  display: none;
+}
+
 .angle-snap-btn[aria-pressed="true"],
 .angle-snap-btn.is-on {
   color: var(--ui-accent);
