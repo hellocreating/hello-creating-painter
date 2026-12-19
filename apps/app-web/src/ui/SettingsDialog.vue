@@ -17,6 +17,7 @@ import PressureSettings from "../canvas/PressureSettings.vue";
 import ShortcutSettings from "./ShortcutSettings.vue";
 import { iconHtml } from "../icons";
 import ThemeToggle from "./ThemeToggle.vue";
+import AccentSettings from "./AccentSettings.vue";
 import { rotationSnapSettings } from "../canvas/rotation-snap";
 import { promptPwaInstall, pwaInstall } from "../pwa-install";
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
@@ -197,6 +198,7 @@ onBeforeUnmount(() => {
                 选择深色、浅色或跟随系统。默认深色；选择会记住，图库与画板共用。
               </p>
               <ThemeToggle />
+              <AccentSettings />
               <GalleryBackgroundSettings v-if="library" :library="library" @pick-from-gallery="closeForGalleryPick" />
               <template v-if="bridge && isDesktop">
                 <h3 class="settings-section-title">右键调色盘</h3>

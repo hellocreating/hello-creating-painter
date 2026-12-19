@@ -13,6 +13,7 @@
 
 import { isStatusDebugEnabled } from "./util/debug";
 import { applyShellScale, SHELL_LAYOUT_MIN_WIDTH_PX } from "./shell-scale";
+import { applyAccentColor } from "./ui/accent-color";
 
 /** Values written to `<html data-platform>`; matches the token overrides in ui-tokens.css. */
 export type ShellPlatform = "ios" | "android" | "harmony" | "desktop";
@@ -150,6 +151,9 @@ function applyResolvedTheme(theme: ResolvedTheme): void {
   root.style.colorScheme = theme;
   // Element Plus dark variables key off the `dark` class, not data-theme.
   root.classList.toggle("dark", theme === "dark");
+  // Custom impression color overrides both theme blues, and must be recomputed
+  // after the theme tokens change.
+  applyAccentColor();
 }
 
 /** Stops listening for OS theme flips. */

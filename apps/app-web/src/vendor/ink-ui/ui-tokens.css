@@ -63,6 +63,14 @@
   --ui-paper: #ffffff;
   /* 纸面上的墨色：笔刷预览环、白底缩略图上的描边（不随主题反色） */
   --ui-ink: #141414;
+  /* 界面里仍在用、原先写死的罩色和滑条色 */
+  --ui-wash: rgb(255 255 255 / 0.12);
+  --ui-label-scrim: rgb(0 0 0 / 0.45);
+  --ui-selection-shade: rgb(0 0 0 / 0.28);
+  --ui-modal-scrim: rgb(0 0 0 / 0.35);
+  --ui-channel-track: #333333;
+  --ui-channel-thumb: #e4e4e4;
+  --ui-slider-track: #5a5a5a;
 
   /* 字号阶梯（6 档，禁用 10px 以下） */
   --ui-font-xs: 11px;
@@ -177,6 +185,13 @@
 
   --ui-paper: #ffffff;
   --ui-ink: #1a1a1a;
+  --ui-wash: rgb(0 0 0 / 0.08);
+  --ui-label-scrim: rgb(0 0 0 / 0.45);
+  --ui-selection-shade: rgb(0 0 0 / 0.28);
+  --ui-modal-scrim: rgb(0 0 0 / 0.35);
+  --ui-channel-track: #d4d4d4;
+  --ui-channel-thumb: #ffffff;
+  --ui-slider-track: #c9c9c9;
 
   /* 浅色阴影必须收窄、降不透明度，否则变灰疙瘩 */
   --ui-shadow-1: 0 1px 2px rgb(0 0 0 / 0.08);

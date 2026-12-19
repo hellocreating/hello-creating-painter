@@ -113,7 +113,8 @@ function reportLive(raw: number): void {
 /** Resolves the accent color for canvas strokes (CSS vars do not paint on canvas). */
 function padInkColor(canvas: HTMLCanvasElement): string {
   const accent = getComputedStyle(canvas).getPropertyValue("--ui-accent").trim();
-  return accent || "#4c8bf5";
+  if (accent) return accent;
+  return getComputedStyle(document.documentElement).getPropertyValue("--ui-accent").trim();
 }
 
 /** Draws one dab on the scratch pad using the mapped pressure as stroke width. */

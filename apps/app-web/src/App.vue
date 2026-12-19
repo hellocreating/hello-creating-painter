@@ -195,7 +195,7 @@ onMounted(() => {
 <style scoped>
 .boot-error {
   margin: 24px;
-  color: #f2f2f2;
+  color: var(--ui-text);
 }
 .boot-retry {
   display: block;
@@ -203,8 +203,8 @@ onMounted(() => {
   padding: 6px 12px;
   border: 0;
   border-radius: 6px;
-  background: #3b82f6;
-  color: #fff;
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   cursor: pointer;
 }
 </style>

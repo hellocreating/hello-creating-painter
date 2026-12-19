@@ -975,14 +975,14 @@ body.is-dock-split-dragging * {
   background: transparent;
   border: 0;
   border-radius: 0;
-  box-shadow: inset 2px 0 0 #141414, inset -2px 0 0 #141414;
+  box-shadow: inset 2px 0 0 var(--ui-ink), inset -2px 0 0 var(--ui-ink);
 }
 .krita-picker .color-sv-cursor {
   width: 14px;
   height: 14px;
   background: transparent;
-  border: 2px solid #fff;
-  box-shadow: 0 0 0 1px #141414;
+  border: 2px solid var(--ui-paper);
+  box-shadow: 0 0 0 1px var(--ui-ink);
 }
 .krita-picker-history {
   /* Krita-style: clear + dense flush strip of equal squares, no gaps. */
@@ -1048,7 +1048,7 @@ body.is-dock-split-dragging * {
   margin: 0;
   border: 0;
   border-radius: 0;
-  background: #333;
+  background: var(--ui-channel-track);
   cursor: pointer;
 }
 /* Track and thumb share the same height so the handle fills the bar. */
@@ -1064,8 +1064,8 @@ body.is-dock-split-dragging * {
   width: 8px;
   height: 14px;
   margin: 0;
-  background: #e4e4e4;
-  border: 1px solid #141414;
+  background: var(--ui-channel-thumb);
+  border: 1px solid var(--ui-ink);
   border-radius: 1px;
   box-sizing: border-box;
 }
@@ -1078,8 +1078,8 @@ body.is-dock-split-dragging * {
 .krita-channel::-moz-range-thumb {
   width: 8px;
   height: 14px;
-  background: #e4e4e4;
-  border: 1px solid #141414;
+  background: var(--ui-channel-thumb);
+  border: 1px solid var(--ui-ink);
   border-radius: 1px;
   box-sizing: border-box;
 }
