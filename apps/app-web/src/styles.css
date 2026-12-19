@@ -2322,6 +2322,8 @@ html[data-chrome="float"] {
   gap: 6px;
   padding: 8px 12px;
   border: 1px solid var(--ui-line);
+  /* Same card radius as the gallery header actions and work thumbnails. */
+  border-radius: var(--ui-radius-card);
   background: var(--ui-panel-2);
   color: inherit;
   cursor: pointer;
