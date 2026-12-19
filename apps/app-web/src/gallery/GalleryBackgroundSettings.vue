@@ -7,27 +7,32 @@ SPDX-License-Identifier: MPL-2.0
 <script setup lang="ts">
 /**
  * Gallery appearance controls: import a background from the library or a file,
- * clear it, and set brightness from 0 (plain gallery) to 100 (full image).
+ * clear it, set brightness, scale it, and start moving it on the gallery page.
  */
 import { onMounted, ref } from "vue";
 import type { GalleryLibrary } from "@hcp/gallery";
 import { openDialog } from "../ui/dialog";
 import { notify } from "../ui/feedback";
 import {
+  clampBackgroundScale,
   clampBrightness,
   clearGalleryBackground,
+  getGalleryBackgroundPlacement,
   loadGalleryBackground,
   prepareBackgroundBlob,
   saveGalleryBackground,
+  saveGalleryBackgroundPlacement,
   showGalleryBackground,
 } from "./gallery-background";
+import { beginBackgroundAdjust } from "./gallery-background-adjust";
 import { beginBackgroundPick } from "./gallery-background-pick";
 
 const props = defineProps<{ library: GalleryLibrary }>();
-const emit = defineEmits<{ (e: "pick-from-gallery"): void }>();
+const emit = defineEmits<{ (e: "pick-from-gallery"): void; (e: "adjust-background"): void }>();
 
 const hasImage = ref(false);
 const brightness = ref(100);
+const scalePercent = ref(100);
 const fileInput = ref<HTMLInputElement | null>(null);
 let currentBlob: Blob | null = null;
 
@@ -37,17 +42,20 @@ async function syncFromStore(): Promise<void> {
   currentBlob = saved?.blob ?? null;
   hasImage.value = !!saved;
   brightness.value = saved?.brightness ?? 100;
+  scalePercent.value = Math.round((saved?.scale ?? 1) * 100);
 }
 
-/** Saves a new image at the current brightness and paints it immediately. */
+/** Saves a new image fitted to the page and paints it immediately. */
 async function commitImage(blob: Blob): Promise<void> {
   const prepared = await prepareBackgroundBlob(blob);
   const nextBrightness = hasImage.value ? brightness.value : 100;
-  await saveGalleryBackground({ blob: prepared, brightness: nextBrightness });
+  const placement = { scale: 1, offsetX: 0, offsetY: 0 };
+  await saveGalleryBackground({ blob: prepared, brightness: nextBrightness, ...placement });
   currentBlob = prepared;
   hasImage.value = true;
   brightness.value = nextBrightness;
-  showGalleryBackground(prepared, nextBrightness);
+  scalePercent.value = 100;
+  showGalleryBackground(prepared, nextBrightness, placement);
 }
 
 /** True when at least one live gallery work can be chosen as the background. */
@@ -115,8 +123,25 @@ async function onBrightnessInput(event: Event): Promise<void> {
   const next = clampBrightness(Number((event.target as HTMLInputElement).value));
   brightness.value = next;
   if (!currentBlob) return;
-  showGalleryBackground(currentBlob, next);
-  await saveGalleryBackground({ blob: currentBlob, brightness: next });
+  const placement = getGalleryBackgroundPlacement();
+  showGalleryBackground(currentBlob, next, placement);
+  await saveGalleryBackground({ blob: currentBlob, brightness: next, ...placement });
+}
+
+/** Scales the background. 100 fits it inside the page and can leave margins. */
+async function onScaleInput(event: Event): Promise<void> {
+  const next = clampBackgroundScale(Number((event.target as HTMLInputElement).value) / 100);
+  scalePercent.value = Math.round(next * 100);
+  if (!currentBlob) return;
+  const placement = { ...getGalleryBackgroundPlacement(), scale: next };
+  await saveGalleryBackgroundPlacement(placement);
+}
+
+/** Closes settings and lets the user drag the background on the gallery page. */
+function onAdjustClick(): void {
+  if (!hasImage.value) return;
+  beginBackgroundAdjust();
+  emit("adjust-background");
 }
 
 /** Removes the background image and returns the gallery to its plain background. */
@@ -125,6 +150,7 @@ async function onClear(): Promise<void> {
   currentBlob = null;
   hasImage.value = false;
   brightness.value = 100;
+  scalePercent.value = 100;
   showGalleryBackground(null, 100);
 }
 
@@ -138,11 +164,12 @@ onMounted(() => {
 <template>
   <h3 class="settings-section-title">图库背景</h3>
   <p class="settings-section-text">
-    导入一张作品或图片作为图库背景。亮度 100 是原图，0 与没有背景图时相同。
+    导入一张作品或图片作为图库背景。背景按比例完整放入页面，可以留白，也可以缩放和移动。亮度 100 是原图，0 与没有背景图时相同。
   </p>
   <div class="gallery-bg-actions">
     <button type="button" class="ui-btn is-primary" @click="onImportClick">导入</button>
     <button v-if="hasImage" type="button" class="ui-btn" @click="onClear">清除</button>
+    <button v-if="hasImage" type="button" class="ui-btn" @click="onAdjustClick">移动背景</button>
   </div>
   <label class="settings-field gallery-bg-brightness">
     <span class="settings-field-label">背景亮度</span>
@@ -157,6 +184,20 @@ onMounted(() => {
       @input="onBrightnessInput"
     />
     <span class="gallery-bg-brightness-value">{{ brightness }}</span>
+  </label>
+  <label class="settings-field gallery-bg-brightness">
+    <span class="settings-field-label">背景缩放</span>
+    <input
+      type="range"
+      min="25"
+      max="400"
+      step="1"
+      :value="scalePercent"
+      :disabled="!hasImage"
+      aria-label="背景缩放"
+      @input="onScaleInput"
+    />
+    <span class="gallery-bg-brightness-value">{{ scalePercent }}</span>
   </label>
   <input
     ref="fileInput"

@@ -27,7 +27,15 @@ import { CANVAS_CHOICE_OPEN_FILE, pickCanvasSize } from "../ui/canvas-size-dialo
 import { askText } from "../ui/text-dialog";
 import { iconHtml } from "../icons";
 import SettingsDialog from "../ui/SettingsDialog.vue";
-import { applyDocumentBackground, restoreGalleryBackground } from "./gallery-background";
+import {
+  applyDocumentBackground,
+  clampBackgroundScale,
+  getGalleryBackgroundPlacement,
+  previewGalleryBackgroundPlacement,
+  restoreGalleryBackground,
+  saveGalleryBackgroundPlacement,
+} from "./gallery-background";
+import { backgroundAdjustActive, endBackgroundAdjust } from "./gallery-background-adjust";
 import { backgroundPickActive, endBackgroundPick } from "./gallery-background-pick";
 import type { GalleryOpenRequest } from "./open-request";
 
@@ -59,6 +67,10 @@ const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
 /** Card where a shift-click range starts. */
 let selectionAnchorId: string | null = null;
+/** Scale shown on the background placement bar, as a percent. */
+const adjustScalePercent = ref(100);
+/** Active background drag, or null when the pointer is up. */
+let adjustDrag: { pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null = null;
 
 const inTrash = computed(() => currentFolderId.value === TRASH_FOLDER_ID);
 const selectionVisible = computed(() => selectMode.value);
@@ -733,9 +745,64 @@ function thumbPaperStyle(doc: GalleryDocument): Record<string, string> {
   };
 }
 
-/** Escape leaves background picking without changing the stored image. */
+/** Escape leaves background picking, or finishes background placement. */
 function onBackgroundPickKey(event: KeyboardEvent): void {
-  if (event.key === "Escape" && backgroundPickActive.value) endBackgroundPick();
+  if (event.key !== "Escape") return;
+  if (backgroundPickActive.value) endBackgroundPick();
+  if (backgroundAdjustActive.value) void finishBackgroundAdjust();
+}
+
+/** Starts a drag that moves the gallery background. */
+function onAdjustPointerDown(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  const placement = getGalleryBackgroundPlacement();
+  adjustDrag = {
+    pointerId: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    offsetX: placement.offsetX,
+    offsetY: placement.offsetY,
+  };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+/** Moves the background with the active drag. */
+function onAdjustPointerMove(event: PointerEvent): void {
+  if (!adjustDrag || event.pointerId !== adjustDrag.pointerId) return;
+  previewGalleryBackgroundPlacement({
+    ...getGalleryBackgroundPlacement(),
+    offsetX: adjustDrag.offsetX + (event.clientX - adjustDrag.x),
+    offsetY: adjustDrag.offsetY + (event.clientY - adjustDrag.y),
+  });
+}
+
+/** Saves the background position when the drag ends. */
+function onAdjustPointerUp(event: PointerEvent): void {
+  if (!adjustDrag || event.pointerId !== adjustDrag.pointerId) return;
+  adjustDrag = null;
+  void saveGalleryBackgroundPlacement(getGalleryBackgroundPlacement());
+}
+
+/** Wheel zoom while placing the background. */
+function onAdjustWheel(event: WheelEvent): void {
+  const placement = getGalleryBackgroundPlacement();
+  const next = clampBackgroundScale(placement.scale + (event.deltaY < 0 ? 0.05 : -0.05));
+  adjustScalePercent.value = Math.round(next * 100);
+  void saveGalleryBackgroundPlacement({ ...placement, scale: next });
+}
+
+/** Scale slider on the placement bar. */
+function onAdjustScaleInput(event: Event): void {
+  const next = clampBackgroundScale(Number((event.target as HTMLInputElement).value) / 100);
+  adjustScalePercent.value = Math.round(next * 100);
+  void saveGalleryBackgroundPlacement({ ...getGalleryBackgroundPlacement(), scale: next });
+}
+
+/** Saves the current placement and leaves background adjustment. */
+async function finishBackgroundAdjust(): Promise<void> {
+  adjustDrag = null;
+  await saveGalleryBackgroundPlacement(getGalleryBackgroundPlacement());
+  endBackgroundAdjust();
 }
 
 /** Entering pick mode drops multi-select and leaves the trash, which cannot supply a background. */
@@ -750,6 +817,15 @@ watch(backgroundPickActive, (active) => {
   }
 });
 
+/** Placement mode shows the current scale and drops multi-select. */
+watch(backgroundAdjustActive, (active) => {
+  if (!active) return;
+  selectMode.value = false;
+  selectedIds.value = [];
+  selectionAnchorId = null;
+  adjustScalePercent.value = Math.round(getGalleryBackgroundPlacement().scale * 100);
+});
+
 onMounted(() => {
   void refresh();
   void restoreGalleryBackground();
@@ -759,6 +835,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onBackgroundPickKey);
   endBackgroundPick();
+  if (backgroundAdjustActive.value) void finishBackgroundAdjust();
   cancelFolderPress();
   cancelDocPress();
   endSelectDrag(false);
@@ -772,6 +849,7 @@ defineExpose({ refresh });
   <div
     class="gallery-shell hcp-shell"
     :data-bg-picking="backgroundPickActive ? '1' : undefined"
+    :data-bg-adjusting="backgroundAdjustActive ? '1' : undefined"
     :data-selecting="selectMode ? '1' : undefined"
   >
     <header class="gallery-topbar">
@@ -899,6 +977,33 @@ defineExpose({ refresh });
     <div v-if="backgroundPickActive" class="gallery-bg-pick-bar">
       <span>点一张作品作为图库背景</span>
       <button type="button" class="ws-btn" @click="endBackgroundPick">取消</button>
+    </div>
+
+    <div
+      v-if="backgroundAdjustActive"
+      class="gallery-bg-adjust-layer"
+      @pointerdown="onAdjustPointerDown"
+      @pointermove="onAdjustPointerMove"
+      @pointerup="onAdjustPointerUp"
+      @pointercancel="onAdjustPointerUp"
+      @wheel.prevent="onAdjustWheel"
+    ></div>
+    <div v-if="backgroundAdjustActive" class="gallery-bg-pick-bar gallery-bg-adjust-bar">
+      <span>拖动移动背景，滚轮缩放</span>
+      <label class="gallery-bg-adjust-scale">
+        <span>缩放</span>
+        <input
+          type="range"
+          min="25"
+          max="400"
+          step="1"
+          :value="adjustScalePercent"
+          aria-label="背景缩放"
+          @input="onAdjustScaleInput"
+        />
+        <span>{{ adjustScalePercent }}</span>
+      </label>
+      <button type="button" class="ws-btn" @click="finishBackgroundAdjust">完成</button>
     </div>
 
     <div class="gallery-selection-bar" :class="{ hidden: !selectionVisible }">

@@ -199,7 +199,12 @@ onBeforeUnmount(() => {
               </p>
               <ThemeToggle />
               <AccentSettings :bridge="bridge" />
-              <GalleryBackgroundSettings v-if="library" :library="library" @pick-from-gallery="closeForGalleryPick" />
+              <GalleryBackgroundSettings
+                v-if="library"
+                :library="library"
+                @pick-from-gallery="closeForGalleryPick"
+                @adjust-background="closeForGalleryPick"
+              />
               <template v-if="bridge && isDesktop">
                 <h3 class="settings-section-title">右键调色盘</h3>
                 <p class="settings-section-text">
