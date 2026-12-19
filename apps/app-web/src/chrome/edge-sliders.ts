@@ -6,7 +6,8 @@
  * Size and opacity chrome for the board.
  *
  * Dock shows a compact horizontal bar under the top bar. Float chrome uses two
- * buttons: drag up/down to change the value, tap to open a precise slider.
+ * buttons at the foot of the left rail: drag up/down to change the value, tap
+ * to open a precise slider.
  * Both skins write the same brush size and opacity the host already owns.
  */
 

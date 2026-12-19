@@ -200,7 +200,34 @@ defineExpose({ rootEl });
         <aside id="dockLeft" data-dock-slot="left">
           <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
+          <!-- Float S/O stay inside the left rail, under the tools. -->
+          <div id="soFloat" class="so-float">
+            <button type="button" class="so-virtual" data-so="size" aria-label="粗细">
+              <span class="so-virtual-mark" aria-hidden="true">S</span>
+              <span class="so-virtual-value" data-so-value>8</span>
+            </button>
+            <button type="button" class="so-virtual" data-so="opacity" aria-label="不透明度">
+              <span class="so-virtual-mark" aria-hidden="true">O</span>
+              <span class="so-virtual-value" data-so-value>100%</span>
+            </button>
+            <button
+              type="button"
+              id="mobileAngleSnapBtn"
+              class="ws-btn angle-snap-btn"
+              aria-pressed="true"
+              aria-label="角度吸附"
+            >
+              角度吸附
+            </button>
+          </div>
         </aside>
+
+        <!-- Precise slider stays outside the frosted rail so overflow and backdrop-filter cannot clip or shift it. -->
+        <div id="soPrecise" class="so-precise" hidden>
+          <span data-so-precise-label>粗细</span>
+          <input type="range" data-so-precise-range min="0" max="1000" step="1" aria-label="粗细" />
+          <input type="number" data-so-precise-num min="1" max="128" step="1" aria-label="精确数值" />
+        </div>
 
         <div id="dockCenter" data-dock-slot="center">
           <CanvasCorners :bridge="bridge" />
@@ -364,32 +391,6 @@ defineExpose({ rootEl });
         </aside>
 
         <MobileLayers :bridge="bridge" />
-
-        <!-- Float S/O sits outside the tool scroller so a collapsed rail still leaves both buttons. -->
-        <div id="soFloat" class="so-float">
-          <button type="button" class="so-virtual" data-so="size" aria-label="粗细">
-            <span class="so-virtual-mark" aria-hidden="true">S</span>
-            <span class="so-virtual-value" data-so-value>8</span>
-          </button>
-          <button type="button" class="so-virtual" data-so="opacity" aria-label="不透明度">
-            <span class="so-virtual-mark" aria-hidden="true">O</span>
-            <span class="so-virtual-value" data-so-value>100%</span>
-          </button>
-          <button
-            type="button"
-            id="mobileAngleSnapBtn"
-            class="ws-btn angle-snap-btn"
-            aria-pressed="true"
-            aria-label="角度吸附"
-          >
-            角度吸附
-          </button>
-          <div id="soPrecise" class="so-precise" hidden>
-            <span data-so-precise-label>粗细</span>
-            <input type="range" data-so-precise-range min="0" max="1000" step="1" aria-label="粗细" />
-            <input type="number" data-so-precise-num min="1" max="128" step="1" aria-label="精确数值" />
-          </div>
-        </div>
 
         <div id="mobileSizeBar" class="mobile-size-bar">
           <input id="handsetBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
