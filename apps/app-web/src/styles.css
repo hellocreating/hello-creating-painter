@@ -2452,6 +2452,21 @@ html[data-chrome="float"] {
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
 }
 
+/* Select mode and background picking turn the folder strip into a solid blue bar. */
+.gallery-shell[data-selecting="1"] .gallery-folder-strip,
+.gallery-shell[data-bg-picking="1"] .gallery-folder-strip {
+  background: var(--ui-accent);
+  border-bottom-color: var(--ui-accent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.gallery-shell[data-selecting="1"] .gallery-folder-chip.is-active,
+.gallery-shell[data-bg-picking="1"] .gallery-folder-chip.is-active {
+  border-color: var(--ui-on-accent);
+  box-shadow: inset 0 0 0 1px var(--ui-on-accent);
+}
+
 /* 文件夹封面（Sketchbook 式分类封面）：chip 左侧小方图替代文件夹图标。 */
 .gallery-folder-cover {
   width: 22px;

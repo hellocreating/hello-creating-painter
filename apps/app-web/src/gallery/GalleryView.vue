@@ -769,7 +769,11 @@ defineExpose({ refresh });
 </script>
 
 <template>
-  <div class="gallery-shell hcp-shell" :data-bg-picking="backgroundPickActive ? '1' : undefined">
+  <div
+    class="gallery-shell hcp-shell"
+    :data-bg-picking="backgroundPickActive ? '1' : undefined"
+    :data-selecting="selectMode ? '1' : undefined"
+  >
     <header class="gallery-topbar">
       <div class="gallery-topbar-left">
         <h1>Hello Creating! Painter</h1>
