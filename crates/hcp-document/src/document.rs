@@ -316,6 +316,23 @@ impl Document {
         Ok(doc)
     }
 
+    /// New painting: transparent paper, a white `图层 1`, and an empty `图层 2` selected.
+    /// The white fill is the starting state, so it is not an undo step.
+    pub fn new_painting(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
+        let mut doc = Self::new(width, height, [paper[0], paper[1], paper[2], 0])?;
+        let white = [255u8, 255, 255, 255];
+        if let Some(layer) = doc.layers.first_mut() {
+            let pixels = Arc::make_mut(&mut layer.pixels);
+            for pixel in pixels.chunks_exact_mut(4) {
+                pixel.copy_from_slice(&white);
+            }
+        }
+        let id = doc.alloc_id();
+        doc.layers.push(doc.blank_layer(id, "图层 2"));
+        doc.active = 1;
+        Ok(doc)
+    }
+
     /// Current history revision (`0` at initial blank / newly imported canvas).
     pub fn current_rev(&self) -> u64 {
         self.current_rev
@@ -360,7 +377,7 @@ impl Document {
         self.height
     }
 
-    /// Opaque paper color under the layer stack.
+    /// Paper color under the layer stack. Alpha `0` leaves the composite transparent.
     pub fn paper(&self) -> [u8; 4] {
         self.paper
     }
@@ -3024,5 +3041,23 @@ mod tests {
         assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
         assert!(document.undo().is_some());
         assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
+    }
+
+    #[test]
+    fn new_painting_starts_with_white_fill_and_selects_the_empty_layer() {
+        let mut document = Document::new_painting(2, 2, [255, 255, 255]).unwrap();
+        let layers = document.layers();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].name, "图层 1");
+        assert_eq!(layers[1].name, "图层 2");
+        assert_eq!(document.active_id(), layers[1].id);
+        assert_eq!(document.paper()[3], 0);
+        assert_eq!(&document.composite().bytes[0..4], &[255, 255, 255, 255]);
+        assert!(document.undo().is_none());
+
+        let white = layers[0].id.clone();
+        assert!(document.set_visible(&white, false));
+        assert_eq!(&document.composite().bytes[0..4], &[0, 0, 0, 0]);
+        assert_eq!(document.composite_rect(0, 0, 2, 2)[3], 0);
     }
 }

@@ -333,17 +333,13 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     if (docW < 1 || docH < 1) return;
     const sx = overviewCanvas.width / docW;
     const sy = overviewCanvas.height / docH;
-    overviewCtx.drawImage(
-      entry.canvas,
-      0,
-      0,
-      entry.width,
-      entry.height,
-      entry.x * sx,
-      entry.y * sy,
-      entry.width * sx,
-      entry.height * sy,
-    );
+    const dx = entry.x * sx;
+    const dy = entry.y * sy;
+    const dw = entry.width * sx;
+    const dh = entry.height * sy;
+    // Transparent tile pixels must replace the previous overview, not sit on top of it.
+    overviewCtx.clearRect(dx, dy, dw, dh);
+    overviewCtx.drawImage(entry.canvas, 0, 0, entry.width, entry.height, dx, dy, dw, dh);
   }
 
   /**
@@ -491,6 +487,40 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
    * Strokes one-screen-pixel dividers on document pixel edges.
    * `scale` is already applied by the caller, so line width is `1 / scale`.
    */
+  /**
+   * Paints the transparency checker in document space, under the composited tiles.
+   * Cell size matches the 8px squares used on `#drawCanvas`.
+   */
+  function paintCheckerboard(
+    ctx: CanvasRenderingContext2D,
+    host: HTMLCanvasElement,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+  ): void {
+    const style = getComputedStyle(host);
+    const light = style.getPropertyValue("--ui-checker-bg").trim() || style.backgroundColor;
+    const dark = style.getPropertyValue("--ui-checker").trim() || light;
+    const cell = 8;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.fillStyle = light;
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = dark;
+    const x1 = x + w;
+    const y1 = y + h;
+    for (let cy = Math.floor(y / cell) * cell; cy < y1; cy += cell) {
+      for (let cx = Math.floor(x / cell) * cell; cx < x1; cx += cell) {
+        if (((cx / cell) + (cy / cell)) % 2 === 0) continue;
+        ctx.fillRect(cx, cy, cell, cell);
+      }
+    }
+    ctx.restore();
+  }
+
   function drawPixelGrid(
     ctx: CanvasRenderingContext2D,
     docW: number,
@@ -620,6 +650,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
 
       tileCtx!.imageSmoothingEnabled = view.scale < 2.5;
       if (visW > 0 && visH > 0) {
+        paintCheckerboard(tileCtx!, tileCanvas, visX0, visY0, visW, visH);
         if (overviewReady && overviewCanvas) {
           const sx = overviewCanvas.width / docW;
           const sy = overviewCanvas.height / docH;
@@ -634,15 +665,14 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
             visW,
             visH,
           );
-        } else {
-          tileCtx!.fillStyle = "#ffffff";
-          tileCtx!.fillRect(visX0, visY0, visW, visH);
         }
       }
 
       for (const coord of visible) {
         const entry = cache.get(tileKey(coord.tx, coord.ty));
         if (!entry) continue;
+        // Repaint the checker under the tile so transparent pixels replace a stale opaque overview.
+        paintCheckerboard(tileCtx!, tileCanvas, entry.x, entry.y, entry.width, entry.height);
         tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
       }
 

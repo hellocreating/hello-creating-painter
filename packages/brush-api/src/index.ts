@@ -271,6 +271,11 @@ export interface WebBrushEngineOptions extends BrushEngineOptions {
   canvas: HTMLCanvasElement;
   /** Skip presenting the initial blank paper frame when an existing project will be imported immediately. */
   deferInitialFrame?: boolean;
+  /**
+   * New painting stack: transparent paper, white fill layer, empty layer selected.
+   * Omitted keeps the legacy opaque-paper blank used by history replay of older works.
+   */
+  paintingStack?: boolean;
 }
 
 /**

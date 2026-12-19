@@ -15,6 +15,8 @@ export type TimelapseFrameBuildOptions = {
   width: number;
   height: number;
   background: string;
+  /** Replay a painting created with a transparent substrate and a white fill layer. */
+  paintingStack?: boolean;
   lines: HcpcanHistoryLine[];
   /** How many timelapse frames to keep. Omitted means keep every timelapse step. */
   frameCount?: number;
@@ -75,7 +77,13 @@ export async function buildTimelapseFrames(
   const work = document.createElement("canvas");
   work.width = width;
   work.height = height;
-  const engine = (await createCoreBrushEngine({ canvas: work, width, height, background })) as Awaited<
+  const engine = (await createCoreBrushEngine({
+    canvas: work,
+    width,
+    height,
+    background,
+    paintingStack: Boolean(options.paintingStack),
+  })) as Awaited<
     ReturnType<typeof createCoreBrushEngine>
   > & {
     whenIdle(): Promise<void>;

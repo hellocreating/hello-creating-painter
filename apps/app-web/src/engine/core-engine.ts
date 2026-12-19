@@ -41,6 +41,8 @@ import {
   core_layer_thumb,
   core_load_rgba,
   core_open,
+  core_open_painting,
+  core_paper_alpha,
   core_paper_hex,
   core_set_brush,
   core_set_feel,
@@ -189,6 +191,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private blitQueue: Presented[] = [];
   private blitRaf = 0;
   private paper: [number, number, number] = [255, 255, 255];
+  /** New paintings open with a transparent substrate and a white fill layer. */
+  private paintingStack = false;
   private undoLabel = "";
 
   private readonly canvas: HTMLCanvasElement;
@@ -278,10 +282,11 @@ class CoreBrushEngine implements WebBrushEngine {
     this.width = options.width || 1920;
     this.height = options.height || 1080;
     this.paper = parseHex(options.background || "#ffffff");
+    this.paintingStack = Boolean(options.paintingStack);
     this.canvas.width = this.width;
     this.canvas.height = this.height;
     if (!remote) {
-      if (!core_open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2])) {
+      if (!this.openSession()) {
         throw new Error("无法打开 Rust 画布");
       }
       this.pushTolerance();
@@ -304,6 +309,7 @@ class CoreBrushEngine implements WebBrushEngine {
       red: this.paper[0],
       green: this.paper[1],
       blue: this.paper[2],
+      painting: this.paintingStack,
     });
     if (!opened) throw new Error("无法打开 Rust 画布");
     await this.pushTolerance(true);
@@ -316,6 +322,24 @@ class CoreBrushEngine implements WebBrushEngine {
     if (!deferInitialFrame) await this.pullFrame();
   }
 
+  /** Opens the main-thread session as a new painting or as the legacy opaque blank. */
+  private openSession(): boolean {
+    const open = this.paintingStack ? core_open_painting : core_open;
+    return open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2]);
+  }
+
+  /**
+   * Paper alpha of the open document. `0` means the substrate is transparent,
+   * so hiding the white fill shows the checkerboard and PNG export keeps alpha.
+   */
+  async paperAlpha(): Promise<number> {
+    if (this.remote) {
+      const alpha = await this.post({ op: "paperAlpha" });
+      return typeof alpha === "number" ? alpha : 255;
+    }
+    return core_paper_alpha();
+  }
+
   /** Remembers the worker undo name so the toolbar does not read the empty main Session. */
   private async refreshUndoLabel(): Promise<void> {
     this.undoLabel = String((await this.post({ op: "undoLabel" })) ?? "");
@@ -325,7 +349,7 @@ class CoreBrushEngine implements WebBrushEngine {
   useMainThread(deferInitialFrame = false): void {
     this.remote = null;
     this.runtimeNote = "主线程";
-    if (!core_open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2])) {
+    if (!this.openSession()) {
       throw new Error("无法打开 Rust 画布");
     }
     this.pushTolerance();

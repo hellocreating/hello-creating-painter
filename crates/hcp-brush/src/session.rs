@@ -397,8 +397,18 @@ impl Session {
 
     /// Opens a blank document. `paper` is opaque RGB; alpha is forced to 255.
     pub fn open(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
+        Self::from_document(Document::new(width, height, [paper[0], paper[1], paper[2], 255])?)
+    }
+
+    /// Opens a new painting: transparent paper, white fill, empty layer selected.
+    pub fn open_painting(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
+        Self::from_document(Document::new_painting(width, height, paper)?)
+    }
+
+    /// Shared session shell around an already built document.
+    fn from_document(document: Document) -> Result<Self, &'static str> {
         Ok(Self {
-            document: Document::new(width, height, [paper[0], paper[1], paper[2], 255])?,
+            document,
             last: None,
             shape: None,
             select: None,

@@ -17,6 +17,8 @@ export type RunTimelapseExportOptions = {
   width: number;
   height: number;
   background: string;
+  /** Replay a painting whose substrate is transparent. */
+  paintingStack?: boolean;
   frameCount: number;
   mode: TimingMode;
   rate: number;
@@ -65,6 +67,7 @@ export async function runTimelapseExport(
     width,
     height,
     background,
+    paintingStack: options.paintingStack,
     lines,
     frameCount,
     onProgress: (done, total) => {

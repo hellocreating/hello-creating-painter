@@ -166,6 +166,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       width,
       height,
       background: "#ffffff",
+      paintingStack: true,
       deferInitialFrame: Boolean(options.openExisting),
     }),
     openStatePromise,
@@ -198,6 +199,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     stampVisibleLayers?(): boolean;
     deleteHiddenLayers?(): boolean;
     mergeSelectedLayers?(ids: string[]): boolean;
+    paperAlpha?(): Promise<number>;
     beginLayerFilter?(id: string): Promise<boolean>;
     previewLayerFilter?(payload: LayerFilterPayload): void;
     commitLayerFilter?(label: string): void;
@@ -2189,6 +2191,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         width,
         height,
         background: "#ffffff",
+        paintingStack: (await tiledCore.paperAlpha?.()) === 0,
         frameCount: settings.frameCount,
         mode: settings.mode,
         rate: settings.rate,
