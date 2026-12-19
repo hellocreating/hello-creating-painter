@@ -566,17 +566,33 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const studioMoreFold = root.querySelector<HTMLElement>("#studioMoreFold");
 
   /**
-   * Folds or unfolds the corner buttons stored behind the three-bar control.
-   * Closing also closes the settings sheet, which lives inside the fold.
+   * Opens or closes the small popup under the three-bar button.
+   * The popup holds settings, save, and back. Closing it also closes settings.
    */
   function setStudioMoreOpen(open: boolean): void {
-    studioCluster?.classList.toggle("is-more-open", open);
     studioMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
-    if (!studioMoreFold) return;
-    studioMoreFold.dataset.open = open ? "true" : "false";
-    studioMoreFold.setAttribute("aria-hidden", open ? "false" : "true");
-    studioMoreFold.toggleAttribute("inert", !open);
-    if (!open) setTopbarMoreOpen(false);
+    if (open) {
+      studioCluster?.classList.add("is-more-open");
+      if (!studioMoreFold) return;
+      studioMoreFold.setAttribute("aria-hidden", "false");
+      studioMoreFold.removeAttribute("inert");
+      setExpandOpen(studioMoreFold, true, "sheet");
+      return;
+    }
+    setTopbarMoreOpen(false);
+    if (!studioMoreFold) {
+      studioCluster?.classList.remove("is-more-open");
+      return;
+    }
+    setExpandOpen(studioMoreFold, false, "sheet", {
+      afterClosed: () => {
+        // Re-opened during leave — keep the cluster unclipped.
+        if (studioMoreFold.dataset.expand === "open") return;
+        studioMoreFold.setAttribute("aria-hidden", "true");
+        studioMoreFold.setAttribute("inert", "");
+        studioCluster?.classList.remove("is-more-open");
+      },
+    });
   }
 
   /**
@@ -2623,10 +2639,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   root.querySelector("#layoutEditDone")?.addEventListener("click", () => setLayoutEdit(false));
 
-  /** Opens or closes the three-bar fold that holds settings, save, and back. */
+  /** Opens or closes the popup under the three-bar button. */
   studioMoreBtn?.addEventListener("click", (event) => {
     event.stopPropagation();
-    setStudioMoreOpen(!(studioCluster?.classList.contains("is-more-open") ?? false));
+    setStudioMoreOpen(studioMoreBtn?.getAttribute("aria-expanded") !== "true");
   });
 
   /** Opens the float topbar menu that holds theme, fullscreen, and layout edit. */

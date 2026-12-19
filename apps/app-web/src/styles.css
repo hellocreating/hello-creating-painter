@@ -4433,30 +4433,50 @@ html[data-chrome="float"] .filled-bar.is-on {
   overflow: visible;
 }
 
-/* Three corner actions stay folded until the three-bar button opens them. */
-.studio-more-fold {
+/* Three-bar button anchors a small popup that drops below the corner cluster. */
+.studio-more {
+  position: relative;
+  display: inline-flex;
+}
+
+.studio-more-menu {
   display: flex;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 2;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+  padding: 8px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  box-shadow: var(--ui-shadow-2);
+  transform-origin: top right;
+}
+
+.studio-more-item {
+  display: inline-flex;
   align-items: center;
-  max-width: 0;
-  opacity: 0;
-  overflow: hidden;
-  pointer-events: none;
-  transition:
-    max-width var(--ui-dur-slow) var(--ui-ease),
-    opacity var(--ui-dur-slow) var(--ui-ease);
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
 }
 
-.studio-more-fold[data-open="true"] {
-  max-width: 104px;
-  opacity: 1;
-  overflow: visible;
-  pointer-events: auto;
+/* Settings sheet opens beside the popup so it does not cover save and back. */
+.studio-more-menu .topbar-more {
+  display: flex;
+  width: 100%;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .studio-more-fold {
-    transition: none;
-  }
+.studio-more-menu .topbar-more-menu,
+html[data-chrome="float"] .studio-more-menu .topbar-more-menu {
+  top: 0;
+  right: calc(100% + 8px);
+  border-radius: var(--ui-radius-card);
 }
 
 /* Dock chrome already lists layers in the right pane; the corner button is the float-sheet trigger. */
