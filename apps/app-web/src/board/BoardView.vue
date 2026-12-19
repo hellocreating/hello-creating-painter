@@ -268,32 +268,16 @@ defineExpose({ rootEl });
                 <span v-html="iconHtml('menu')"></span>
               </button>
               <div id="studioMoreFold" class="studio-more-menu ui-expand is-sheet" data-expand="closed" aria-hidden="true" inert>
-                <div class="topbar-more">
-                  <button
-                    type="button"
-                    id="topbarMoreBtn"
-                    class="ws-btn studio-more-item topbar-more-btn"
-                    data-tooltip="设置"
-                    aria-label="设置"
-                    aria-haspopup="true"
-                    aria-expanded="false"
-                    aria-controls="topbarMoreMenu"
-                  >
-                    <span v-html="iconHtml('settings')"></span><span>设置</span>
-                  </button>
-                  <div id="topbarMoreMenu" class="topbar-more-menu ui-expand is-sheet" data-expand="closed">
-                    <button type="button" id="uiToggleBtn" class="ws-btn ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
-                      <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
-                    </button>
-                    <button type="button" id="exportBtn" class="ws-btn" data-tooltip="选择格式并下载当前作品" aria-label="导出">
-                      <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出</span>
-                    </button>
-                    <button type="button" id="timelapseExportBtn" class="ws-btn" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
-                      <span class="ws-btn-icon" v-html="iconHtml('movie')"></span><span>延时摄影</span>
-                    </button>
-                    <SettingsDialog :bridge="bridge" />
-                  </div>
-                </div>
+                <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
+                  <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
+                </button>
+                <button type="button" id="exportBtn" class="ws-btn studio-more-item" data-tooltip="选择格式并下载当前作品" aria-label="导出">
+                  <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出</span>
+                </button>
+                <button type="button" id="timelapseExportBtn" class="ws-btn studio-more-item" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
+                  <span class="ws-btn-icon" v-html="iconHtml('movie')"></span><span>延时摄影</span>
+                </button>
+                <SettingsDialog :bridge="bridge" menu-item />
                 <button type="button" id="saveBtn" class="ws-btn studio-more-item" data-tooltip="保存" aria-label="保存">
                   <span v-html="iconHtml('save')"></span><span>保存</span>
                 </button>
