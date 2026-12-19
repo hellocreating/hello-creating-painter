@@ -2308,6 +2308,11 @@ html[data-chrome="float"] {
   overflow-x: auto;
 }
 
+/* Gallery header actions: rounded, matching the appearance controls. */
+.gallery-topbar-right .ws-btn {
+  border-radius: 8px;
+}
+
 /* Empty-trash is a destructive action: red type and border, filled when held or focused. */
 .gallery-topbar-right .ws-btn.ws-btn-danger {
   color: var(--ui-danger-strong);
