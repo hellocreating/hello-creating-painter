@@ -19,6 +19,7 @@ mod session;
 mod shape;
 mod surface;
 mod view_cmd;
+mod willow;
 
 pub use view_cmd::view_command;
 
@@ -994,26 +995,74 @@ mod feel_regression {
         }
     }
 
-    /// Classic willow keeps a thinner start than the stroke body at constant pressure.
+    /// Classic willow keeps a thinner start than the stroke body, and pressure does not change width.
     #[test]
     fn willow_stroke_starts_thinner_than_its_body() {
+        let paint = |pressure_at: fn(usize) -> f32| {
+            let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+            assert!(session.set_brush("classic/willow"));
+            let id = session.active_id().to_string();
+            session.stroke(mk_sample(Phase::Begin, 0.12, 0.5, pressure_at(0), 22.0, 6.0));
+            for i in 1..=16 {
+                let x = 0.12 + 0.76 * (i as f32 / 16.0);
+                session.stroke(mk_sample(Phase::Move, x, 0.5, pressure_at(i), 22.0, 0.016));
+            }
+            session.stroke(mk_sample(Phase::End, 0.88, 0.5, pressure_at(17), 22.0, 0.016));
+            session.layer_rgba(&id).unwrap()
+        };
+        let steady = paint(|_| 0.9);
+        let varied = paint(|i| if i % 2 == 0 { 0.25 } else { 0.95 });
+        let start = col_width(&steady, 256, 128, 40);
+        let mid = col_width(&steady, 256, 128, 128);
+        let end = col_width(&steady, 256, 128, 216);
+        assert!(start > 0 && mid > 0 && end > 0, "willow must paint: start {start} mid {mid} end {end}");
+        assert!(
+            start < mid && end < mid,
+            "willow tips should stay thinner than the body (start {start}, mid {mid}, end {end})"
+        );
+        assert_eq!(steady, varied, "leaf width must ignore stylus pressure");
+    }
+
+    /// While the pen is still down, moving on turns the previous tip into the belly.
+    #[test]
+    fn willow_live_stroke_thickens_the_previous_tip() {
         let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
         assert!(session.set_brush("classic/willow"));
         let id = session.active_id().to_string();
-        session.stroke(mk_sample(Phase::Begin, 0.12, 0.5, 0.9, 22.0, 6.0));
-        for i in 1..=16 {
-            let x = 0.12 + 0.76 * (i as f32 / 16.0);
-            session.stroke(mk_sample(Phase::Move, x, 0.5, 0.9, 22.0, 0.016));
+        session.stroke(mk_sample(Phase::Begin, 0.12, 0.5, 0.8, 22.0, 6.0));
+        for i in 1..=6 {
+            let x = 0.12 + 0.20 * (i as f32 / 6.0);
+            session.stroke(mk_sample(Phase::Move, x, 0.5, 0.8, 22.0, 0.016));
         }
-        session.stroke(mk_sample(Phase::End, 0.88, 0.5, 0.9, 22.0, 0.016));
-        let layer = session.layer_rgba(&id).unwrap();
-        let start = col_width(&layer, 256, 128, 40);
-        let mid = col_width(&layer, 256, 128, 128);
-        assert!(start > 0 && mid > 0, "willow must paint: start {start} mid {mid}");
+        let before = col_width(&session.layer_rgba(&id).unwrap(), 256, 128, 78);
+        for i in 1..=10 {
+            let x = 0.32 + 0.50 * (i as f32 / 10.0);
+            session.stroke(mk_sample(Phase::Move, x, 0.5, 0.8, 22.0, 0.016));
+        }
+        let after = col_width(&session.layer_rgba(&id).unwrap(), 256, 128, 78);
         assert!(
-            start < mid,
-            "willow start should taper thinner than the body ({start} vs {mid})"
+            after > before,
+            "continuing the stroke should thicken the old tip ({before} -> {after})"
         );
+        session.stroke(mk_sample(Phase::End, 0.82, 0.5, 0.8, 22.0, 0.016));
+        assert_eq!(session.undo_depth(), 1);
+    }
+
+    /// Radial burst still sizes itself from pressure, unlike the leaf ribbons.
+    #[test]
+    fn willow_burst_still_follows_pressure() {
+        let ink = |pressure: f32| {
+            let mut session = Session::open(128, 64, [255, 255, 255]).unwrap();
+            assert!(session.set_brush("classic/willow-burst"));
+            let id = session.active_id().to_string();
+            session.stroke(mk_sample(Phase::Begin, 0.2, 0.5, pressure, 22.0, 6.0));
+            session.stroke(mk_sample(Phase::Move, 0.8, 0.5, pressure, 22.0, 0.02));
+            session.stroke(mk_sample(Phase::End, 0.8, 0.5, pressure, 22.0, 0.016));
+            ink_sum(&session.layer_rgba(&id).unwrap())
+        };
+        let light = ink(0.2);
+        let heavy = ink(0.95);
+        assert!(heavy > light, "burst should still eat pressure ({light} vs {heavy})");
     }
 
     /// Flow airbrush must scale ink smoothly with stylus pressure while keeping soft buildup.

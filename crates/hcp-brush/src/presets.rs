@@ -66,18 +66,19 @@ pub fn preset_grain_spec(id: &str) -> Option<(&'static str, f32, f32)> {
     }
 }
 
+/// Leaf ribbon style for a preset that paints a fixed willow leaf.
+///
+/// Returns `None` for ordinary dab presets, including the radial burst.
+pub fn willow_leaf_style(id: &str) -> Option<crate::willow::LeafStyle> {
+    crate::willow::leaf_style(id)
+}
+
 /// Minimum start/end taper a preset keeps even when the global feel sliders are lower.
 ///
-/// Willow inking brushes force both ends toward a point. Other presets return `None`
-/// and keep the user's feel settings unchanged.
-pub fn preset_taper_floor(id: &str) -> Option<(f32, f32)> {
-    match id {
-        "classic/willow" | "classic/willow-edge" | "classic/willow-dual" | "classic/willow-texture"
-        | "classic/willow-overlay" => Some((0.86, 0.72)),
-        "classic/willow-fine" => Some((0.9, 0.78)),
-        "classic/willow-blur" => Some((0.7, 0.55)),
-        _ => None,
-    }
+/// Leaf ribbons build their own pointed tips, so they no longer raise this floor.
+/// Other presets return `None` and keep the user's feel settings unchanged.
+pub fn preset_taper_floor(_id: &str) -> Option<(f32, f32)> {
+    None
 }
 
 /// Loads a preset by the id the shell stores on a tool entry.
@@ -137,17 +138,17 @@ pub fn preset_eats(id: &str) -> &'static str {
         | "classic/chalk"
         | "classic/grain-spray"
         | "classic/canvas-dry"
-        | "classic/marker"
+        |         "classic/marker"
         | "classic/marker_fat"
         | "classic/brush"
-        | "classic/willow"
+        | "classic/willow-burst" => "吃压力",
+        "classic/willow"
         | "classic/willow-edge"
         | "classic/willow-fine"
         | "classic/willow-dual"
         | "classic/willow-texture"
         | "classic/willow-blur"
-        | "classic/willow-overlay"
-        | "classic/willow-burst" => "吃压力",
+        | "classic/willow-overlay" => "定宽",
         _ => "",
     }
 }
@@ -529,6 +530,9 @@ fn blender_soft_brush() -> Brush {
     brush
 }
 
+/// Dab fallback kept for library loading. The seven leaf presets paint a ribbon
+/// in `willow.rs`; this nib is what the radial burst still uses, and what a
+/// shell would see if it asked for the `.myb` without going through the session.
 /// Shared willow nib: hard ink, hairline at light pressure, full width when pressed.
 fn willow_base() -> Brush {
     let mut brush = hokusai::myb::from_str(PEN).expect("pen");

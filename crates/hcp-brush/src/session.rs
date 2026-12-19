@@ -21,7 +21,8 @@ use serde_json::{json, Value};
 use crate::feel::{FeelConfig, StrokeFeel};
 use crate::grain::{builtin_grain, GrainBinding, GrainMap};
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
-use crate::presets::{preset_grain_spec, preset_taper_floor};
+use crate::presets::{preset_grain_spec, preset_taper_floor, willow_leaf_style};
+use crate::willow::{self, LeafPoint};
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
 use crate::{flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
@@ -358,6 +359,12 @@ pub struct Session {
     quick_live: Option<QuickLive>,
     /// Union of pixels this open stroke has shown, kept after the host consumes dirty rects.
     quick_extent: Option<DirtyRect>,
+    /// Smoothed centerline of an open leaf stroke. Empty when the stroke is not a leaf.
+    willow_path: Vec<LeafPoint>,
+    /// Latest sample of the open leaf stroke, used for diameter and color.
+    willow_sample: Option<Sample>,
+    /// True while `stroke_many` is collecting leaf samples for one redraw.
+    willow_batch: bool,
 }
 
 impl Session {
@@ -411,14 +418,14 @@ impl Session {
 
     /// Updates stroke feel settings (position smoothing, pressure smoothing, taper).
     ///
-    /// Willow presets raise start and end taper to their own floor. Switching back
-    /// to another brush restores the sliders the shell last sent.
+    /// Leaf ribbons ignore these taper floors and shape both tips themselves.
+    /// Switching brushes restores the sliders the shell last sent.
     pub fn set_feel(&mut self, config: FeelConfig) {
         self.stroke.user_feel = config.sanitized();
         self.apply_feel();
     }
 
-    /// Applies the shell feel, then lifts taper for presets that require a leaf tip.
+    /// Applies the shell feel. A preset taper floor, if any, still raises the tips.
     fn apply_feel(&mut self) {
         let mut config = self.stroke.user_feel;
         if let Some((start, end)) = preset_taper_floor(&self.stroke.active_preset_id) {
@@ -460,6 +467,9 @@ impl Session {
             quick_samples: Vec::new(),
             quick_live: None,
             quick_extent: None,
+            willow_path: Vec::new(),
+            willow_sample: None,
+            willow_batch: false,
         })
     }
 
@@ -511,13 +521,21 @@ impl Session {
     }
 
     /// Feeds several samples in order. Brush dab spacing stays inside hokusai.
+    ///
+    /// A leaf stroke records every sample first and redraws the ribbon once at
+    /// the end of the batch, so a high-rate pen does not repaint per event.
     pub fn stroke_many(&mut self, samples: &[Sample]) -> bool {
         if samples.is_empty() {
             return false;
         }
         let mut ok = true;
+        self.willow_batch = true;
         for sample in samples {
             ok = self.stroke(*sample) && ok;
+        }
+        self.willow_batch = false;
+        if self.willow_sample.is_some() && self.quick_live.is_none() {
+            self.redraw_willow();
         }
         ok
     }
@@ -650,12 +668,29 @@ impl Session {
         if let Some(rect) = stale {
             self.push_report(rect);
         }
-        if !self.reopen_brush_surface(&sample) {
-            return false;
-        }
         let spacing = self.quick_spacing(sample.diameter);
         let path = crate::quick_shape::sample_shape(&shape, spacing);
         if path.len() < 2 {
+            return false;
+        }
+        if willow_leaf_style(&self.stroke.active_preset_id).is_some()
+            && !sample.erase
+            && matches!(sample.tool, Tool::Brush)
+        {
+            // Leaf presets redraw the recognized outline as one ribbon. Dab
+            // replay would put the round nib back after the hold.
+            self.willow_path = path
+                .iter()
+                .map(|point| LeafPoint {
+                    x: point.x,
+                    y: point.y,
+                })
+                .collect();
+            self.willow_sample = Some(sample);
+            self.stroke.feel.reset();
+            return self.redraw_willow();
+        }
+        if !self.reopen_brush_surface(&sample) {
             return false;
         }
         let sources = self.quick_samples.clone();
@@ -771,6 +806,9 @@ impl Session {
         self.quick_samples.clear();
         self.quick_live = None;
         self.quick_extent = None;
+        self.willow_path.clear();
+        self.willow_sample = None;
+        self.willow_batch = false;
         self.reports.clear();
         self.stroke.surface.clear();
         self.stroke.brush_state.reset();
@@ -789,6 +827,8 @@ impl Session {
         self.quick_samples.clear();
         self.quick_live = None;
         self.quick_extent = None;
+        self.willow_path.clear();
+        self.willow_sample = None;
         match sample.tool {
             Tool::Eyedropper => {
                 self.picked = self.sample_color(sample.x, sample.y);
@@ -853,8 +893,18 @@ impl Session {
         }
     }
 
+    /// True when the active preset paints a willow leaf instead of dabs.
+    fn willow_leaf_active(&self, sample: &Sample) -> bool {
+        !sample.erase
+            && matches!(sample.tool, Tool::Brush)
+            && willow_leaf_style(&self.stroke.active_preset_id).is_some()
+    }
+
     /// Starts a brush stroke, in the layer color buffer or in its mask.
     fn begin_brush(&mut self, sample: Sample) -> bool {
+        if self.willow_leaf_active(&sample) {
+            return self.begin_willow(sample);
+        }
         if !self.document.begin_stroke() {
             return false;
         }
@@ -931,6 +981,9 @@ impl Session {
         // A locked shape owns the stroke. Late freehand moves must not paint over it.
         if self.quick_live.is_some() {
             return true;
+        }
+        if self.willow_sample.is_some() {
+            return self.move_willow(sample);
         }
         if matches!(sample.tool, Tool::Brush | Tool::Eraser) || sample.erase {
             self.quick_samples.push(sample);
@@ -1010,8 +1063,13 @@ impl Session {
             self.stroke.style = None;
             self.painting_brush = false;
             self.quick_samples.clear();
+            self.willow_path.clear();
+            self.willow_sample = None;
             self.document.end_stroke();
             return true;
+        }
+        if self.willow_sample.is_some() {
+            return self.finish_willow(sample);
         }
         self.quick_samples.clear();
         if self.painting_brush || self.stroke.surface.target() != crate::surface::SurfaceTarget::Color {
@@ -1047,6 +1105,196 @@ impl Session {
         // document decide whether it adds an undo step.
         self.document.end_stroke();
         true
+    }
+
+    /// Opens a leaf stroke and records the first smoothed point.
+    fn begin_willow(&mut self, sample: Sample) -> bool {
+        if !self.document.begin_stroke() {
+            return false;
+        }
+        let (width, height) = self.size();
+        self.stroke.surface.clear();
+        self.stroke.bounds = None;
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
+        self.painting_brush = false;
+        let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+        let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+        let pt = self.stroke.feel.begin(x_px, y_px, 1.0, sample.dtime.max(5.001));
+        self.willow_path.clear();
+        self.willow_path.push(LeafPoint { x: pt.x, y: pt.y });
+        self.willow_sample = Some(sample);
+        self.last = Some((sample.x, sample.y));
+        self.quick_samples.push(sample);
+        if !self.willow_batch {
+            self.redraw_willow();
+        }
+        true
+    }
+
+    /// Appends one smoothed point. Pressure is ignored; the size slider sets width.
+    fn move_willow(&mut self, sample: Sample) -> bool {
+        let (width, height) = self.size();
+        let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+        let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+        let dt = if sample.dtime <= 0.0 { 0.0001 } else { sample.dtime };
+        let pt = self
+            .stroke
+            .feel
+            .move_to(x_px, y_px, 1.0, sample.diameter, dt);
+        if self
+            .willow_path
+            .last()
+            .is_none_or(|prev| (prev.x - pt.x).hypot(prev.y - pt.y) >= 0.35)
+        {
+            self.willow_path.push(LeafPoint { x: pt.x, y: pt.y });
+        }
+        self.willow_sample = Some(sample);
+        self.quick_samples.push(sample);
+        self.last = Some((sample.x, sample.y));
+        if !self.willow_batch {
+            self.redraw_willow();
+        }
+        true
+    }
+
+    /// Draws the final leaf, including the pen-up point, then commits one undo step.
+    fn finish_willow(&mut self, sample: Sample) -> bool {
+        let (width, height) = self.size();
+        let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
+        let y_px = sample.y.clamp(0.0, 1.0) * height as f32;
+        if self
+            .willow_path
+            .last()
+            .is_none_or(|prev| (prev.x - x_px).hypot(prev.y - y_px) >= 0.2)
+        {
+            self.willow_path.push(LeafPoint { x: x_px, y: y_px });
+        }
+        self.willow_sample = Some(sample);
+        self.redraw_willow();
+        self.quick_samples.clear();
+        self.willow_path.clear();
+        self.willow_sample = None;
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
+        self.document.end_stroke();
+        true
+    }
+
+    /// Restores the previous leaf rectangle from the stroke base and paints the current path.
+    fn redraw_willow(&mut self) -> bool {
+        let Some(sample) = self.willow_sample else {
+            return false;
+        };
+        let Some(style) = willow_leaf_style(&self.stroke.active_preset_id) else {
+            return false;
+        };
+        let diameter = willow::leaf_diameter(style, sample.diameter);
+        let stale = self.quick_extent;
+        if let Some(rect) = stale {
+            self.restore_stroke_rect(rect);
+            self.push_report(rect);
+        }
+        let path = self.willow_path.clone();
+        let grain = self.leaf_grain(style);
+        let painted = if self.document.writes_mask() {
+            let reveal = false;
+            let mut touched = None;
+            self.document.paint_mask_unclipped(|mask, w, h| {
+                touched = willow::paint_leaf_mask(
+                    mask,
+                    w,
+                    h,
+                    &path,
+                    diameter,
+                    style,
+                    grain.as_ref(),
+                    reveal,
+                );
+            });
+            if let Some(rect) = touched {
+                self.document
+                    .clip_open_mask(Some((rect.x, rect.y, rect.width, rect.height)));
+            }
+            touched
+        } else {
+            let mut touched = None;
+            self.document.paint_unclipped(|pixels, w, h| {
+                touched = willow::paint_leaf_color(
+                    pixels,
+                    w,
+                    h,
+                    &path,
+                    diameter,
+                    sample.color,
+                    style,
+                    grain.as_ref(),
+                );
+            });
+            if let Some(rect) = touched {
+                self.document
+                    .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+            }
+            touched
+        };
+        if let Some(rect) = painted {
+            self.stroke.painted_any = true;
+            self.push_report(rect);
+        }
+        painted.is_some()
+    }
+
+    /// Grain binding for a leaf preset, if that preset uses paper tooth.
+    fn leaf_grain(&self, style: willow::LeafStyle) -> Option<GrainBinding> {
+        if !style.grain {
+            return None;
+        }
+        let preset_id = self.stroke.active_preset_id.as_str();
+        let override_key = format!("preset:{preset_id}");
+        if let Some(map) = self.stroke.custom_grains.get(&override_key) {
+            return Some(GrainBinding {
+                map: map.clone(),
+                scale: 1.0,
+                strength: 0.60,
+            });
+        }
+        let (grain_id, scale, strength) = preset_grain_spec(preset_id)?;
+        let map = self
+            .stroke
+            .custom_grains
+            .get(grain_id)
+            .cloned()
+            .or_else(|| builtin_grain(grain_id))?;
+        Some(GrainBinding {
+            map,
+            scale,
+            strength,
+        })
+    }
+
+    /// Copies one rectangle of the stroke base back onto the open layer or mask.
+    fn restore_stroke_rect(&mut self, rect: DirtyRect) {
+        let Some(clipped) = rect.clamp_to(self.size().0, self.size().1) else {
+            return;
+        };
+        if self.document.writes_mask() {
+            let Some(base) = self.document.stroke_base_mask().map(|mask| mask.to_vec()) else {
+                return;
+            };
+            let width = self.size().0;
+            self.document.paint_mask_unclipped(|mask, _, _| {
+                copy_mask_rect(mask, &base, width, clipped);
+            });
+            return;
+        }
+        let Some(base) = self.document.stroke_base_pixels().map(|pixels| pixels.to_vec()) else {
+            return;
+        };
+        let width = self.size().0;
+        self.document.paint_unclipped(|pixels, _, _| {
+            let patch = copy_rect_out(&base, width, clipped);
+            copy_rect_in(pixels, width, clipped, &patch);
+        });
     }
 
     /// Flushes deferred tiles, catches up tracking lag, and stamps a tap dot if
@@ -1878,6 +2126,19 @@ fn parse_filter_op(command: &Value) -> Option<FilterOp> {
     }
 }
 
+/// Copies one mask rectangle from the stroke base back onto the open mask.
+fn copy_mask_rect(mask: &mut [u8], base: &[u8], doc_w: u32, rect: DirtyRect) {
+    let width = doc_w as usize;
+    for row in 0..rect.height as usize {
+        let y = rect.y as usize + row;
+        let start = y * width + rect.x as usize;
+        let end = start + rect.width as usize;
+        if end <= mask.len() && end <= base.len() {
+            mask[start..end].copy_from_slice(&base[start..end]);
+        }
+    }
+}
+
 /// Pressure and tilt of the freehand stroke at arc-length fraction `frac`.
 ///
 /// Mouse samples with pressure at or below zero replay as the default 0.5.
@@ -1958,6 +2219,39 @@ mod quick_shape_session_tests {
         assert_eq!(session.undo_depth(), 1);
         assert!(session.undo());
         assert_eq!(session.frame(), before);
+    }
+
+    #[test]
+    fn willow_quick_shape_redraws_a_leaf_not_a_round_dab() {
+        let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+        assert!(session.set_brush("classic/willow"));
+        let id = session.active_id().to_string();
+        let mut begin = dab(Phase::Begin, 0.15, 0.50);
+        begin.diameter = 22.0;
+        assert!(session.stroke(begin));
+        for i in 1..18 {
+            let t = i as f32 / 18.0;
+            let y = 0.50 + if i % 2 == 0 { 0.008 } else { -0.007 };
+            let mut mv = dab(Phase::Move, 0.15 + 0.7 * t, y);
+            mv.diameter = 22.0;
+            assert!(session.stroke(mv));
+        }
+        assert!(session.quick_shape_hold(true));
+        let layer = session.layer_rgba(&id).unwrap();
+        let start = (0..128)
+            .filter(|&y| layer[(y * 256 + 44) * 4 + 3] > 96)
+            .count();
+        let mid = (0..128)
+            .filter(|&y| layer[(y * 256 + 128) * 4 + 3] > 96)
+            .count();
+        assert!(
+            start > 0 && mid > start,
+            "shaped willow should stay a leaf (start {start}, mid {mid})"
+        );
+        let mut end = dab(Phase::End, 0.85, 0.50);
+        end.diameter = 22.0;
+        assert!(session.stroke(end));
+        assert_eq!(session.undo_depth(), 1);
     }
 
     #[test]
