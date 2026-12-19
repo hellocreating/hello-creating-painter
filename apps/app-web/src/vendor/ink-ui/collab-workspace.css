@@ -1718,7 +1718,9 @@ body.is-dock-split-dragging * {
 }
 .popup-palette-picker {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  z-index: 3;
+  /* Above the full-size tool ring so the center picker keeps the pointer even if the SVG hit hole fails. */
+  z-index: 5;
+  pointer-events: auto;
   overflow: visible;
 }
 .popup-palette-picker.is-picker-square {
@@ -1765,12 +1767,14 @@ body.is-dock-split-dragging * {
 .popup-palette-tools { z-index: 4; }
 .popup-palette-recent-ring {
   display: block;
-  pointer-events: auto;
+  /* The ring SVG covers the center picker; only the recent-color wedges should catch the pointer. */
+  pointer-events: none;
 }
 .popup-palette-recent-seg {
   stroke: var(--ui-scrim);
   stroke-width: 1;
   cursor: pointer;
+  pointer-events: all;
   transition: filter var(--ui-dur-fast) var(--ui-ease);
 }
 .popup-palette-recent-seg:hover {
@@ -1812,7 +1816,7 @@ body.is-dock-split-dragging * {
 .popup-palette-tool-icon { font-size: var(--ui-icon-lg); }
 /* 主/背景色：轮盘外独立层（不受 overflow 裁切），叠在轮盘左上 */
 .popup-palette-fg-bg {
-  position: absolute; left: 6px; top: 6px; z-index: 5;
+  position: absolute; left: 6px; top: 6px; z-index: 6;
   pointer-events: auto;
 }
 .popup-palette-fg-bg-inner { position: relative; width: 44px; height: 44px; }
