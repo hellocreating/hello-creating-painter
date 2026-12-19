@@ -2228,6 +2228,7 @@ html[data-chrome="float"] {
 
 /* —— Gallery shell —— */
 .gallery-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -2235,6 +2236,41 @@ html[data-chrome="float"] {
   padding: 0;
   background: var(--ui-bg);
   color: var(--ui-text);
+}
+
+/* Background image sits behind the gallery chrome. Opacity 0 matches the plain shell. */
+.gallery-shell.has-gallery-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--gallery-bg-image);
+  background-size: cover;
+  background-position: center;
+  opacity: var(--gallery-bg-opacity, 1);
+}
+
+.gallery-shell.has-gallery-bg > * {
+  position: relative;
+  z-index: 1;
+}
+
+.gallery-bg-actions {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.gallery-bg-brightness input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.gallery-bg-brightness-value {
+  width: 2.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .gallery-topbar {

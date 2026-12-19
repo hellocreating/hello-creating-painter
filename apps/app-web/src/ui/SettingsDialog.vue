@@ -21,6 +21,8 @@ import { rotationSnapSettings } from "../canvas/rotation-snap";
 import { promptPwaInstall, pwaInstall } from "../pwa-install";
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
 import type { BoardBridge } from "../board/board-ui";
+import type { GalleryLibrary } from "@hcp/gallery";
+import GalleryBackgroundSettings from "../gallery/GalleryBackgroundSettings.vue";
 import {
   POPUP_PICKER_SHAPES,
   popupShapeLabel,
@@ -30,7 +32,7 @@ import {
 type SettingsCategory = { id: string; label: string; icon: string };
 
 /** Board-only entries need the bridge; the gallery gets app-wide settings only. */
-const props = defineProps<{ bridge?: BoardBridge }>();
+const props = defineProps<{ bridge?: BoardBridge; library?: GalleryLibrary }>();
 
 /** True on desktop UA so phone/tablet settings stay shorter. */
 const isDesktop = computed(
@@ -70,8 +72,9 @@ function show(): void {
   open.value = true;
 }
 
-/** Closes the settings window. */
+/** Closes the settings window. A picker opened above it keeps the settings up until that picker closes. */
 function hide(): void {
+  if (document.querySelector(".ui-dialog-backdrop")) return;
   open.value = false;
 }
 
@@ -189,6 +192,7 @@ onBeforeUnmount(() => {
                 选择深色、浅色或跟随系统。默认深色；选择会记住，图库与画板共用。
               </p>
               <ThemeToggle />
+              <GalleryBackgroundSettings v-if="library" :library="library" />
               <template v-if="bridge && isDesktop">
                 <h3 class="settings-section-title">右键调色盘</h3>
                 <p class="settings-section-text">

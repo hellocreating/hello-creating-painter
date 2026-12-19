@@ -27,6 +27,7 @@ import { CANVAS_CHOICE_OPEN_FILE, pickCanvasSize } from "../ui/canvas-size-dialo
 import { askText } from "../ui/text-dialog";
 import { iconHtml } from "../icons";
 import SettingsDialog from "../ui/SettingsDialog.vue";
+import { restoreGalleryBackground } from "./gallery-background";
 import type { GalleryOpenRequest } from "./open-request";
 
 const props = defineProps<{ library: GalleryLibrary }>();
@@ -705,6 +706,7 @@ function thumbPaperStyle(doc: GalleryDocument): Record<string, string> {
 
 onMounted(() => {
   void refresh();
+  void restoreGalleryBackground();
 });
 
 onBeforeUnmount(() => {
@@ -725,7 +727,7 @@ defineExpose({ refresh });
         <p class="gallery-subtitle">图库</p>
       </div>
       <div class="gallery-topbar-right">
-        <SettingsDialog />
+        <SettingsDialog :library="library" />
         <button type="button" class="ws-btn" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
           <span class="ws-btn-icon" v-html="iconHtml('history')"></span><span>清除最近</span>
         </button>
