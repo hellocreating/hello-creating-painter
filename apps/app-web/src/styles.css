@@ -2209,6 +2209,11 @@ html[data-chrome="float"] {
   overflow-x: auto;
 }
 
+/* Gallery actions use the card radius. Board controls keep the square token. */
+.gallery-topbar-right .ws-btn {
+  border-radius: var(--ui-radius-card);
+}
+
 /* Empty-trash is a destructive action: red type and border, filled when held or focused. */
 .gallery-topbar-right .ws-btn.ws-btn-danger {
   color: var(--ui-danger-strong);
