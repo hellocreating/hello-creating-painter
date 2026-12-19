@@ -256,6 +256,31 @@ export class GalleryLibrary {
   }
 
   /**
+   * Renames a document in the library index. The board reads this title on the
+   * next open. Width and height stay as they are, because updateDocument writes
+   * both fields and would otherwise clear them.
+   */
+  async renameDocument(docId: string, name: string): Promise<GalleryDocument> {
+    const doc = this.getDocument(docId);
+    if (!doc || doc.folderId === TRASH_FOLDER_ID) {
+      throw new Error(`document not found: ${docId}`);
+    }
+    const title = name.trim();
+    if (!title) throw new Error("作品名不能为空");
+    const result = await this.transition({
+      op: "updateDocument",
+      docId: doc.id,
+      title,
+      width: doc.width,
+      height: doc.height,
+      now: new Date().toISOString(),
+      touchRecent: false,
+    });
+    if (!result.document) throw new Error(`document not found: ${docId}`);
+    return result.document;
+  }
+
+  /**
    * Sets or clears the folder's cover thumbnail.
    * Eligibility is decided by Rust from `ALLOW_CROSS_FOLDER_COVER`.
    */

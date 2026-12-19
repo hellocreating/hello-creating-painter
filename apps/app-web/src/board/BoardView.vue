@@ -36,7 +36,6 @@ import type { BoardBridge } from "./board-ui";
 
 const props = defineProps<{
   engineId: BrushEngineId;
-  docTitle: string;
   debugStatus: boolean;
   bridge: BoardBridge;
 }>();
@@ -159,44 +158,38 @@ defineExpose({ rootEl });
 <template>
   <div ref="rootEl" class="hcp-shell room-screen">
     <div class="collab-shell">
-      <header class="collab-topbar">
-        <div class="collab-topbar-left">
-          <h1 class="board-doc-title" data-doc-title title="点击重命名">{{ docTitle }}</h1>
-          <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
-        </div>
-        <div class="collab-topbar-right">
-          <label class="ws-btn engine-switch">
-            <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>
-            <span>引擎</span>
-            <select id="engineSelect" v-model="engineChoice" class="engine-select" aria-label="笔刷引擎">
-              <option value="core">core</option>
-              <option value="stub">stub</option>
-            </select>
-          </label>
-        </div>
-      </header>
-      <!-- Dock S/O: filled by edge-sliders from the saved hcp-so-bars slots. -->
-      <div id="soToolbar" class="so-toolbar" role="toolbar" aria-label="粗细和不透明度"></div>
-      <button
-        type="button"
-        id="quickShapeBtn"
-        class="ws-btn angle-snap-btn"
-        aria-pressed="true"
-        aria-label="停笔成型"
-        data-tooltip="停笔成型"
-      >
-        停笔成型
-      </button>
-      <button
-        type="button"
-        id="angleSnapBtn"
-        class="ws-btn angle-snap-btn"
-        aria-pressed="true"
-        aria-label="角度吸附"
-        data-tooltip="角度吸附"
-      >
-        角度吸附
-      </button>
+      <!-- Desktop only: brush size replaces the old title bar. Float chrome hides this strip. -->
+      <div class="board-toolstrip">
+        <div id="soToolbar" class="so-toolbar" role="toolbar" aria-label="粗细和不透明度"></div>
+        <button
+          type="button"
+          id="quickShapeBtn"
+          class="ws-btn angle-snap-btn"
+          aria-pressed="true"
+          aria-label="停笔成型"
+          data-tooltip="停笔成型"
+        >
+          停笔成型
+        </button>
+        <button
+          type="button"
+          id="angleSnapBtn"
+          class="ws-btn angle-snap-btn"
+          aria-pressed="true"
+          aria-label="角度吸附"
+          data-tooltip="角度吸附"
+        >
+          角度吸附
+        </button>
+        <label class="ws-btn engine-switch">
+          <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>
+          <span>引擎</span>
+          <select id="engineSelect" v-model="engineChoice" class="engine-select" aria-label="笔刷引擎">
+            <option value="core">core</option>
+            <option value="stub">stub</option>
+          </select>
+        </label>
+      </div>
       <div id="layoutEditBar" class="layout-edit-bar" :hidden="!bridge.ui.layoutEdit">
         <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。点画布三个角的按钮，可以填入撤销、重做或切换橡皮/笔。此状态下不能绘画。</p>
         <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
@@ -250,6 +243,7 @@ defineExpose({ rootEl });
         <div id="dockCenter" data-dock-slot="center">
           <CanvasCorners :bridge="bridge" />
           <div class="studio-cluster" id="studioCluster">
+            <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
             <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
               <span v-html="iconHtml('undo')"></span>
             </button>

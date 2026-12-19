@@ -1719,6 +1719,7 @@ html[data-chrome="float"] .layer-detail-slider {
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
 .hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
 .hcp-shell[data-ui-hidden="true"] .mobile-size-bar,
+.hcp-shell[data-ui-hidden="true"] .board-toolstrip,
 .hcp-shell[data-ui-hidden="true"] .so-toolbar,
 .hcp-shell[data-ui-hidden="true"] .so-float {
   opacity: 0;
@@ -2194,6 +2195,7 @@ html[data-chrome="float"] {
 .autosave-state {
   width: 7px;
   height: 7px;
+  margin: 0 6px;
   border-radius: 50%;
   flex: 0 0 auto;
   background: transparent;
@@ -4760,7 +4762,22 @@ html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
   font-size: var(--ui-font-xs);
 }
 
-/* Dock S/O bar sits under the title row. Hidden on float chrome. */
+/* Desktop brush strip replaces the old title row. Hidden on float chrome. */
+.board-toolstrip {
+  display: none;
+}
+
+html[data-chrome="dock"] .board-toolstrip {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+}
+
+/* Dock S/O bar sits in the top strip. Hidden on float chrome. */
 .so-toolbar {
   display: none;
   position: relative;
@@ -4776,6 +4793,11 @@ html[data-layout-edit="1"] .chrome-shelf-grid .chrome-row.is-drop-after::after {
 
 html[data-chrome="dock"] .so-toolbar {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: none;
+  background: transparent;
+  padding-left: 0;
 }
 
 /* Quick shape and angle snap sit with the size bar on desktop, and at the rail foot on float chrome. */
@@ -5074,6 +5096,7 @@ html[data-platform="harmony"] .so-virtual {
   transform: translate(-50%, -50%);
 }
 
+html[data-layout-edit="1"] .board-toolstrip,
 html[data-layout-edit="1"] .so-toolbar,
 html[data-layout-edit="1"] .so-float {
   pointer-events: none;

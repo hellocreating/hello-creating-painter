@@ -47,6 +47,14 @@ const importInput = ref<HTMLInputElement | null>(null);
 let suppressFolderClick = false;
 /** Blocks the click that ends a slide-select from toggling the last card. */
 let suppressDocClick = false;
+/** Blocks the click that ends a rename long-press from opening the board. */
+let suppressDocRenameClick = false;
+let docPressTimer = 0;
+let docPressOrigin: { x: number; y: number } | null = null;
+/** Long press on a folder chip opens its cover picker; on a card it renames. */
+const LONG_PRESS_MS = 500;
+/** Movement beyond this many pixels turns the press into a scroll/drag. */
+const LONG_PRESS_SLOP = 10;
 /** Card where a shift-click range starts. */
 let selectionAnchorId: string | null = null;
 
@@ -153,6 +161,10 @@ function selectAllVisible(): void {
 function openDocument(doc: GalleryDocument, event?: MouseEvent): void {
   if (suppressDocClick) {
     suppressDocClick = false;
+    return;
+  }
+  if (suppressDocRenameClick) {
+    suppressDocRenameClick = false;
     return;
   }
   if (selectMode.value) {
@@ -340,6 +352,73 @@ function onDocPointerDown(event: PointerEvent, doc: GalleryDocument): void {
   window.addEventListener("pointermove", onSelectPointerMove);
   window.addEventListener("pointerup", onSelectPointerUp);
   window.addEventListener("pointercancel", onSelectPointerUp);
+}
+
+/** Asks for a new artwork name and writes it to the library index. */
+async function renameDocumentFlow(doc: GalleryDocument): Promise<void> {
+  if (inTrash.value || doc.folderId === TRASH_FOLDER_ID) return;
+  const name = await askText({
+    title: "重命名作品",
+    message: "新名称会显示在图库里。",
+    label: "作品名称",
+    value: doc.title,
+    confirmLabel: "保存",
+    validate: (value) => (value.trim() ? null : "名称不能为空"),
+  });
+  if (name == null) return;
+  try {
+    await props.library.renameDocument(doc.id, name);
+    await refresh();
+  } catch (error) {
+    notify(`重命名失败：${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
+/** Renames the single selected artwork from the selection bar. */
+function renameSelectedFlow(): void {
+  if (selectedIds.value.length !== 1) return;
+  const doc = docs.value.find((entry) => entry.id === selectedIds.value[0]);
+  if (doc) void renameDocumentFlow(doc);
+}
+
+/** Cancels a pending artwork long-press. */
+function cancelDocPress(): void {
+  window.clearTimeout(docPressTimer);
+  docPressTimer = 0;
+  docPressOrigin = null;
+}
+
+/** Long-press an artwork to rename it. Select mode keeps the press for 划选. */
+function onDocRenamePointerDown(event: PointerEvent, doc: GalleryDocument): void {
+  onDocPointerDown(event, doc);
+  if (selectMode.value || inTrash.value || event.button !== 0) return;
+  cancelDocPress();
+  docPressOrigin = { x: event.clientX, y: event.clientY };
+  docPressTimer = window.setTimeout(() => {
+    docPressTimer = 0;
+    docPressOrigin = null;
+    suppressDocRenameClick = true;
+    window.setTimeout(() => {
+      suppressDocRenameClick = false;
+    }, 1500);
+    void renameDocumentFlow(doc);
+  }, LONG_PRESS_MS);
+}
+
+/** A dragged finger cancels the artwork rename press. */
+function onDocRenamePointerMove(event: PointerEvent): void {
+  if (!docPressOrigin) return;
+  const dx = event.clientX - docPressOrigin.x;
+  const dy = event.clientY - docPressOrigin.y;
+  if (Math.hypot(dx, dy) > LONG_PRESS_SLOP) cancelDocPress();
+}
+
+/** Desktop right-click renames an artwork. */
+function onDocContextMenu(event: MouseEvent, doc: GalleryDocument): void {
+  if (selectMode.value || inTrash.value) return;
+  event.preventDefault();
+  cancelDocPress();
+  void renameDocumentFlow(doc);
 }
 
 /** Toggles multi-select mode. */
@@ -557,10 +636,7 @@ async function openCoverFlow(folderId: string): Promise<void> {
   }
 }
 
-/** Long press on a folder chip opens its cover picker (Sketchbook style). */
-const LONG_PRESS_MS = 500;
-/** Movement beyond this many pixels turns the press into a scroll/drag. */
-const LONG_PRESS_SLOP = 10;
+/** Folder long-press timer and the pointer origin that started it. */
 let pressTimer = 0;
 let pressOrigin: { x: number; y: number } | null = null;
 
@@ -633,6 +709,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelFolderPress();
+  cancelDocPress();
   endSelectDrag(false);
   clearUrls();
 });
@@ -739,7 +816,12 @@ defineExpose({ refresh });
         class="gallery-doc-card"
         :data-doc-id="doc.id"
         :class="{ 'is-selected': selectedIds.includes(doc.id) }"
-        @pointerdown="onDocPointerDown($event, doc)"
+        title="长按或右键重命名"
+        @pointerdown="onDocRenamePointerDown($event, doc)"
+        @pointermove="onDocRenamePointerMove"
+        @pointerup="cancelDocPress"
+        @pointercancel="cancelDocPress"
+        @contextmenu="onDocContextMenu($event, doc)"
         @click="openDocument(doc, $event)"
       >
         <span v-if="selectMode" class="gallery-select-mark" aria-hidden="true">{{ selectedIds.includes(doc.id) ? "✓" : "" }}</span>
@@ -763,6 +845,9 @@ defineExpose({ refresh });
       <span>已选 <strong>{{ selectedIds.length }}</strong></span>
       <button v-if="docs.length" type="button" class="ws-btn" @click="selectAllVisible">
         {{ allVisibleSelected ? "取消全选" : "全选" }}
+      </button>
+      <button v-if="!inTrash && selectedIds.length === 1" type="button" class="ws-btn" @click="renameSelectedFlow">
+        <span class="ws-btn-icon" v-html="iconHtml('edit')"></span><span>重命名</span>
       </button>
       <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="moveSelectedFlow">
         <span class="ws-btn-icon" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>

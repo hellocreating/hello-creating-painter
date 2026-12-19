@@ -76,7 +76,6 @@ import { watchChrome } from "./platform";
 import { confirmAction } from "./ui/confirm";
 import { openDialog } from "./ui/dialog";
 import { notify } from "./ui/feedback";
-import { startInlineEdit } from "./ui/inline-edit";
 import { openProgressDialog, yieldForProgressPaint } from "./ui/progress-dialog";
 import {
   countReplayableStrokes,
@@ -2651,18 +2650,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       notify(`返回图库失败：${err instanceof Error ? err.message : String(err)}`, "error");
     });
   });
-  root.querySelector("[data-doc-title]")?.addEventListener("click", (event) => {
-    const titleEl = event.currentTarget as HTMLElement;
-    startInlineEdit(titleEl, {
-      value: docTitle,
-      onCommit: (next) => {
-        docTitle = next;
-        titleEl.textContent = docTitle;
-        noteEdit();
-      },
-    });
-  });
-
   /**
    * Engine switch: only `core` and `stub` exist now, and the choice lives in the
    * URL so a reload picks it up. `stub` is a deliberate debugging fallback.

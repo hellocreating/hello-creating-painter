@@ -186,7 +186,6 @@ onMounted(() => {
       v-if="mode === 'board' && bridge"
       ref="boardView"
       :engine-id="engineId"
-      :doc-title="boardTitle"
       :debug-status="debugStatus"
       :bridge="bridge"
     />
