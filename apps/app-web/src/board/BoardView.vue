@@ -213,12 +213,12 @@ defineExpose({ rootEl });
           <!-- Float S/O stay inside the left rail, under the tools. -->
           <div id="soFloat" class="so-float">
             <button type="button" class="so-virtual" data-so="size" aria-label="粗细">
-              <span class="so-virtual-mark" aria-hidden="true">S</span>
               <span class="so-virtual-value" data-so-value>8</span>
+              <span class="so-virtual-mark" aria-hidden="true">px</span>
             </button>
             <button type="button" class="so-virtual" data-so="opacity" aria-label="不透明度">
-              <span class="so-virtual-mark" aria-hidden="true">O</span>
-              <span class="so-virtual-value" data-so-value>100%</span>
+              <span class="so-virtual-value" data-so-value>100</span>
+              <span class="so-virtual-mark" aria-hidden="true">%</span>
             </button>
             <button
               type="button"

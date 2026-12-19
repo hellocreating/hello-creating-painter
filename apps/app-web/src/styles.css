@@ -4956,19 +4956,20 @@ html[data-handset="1"] #dockLeft #chromeShelfMount {
   overflow-y: auto;
 }
 
-/* 必须压过 collab-workspace 的 `.room-screen button` 圆角，否则粗细/不透明度仍是方钮。 */
+/* 必须压过 collab-workspace 的 `.room-screen button` 圆角。框是高的圆角矩形，数字在上、单位在下。 */
 .room-screen button.so-virtual,
 button.so-virtual {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: var(--ui-hit-touch);
-  height: var(--ui-hit-touch);
+  gap: 1px;
+  width: 40px;
+  height: 52px;
   margin: 0;
-  padding: 0;
+  padding: 4px 0;
   border: 1px solid var(--ui-line-strong);
-  border-radius: 50%;
+  border-radius: calc(var(--ui-radius-card) * 2);
   background: var(--ui-panel-2);
   color: var(--ui-text);
   touch-action: none;
@@ -4977,19 +4978,21 @@ button.so-virtual {
 
 html[data-platform="android"] .so-virtual,
 html[data-platform="harmony"] .so-virtual {
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 52px;
+}
+
+.so-virtual-value {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1;
 }
 
 .so-virtual-mark {
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
-}
-
-.so-virtual-value {
-  font-size: 10px;
-  line-height: 1.1;
+  color: var(--ui-muted);
 }
 
 .so-precise {
