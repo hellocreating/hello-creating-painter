@@ -433,10 +433,6 @@ const MATERIAL_SVG: Record<string, string> = {
   quick_shape: lucideSvgHtml(
     `<path d="M2.8 17.2c1.8-1.3 1.5-5.8 3.8-6.6 1.7-.6 2.2 2.2 3.8.8"/><circle cx="16.4" cy="11.6" r="4.3"/>`,
   ),
-  /** Horizontal ray, 45° ray, and the angle between them — angle snap. */
-  angle_snap: lucideSvgHtml(
-    `<path d="M4 18.5h16"/><path d="M4 18.5 15.5 7"/><path d="M10.2 18.5a6.2 6.2 0 0 0-1.8-4.4"/>`,
-  ),
 };
 
 /** Re-applies the caller's class onto a prebuilt Lucide span. */
