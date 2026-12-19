@@ -3181,6 +3181,12 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
   box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 
+/* Gallery dialogs use the card radius. Board dialogs keep the square control token. */
+html[data-app-mode="gallery"] .ui-dialog-input,
+html[data-app-mode="gallery"] .ui-dialog .ui-dialog-btn {
+  border-radius: var(--ui-radius-card);
+}
+
 .ui-dialog-error {
   margin: var(--ui-space-2) 0 0;
   color: var(--ui-danger);
