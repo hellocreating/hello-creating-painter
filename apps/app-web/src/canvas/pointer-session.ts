@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Canvas pointer session: zoom marquee, pan, long-press eyedropper, and strokes.
+ * Canvas pointer session: zoom marquee, pan, long-press eyedropper, strokes,
+ * and the desktop Shift-drag that changes brush size without painting.
  *
  * The host owns keys, chrome, and autosave. This module only decides what a
  * pointer on the canvas means, and tells the host when a view or a stroke settled.
@@ -13,6 +14,7 @@ import type { BrushEngine, BrushTool, PointerSample, SelectionMode } from "@hcp/
 import { feelSettings } from "./feel-settings";
 import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
+import { sizeToT, tToSize } from "../chrome/so-bars";
 import type { CanvasViewportHandle } from "./viewport";
 
 /** Strokes that should fade chrome they are about to draw through. */
@@ -43,6 +45,11 @@ const HOLD_PICK_SLOP = 4;
 const HOLD_PICK_SLOP_PEN = 2;
 /** A drag smaller than this on either side stays a click-to-zoom. */
 const ZOOM_MARQUEE_MIN_PX = 8;
+/**
+ * Horizontal CSS pixels that sweep the S-bar log size from 1 to 128.
+ * Matches the mobile virtual-slider travel so the two gestures feel related.
+ */
+const SHIFT_SIZE_TRAVEL_PX = 180;
 
 /** Pointer waiting to become either a stroke or a temporary eyedropper. */
 type ArmedPress = {
@@ -88,6 +95,14 @@ export type CanvasPointerDeps = {
   paintTool(): BrushTool | null;
   /** Persistent mode for the next selection gesture. */
   selectionMode(): SelectionMode;
+  /**
+   * True on dock chrome when the active tool uses brush diameter.
+   * Float chrome, fill, selection, and view tools stay off so Shift still
+   * adds to a selection and pan/zoom keep the pointer.
+   */
+  canShiftResize?(): boolean;
+  /** Writes diameter through the host size path (S bar / engine). */
+  applyBrushSize?(size: number): void;
 };
 
 export type CanvasPointerHandle = {
@@ -143,6 +158,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     raf: number;
   } | null = null;
   let zoomMarquee: HTMLElement | null = null;
+  /** Live Shift-drag size gesture. Null when the pointer is not resizing. */
+  let sizeDrag: { pointerId: number; startX: number; startSize: number } | null = null;
+  /**
+   * Pointer still held after the size gesture ended (Shift released).
+   * Remaining movement must not start a stroke.
+   */
+  let sizeDragSpentId: number | null = null;
   /**
    * Ring buffer of recent numeric samples to dedupe `pointerrawupdate` vs `pointermove`
    * without allocating per-sample strings at 120–240 Hz.
@@ -468,6 +490,48 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     deps.noteView();
   }
 
+  /**
+   * True when this press should resize instead of paint.
+   * Mouse or pen, Shift without other modifiers, dock chrome, diameter tool.
+   */
+  function canStartShiftSize(event: PointerEvent): boolean {
+    if (!deps.canShiftResize?.() || !deps.applyBrushSize) return false;
+    if (event.pointerType === "touch") return false;
+    if (event.button !== 0) return false;
+    if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+    return true;
+  }
+
+  /**
+   * Maps horizontal travel onto the S-bar log size.
+   * Left of the press thins the brush; right thickens it.
+   */
+  function sizeFromShiftDrag(startSize: number, deltaX: number): number {
+    return tToSize(sizeToT(startSize) + deltaX / SHIFT_SIZE_TRAVEL_PX);
+  }
+
+  /**
+   * Ends the size gesture. When the button is still down, the pointer stays
+   * spent until release so a leftover drag does not paint.
+   */
+  function endSizeDrag(keepSpent: boolean): void {
+    if (!sizeDrag) return;
+    if (keepSpent) sizeDragSpentId = sizeDrag.pointerId;
+    sizeDrag = null;
+  }
+
+  /** Shift released while the button is still down: stop resizing, do not paint. */
+  function onSizeDragKeyUp(event: KeyboardEvent): void {
+    if (event.key !== "Shift" || !sizeDrag) return;
+    endSizeDrag(true);
+  }
+
+  /** Window blur ends a live size drag the same way releasing Shift does. */
+  function onSizeDragBlur(): void {
+    if (!sizeDrag) return;
+    endSizeDrag(true);
+  }
+
   /** Drops a pending long-press without sampling or painting. */
   function clearArmed(): void {
     if (!armed) return;
@@ -531,6 +595,20 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
 
+    // Desktop Shift+left drag changes size and must not start a stroke.
+    // Pan, zoom, and box-select already returned above.
+    if (canStartShiftSize(event)) {
+      event.preventDefault();
+      sizeDragSpentId = null;
+      sizeDrag = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startSize: engine.getParams().size,
+      };
+      capturePointer(event.currentTarget, event.pointerId);
+      return;
+    }
+
     // Primary contact only. Touch/pen often report button 0; ignore barrel/eraser tips.
     if (event.button !== 0) return;
 
@@ -587,6 +665,15 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Pans the view or grows the zoom rectangle. Returns true when the event was used. */
   function onViewDrag(event: PointerEvent): boolean {
+    if (sizeDrag && sizeDrag.pointerId === event.pointerId) {
+      if (!event.shiftKey) {
+        endSizeDrag(true);
+        return true;
+      }
+      deps.applyBrushSize?.(sizeFromShiftDrag(sizeDrag.startSize, event.clientX - sizeDrag.startX));
+      return true;
+    }
+    if (sizeDragSpentId === event.pointerId) return true;
     if (selectDrag && selectDrag.pointerId === event.pointerId) {
       queueSelectMarquee(event.clientX, event.clientY);
       return true;
@@ -614,6 +701,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    * View drags are ignored so a pan does not also paint.
    */
   function onDrawMove(event: PointerEvent): void {
+    if (sizeDrag && sizeDrag.pointerId === event.pointerId) return;
+    if (sizeDragSpentId === event.pointerId) return;
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) return;
     if (panPointerId === event.pointerId) return;
     if (lassoPreview && lassoPreview.pointerId === event.pointerId) {
@@ -715,9 +804,18 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     onDrawMove(event as PointerEvent);
   }
 
-  /** Ends the active stroke, pan, or zoom-tool drag. */
+  /** Ends the active stroke, pan, zoom-tool drag, or Shift size gesture. */
   function onPointerUp(event: PointerEvent): void {
     clearPaintDodge();
+    if (sizeDrag && sizeDrag.pointerId === event.pointerId) {
+      endSizeDrag(false);
+      sizeDragSpentId = null;
+      return;
+    }
+    if (sizeDragSpentId === event.pointerId) {
+      sizeDragSpentId = null;
+      return;
+    }
     if (lassoPreview && lassoPreview.pointerId === event.pointerId) clearLassoPreview();
     if (selectDrag && selectDrag.pointerId === event.pointerId) {
       finishSelectDrag(event);
@@ -806,6 +904,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   // that releases off the canvas leaves the engine on the eyedropper.
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerUp);
+  window.addEventListener("keyup", onSizeDragKeyUp);
+  window.addEventListener("blur", onSizeDragBlur);
 
   return {
     isDrawing(): boolean {
@@ -814,6 +914,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     /** Drops an in-flight press or stroke because a second finger took over. */
     cancel(): void {
       clearArmed();
+      endSizeDrag(false);
+      sizeDragSpentId = null;
       if (toolPicking) toolPicking = false;
       if (selectDrag) {
         selectDrag = null;
@@ -833,6 +935,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     /** Removes listeners and any zoom overlay. */
     destroy(): void {
       clearArmed();
+      endSizeDrag(false);
+      sizeDragSpentId = null;
       toolPicking = false;
       zoomDrag = null;
       clearZoomMarquee();
@@ -849,6 +953,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       }
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("keyup", onSizeDragKeyUp);
+      window.removeEventListener("blur", onSizeDragBlur);
     },
   };
 }

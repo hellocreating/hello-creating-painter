@@ -1780,6 +1780,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     engine,
     paintTool,
     selectionMode: () => bridge.ui.selectionMode,
+    /** Dock chrome with a diameter tool: Shift+drag may resize instead of paint. */
+    canShiftResize: () =>
+      document.documentElement.dataset.chrome === "dock" && sizeChromeEnabled(),
+    /** Reuses applySize so the S bar, engine, and cursor stay on one path. */
+    applyBrushSize: (size) => applySize(String(size)),
     spaceDown: () => spaceDown,
     isPinching: () => gestures.isPinching(),
     dismissTransientUi: () => {
