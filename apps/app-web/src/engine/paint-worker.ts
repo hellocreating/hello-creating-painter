@@ -30,6 +30,8 @@ import init, {
   core_layer_thumb,
   core_load_rgba,
   core_open,
+  core_open_painting,
+  core_paper_alpha,
   core_paper_hex,
   core_picked,
   core_redo,
@@ -49,7 +51,7 @@ import init, {
 
 export type WorkerRequest =
   | { id: number; op: "init"; wasmUrl: string }
-  | { id: number; op: "open"; width: number; height: number; red: number; green: number; blue: number }
+  | { id: number; op: "open"; width: number; height: number; red: number; green: number; blue: number; painting?: boolean }
   | {
       id: number;
       op: "stroke";
@@ -88,6 +90,7 @@ export type WorkerRequest =
   | { id: number; op: "undoLabel" }
   | { id: number; op: "picked" }
   | { id: number; op: "paperHex" }
+  | { id: number; op: "paperAlpha" }
   | { id: number; op: "documentExport" }
   | { id: number; op: "documentImport"; bytes: Uint8Array }
   | { id: number; op: "documentImportHcpcan"; zipBytes: Uint8Array }
@@ -188,7 +191,13 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         await init(msg.wasmUrl);
         return { id: msg.id, ok: true };
       case "open":
-        return { id: msg.id, ok: true, result: core_open(msg.width, msg.height, msg.red, msg.green, msg.blue) };
+        return {
+          id: msg.id,
+          ok: true,
+          result: msg.painting
+            ? core_open_painting(msg.width, msg.height, msg.red, msg.green, msg.blue)
+            : core_open(msg.width, msg.height, msg.red, msg.green, msg.blue),
+        };
       case "stroke": {
         const color2 = msg.rgba2 ?? msg.rgba;
         const painted = core_stroke(
@@ -306,6 +315,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_picked() };
       case "paperHex":
         return { id: msg.id, ok: true, result: core_paper_hex() };
+      case "paperAlpha":
+        return { id: msg.id, ok: true, result: core_paper_alpha() };
       case "documentExport": {
         const copy = Uint8Array.from(core_document_export());
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };

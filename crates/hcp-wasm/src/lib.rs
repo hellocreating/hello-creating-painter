@@ -233,7 +233,27 @@ mod bind {
     /// Opens the single document the page paints into.
     #[wasm_bindgen]
     pub fn core_open(width: u32, height: u32, red: u8, green: u8, blue: u8) -> bool {
-        match Session::open(width, height, [red, green, blue]) {
+        store_session(Session::open(width, height, [red, green, blue]))
+    }
+
+    /// Opens a new painting: transparent paper, white fill, empty layer selected.
+    #[wasm_bindgen]
+    pub fn core_open_painting(width: u32, height: u32, red: u8, green: u8, blue: u8) -> bool {
+        store_session(Session::open_painting(width, height, [red, green, blue]))
+    }
+
+    /// Paper alpha of the open session. `0` when the canvas substrate is transparent.
+    #[wasm_bindgen]
+    pub fn core_paper_alpha() -> u8 {
+        let Ok(guard) = CORE.lock() else {
+            return 255;
+        };
+        guard.as_ref().map(|session| session.paper()[3]).unwrap_or(255)
+    }
+
+    /// Replaces the process session. `false` when the session could not be stored.
+    fn store_session(session: Result<Session, &'static str>) -> bool {
+        match session {
             Ok(session) => {
                 if let Ok(mut guard) = CORE.lock() {
                     *guard = Some(session);

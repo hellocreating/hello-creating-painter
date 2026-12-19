@@ -271,6 +271,11 @@ export interface WebBrushEngineOptions extends BrushEngineOptions {
   canvas: HTMLCanvasElement;
   /** Skip presenting the initial blank paper frame when an existing project will be imported immediately. */
   deferInitialFrame?: boolean;
+  /**
+   * New painting stack: transparent paper, white fill layer, empty layer selected.
+   * Omitted keeps the legacy opaque-paper blank used by history replay of older works.
+   */
+  paintingStack?: boolean;
 }
 
 /**
@@ -302,6 +307,11 @@ export interface BrushEngine {
   moveLayer(id: string, delta: 1 | -1): boolean;
   /** Merges a layer into the paint layer directly below it. */
   mergeLayerDown(id: string): boolean;
+  /**
+   * Optional: merges a contiguous set of selected paint layers into the lowest
+   * one, in a single undo step. Returns false when the ids are not mergeable.
+   */
+  mergeSelectedLayers?(ids: string[]): boolean;
   /** Erases all content on a layer while keeping the layer row. */
   clearLayer(id: string): boolean;
   /**

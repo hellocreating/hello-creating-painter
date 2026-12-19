@@ -35,6 +35,7 @@ type GridActionId =
   | "clear"
   | "delete"
   | "merge"
+  | "mergeSelected"
   | "stampVisible"
   | "flipH"
   | "flipV"
@@ -54,6 +55,9 @@ const props = defineProps<{
   canUp: boolean;
   canDown: boolean;
   canMerge: boolean;
+  multiCount: number;
+  canMergeSelected: boolean;
+  selectedIds: string[];
   canDelete: boolean;
   canDeleteHidden: boolean;
   caps: LayerPanelCapabilities;
@@ -154,6 +158,9 @@ const gridActions = computed(() => {
     { id: "clear" as GridActionId, icon: "layers_clear", label: "清除", disabled: v.locked, active: false },
     { id: "delete" as GridActionId, icon: "delete", label: "删除", disabled: !props.canDelete, active: false },
     { id: "merge" as GridActionId, icon: "merge_type", label: "向下合并", disabled: !props.canMerge, active: false },
+    ...(props.multiCount > 1
+      ? [{ id: "mergeSelected" as GridActionId, icon: "merge_type", label: "合并选中的图层", disabled: !props.canMergeSelected, active: false }]
+      : []),
     { id: "stampVisible" as GridActionId, icon: "stamp_visible", label: "盖印可见", disabled: !props.ops?.stampVisible, active: false },
     { id: "flipH" as GridActionId, icon: "flip_horizontal", label: "水平翻转", disabled: v.locked || !props.ops?.flip, active: false },
     { id: "flipV" as GridActionId, icon: "flip_vertical", label: "垂直翻转", disabled: v.locked || !props.ops?.flip, active: false },
@@ -305,6 +312,9 @@ function onGridAction(id: GridActionId): void {
     case "merge":
       props.ops.action("merge");
       break;
+    case "mergeSelected":
+      props.ops.mergeSelected?.(props.selectedIds);
+      break;
     case "stampVisible":
       props.ops.stampVisible?.();
       break;
@@ -344,6 +354,19 @@ function onGridAction(id: GridActionId): void {
   }
 }
 
+/** Marks the opacity drag so an external layer update cannot snap the thumb back. */
+function onOpacityPointerDown(event: PointerEvent): void {
+  opacityDragging = true;
+  const slider = event.currentTarget;
+  if (slider instanceof HTMLElement && event.pointerId != null) {
+    try {
+      slider.setPointerCapture(event.pointerId);
+    } catch {
+      // Capture can fail if the pointer already ended; the range still tracks the finger.
+    }
+  }
+}
+
 function onOpacityInput(): void {
   if (opacityPreviewRaf) return;
   opacityPreviewRaf = requestAnimationFrame(() => {
@@ -352,6 +375,7 @@ function onOpacityInput(): void {
   });
 }
 
+/** Writes the dragged opacity. Also used when a touch drag is cancelled mid-gesture. */
 function onOpacityCommit(): void {
   opacityDragging = false;
   if (opacityPreviewRaf) {
@@ -549,9 +573,10 @@ defineExpose({ panelEl, cancelActiveFilter });
           max="100"
           step="1"
           aria-label="图层不透明度"
-          @pointerdown="opacityDragging = true"
+          @pointerdown="onOpacityPointerDown"
           @input="onOpacityInput"
           @change="onOpacityCommit"
+          @pointercancel="onOpacityCommit"
         />
       </label>
 

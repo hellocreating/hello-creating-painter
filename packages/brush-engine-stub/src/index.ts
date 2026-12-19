@@ -45,6 +45,8 @@ type StubLayer = {
   locked: boolean;
   /** Layer opacity in the unit interval. */
   opacity: number;
+  /** Solid fill drawn under this layer's strokes. Used for the new-painting white base. */
+  fill?: string;
 };
 
 const PATH_TOOLS = new Set<BrushTool>(["brush", "eraser"]);
@@ -69,6 +71,8 @@ class StubBrushEngine implements WebBrushEngine {
     { id: "l_default", name: "图层 1", visible: true, locked: false, opacity: 1 },
   ];
   private activeLayer = "l_default";
+  /** False when this stub opened as a new painting with a transparent substrate. */
+  private paperOpaque = true;
   private strokes: StubStroke[] = [];
   private redoStack: StubStroke[] = [];
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
@@ -89,7 +93,20 @@ class StubBrushEngine implements WebBrushEngine {
     this.background = options.background || "#ffffff";
     this.canvas.width = this.width;
     this.canvas.height = this.height;
+    if (options.paintingStack) {
+      this.paperOpaque = false;
+      this.layers = [
+        { id: "l_bg", name: "图层 1", visible: true, locked: false, opacity: 1, fill: "#ffffff" },
+        { id: "l_paint", name: "图层 2", visible: true, locked: false, opacity: 1 },
+      ];
+      this.activeLayer = "l_paint";
+    }
     this.redraw();
+  }
+
+  /** Paper alpha. `0` when this stub opened on a transparent substrate. */
+  async paperAlpha(): Promise<number> {
+    return this.paperOpaque ? 255 : 0;
   }
 
   /** Reports stub capabilities. */
@@ -242,6 +259,11 @@ class StubBrushEngine implements WebBrushEngine {
     if (!ctx) return null;
     ctx.save();
     ctx.scale(width / this.width, height / this.height);
+    const layer = this.layers.find((item) => item.id === id);
+    if (layer?.fill) {
+      ctx.fillStyle = layer.fill;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
     for (const stroke of this.strokes) {
       if (!stroke.active || stroke.layerId !== id) continue;
       this.paintStroke(stroke, ctx, { washFills: true });
@@ -473,6 +495,7 @@ class StubBrushEngine implements WebBrushEngine {
   async importSnapshot(snap: DocumentSnapshot): Promise<void> {
     this.drawing = null;
     this.redoStack = [];
+    this.paperOpaque = true;
     this.layers = (snap.layers || []).map((layer) => ({
       id: layer.id,
       name: layer.name,
@@ -532,8 +555,12 @@ class StubBrushEngine implements WebBrushEngine {
   private redraw(): void {
     this.ctx.save();
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.ctx.fillStyle = this.background;
-    this.ctx.fillRect(0, 0, this.width, this.height);
+    if (this.paperOpaque) {
+      this.ctx.fillStyle = this.background;
+      this.ctx.fillRect(0, 0, this.width, this.height);
+    } else {
+      this.ctx.clearRect(0, 0, this.width, this.height);
+    }
     if (this.baseBitmap) {
       this.ctx.drawImage(this.baseBitmap, 0, 0, this.width, this.height);
     }
@@ -542,6 +569,10 @@ class StubBrushEngine implements WebBrushEngine {
       this.ctx.save();
       // Per-layer opacity; strokes may also carry merged alpha.
       this.ctx.globalAlpha = layer.opacity;
+      if (layer.fill) {
+        this.ctx.fillStyle = layer.fill;
+        this.ctx.fillRect(0, 0, this.width, this.height);
+      }
       for (const stroke of this.strokes) {
         if (!stroke.active || stroke.layerId !== layer.id) continue;
         this.paintStroke(stroke);

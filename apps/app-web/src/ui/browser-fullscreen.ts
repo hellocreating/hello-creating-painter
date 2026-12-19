@@ -4,8 +4,10 @@
 
 /**
  * Browser fullscreen with the prefixes still required by older Safari, Edge,
- * and Chromium shells such as Huawei Browser. iPhone Safari has no element
- * fullscreen, so callers leave the windowed layout unchanged when this returns false.
+ * and Chromium shells such as Huawei Browser. The request asks the browser to
+ * hide its tabs and toolbar so the page can fill the screen. iPhone Safari has
+ * no element fullscreen, so callers leave the windowed layout unchanged when
+ * this returns false.
  */
 
 type FullscreenDocument = Document & {
@@ -46,8 +48,10 @@ export function browserFullscreenElement(): Element | null {
 }
 
 /**
- * Asks the browser to fullscreen `target`. Must run inside the click that
- * requested it. Returns false when the API is missing or the browser refuses.
+ * Asks the browser to fullscreen `target` and hide its navigation UI.
+ * Must run inside the click that requested it. Returns false when the API
+ * is missing or the browser refuses. Engines that reject the options object
+ * get a second request with no options.
  */
 export async function enterBrowserFullscreen(
   target: HTMLElement = document.documentElement,
@@ -55,7 +59,12 @@ export async function enterBrowserFullscreen(
   const el = target as FullscreenElement;
   try {
     if (typeof el.requestFullscreen === "function") {
-      await el.requestFullscreen();
+      try {
+        await el.requestFullscreen({ navigationUI: "hide" });
+      } catch {
+        // A refused options dictionary is not the same as a refused fullscreen.
+        if (!browserFullscreenElement()) await el.requestFullscreen();
+      }
       return Boolean(browserFullscreenElement());
     }
     const legacy =

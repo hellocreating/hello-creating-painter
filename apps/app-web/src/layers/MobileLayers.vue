@@ -118,11 +118,22 @@ function onTriggerClick(event: MouseEvent): void {
   }, DOUBLE_TAP_MS);
 }
 
-/** Taps outside close a transient drawer; a pinned one stays put. */
+/**
+ * True when the press landed on the layer sheet, its trigger, or the
+ * properties popover. That popover is teleported to `body`, so it is not a
+ * DOM descendant of the sheet.
+ */
+function pressKeepsDrawer(target: EventTarget | null): boolean {
+  if (!(target instanceof Node)) return false;
+  if (sheetEl.value?.contains(target) || triggerEl?.contains(target)) return true;
+  const el = target instanceof Element ? target : target.parentElement;
+  return Boolean(el?.closest(".layer-detail"));
+}
+
+/** Taps outside the sheet and its properties popover close a transient drawer; a pinned one stays put. */
 const onDocPointerDown = (event: PointerEvent): void => {
   if (!open.value || pinned.value) return;
-  const target = event.target as Node | null;
-  if (target && (sheetEl.value?.contains(target) || triggerEl?.contains(target))) return;
+  if (pressKeepsDrawer(event.target)) return;
   closeDrawer();
 };
 

@@ -397,8 +397,18 @@ impl Session {
 
     /// Opens a blank document. `paper` is opaque RGB; alpha is forced to 255.
     pub fn open(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
+        Self::from_document(Document::new(width, height, [paper[0], paper[1], paper[2], 255])?)
+    }
+
+    /// Opens a new painting: transparent paper, white fill, empty layer selected.
+    pub fn open_painting(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
+        Self::from_document(Document::new_painting(width, height, paper)?)
+    }
+
+    /// Shared session shell around an already built document.
+    fn from_document(document: Document) -> Result<Self, &'static str> {
         Ok(Self {
-            document: Document::new(width, height, [paper[0], paper[1], paper[2], 255])?,
+            document,
             last: None,
             shape: None,
             select: None,
@@ -1157,6 +1167,18 @@ impl Session {
             "active" => self.document.set_active(id),
             "clear" => self.document.clear_layer(id),
             "mergeDown" => self.document.merge_down(id),
+            "mergeSelected" => {
+                let ids = command
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .map(|ids| {
+                        ids.iter()
+                            .filter_map(|id| id.as_str().map(str::to_string))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                self.document.merge_selected(&ids)
+            }
             "blend" => self.document.set_blend(id, command.get("blend").and_then(Value::as_str).unwrap_or("")),
             "mask" => self.document.set_mask_enabled(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
             "maskEditing" => {

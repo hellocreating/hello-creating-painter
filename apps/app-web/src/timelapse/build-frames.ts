@@ -15,6 +15,8 @@ export type TimelapseFrameBuildOptions = {
   width: number;
   height: number;
   background: string;
+  /** Replay a painting created with a transparent substrate and a white fill layer. */
+  paintingStack?: boolean;
   lines: HcpcanHistoryLine[];
   /** How many timelapse frames to keep. Omitted means keep every timelapse step. */
   frameCount?: number;
@@ -47,6 +49,7 @@ type LayerPayload = {
   index?: number;
   blend?: string;
   delta?: number;
+  ids?: unknown;
 };
 
 const PAINT_TOOLS = new Set<string>([
@@ -74,7 +77,13 @@ export async function buildTimelapseFrames(
   const work = document.createElement("canvas");
   work.width = width;
   work.height = height;
-  const engine = (await createCoreBrushEngine({ canvas: work, width, height, background })) as Awaited<
+  const engine = (await createCoreBrushEngine({
+    canvas: work,
+    width,
+    height,
+    background,
+    paintingStack: Boolean(options.paintingStack),
+  })) as Awaited<
     ReturnType<typeof createCoreBrushEngine>
   > & {
     whenIdle(): Promise<void>;
@@ -215,6 +224,9 @@ function replayLayer(
     case "mergeDown":
       if (typeof payload.id !== "string") return false;
       return engine.mergeLayerDown(payload.id);
+    case "mergeSelected":
+      if (!Array.isArray(payload.ids) || !engine.mergeSelectedLayers) return false;
+      return engine.mergeSelectedLayers(payload.ids.filter((id): id is string => typeof id === "string"));
     case "blend":
       if (typeof payload.id !== "string" || typeof payload.blend !== "string") return false;
       engine.setLayerBlend?.(payload.id, payload.blend as never);

@@ -36,6 +36,7 @@ UI 是否真的变好，只看四条，不看「像不像某某软件」：
 | 块 | 桌面 | 移动 |
 |---|---|---|
 | 图层入口 | 右栏列表；不显示角上的图层按钮 | 角按钮打开图层 sheet |
+| 粗细 / 不透明度 | 顶栏下方横条，0–2 条，本机 `hcp-so-bars` | 两颗按钮：按住上下拖，轻点出精确条 |
 | 指针 | 悬停、键盘 | 触控笔与手指；不依赖 hover |
 | 绘制时的重活 | 面板可以更及时刷新 | 缩略图、历史、自动保存留在 idle，不挡落笔 |
 
@@ -87,7 +88,7 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 ## 3. P0 — 一致性收敛 ✅（2026-12-08 完成）
 
 > 已落地：`apps/app-web/src/vendor/ink-ui/ui-tokens.css`（暗色全量 + 浅色结构 + `--ws-*` 别名 + z/字号/图标档）、`src/platform.ts`（`data-theme`/`data-platform`/`color-scheme`）、`src/ui/{feedback,confirm,inline-edit}.ts`（替代 alert/confirm/prompt）。自检：全仓 CSS 除 token 文件外无 hex/rgb 字面量，无 9/10px 字号，无 `inset 1px 1px 0`。遗留：图库两处 `window.prompt`（P1 债务）已于 2026-12-10 清偿：`ui/dialog.ts` 统一模态壳，`ui/text-dialog.ts`（新建文件夹）与 `ui/folder-dialog.ts`（移动到…）取代原生对话框。同日补图库文件夹封面（`ui/cover-dialog.ts`，长按/右键胶囊 → 选本夹作品），封面用文档缩略图而非色块（§6.4）。
-> 续（2026-12-13，UI 可复用性首批）：`.ui-btn` 统一按钮体系落地，`.ui-dialog-btn` 降为布局别名，`.settings-close` / `.pressure-curve-reset` 删除并改用 `is-icon` / `is-sm is-quiet`；`ui/dialog-shell.ts` 抽出共享模态行为，`SettingsDialog.vue` 与 `ui/dialog.ts` 的 Escape / 焦点陷阱 / 滚动锁 / 焦点恢复同源，`.settings-backdrop` 对齐 `--ui-scrim` / `--ui-z-modal` token。滑块本轮**不**统一 5 种实现：粗细 / 不透明度的 canonical 值仍走 `board-ui.ts` bridge → engine，UI 层只是不同皮肤（dock 数字滑块、edge-sliders、移动 sheet、设置内滑块、径向盘），去留下一轮随 Element Plus（全壳仅用 3 组件）一起定。外复用候选（不抽包，仅标记）：`color/*` 与 `BrushStrokePreview.vue` 解耦较好。
+> 续（2026-12-13，UI 可复用性首批）：`.ui-btn` 统一按钮体系落地，`.ui-dialog-btn` 降为布局别名，`.settings-close` / `.pressure-curve-reset` 删除并改用 `is-icon` / `is-sm is-quiet`；`ui/dialog-shell.ts` 抽出共享模态行为，`SettingsDialog.vue` 与 `ui/dialog.ts` 的 Escape / 焦点陷阱 / 滚动锁 / 焦点恢复同源，`.settings-backdrop` 对齐 `--ui-scrim` / `--ui-z-modal` token。粗细 / 不透明度的 canonical 值仍走 `board-ui.ts` bridge → engine。桌面入口是顶栏下横条，移动入口是按住拖的两颗按钮；调色 sheet 里的粗细条和笔刷参数面板仍写同一组值。外复用候选（不抽包，仅标记）：`color/*` 与 `BrushStrokePreview.vue` 解耦较好。
 
 ### P0-1 建立 token 表 ✅
 
@@ -158,7 +159,7 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 
 ## 4. P1 — 移动端：画布优先 ✅（2026-12-09）
 
-> 已落地：`#mobileCornerLeft`（左下撤销 / 重做，让开工具轨）、顶栏同断点隐藏那两颗、`canvas/touch-gestures.ts`（两指撤销 / 三指重做 / 四指隐 UI，捏合拖动扭转沿用，松手保留缩放）、`data-ui-hidden` 全屏与「显示界面」角标、两张移动 sheet 的玻璃底（`--ui-panel-glass` / `--ui-glass-blur`）、画布长按临时吸管。
+> 已落地：`#mobileCornerLeft`（左下撤销 / 重做，让开工具轨）、顶栏同断点隐藏那两颗、`canvas/touch-gestures.ts`（两指撤销 / 三指重做 / 四指隐 UI，捏合拖动扭转沿用，松手保留缩放）、`data-ui-hidden` 收起界面与「显示界面」角标、两张移动 sheet 的玻璃底（`--ui-panel-glass` / `--ui-glass-blur`）、画布长按临时吸管。
 
 ### P1-1 拇指热区重排（最高优先）
 
@@ -198,13 +199,14 @@ P0 → P1 是「看起来是同一个产品」的门槛；P2 → P3 是「专业
 
 ### P1-3 全屏模式
 
-- 入口：顶部一个按钮 + 四指点按。
-- 行为：左栏、右栏、puck、抽屉全部淡出；保留一个极小的「显示界面」提示角标。
-- 用 `--ui-dur` 过渡，不弹模态。
+- 入口：设置菜单「全屏」。
+- 行为：进入浏览器全屏，收起标签页和浏览器工具栏。顶栏、左右栏、工具和浮窗保持可见，让页面用起来更接近独立应用。
+- 退出：再点「退出全屏」、Esc，或系统自己的退出。
+- 四指点按是另一条路径：只收起绘画界面，不请求浏览器全屏；收起后留「显示界面」角标。
 
-**验收**：进入后画布占比 ≥ 95%，无残留面板。
+**验收**：全屏后浏览器壳消失，绘画控件仍在。四指收起界面后画布占比 ≥ 95%，无残留面板。
 
-> 实现（2026-12-09）：顶栏「全屏」按钮（≤900px 显示）与四指点按共用 `setUiHidden()`；`.hcp-shell[data-ui-hidden]` 淡出 chrome、`#collabWorkspace` 网格列压到 0，画布即拿整宽（390px 屏实测 338→390），左下留「显示界面」角标；切换后 `resizeToStage + refreshBase` 重新适配。
+> 实现：`enterBoardFullscreen()` 调用 Fullscreen API，并请求 `navigationUI: "hide"`。按钮文案跟随 `document.fullscreenElement`。四指点按单独走 `setUiHidden()`；`.hcp-shell[data-ui-hidden]` 淡出绘画 chrome，左下留「显示界面」角标。早期实现曾让「全屏」和四指点按共用收起界面，那条路径已拆开。
 
 ### P1-4 浮窗视觉
 

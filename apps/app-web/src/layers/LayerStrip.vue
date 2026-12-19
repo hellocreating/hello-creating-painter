@@ -20,6 +20,7 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { LAYER_BLEND_MODES, type LayerBlendMode, type LayerTagColor } from "@hcp/brush-api";
 import { iconHtml } from "../icons";
+import { shellScale } from "../shell-scale";
 import { startInlineEdit } from "../ui/inline-edit";
 import type { BoardBridge } from "../board/board-ui";
 import LayerPropertiesPopover from "./LayerPropertiesPopover.vue";
@@ -370,7 +371,16 @@ const detailView = computed<LayerView | null>(() => {
 const detailAvailability = computed(() => {
   const view = detailView.value;
   if (!view) {
-    return { canUp: false, canDown: false, canMerge: false, canDelete: false, canDeleteHidden: false };
+    return {
+      canUp: false,
+      canDown: false,
+      canMerge: false,
+      canDelete: false,
+      canDeleteHidden: false,
+      multiCount: 0,
+      canMergeSelected: false,
+      selectedIds: [] as string[],
+    };
   }
   const siblings = siblingsOf(view.parentId || "");
   const siblingIndex = siblings.findIndex((item) => item.id === view.id);
@@ -384,8 +394,31 @@ const detailAvailability = computed(() => {
     canMerge: view.kind === "paint" && Boolean(lower) && lower?.kind === "paint",
     canDelete: view.kind === "group" || paintCount > 1,
     canDeleteHidden: hiddenCount > 0 && visiblePaintCount > 0,
+    multiCount: multi.size,
+    canMergeSelected: canMergeSelected(),
+    selectedIds: [...multi],
   };
 });
+
+/**
+ * True when the Shift-selection is two or more paint layers that sit in one
+ * unbroken run under the same parent, which is what the engine can merge.
+ */
+function canMergeSelected(): boolean {
+  if (multi.size < 2 || !ops.value?.mergeSelected) return false;
+  const picked = views.value.filter((item) => multi.has(item.id));
+  if (picked.length !== multi.size || picked.some((item) => item.kind !== "paint")) return false;
+  const parent = picked[0]?.parentId || "";
+  if (picked.some((item) => (item.parentId || "") !== parent)) return false;
+  const slots = siblingsOf(parent)
+    .map((item, index) => (multi.has(item.id) ? index : -1))
+    .filter((index) => index >= 0);
+  if (slots.length < 2) return false;
+  for (let i = 1; i < slots.length; i += 1) {
+    if (slots[i] !== slots[0] + i) return false;
+  }
+  return true;
+}
 
 /** 1-based position from the top, for the "3 / 5" counter in the menu head. */
 const detailIndexLabel = computed(() => {
@@ -395,43 +428,69 @@ const detailIndexLabel = computed(() => {
   return `${views.value.length - index} / ${views.value.length}`;
 });
 
-/** Places the menu beside the strip or at the pointer, inside the viewport. */
+/** Gap between the properties popover, the right dock, and the viewport edge. */
+const DETAIL_GAP_PX = 8;
+
+/**
+ * Places the properties popover.
+ * Desktop dock chrome sticks it to the left of the right sidebar, with the
+ * top edge on the layer row; if that would push the bottom past the viewport,
+ * the panel shifts up until the whole card stays visible.
+ * Float chrome still opens beside the strip, or at the pointer after a right-click.
+ */
 function positionDetail(): void {
   const detail = detailEl.value;
   if (!detail || detailId.value == null) return;
   const width = detail.offsetWidth;
   const height = detail.offsetHeight;
-  const viewport = window.innerWidth;
-  // Right-click menus open at the cursor, the way a desktop context menu does.
-  if (detailAnchor.value) {
-    let left = detailAnchor.value.x;
-    let top = detailAnchor.value.y;
-    if (left + width > viewport - 8) left = Math.max(8, left - width);
-    if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - height - 8);
-    detailStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
-    return;
-  }
+  // Fixed coordinates are pre-scale CSS px; rects and inner size are visual.
+  const inv = 1 / shellScale();
+  const viewW = window.innerWidth * inv;
+  const viewH = window.innerHeight * inv;
   const row = listEl.value
     ? [...listEl.value.querySelectorAll<HTMLElement>(".layer-strip-row")].find(
         (item) => item.dataset.layerId === detailId.value,
       )
     : null;
+
+  if (document.documentElement.dataset.chrome === "dock") {
+    if (!row) return;
+    const dock = document.getElementById("dockRight");
+    const dockLeft = (dock?.getBoundingClientRect().left ?? window.innerWidth) * inv;
+    let left = dockLeft - width - DETAIL_GAP_PX;
+    if (left < DETAIL_GAP_PX) left = DETAIL_GAP_PX;
+    let top = row.getBoundingClientRect().top * inv;
+    const bottomLimit = viewH - DETAIL_GAP_PX;
+    if (top + height > bottomLimit) top = bottomLimit - height;
+    if (top < DETAIL_GAP_PX) top = DETAIL_GAP_PX;
+    detailStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+    return;
+  }
+
+  // Right-click menus on float chrome open at the cursor.
+  if (detailAnchor.value) {
+    let left = detailAnchor.value.x * inv;
+    let top = detailAnchor.value.y * inv;
+    if (left + width > viewW - DETAIL_GAP_PX) left = Math.max(DETAIL_GAP_PX, left - width);
+    if (top + height > viewH - DETAIL_GAP_PX) top = Math.max(DETAIL_GAP_PX, viewH - height - DETAIL_GAP_PX);
+    detailStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+    return;
+  }
   const anchor = row?.querySelector<HTMLElement>("[data-layer-settings], [data-layer-thumb]");
   const panel = rootEl.value;
-  if (!anchor || !panel) return;
+  if (!anchor || !panel || !row) return;
   const rowRect = anchor.getBoundingClientRect();
-  // Align with the whole panel, not the row inner control, so the popover floats
-  // cleanly beside the strip without covering the layer list.
   const panelRect = panel.getBoundingClientRect();
   let left: number;
-  if (viewport < 480) {
-    // Phones have no room beside the drawer; centre the popover instead.
-    left = Math.max(8, Math.round((viewport - width) / 2));
+  if (window.innerWidth < 480) {
+    left = Math.max(DETAIL_GAP_PX, Math.round((viewW - width) / 2));
   } else {
-    left = panelRect.left - width - 10;
-    if (left < 8) left = Math.max(8, Math.min(panelRect.right + 10, viewport - width - 8));
+    left = panelRect.left * inv - width - 10;
+    if (left < DETAIL_GAP_PX) {
+      left = Math.max(DETAIL_GAP_PX, Math.min(panelRect.right * inv + 10, viewW - width - DETAIL_GAP_PX));
+    }
   }
-  const top = Math.max(8, Math.min(rowRect.top, window.innerHeight - height - 8));
+  const top = Math.max(DETAIL_GAP_PX, Math.min(rowRect.top * inv, viewH - height - DETAIL_GAP_PX));
   detailStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
 }
 
@@ -514,8 +573,12 @@ function onClick(event: MouseEvent): void {
       return;
     }
     if (id !== activeId.value) {
-      multi.clear();
-      multi.add(id);
+      // A gear on a Shift-selected row keeps the multi-selection so the
+      // properties menu can offer "合并选中的图层".
+      if (!multi.has(id)) {
+        multi.clear();
+        multi.add(id);
+      }
       ops.value?.select(id, true);
     }
     openDetail(id);
@@ -845,6 +908,9 @@ onBeforeUnmount(() => {
           :can-up="detailAvailability.canUp"
           :can-down="detailAvailability.canDown"
           :can-merge="detailAvailability.canMerge"
+          :multi-count="detailAvailability.multiCount"
+          :can-merge-selected="detailAvailability.canMergeSelected"
+          :selected-ids="detailAvailability.selectedIds"
           :can-delete="detailAvailability.canDelete"
           :can-delete-hidden="detailAvailability.canDeleteHidden"
           :caps="caps"

@@ -166,6 +166,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       width,
       height,
       background: "#ffffff",
+      paintingStack: true,
       deferInitialFrame: Boolean(options.openExisting),
     }),
     openStatePromise,
@@ -197,6 +198,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     selectLayerAlpha?(id: string): Promise<boolean>;
     stampVisibleLayers?(): boolean;
     deleteHiddenLayers?(): boolean;
+    mergeSelectedLayers?(ids: string[]): boolean;
+    paperAlpha?(): Promise<number>;
     beginLayerFilter?(id: string): Promise<boolean>;
     previewLayerFilter?(payload: LayerFilterPayload): void;
     commitLayerFilter?(label: string): void;
@@ -684,6 +687,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /**
    * Rebuilds layer preview PNGs only when pixels changed, the strip is visible,
    * and the user is neither mid-stroke nor in the foreground resume grace window.
+   * Also fills previews for paint layers that have never been the active row.
    */
   function scheduleLayerThumbs(): void {
     if (layerThumbIdle || !layerPixelsDirty) return;
@@ -702,8 +706,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const preview = (engine as { previewLayer?: (id: string, max: number) => Promise<string | null> }).previewLayer;
       void (async () => {
         if (preview) {
-          const id = engine.activeLayerId();
-          if (id) await preview.call(engine, id, 96);
+          const activeId = engine.activeLayerId();
+          const known = new Map(bridge.ui.layers.map((layer) => [layer.id, layer.thumbnail]));
+          // Refresh the active row, and fill any paint row that has never had a preview.
+          // A new work selects the empty layer, so the white base would otherwise stay blank.
+          for (const layer of engine.listLayers()) {
+            if (layer.kind === "group") continue;
+            if (layer.id !== activeId && known.get(layer.id)) continue;
+            const url = await preview.call(engine, layer.id, 96);
+            if (url) known.set(layer.id, url);
+          }
+          bridge.ui.layers = bridge.ui.layers.map((layer) => ({
+            ...layer,
+            thumbnail: known.get(layer.id) ?? layer.thumbnail,
+          }));
         }
         layerPixelsDirty = false;
         renderLayers({ thumbs: true });
@@ -966,6 +982,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         noteEdit();
         selectionOverlay?.sync();
         renderLayers({ thumbs: false });
+      });
+    },
+    mergeSelected: (ids) => {
+      if (!tiledCore.mergeSelectedLayers) return;
+      tiledCore.mergeSelectedLayers(ids);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
       });
     },
     stampVisible: () => {
@@ -1244,6 +1268,26 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
+   * True when the active tool uses diameter or stroke opacity.
+   * Fill, gradient, and the view tools leave the S/O chrome disabled.
+   */
+  function sizeChromeEnabled(): boolean {
+    const entry = findEntry(activeEntryId);
+    if (!entry || entry.viewportTool || !entry.tool) return false;
+    if (
+      entry.tool === "eyedropper" ||
+      entry.tool === "selectRect" ||
+      entry.tool === "selectLasso" ||
+      entry.tool === "selectWand" ||
+      entry.tool === "fill" ||
+      entry.tool === "gradient"
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Coalesced lightweight sync after tool/brush switches. Declared before
    * `applyEntry` — that path runs during mount and must not hit TDZ.
    */
@@ -1315,6 +1359,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const context = dockContext();
     if (dockRight && dockRight.dataset.context !== context) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
+    edgeSliders?.sync();
     if (filledInput && entry.tool) filledInput.checked = params.filled;
     brushCursor.setTool(params.tool);
     brushCursor.setSize(params.size);
@@ -1385,9 +1430,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setSize: (size) => applySize(String(size)),
     getOpacity: () => engine.getParams().opacity ?? 1,
     setOpacity: (opacity) => applyOpacity(opacity),
+    enabled: () => sizeChromeEnabled(),
   });
 
-  // Restore the remembered brush preset so the rail icon matches the engine.
+  // Restore the remembered brush preset onto the engine.
   applyEntry(activeEntryId);
 
   /** Writes the debug status toast; a no-op outside debug builds. */
@@ -2158,6 +2204,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         width,
         height,
         background: "#ffffff",
+        paintingStack: (await tiledCore.paperAlpha?.()) === 0,
         frameCount: settings.frameCount,
         mode: settings.mode,
         rate: settings.rate,
