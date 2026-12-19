@@ -2411,7 +2411,11 @@ html[data-chrome="float"] {
   gap: 6px;
   padding: 8px 12px;
   border: 1px solid var(--ui-line);
-  background: var(--ui-panel-2);
+  border-radius: 8px;
+  /* 95% transparent glass: the fill is 5% of the panel, blur shows what sits behind. */
+  background: color-mix(in srgb, var(--ui-panel-2) 5%, transparent);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   color: inherit;
   cursor: pointer;
   white-space: nowrap;
@@ -2447,9 +2451,7 @@ html[data-chrome="float"] {
 }
 
 .gallery-shell.has-gallery-bg .gallery-folder-chip {
-  background: color-mix(in srgb, var(--ui-panel-2) 80%, transparent);
-  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  background: color-mix(in srgb, var(--ui-panel-2) 5%, transparent);
 }
 
 /* Select mode and background picking turn the folder strip into a solid blue bar. */
