@@ -367,11 +367,11 @@ pub struct Session {
     quick_live: Option<QuickLive>,
     /// Union of pixels this open stroke has shown, kept after the host consumes dirty rects.
     quick_extent: Option<DirtyRect>,
-    /// Smoothed centerline of an open leaf stroke. Empty when the stroke is not a leaf.
+    /// Smoothed path of an open willow region. Empty when the stroke is not a willow region.
     willow_path: Vec<LeafPoint>,
-    /// Latest sample of the open leaf stroke, used for diameter and color.
+    /// Latest sample of the open willow stroke, used for color and erase mode.
     willow_sample: Option<Sample>,
-    /// True while `stroke_many` is collecting leaf samples for one redraw.
+    /// True while `stroke_many` is collecting willow samples for one redraw.
     willow_batch: bool,
 }
 
@@ -530,8 +530,8 @@ impl Session {
 
     /// Feeds several samples in order. Brush dab spacing stays inside hokusai.
     ///
-    /// A leaf stroke records every sample first and redraws the ribbon once at
-    /// the end of the batch, so a high-rate pen does not repaint per event.
+    /// A willow stroke records every sample first and redraws the closed region
+    /// once at the end of the batch, so a high-rate pen does not repaint per event.
     pub fn stroke_many(&mut self, samples: &[Sample]) -> bool {
         if samples.is_empty() {
             return false;
@@ -569,6 +569,10 @@ impl Session {
     /// regular form. Mouse holds pass true; touch holds pass false.
     pub fn quick_shape_hold(&mut self, snap_angle: bool, perfect: bool) -> bool {
         if self.quick_live.is_some() || self.last.is_none() || self.quick_samples.len() < 4 {
+            return false;
+        }
+        // Willow presets already fill the live region from start to tip.
+        if willow_leaf_style(&self.stroke.active_preset_id).is_some() {
             return false;
         }
         let tool = self.quick_samples[0].tool;
@@ -805,23 +809,6 @@ impl Session {
         if path.len() < 2 {
             return false;
         }
-        if willow_leaf_style(&self.stroke.active_preset_id).is_some()
-            && !sample.erase
-            && matches!(sample.tool, Tool::Brush)
-        {
-            // Leaf presets redraw the recognized outline as one ribbon. Dab
-            // replay would put the round nib back after the hold.
-            self.willow_path = path
-                .iter()
-                .map(|point| LeafPoint {
-                    x: point.x,
-                    y: point.y,
-                })
-                .collect();
-            self.willow_sample = Some(sample);
-            self.stroke.feel.reset();
-            return self.redraw_willow();
-        }
         if !self.reopen_brush_surface(&sample) {
             return false;
         }
@@ -1025,10 +1012,9 @@ impl Session {
         }
     }
 
-    /// True when the active preset paints a willow leaf instead of dabs.
+    /// True when the active preset paints a closed willow region instead of dabs.
     fn willow_leaf_active(&self, sample: &Sample) -> bool {
-        !sample.erase
-            && matches!(sample.tool, Tool::Brush)
+        (matches!(sample.tool, Tool::Brush | Tool::Eraser) || sample.erase)
             && willow_leaf_style(&self.stroke.active_preset_id).is_some()
     }
 
@@ -1239,7 +1225,7 @@ impl Session {
         true
     }
 
-    /// Opens a leaf stroke and records the first smoothed point.
+    /// Opens a willow region and records the first smoothed point.
     fn begin_willow(&mut self, sample: Sample) -> bool {
         if !self.document.begin_stroke() {
             return false;
@@ -1264,7 +1250,7 @@ impl Session {
         true
     }
 
-    /// Appends one smoothed point. Pressure is ignored; the size slider sets width.
+    /// Appends one smoothed point. Pressure and the size slider do not change the region.
     fn move_willow(&mut self, sample: Sample) -> bool {
         let (width, height) = self.size();
         let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
@@ -1290,7 +1276,7 @@ impl Session {
         true
     }
 
-    /// Draws the final leaf, including the pen-up point, then commits one undo step.
+    /// Draws the final closed region, including the pen-up point, then commits one undo step.
     fn finish_willow(&mut self, sample: Sample) -> bool {
         let (width, height) = self.size();
         let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
@@ -1313,7 +1299,7 @@ impl Session {
         true
     }
 
-    /// Restores the previous leaf rectangle from the stroke base and paints the current path.
+    /// Restores the previous willow rectangle from the stroke base and paints the current region.
     fn redraw_willow(&mut self) -> bool {
         let Some(sample) = self.willow_sample else {
             return false;
@@ -1321,7 +1307,7 @@ impl Session {
         let Some(style) = willow_leaf_style(&self.stroke.active_preset_id) else {
             return false;
         };
-        let diameter = willow::leaf_diameter(style, sample.diameter);
+        let erase = sample.erase || matches!(sample.tool, Tool::Eraser);
         let stale = self.quick_extent;
         if let Some(rect) = stale {
             self.restore_stroke_rect(rect);
@@ -1338,7 +1324,6 @@ impl Session {
                     w,
                     h,
                     &path,
-                    diameter,
                     style,
                     grain.as_ref(),
                     reveal,
@@ -1357,10 +1342,10 @@ impl Session {
                     w,
                     h,
                     &path,
-                    diameter,
                     sample.color,
                     style,
                     grain.as_ref(),
+                    erase,
                 );
             });
             if let Some(rect) = touched {
@@ -1404,13 +1389,16 @@ impl Session {
         })
     }
 
-    /// Copies one rectangle of the stroke base back onto the open layer or mask.
+    /// Copies one rectangle of the shared stroke base back onto the open layer or mask.
+    ///
+    /// The base is borrowed through its `Arc`, so a live willow redraw does not
+    /// clone the whole layer just to restore the previous region.
     fn restore_stroke_rect(&mut self, rect: DirtyRect) {
         let Some(clipped) = rect.clamp_to(self.size().0, self.size().1) else {
             return;
         };
         if self.document.writes_mask() {
-            let Some(base) = self.document.stroke_base_mask().map(|mask| mask.to_vec()) else {
+            let Some(base) = self.document.stroke_base_mask_shared().cloned() else {
                 return;
             };
             let width = self.size().0;
@@ -1419,13 +1407,12 @@ impl Session {
             });
             return;
         }
-        let Some(base) = self.document.stroke_base_pixels().map(|pixels| pixels.to_vec()) else {
+        let Some(base) = self.document.stroke_base_pixels_shared().cloned() else {
             return;
         };
         let width = self.size().0;
         self.document.paint_unclipped(|pixels, _, _| {
-            let patch = copy_rect_out(&base, width, clipped);
-            copy_rect_in(pixels, width, clipped, &patch);
+            copy_color_rect(pixels, &base, width, clipped);
         });
     }
 
@@ -2147,6 +2134,20 @@ fn copy_rect_out(pixels: &[u8], doc_w: u32, rect: DirtyRect) -> Vec<u8> {
     out
 }
 
+/// Copies one straight-RGBA rectangle from the stroke base into the live layer.
+fn copy_color_rect(pixels: &mut [u8], base: &[u8], doc_w: u32, rect: DirtyRect) {
+    let row_bytes = (rect.width as usize) * 4;
+    for row in 0..rect.height {
+        let y = rect.y + row;
+        let start = ((y * doc_w + rect.x) * 4) as usize;
+        let end = start + row_bytes;
+        if end > pixels.len() || end > base.len() {
+            break;
+        }
+        pixels[start..end].copy_from_slice(&base[start..end]);
+    }
+}
+
 /// Writes one rectangle of straight RGBA back into a layer buffer.
 fn copy_rect_in(pixels: &mut [u8], doc_w: u32, rect: DirtyRect, rgba: &[u8]) {
     let row_bytes = (rect.width as usize) * 4;
@@ -2375,36 +2376,74 @@ mod quick_shape_session_tests {
     }
 
     #[test]
-    fn willow_quick_shape_redraws_a_leaf_not_a_round_dab() {
+    fn willow_hold_keeps_the_filled_region() {
         let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
         assert!(session.set_brush("classic/willow"));
         let id = session.active_id().to_string();
-        let mut begin = dab(Phase::Begin, 0.15, 0.50);
+        let mut begin = dab(Phase::Begin, 0.20, 0.30);
         begin.diameter = 22.0;
         assert!(session.stroke(begin));
-        for i in 1..18 {
-            let t = i as f32 / 18.0;
-            let y = 0.50 + if i % 2 == 0 { 0.008 } else { -0.007 };
-            let mut mv = dab(Phase::Move, 0.15 + 0.7 * t, y);
+        for i in 1..12 {
+            let y = 0.30 + 0.40 * (i as f32 / 12.0);
+            let mut mv = dab(Phase::Move, 0.20, y);
             mv.diameter = 22.0;
             assert!(session.stroke(mv));
         }
-        assert!(session.quick_shape_hold(true, false));
-        let layer = session.layer_rgba(&id).unwrap();
-        let start = (0..128)
-            .filter(|&y| layer[(y * 256 + 44) * 4 + 3] > 96)
-            .count();
-        let mid = (0..128)
-            .filter(|&y| layer[(y * 256 + 128) * 4 + 3] > 96)
-            .count();
-        assert!(
-            start > 0 && mid > start,
-            "shaped willow should stay a leaf (start {start}, mid {mid})"
-        );
-        let mut end = dab(Phase::End, 0.85, 0.50);
+        let mut across = dab(Phase::Move, 0.62, 0.70);
+        across.diameter = 22.0;
+        assert!(session.stroke(across));
+        session.flush_pending_brush();
+        let before = session.layer_rgba(&id).unwrap();
+        assert!(!session.quick_shape_hold(true, false));
+        assert_eq!(session.layer_rgba(&id).unwrap(), before);
+        let mut end = dab(Phase::End, 0.62, 0.30);
         end.diameter = 22.0;
         assert!(session.stroke(end));
         assert_eq!(session.undo_depth(), 1);
+        assert!(session.undo());
+        let cleared = session.layer_rgba(&id).unwrap();
+        assert!(cleared.chunks_exact(4).all(|px| px[3] == 0));
+    }
+
+    #[test]
+    fn willow_eraser_clears_the_filled_region() {
+        let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
+        assert!(session.set_brush("classic/willow"));
+        let id = session.active_id().to_string();
+        let mut begin = dab(Phase::Begin, 0.20, 0.30);
+        begin.diameter = 22.0;
+        assert!(session.stroke(begin));
+        let mut down = dab(Phase::Move, 0.20, 0.70);
+        down.diameter = 22.0;
+        assert!(session.stroke(down));
+        let mut across = dab(Phase::Move, 0.62, 0.70);
+        across.diameter = 22.0;
+        assert!(session.stroke(across));
+        let mut end = dab(Phase::End, 0.62, 0.30);
+        end.diameter = 22.0;
+        assert!(session.stroke(end));
+        let filled = session.layer_rgba(&id).unwrap()[((64 * 256 + 100) * 4 + 3) as usize];
+        assert!(filled > 96, "setup fill missing: {filled}");
+
+        let mut erase_begin = dab(Phase::Begin, 0.28, 0.40);
+        erase_begin.tool = Tool::Eraser;
+        erase_begin.erase = true;
+        erase_begin.diameter = 22.0;
+        assert!(session.stroke(erase_begin));
+        let mut erase_move = dab(Phase::Move, 0.28, 0.62);
+        erase_move.tool = Tool::Eraser;
+        erase_move.erase = true;
+        assert!(session.stroke(erase_move));
+        let mut erase_across = dab(Phase::Move, 0.50, 0.62);
+        erase_across.tool = Tool::Eraser;
+        erase_across.erase = true;
+        assert!(session.stroke(erase_across));
+        let mut erase_end = dab(Phase::End, 0.50, 0.40);
+        erase_end.tool = Tool::Eraser;
+        erase_end.erase = true;
+        assert!(session.stroke(erase_end));
+        let erased = session.layer_rgba(&id).unwrap()[((64 * 256 + 100) * 4 + 3) as usize];
+        assert!(erased < 40, "willow eraser should clear the region, got {erased}");
     }
 
     #[test]

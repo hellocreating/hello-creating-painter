@@ -995,60 +995,56 @@ mod feel_regression {
         }
     }
 
-    /// Classic willow keeps a thinner start than the stroke body, and pressure does not change width.
+    /// A willow stroke fills the region closed by the line from start back to the tip.
     #[test]
-    fn willow_stroke_starts_thinner_than_its_body() {
+    fn willow_stroke_fills_the_closed_region() {
         let paint = |pressure_at: fn(usize) -> f32| {
             let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
             assert!(session.set_brush("classic/willow"));
             let id = session.active_id().to_string();
-            session.stroke(mk_sample(Phase::Begin, 0.12, 0.5, pressure_at(0), 22.0, 6.0));
-            for i in 1..=16 {
-                let x = 0.12 + 0.76 * (i as f32 / 16.0);
-                session.stroke(mk_sample(Phase::Move, x, 0.5, pressure_at(i), 22.0, 0.016));
+            session.stroke(mk_sample(Phase::Begin, 0.20, 0.28, pressure_at(0), 22.0, 6.0));
+            for i in 1..=10 {
+                let y = 0.28 + 0.44 * (i as f32 / 10.0);
+                session.stroke(mk_sample(Phase::Move, 0.20, y, pressure_at(i), 22.0, 0.016));
             }
-            session.stroke(mk_sample(Phase::End, 0.88, 0.5, pressure_at(17), 22.0, 0.016));
+            for i in 1..=10 {
+                let x = 0.20 + 0.40 * (i as f32 / 10.0);
+                session.stroke(mk_sample(Phase::Move, x, 0.72, pressure_at(10 + i), 22.0, 0.016));
+            }
+            session.stroke(mk_sample(Phase::End, 0.60, 0.28, pressure_at(21), 8.0, 0.016));
             session.layer_rgba(&id).unwrap()
         };
         let steady = paint(|_| 0.9);
         let varied = paint(|i| if i % 2 == 0 { 0.25 } else { 0.95 });
-        let start = col_width(&steady, 256, 128, 40);
-        let mid = col_width(&steady, 256, 128, 128);
-        let end = col_width(&steady, 256, 128, 216);
-        assert!(start > 0 && mid > 0 && end > 0, "willow must paint: start {start} mid {mid} end {end}");
-        assert!(
-            start < mid && end < mid,
-            "willow tips should stay thinner than the body (start {start}, mid {mid}, end {end})"
-        );
-        assert_eq!(steady, varied, "leaf width must ignore stylus pressure");
+        let inside = steady[((64 * 256 + 100) * 4 + 3) as usize];
+        let outside = steady[((8 * 256 + 8) * 4 + 3) as usize];
+        assert!(inside > 96, "willow should fill the closed region, got {inside}");
+        assert!(outside < 16, "outside the region should stay empty, got {outside}");
+        assert_eq!(steady, varied, "willow fill must ignore stylus pressure");
     }
 
-    /// While the pen is still down, moving on turns the previous tip into the belly.
+    /// Moving the tip grows the filled region, and the finished stroke undoes in one step.
     #[test]
-    fn willow_live_stroke_thickens_the_previous_tip() {
+    fn willow_live_region_follows_the_tip() {
         let mut session = Session::open(256, 128, [255, 255, 255]).unwrap();
         assert!(session.set_brush("classic/willow"));
         let id = session.active_id().to_string();
-        session.stroke(mk_sample(Phase::Begin, 0.12, 0.5, 0.8, 22.0, 6.0));
-        for i in 1..=6 {
-            let x = 0.12 + 0.20 * (i as f32 / 6.0);
-            session.stroke(mk_sample(Phase::Move, x, 0.5, 0.8, 22.0, 0.016));
-        }
-        let before = col_width(&session.layer_rgba(&id).unwrap(), 256, 128, 78);
-        for i in 1..=10 {
-            let x = 0.32 + 0.50 * (i as f32 / 10.0);
-            session.stroke(mk_sample(Phase::Move, x, 0.5, 0.8, 22.0, 0.016));
-        }
-        let after = col_width(&session.layer_rgba(&id).unwrap(), 256, 128, 78);
+        session.stroke(mk_sample(Phase::Begin, 0.20, 0.30, 0.8, 22.0, 6.0));
+        session.stroke(mk_sample(Phase::Move, 0.20, 0.70, 0.8, 22.0, 0.016));
+        session.stroke(mk_sample(Phase::Move, 0.36, 0.70, 0.8, 22.0, 0.016));
+        let before = session.layer_rgba(&id).unwrap()[((64 * 256 + 78) * 4 + 3) as usize];
+        session.stroke(mk_sample(Phase::Move, 0.62, 0.70, 0.8, 22.0, 0.016));
+        session.stroke(mk_sample(Phase::Move, 0.62, 0.30, 0.8, 22.0, 0.016));
+        let after = session.layer_rgba(&id).unwrap()[((64 * 256 + 78) * 4 + 3) as usize];
         assert!(
             after > before,
-            "continuing the stroke should thicken the old tip ({before} -> {after})"
+            "continuing the stroke should fill more of the region ({before} -> {after})"
         );
-        session.stroke(mk_sample(Phase::End, 0.82, 0.5, 0.8, 22.0, 0.016));
+        session.stroke(mk_sample(Phase::End, 0.62, 0.30, 0.8, 22.0, 0.016));
         assert_eq!(session.undo_depth(), 1);
     }
 
-    /// Radial burst still sizes itself from pressure, unlike the leaf ribbons.
+    /// Radial burst still sizes itself from pressure, unlike the willow regions.
     #[test]
     fn willow_burst_still_follows_pressure() {
         let ink = |pressure: f32| {

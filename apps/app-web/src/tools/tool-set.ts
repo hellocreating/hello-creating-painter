@@ -128,7 +128,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
   // 马克与书法 (Marker & Calligraphy)
   { id: "core.brush.marker", label: "马克笔 · 吃压力", tool: "brush", presetId: "classic/marker", icon: "border_color" },
   { id: "core.brush.calligraphy", label: "毛笔", tool: "brush", presetId: "classic/calligraphy", icon: "brush" },
-  // 柳叶笔：普通笔刷，只出现在笔刷库分类里，不另占工具轨按钮。
+  // 柳叶笔：起点到终点的区域填充，只出现在笔刷库分类里，不另占工具轨按钮。
   { id: "core.brush.willow", label: "经典柳叶笔", tool: "brush", presetId: "classic/willow", icon: "edit" },
   { id: "core.brush.willow_edge", label: "排边柳叶", tool: "brush", presetId: "classic/willow-edge", icon: "edit" },
   { id: "core.brush.willow_fine", label: "细形叶", tool: "brush", presetId: "classic/willow-fine", icon: "edit" },

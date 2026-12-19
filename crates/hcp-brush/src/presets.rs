@@ -66,7 +66,7 @@ pub fn preset_grain_spec(id: &str) -> Option<(&'static str, f32, f32)> {
     }
 }
 
-/// Leaf ribbon style for a preset that paints a fixed willow leaf.
+/// Style for a preset that paints a closed willow region.
 ///
 /// Returns `None` for ordinary dab presets, including the radial burst.
 pub fn willow_leaf_style(id: &str) -> Option<crate::willow::LeafStyle> {
@@ -75,7 +75,7 @@ pub fn willow_leaf_style(id: &str) -> Option<crate::willow::LeafStyle> {
 
 /// Minimum start/end taper a preset keeps even when the global feel sliders are lower.
 ///
-/// Leaf ribbons build their own pointed tips, so they no longer raise this floor.
+/// Willow regions do not use stroke taper, so they no longer raise this floor.
 /// Other presets return `None` and keep the user's feel settings unchanged.
 pub fn preset_taper_floor(_id: &str) -> Option<(f32, f32)> {
     None
@@ -530,8 +530,8 @@ fn blender_soft_brush() -> Brush {
     brush
 }
 
-/// Dab fallback kept for library loading. The seven leaf presets paint a ribbon
-/// in `willow.rs`; this nib is what the radial burst still uses, and what a
+/// Dab fallback kept for library loading. The seven willow presets fill a closed
+/// region in `willow.rs`; this nib is what the radial burst still uses, and what a
 /// shell would see if it asked for the `.myb` without going through the session.
 /// Shared willow nib: hard ink, hairline at light pressure, full width when pressed.
 fn willow_base() -> Brush {
@@ -558,12 +558,12 @@ fn willow_base() -> Brush {
     brush
 }
 
-/// Classic willow leaf (经典柳叶笔): pointed entry and exit, solid ink body.
+/// Classic willow (经典柳叶笔): closed region from the press point back to the tip.
 fn willow_brush() -> Brush {
     willow_base()
 }
 
-/// Edge willow (排边柳叶): the same leaf with a harder, crisper rim.
+/// Edge willow (排边柳叶): the same closed region with a harder, crisper rim.
 fn willow_edge_brush() -> Brush {
     let mut brush = willow_base();
     set_const(&mut brush, BrushSetting::Hardness, 0.99);
@@ -571,17 +571,17 @@ fn willow_edge_brush() -> Brush {
     brush
 }
 
-/// Fine leaf (细形叶): a narrower willow for hair and tight contours.
+/// Fine leaf (细形叶): the same closed region with a tighter edge.
 fn willow_fine_brush() -> Brush {
     let mut brush = willow_base();
     set_const(&mut brush, BrushSetting::Radius, 0.42);
     brush
 }
 
-/// Dual-band willow (双色横版): a flattened leaf whose body reads lighter in the middle.
+/// Dual-band willow (双色横版): the closed fill stays solid, and the closing edge reads lighter in the middle.
 ///
-/// The engine still paints one foreground color. The flat dab and lighter opacity
-/// make the stroke band read as two tones against the paper.
+/// The engine still paints one foreground color. The lighter center applies only
+/// to the outline, so the filled region stays one tone.
 fn willow_dual_brush() -> Brush {
     let mut brush = willow_base();
     set_const(&mut brush, BrushSetting::EllipticalDabRatio, 1.85);
@@ -595,7 +595,7 @@ fn willow_dual_brush() -> Brush {
     brush
 }
 
-/// Texture willow (纹理柳叶): the leaf nib broken up by charcoal paper tooth.
+/// Texture willow (纹理柳叶): the closed region broken up by charcoal paper tooth.
 fn willow_texture_brush() -> Brush {
     let mut brush = willow_base();
     set_const(&mut brush, BrushSetting::Hardness, 0.8);
@@ -603,7 +603,7 @@ fn willow_texture_brush() -> Brush {
     brush
 }
 
-/// Blur willow (模糊柳叶): a soft-edged leaf for shading rather than line art.
+/// Blur willow (模糊柳叶): a soft-edged closed region for shading rather than line art.
 fn willow_blur_brush() -> Brush {
     let mut brush = willow_base();
     set_const(&mut brush, BrushSetting::Hardness, 0.2);
@@ -617,7 +617,7 @@ fn willow_blur_brush() -> Brush {
     brush
 }
 
-/// Overlay stroke (叠加描边): willow width with visible grain ridges along the stroke.
+/// Overlay stroke (叠加描边): the closed willow region with visible grain ridges.
 fn willow_overlay_brush() -> Brush {
     let mut brush = willow_base();
     set_const(&mut brush, BrushSetting::Hardness, 0.74);
