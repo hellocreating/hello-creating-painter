@@ -60,6 +60,9 @@ import {
   core_selection_polygon,
   core_stroke,
   core_stroke_batch,
+  core_quick_shape_hold,
+  core_quick_shape_drag,
+  core_quick_shape_cancel,
   core_undo,
   core_undo_label,
   core_history_state,
@@ -800,6 +803,72 @@ class CoreBrushEngine implements WebBrushEngine {
     if (tool === "selectRect" || tool === "selectLasso" || tool === "selectWand") {
       this.layerRecords.push({ action: tool, selection: true });
     }
+    this.brushFrom = null;
+  }
+
+  /**
+   * Flushes pending freehand samples, then asks the core to lock a quick shape.
+   * Returns whether recognition succeeded. Failure leaves the freehand stroke.
+   */
+  async quickShapeHold(snapAngle: boolean): Promise<boolean> {
+    if (!this.painting || !this.usingBrush) return false;
+    this.flushBrushMoves();
+    if (this.remote) {
+      const presented = (await this.enqueue(() =>
+        this.remote!.enqueueQuickShape({ id: 0, op: "quickShapeHold", snapAngle }),
+      )) as Presented & { painted?: boolean };
+      this.queueBlit(presented);
+      return Boolean(presented.painted);
+    }
+    const painted = core_quick_shape_hold(snapAngle);
+    this.collectDirty();
+    const rects = this.pendingRects;
+    this.pendingRects = [];
+    for (const rect of rects) this.presentRect(rect);
+    return painted;
+  }
+
+  /** Drags the locked quick shape. Ignored until `quickShapeHold` succeeds. */
+  quickShapeDrag(sample: PointerSample, snapAngle: boolean): void {
+    if (!this.painting || !this.usingBrush) return;
+    this.flushBrushMoves();
+    if (this.remote) {
+      void this.enqueue(async () => {
+        const presented = (await this.remote!.enqueueQuickShape({
+          id: 0,
+          op: "quickShapeDrag",
+          x: sample.x,
+          y: sample.y,
+          snapAngle,
+        })) as Presented;
+        this.queueBlit(presented);
+      });
+      return;
+    }
+    core_quick_shape_drag(sample.x, sample.y, snapAngle);
+    this.collectDirty();
+    const rects = this.pendingRects;
+    this.pendingRects = [];
+    for (const rect of rects) this.presentRect(rect);
+  }
+
+  /** Cancels a locked quick shape and the open stroke. */
+  quickShapeCancel(): void {
+    if (!this.painting) return;
+    this.moveCount = 0;
+    this.lastQueued = null;
+    if (this.remote) {
+      void this.enqueue(async () => {
+        const presented = (await this.remote!.enqueueQuickShape({
+          id: 0,
+          op: "quickShapeCancel",
+        })) as Presented;
+        this.queueBlit(presented);
+      });
+    } else {
+      core_quick_shape_cancel();
+    }
+    this.painting = false;
     this.brushFrom = null;
   }
 

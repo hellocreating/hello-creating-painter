@@ -13,6 +13,7 @@ mod fill;
 mod grain;
 mod mypaint_stroke;
 mod presets;
+mod quick_shape;
 mod selection;
 mod session;
 mod shape;

@@ -41,6 +41,9 @@ import init, {
   core_selection_polygon,
   core_stroke,
   core_stroke_batch,
+  core_quick_shape_hold,
+  core_quick_shape_drag,
+  core_quick_shape_cancel,
   core_undo,
   core_undo_label,
   core_history_state,
@@ -70,6 +73,9 @@ export type WorkerRequest =
       xtilt: number;
       ytilt: number;
     }
+  | { id: number; op: "quickShapeHold"; snapAngle: boolean }
+  | { id: number; op: "quickShapeDrag"; x: number; y: number; snapAngle: boolean }
+  | { id: number; op: "quickShapeCancel" }
   | {
       id: number;
       op: "strokeBatch";
@@ -223,6 +229,36 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         );
         const isSelect = msg.tool === 7 || msg.tool === 8 || msg.tool === 9;
         const presented = presentDirty(isSelect);
+        return {
+          id: msg.id,
+          ok: true,
+          result: { painted, ...presented },
+          transfer: [ownedBuffer(presented.pixels)],
+        };
+      }
+      case "quickShapeHold": {
+        const painted = core_quick_shape_hold(msg.snapAngle);
+        const presented = presentDirty(false);
+        return {
+          id: msg.id,
+          ok: true,
+          result: { painted, ...presented },
+          transfer: [ownedBuffer(presented.pixels)],
+        };
+      }
+      case "quickShapeDrag": {
+        const painted = core_quick_shape_drag(msg.x, msg.y, msg.snapAngle);
+        const presented = presentDirty(false);
+        return {
+          id: msg.id,
+          ok: true,
+          result: { painted, ...presented },
+          transfer: [ownedBuffer(presented.pixels)],
+        };
+      }
+      case "quickShapeCancel": {
+        const painted = core_quick_shape_cancel();
+        const presented = presentDirty(false);
         return {
           id: msg.id,
           ok: true,

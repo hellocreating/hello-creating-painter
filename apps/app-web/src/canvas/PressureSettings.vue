@@ -232,6 +232,11 @@ function onFeelRange(
   feel[key] = Number((event.target as HTMLInputElement).value);
 }
 
+/** Updates the quick-shape hold delay from the settings slider. */
+function onQuickHoldRange(event: Event): void {
+  feel.quickShapeHoldMs = Number((event.target as HTMLInputElement).value);
+}
+
 /** Ends the scratch stroke and starts the 0.5s idle wipe timer. */
 function onPadUp(event: PointerEvent): void {
   if (!drawing) return;
@@ -455,6 +460,51 @@ onBeforeUnmount(() => {
           size="small"
           aria-label="画布长按取色开关"
           @change="(value: string | number | boolean) => (feel.longPressEyedropper = Boolean(value))"
+        />
+      </div>
+
+      <div class="pressure-row feel-toggle-row">
+        <div class="feel-toggle-copy">
+          <span class="pressure-label">停笔成型</span>
+          <span class="feel-slider-note">画完停住不抬笔，把这一笔修成直线、圆、椭圆或矩形</span>
+        </div>
+        <el-switch
+          :model-value="feel.quickShape"
+          size="small"
+          aria-label="停笔成型开关"
+          @change="(value: string | number | boolean) => (feel.quickShape = Boolean(value))"
+        />
+      </div>
+
+      <div class="feel-slider">
+        <div class="feel-slider-head">
+          <label for="feel-quick-hold">停笔毫秒</label>
+          <span class="feel-slider-val">{{ feel.quickShapeHoldMs }} ms</span>
+        </div>
+        <input
+          id="feel-quick-hold"
+          class="pressure-gain-range"
+          type="range"
+          min="200"
+          max="1200"
+          step="10"
+          :value="feel.quickShapeHoldMs"
+          aria-label="停笔毫秒"
+          @input="onQuickHoldRange"
+        />
+        <span class="feel-slider-note">画出一段之后停住这么久才成型；原地按住仍走长按取色</span>
+      </div>
+
+      <div class="pressure-row feel-toggle-row">
+        <div class="feel-toggle-copy">
+          <span class="pressure-label">角度吸附</span>
+          <span class="feel-slider-note">接近水平、竖直或 45° 时轻轻贴齐；关掉后保持识别到的角度</span>
+        </div>
+        <el-switch
+          :model-value="feel.angleSnap"
+          size="small"
+          aria-label="角度吸附开关"
+          @change="(value: string | number | boolean) => (feel.angleSnap = Boolean(value))"
         />
       </div>
     </div>

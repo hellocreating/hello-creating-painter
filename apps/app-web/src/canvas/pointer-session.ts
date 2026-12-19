@@ -10,6 +10,7 @@
  * pointer on the canvas means, and tells the host when a view or a stroke settled.
  */
 
+import { watch } from "vue";
 import type { BrushEngine, BrushTool, PointerSample, SelectionMode } from "@hcp/brush-api";
 import { feelSettings } from "./feel-settings";
 import { mapPressure } from "./pressure-settings";
@@ -127,6 +128,25 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let drawing = false;
   let activePointerId: number | null = null;
   let armed: ArmedPress | null = null;
+  /** True after the core locked the open stroke into a shape. */
+  let quickShaped = false;
+  /** True while a hold request is in flight, so late moves wait for the answer. */
+  let quickHoldPending = false;
+  let quickHoldTimer = 0;
+  let quickStillX = 0;
+  let quickStillY = 0;
+  let quickMoved = false;
+  let quickLastSample: PointerSample | null = null;
+  let quickBuffered: PointerSample[] = [];
+  /** Pointer-up arrived while the hold request was still in flight. */
+  let quickRelease: PointerSample | null = null;
+  const stopAngleSnapWatch = watch(
+    () => feelSettings.angleSnap,
+    () => {
+      if (!quickShaped || !quickLastSample) return;
+      engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap);
+    },
+  );
   let panPointerId: number | null = null;
   let lastPanX = 0;
   let lastPanY = 0;
@@ -296,6 +316,73 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (samples.length === 0) return;
     engine.beginStroke(samples[0]);
     for (let i = 1; i < samples.length; i += 1) engine.addSample(samples[i]);
+    quickMoved = samples.length > 1;
+    quickLastSample = samples[samples.length - 1] ?? null;
+  }
+
+  /** Clears the stillness timer and any shape lock for the stroke that just ended. */
+  function resetQuickShape(): void {
+    if (quickHoldTimer) window.clearTimeout(quickHoldTimer);
+    quickHoldTimer = 0;
+    quickShaped = false;
+    quickHoldPending = false;
+    quickMoved = false;
+    quickBuffered = [];
+    quickRelease = null;
+  }
+
+  /**
+   * Restarts the hold clock after the stroke has moved past the eyedropper slop.
+   * A still press that never drew stays on the long-press eyedropper instead.
+   */
+  function armQuickHold(event: PointerEvent): void {
+    if (!feelSettings.quickShape || !quickMoved || quickShaped || quickHoldPending) return;
+    if (!LONG_PRESS_PICK_TOOLS.has(engine.getParams().tool)) return;
+    const slop = event.pointerType === "pen" ? HOLD_PICK_SLOP_PEN : HOLD_PICK_SLOP;
+    const moved = Math.hypot(event.clientX - quickStillX, event.clientY - quickStillY);
+    if (moved >= slop || quickHoldTimer === 0) {
+      quickStillX = event.clientX;
+      quickStillY = event.clientY;
+      if (quickHoldTimer) window.clearTimeout(quickHoldTimer);
+      quickHoldTimer = window.setTimeout(() => {
+        quickHoldTimer = 0;
+        void tryQuickHold();
+      }, feelSettings.quickShapeHoldMs);
+    }
+  }
+
+  /** Asks the core to recognize the paused stroke. Failure keeps freehand drawing. */
+  async function tryQuickHold(): Promise<void> {
+    if (!drawing || quickShaped || !engine.quickShapeHold) return;
+    quickHoldPending = true;
+    let ok = false;
+    try {
+      ok = Boolean(await engine.quickShapeHold(feelSettings.angleSnap));
+    } finally {
+      quickHoldPending = false;
+    }
+    const buffered = quickBuffered;
+    quickBuffered = [];
+    if (ok && (drawing || quickRelease)) {
+      quickShaped = true;
+      const tip = quickRelease ?? quickLastSample;
+      if (tip && quickRelease == null) engine.quickShapeDrag?.(tip, feelSettings.angleSnap);
+    } else if (drawing) {
+      for (const sample of buffered) engine.addSample(sample);
+    }
+    const release = quickRelease;
+    quickRelease = null;
+    if (release) finishQuickStroke(release);
+  }
+
+  /** Commits the stroke after a hold that finished later than pointer-up. */
+  function finishQuickStroke(sample: PointerSample): void {
+    engine.endStroke(sample);
+    resetSeenSamples();
+    resetQuickShape();
+    activePointerId = null;
+    drawing = false;
+    deps.commitEdit();
   }
 
   /**
@@ -627,6 +714,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     event.preventDefault();
     capturePointer(event.currentTarget, event.pointerId);
     const tool = engine.getParams().tool;
+    resetQuickShape();
     if (LONG_PRESS_PICK_TOOLS.has(tool) && feelSettings.longPressEyedropper) {
       // Delay the stroke so a still hold can sample colour instead of dotting.
       const sample = downSample;
@@ -733,6 +821,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       activePointerId = event.pointerId;
       drawing = true;
       drawSamples(samples);
+      quickStillX = event.clientX;
+      quickStillY = event.clientY;
+      armQuickHold(event);
       trackPaintDodge(event);
       return;
     }
@@ -740,6 +831,18 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (toolPicking || engine.getParams().tool === "eyedropper") {
       // Keep resampling under the tip. The eyedropper does not paint a stroke.
       sampleColor(sampleFromEvent(event));
+      return;
+    }
+    if (quickHoldPending) {
+      quickBuffered.push(...freshSamples(samplesFromEvent(event)));
+      quickLastSample = sampleFromEvent(event);
+      return;
+    }
+    if (quickShaped) {
+      const sample = sampleFromEvent(event);
+      quickLastSample = sample;
+      engine.quickShapeDrag?.(sample, feelSettings.angleSnap);
+      trackPaintDodge(event);
       return;
     }
     const activeTool = engine.getParams().tool;
@@ -750,6 +853,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
+    quickMoved = true;
+    quickLastSample = sampleFromEvent(event);
+    armQuickHold(event);
     trackPaintDodge(event);
   }
 
@@ -885,8 +991,18 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       });
       return;
     }
-    engine.endStroke(sampleFromEvent(event));
+    const upSample = sampleFromEvent(event);
+    if (quickHoldTimer) {
+      window.clearTimeout(quickHoldTimer);
+      quickHoldTimer = 0;
+    }
+    if (quickHoldPending) {
+      quickRelease = upSample;
+      return;
+    }
+    engine.endStroke(upSample);
     resetSeenSamples();
+    resetQuickShape();
     activePointerId = null;
     drawing = false;
     deps.commitEdit();
@@ -914,6 +1030,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     /** Drops an in-flight press or stroke because a second finger took over. */
     cancel(): void {
       clearArmed();
+      resetQuickShape();
       endSizeDrag(false);
       sizeDragSpentId = null;
       if (toolPicking) toolPicking = false;
@@ -935,6 +1052,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     /** Removes listeners and any zoom overlay. */
     destroy(): void {
       clearArmed();
+      resetQuickShape();
+      stopAngleSnapWatch();
       endSizeDrag(false);
       sizeDragSpentId = null;
       toolPicking = false;

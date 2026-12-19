@@ -85,6 +85,16 @@ export class PaintBridge {
     this.strokeQueue.push({ ...request, id: 0 });
   }
 
+  /**
+   * Queues a quick-shape command behind strokes already sent, so a hold cannot
+   * redraw before the freehand samples that belong to the same stroke.
+   */
+  enqueueQuickShape(
+    request: Extract<WorkerRequest, { op: "quickShapeHold" | "quickShapeDrag" | "quickShapeCancel" }>,
+  ): Promise<unknown> {
+    return this.request(request);
+  }
+
   /** Runs one stroke (or batch) then drains the coalesce queue. */
   private async runStroke(request: Extract<WorkerRequest, { op: "stroke" }>): Promise<void> {
     try {

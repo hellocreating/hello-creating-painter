@@ -35,7 +35,8 @@ import {
 import { createEngineById } from "./engine-registry";
 import { PersistBridge } from "./engine/persist-bridge";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
-import { watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
+import { watch } from "vue";
+import { feelSettings, watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
@@ -2442,6 +2443,31 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   root.querySelector("#uiRestoreBtn")?.addEventListener("click", () => setUiHidden(false));
   const stopBrowserFullscreen = onBrowserFullscreenChange(syncBrowserFullscreen);
+  /** Keeps both angle-snap buttons pressed when the shared feel flag is on. */
+  function syncAngleSnapButtons(): void {
+    const on = feelSettings.angleSnap;
+    for (const id of ["#angleSnapBtn", "#mobileAngleSnapBtn"]) {
+      const btn = root.querySelector<HTMLButtonElement>(id);
+      if (!btn) continue;
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.classList.toggle("is-on", on);
+    }
+  }
+
+  /** Flips the remembered angle snap and refreshes the drawing-chrome buttons. */
+  function toggleAngleSnap(): void {
+    feelSettings.angleSnap = !feelSettings.angleSnap;
+    syncAngleSnapButtons();
+  }
+
+  syncAngleSnapButtons();
+  root.querySelector("#angleSnapBtn")?.addEventListener("click", toggleAngleSnap);
+  root.querySelector("#mobileAngleSnapBtn")?.addEventListener("click", toggleAngleSnap);
+  watch(
+    () => feelSettings.angleSnap,
+    () => syncAngleSnapButtons(),
+  );
+
   bindHistoryPress("#undoBtn", performUndo);
   bindHistoryPress("#redoBtn", performRedo);
   bindHistoryPress("#mobileUndoBtn", performUndo);

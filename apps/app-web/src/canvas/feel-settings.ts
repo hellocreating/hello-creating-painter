@@ -23,6 +23,12 @@ export type FeelSettingsState = {
   endTaper: number;
   /** Hold still on canvas to eyedropper; turn off for zero-deadzone sketching. */
   longPressEyedropper: boolean;
+  /** After a stroke, hold still to redraw it as a line, ellipse, or rectangle. */
+  quickShape: boolean;
+  /** Stillness, in milliseconds, before a drawn stroke tries to become a shape. */
+  quickShapeHoldMs: number;
+  /** Pull a nearly level, upright, or 45° result onto that angle. */
+  angleSnap: boolean;
 };
 
 /** Normalized feel config sent directly to `core_set_feel`. */
@@ -39,7 +45,17 @@ const DEFAULT_FEEL: FeelSettingsState = {
   startTaper: 0,
   endTaper: 25,
   longPressEyedropper: true,
+  quickShape: true,
+  quickShapeHoldMs: 450,
+  angleSnap: true,
 };
+
+/** Keeps the hold delay inside a range that stays distinct from the eyedropper. */
+function clampHoldMs(value: unknown, fallback: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(1200, Math.max(200, Math.round(n)));
+}
 
 /** Clamps a slider percentage into `0..=100`. */
 function clampPct(value: unknown, fallback: number): number {
@@ -63,6 +79,9 @@ function loadFeel(): FeelSettingsState {
         typeof parsed.longPressEyedropper === "boolean"
           ? parsed.longPressEyedropper
           : DEFAULT_FEEL.longPressEyedropper,
+      quickShape: typeof parsed.quickShape === "boolean" ? parsed.quickShape : DEFAULT_FEEL.quickShape,
+      quickShapeHoldMs: clampHoldMs(parsed.quickShapeHoldMs, DEFAULT_FEEL.quickShapeHoldMs),
+      angleSnap: typeof parsed.angleSnap === "boolean" ? parsed.angleSnap : DEFAULT_FEEL.angleSnap,
     };
   } catch {
     return { ...DEFAULT_FEEL };
@@ -82,6 +101,7 @@ watch(
     );
     feelSettings.startTaper = clampPct(feelSettings.startTaper, DEFAULT_FEEL.startTaper);
     feelSettings.endTaper = clampPct(feelSettings.endTaper, DEFAULT_FEEL.endTaper);
+    feelSettings.quickShapeHoldMs = clampHoldMs(feelSettings.quickShapeHoldMs, DEFAULT_FEEL.quickShapeHoldMs);
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
@@ -91,6 +111,9 @@ watch(
           startTaper: feelSettings.startTaper,
           endTaper: feelSettings.endTaper,
           longPressEyedropper: feelSettings.longPressEyedropper,
+          quickShape: feelSettings.quickShape,
+          quickShapeHoldMs: feelSettings.quickShapeHoldMs,
+          angleSnap: feelSettings.angleSnap,
         }),
       );
     } catch {
@@ -134,4 +157,7 @@ export function resetFeelSettings(): void {
   feelSettings.startTaper = DEFAULT_FEEL.startTaper;
   feelSettings.endTaper = DEFAULT_FEEL.endTaper;
   feelSettings.longPressEyedropper = DEFAULT_FEEL.longPressEyedropper;
+  feelSettings.quickShape = DEFAULT_FEEL.quickShape;
+  feelSettings.quickShapeHoldMs = DEFAULT_FEEL.quickShapeHoldMs;
+  feelSettings.angleSnap = DEFAULT_FEEL.angleSnap;
 }

@@ -320,6 +320,20 @@ struct SelectDrag {
     points: Vec<(f32, f32)>,
 }
 
+/// A freehand stroke that has locked into a line, ellipse, or rectangle.
+struct QuickLive {
+    /// Shape recognized at hold time. Drag always starts from this, not from the last preview.
+    origin: crate::quick_shape::QuickShape,
+    /// Pointer in document pixels when the shape locked.
+    anchor: crate::quick_shape::QPoint,
+    /// Latest drag pointer, so an angle-snap toggle can redraw without a new move.
+    pointer: crate::quick_shape::QPoint,
+    /// Style of the stroke being redrawn.
+    sample: Sample,
+    /// Seconds the freehand stroke took, spread across the redrawn path.
+    duration: f64,
+}
+
 /// The document a shell is painting. Only one stroke is open at a time.
 pub struct Session {
     document: Document,
@@ -338,6 +352,12 @@ pub struct Session {
     sample_all_layers: bool,
     /// How the next selection gesture combines with the current selection.
     selection_mode: SelectionMode,
+    /// Raw brush/eraser samples of the open stroke, used when a hold asks for a shape.
+    quick_samples: Vec<Sample>,
+    /// Locked shape preview, if the current stroke has already recognized.
+    quick_live: Option<QuickLive>,
+    /// Union of pixels this open stroke has shown, kept after the host consumes dirty rects.
+    quick_extent: Option<DirtyRect>,
 }
 
 impl Session {
@@ -437,6 +457,9 @@ impl Session {
             tolerance: WAND_TOLERANCE,
             sample_all_layers: false,
             selection_mode: SelectionMode::Replace,
+            quick_samples: Vec::new(),
+            quick_live: None,
+            quick_extent: None,
         })
     }
 
@@ -512,6 +535,206 @@ impl Session {
         }
     }
 
+    /// Tries to replace the open freehand stroke with a recognized shape.
+    ///
+    /// Returns false when no brush stroke is open or the samples are not a line,
+    /// ellipse, or rectangle. Failure leaves the freehand pixels untouched.
+    pub fn quick_shape_hold(&mut self, snap_angle: bool) -> bool {
+        if self.quick_live.is_some() || self.last.is_none() || self.quick_samples.len() < 4 {
+            return false;
+        }
+        let tool = self.quick_samples[0].tool;
+        if !matches!(tool, Tool::Brush | Tool::Eraser) && !self.quick_samples[0].erase {
+            return false;
+        }
+        let (width, height) = self.size();
+        let points: Vec<crate::quick_shape::QPoint> = self
+            .quick_samples
+            .iter()
+            .map(|sample| {
+                crate::quick_shape::QPoint::new(
+                    sample.x.clamp(0.0, 1.0) * width as f32,
+                    sample.y.clamp(0.0, 1.0) * height as f32,
+                )
+            })
+            .collect();
+        let Some(shape) = crate::quick_shape::recognize(&points, snap_angle) else {
+            return false;
+        };
+        let last = *self.quick_samples.last().expect("samples checked");
+        let anchor = crate::quick_shape::QPoint::new(
+            last.x.clamp(0.0, 1.0) * width as f32,
+            last.y.clamp(0.0, 1.0) * height as f32,
+        );
+        let duration = self
+            .quick_samples
+            .iter()
+            .skip(1)
+            .map(|sample| sample.dtime.max(0.0))
+            .sum::<f64>()
+            .clamp(0.02, 8.0);
+        self.quick_live = Some(QuickLive {
+            origin: shape,
+            anchor,
+            pointer: anchor,
+            sample: last,
+            duration,
+        });
+        if self.replay_quick_shape(snap_angle) {
+            true
+        } else {
+            self.quick_live = None;
+            false
+        }
+    }
+
+    /// Moves the locked shape with the pointer. `x` and `y` are normalized.
+    ///
+    /// Returns false when no shape is locked. A successful drag restores the
+    /// stroke base and redraws with the current brush.
+    pub fn quick_shape_drag(&mut self, x: f32, y: f32, snap_angle: bool) -> bool {
+        if self.quick_live.is_none() {
+            return false;
+        }
+        let (width, height) = self.size();
+        if let Some(live) = self.quick_live.as_mut() {
+            live.pointer = crate::quick_shape::QPoint::new(
+                x.clamp(0.0, 1.0) * width as f32,
+                y.clamp(0.0, 1.0) * height as f32,
+            );
+        }
+        self.replay_quick_shape(snap_angle)
+    }
+
+    /// Drops a locked shape and the open stroke, restoring the pen-down pixels.
+    pub fn quick_shape_cancel(&mut self) -> bool {
+        if self.quick_live.is_none() && self.quick_samples.is_empty() {
+            return false;
+        }
+        self.reset_gesture();
+        true
+    }
+
+    /// Restores the stroke base and paints `shape` with the current brush.
+    fn replay_quick_shape(&mut self, snap_angle: bool) -> bool {
+        let Some(live) = self.quick_live.as_ref() else {
+            return false;
+        };
+        let sample = live.sample;
+        let duration = live.duration;
+        let moved = live.pointer.dist(live.anchor) > 0.5;
+        let shape = if moved {
+            crate::quick_shape::drag_shape(&live.origin, live.anchor, live.pointer, snap_angle)
+        } else {
+            // Still at the hold point: honor the current snap by recognizing again.
+            let (width, height) = self.size();
+            let points: Vec<crate::quick_shape::QPoint> = self
+                .quick_samples
+                .iter()
+                .map(|item| {
+                    crate::quick_shape::QPoint::new(
+                        item.x.clamp(0.0, 1.0) * width as f32,
+                        item.y.clamp(0.0, 1.0) * height as f32,
+                    )
+                })
+                .collect();
+            crate::quick_shape::recognize(&points, snap_angle).unwrap_or(live.origin)
+        };
+        self.flush_pending_brush();
+        // The shell already presented the freehand or previous preview. Restoring
+        // the stroke base erases those pixels, so that rectangle must be reported
+        // again or the canvas keeps the old ink beside the new shape.
+        let stale = self.quick_extent.or(self.stroke.bounds);
+        self.stroke.surface.clear();
+        self.document.restore_stroke_base();
+        if let Some(rect) = stale {
+            self.push_report(rect);
+        }
+        if !self.reopen_brush_surface(&sample) {
+            return false;
+        }
+        let spacing = self.quick_spacing(sample.diameter);
+        let path = crate::quick_shape::sample_shape(&shape, spacing);
+        if path.len() < 2 {
+            return false;
+        }
+        let sources = self.quick_samples.clone();
+        let (width, height) = self.size();
+        self.stroke.brush_state.reset();
+        self.stroke.feel.reset();
+        self.stroke.painted_any = false;
+        self.stroke.style = None;
+        self.stroke.surface.begin_atomic();
+        let steps = path.len() - 1;
+        for (index, point) in path.iter().enumerate() {
+            let frac = index as f32 / steps as f32;
+            let (pressure, xtilt, ytilt) = sample_along(&sources, width, height, frac);
+            let mut dab = sample;
+            dab.xtilt = xtilt;
+            dab.ytilt = ytilt;
+            let dt = if index == 0 {
+                5.001
+            } else {
+                (duration / steps as f64).max(0.0001)
+            };
+            let filtered = if index == 0 {
+                self.stroke.feel.begin(point.x, point.y, pressure, dt)
+            } else {
+                self.stroke
+                    .feel
+                    .move_to(point.x, point.y, pressure, sample.diameter, dt)
+            };
+            self.stroke
+                .dab_px(&dab, filtered.x, filtered.y, filtered.pressure, filtered.dtime);
+        }
+        self.stroke.surface.end_atomic();
+        self.stroke
+            .brush
+            .finish_stroke(&mut self.stroke.brush_state, &mut self.stroke.surface);
+        self.flush_surface();
+        self.last = Some((sample.x, sample.y));
+        true
+    }
+
+    /// Reopens the tile surface on the restored stroke base without a new undo step.
+    fn reopen_brush_surface(&mut self, sample: &Sample) -> bool {
+        let (width, height) = self.size();
+        self.stroke.bounds = None;
+        self.stroke.style = None;
+        let erasing = sample.erase || matches!(sample.tool, Tool::Eraser);
+        if self.document.writes_mask() {
+            let Some(mask) = self.document.stroke_base_mask_shared().cloned() else {
+                return false;
+            };
+            self.stroke
+                .surface
+                .begin_mask_stroke(mask, erasing, width, height);
+            self.painting_brush = false;
+        } else if erasing {
+            self.stroke.surface.set_grain(None);
+            self.stroke.surface.begin_erase_stroke(width, height);
+            self.painting_brush = false;
+        } else {
+            let active = self.stroke.active_preset_id.clone();
+            self.stroke.bind_grain_for(&active);
+            let Some(pixels) = self.document.stroke_base_pixels_shared().cloned() else {
+                return false;
+            };
+            self.stroke
+                .surface
+                .begin_color_stroke(pixels, width, height);
+            self.painting_brush = true;
+        }
+        true
+    }
+
+    /// Dab spacing for a redraw, following the preset density and the current diameter.
+    fn quick_spacing(&self, diameter: f32) -> f32 {
+        let radius = (diameter * 0.5).max(0.5);
+        let dabs = self.stroke.dabs_actual_base.max(1.0);
+        (radius / dabs).clamp(0.75, 8.0)
+    }
+
     /// Diagnostic: how many live references share the stroke-base pixel buffer.
     ///
     /// Pen-down should make exactly one copy of the layer, shared between the
@@ -545,6 +768,9 @@ impl Session {
         self.shape = None;
         self.select = None;
         self.painting_brush = false;
+        self.quick_samples.clear();
+        self.quick_live = None;
+        self.quick_extent = None;
         self.reports.clear();
         self.stroke.surface.clear();
         self.stroke.brush_state.reset();
@@ -560,6 +786,9 @@ impl Session {
         self.last = None;
         self.shape = None;
         self.select = None;
+        self.quick_samples.clear();
+        self.quick_live = None;
+        self.quick_extent = None;
         match sample.tool {
             Tool::Eyedropper => {
                 self.picked = self.sample_color(sample.x, sample.y);
@@ -674,6 +903,7 @@ impl Session {
         self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
         self.stroke.surface.end_atomic();
         self.last = Some((sample.x, sample.y));
+        self.quick_samples.push(sample);
         true
     }
 
@@ -697,6 +927,13 @@ impl Session {
         }
         if self.last.is_none() {
             return false;
+        }
+        // A locked shape owns the stroke. Late freehand moves must not paint over it.
+        if self.quick_live.is_some() {
+            return true;
+        }
+        if matches!(sample.tool, Tool::Brush | Tool::Eraser) || sample.erase {
+            self.quick_samples.push(sample);
         }
         if self.stroke.surface.dirty_tile_count() > 0 || self.painting_brush || self.surface_open() {
             let (width, height) = self.size();
@@ -763,6 +1000,20 @@ impl Session {
         if !open {
             return false;
         }
+        if self.quick_live.take().is_some() {
+            // The preview is already on the layer. Commit it as one stroke.
+            self.flush_pending_brush();
+            self.stroke.surface.clear();
+            self.stroke.brush_state.reset();
+            self.stroke.feel.reset();
+            self.stroke.painted_any = false;
+            self.stroke.style = None;
+            self.painting_brush = false;
+            self.quick_samples.clear();
+            self.document.end_stroke();
+            return true;
+        }
+        self.quick_samples.clear();
         if self.painting_brush || self.stroke.surface.target() != crate::surface::SurfaceTarget::Color {
             let (width, height) = self.size();
             let x_px = sample.x.clamp(0.0, 1.0) * width as f32;
@@ -896,6 +1147,12 @@ impl Session {
         }
         self.document
             .note_touched(rect.x, rect.y, rect.width, rect.height);
+        if self.last.is_some() {
+            self.quick_extent = Some(match self.quick_extent {
+                Some(existing) => existing.union(rect),
+                None => rect,
+            });
+        }
         if let Some(last) = self.reports.last_mut() {
             // Same tile row band: extend instead of queueing a second upload.
             if last.y == rect.y && last.height == rect.height {
@@ -1621,6 +1878,101 @@ fn parse_filter_op(command: &Value) -> Option<FilterOp> {
     }
 }
 
+/// Pressure and tilt of the freehand stroke at arc-length fraction `frac`.
+///
+/// Mouse samples with pressure at or below zero replay as the default 0.5.
+fn sample_along(samples: &[Sample], width: u32, height: u32, frac: f32) -> (f32, f32, f32) {
+    if samples.is_empty() {
+        return (0.5, 0.0, 0.0);
+    }
+    let mut lengths = Vec::with_capacity(samples.len());
+    let mut total = 0.0;
+    lengths.push(0.0);
+    for pair in samples.windows(2) {
+        let ax = pair[0].x.clamp(0.0, 1.0) * width as f32;
+        let ay = pair[0].y.clamp(0.0, 1.0) * height as f32;
+        let bx = pair[1].x.clamp(0.0, 1.0) * width as f32;
+        let by = pair[1].y.clamp(0.0, 1.0) * height as f32;
+        total += (bx - ax).hypot(by - ay);
+        lengths.push(total);
+    }
+    let target = total * frac.clamp(0.0, 1.0);
+    let mut index = 0;
+    while index + 1 < lengths.len() && lengths[index + 1] < target {
+        index += 1;
+    }
+    let sample = samples[index.min(samples.len() - 1)];
+    let pressure = if sample.pressure > 0.0 {
+        sample.pressure.min(1.0)
+    } else {
+        0.5
+    };
+    (pressure, sample.xtilt, sample.ytilt)
+}
+
 fn fail(error: &str) -> String {
     json!({ "ok": false, "error": error }).to_string()
+}
+
+#[cfg(test)]
+mod quick_shape_session_tests {
+    use super::*;
+
+    /// One brush sample in normalized coordinates.
+    fn dab(phase: Phase, x: f32, y: f32) -> Sample {
+        Sample {
+            phase,
+            x,
+            y,
+            pressure: 0.8,
+            diameter: 6.0,
+            color: [20, 20, 20, 255],
+            color2: [255, 255, 255, 255],
+            erase: false,
+            tool: Tool::Brush,
+            filled: false,
+            dtime: if matches!(phase, Phase::Begin) { 6.0 } else { 0.016 },
+            xtilt: 0.0,
+            ytilt: 0.0,
+        }
+    }
+
+    /// Draws a slightly wavy horizontal stroke and leaves the pen down.
+    fn draw_wavy_line(session: &mut Session) {
+        assert!(session.stroke(dab(Phase::Begin, 0.15, 0.50)));
+        for i in 1..18 {
+            let t = i as f32 / 18.0;
+            let y = 0.50 + if i % 2 == 0 { 0.008 } else { -0.007 };
+            assert!(session.stroke(dab(Phase::Move, 0.15 + 0.7 * t, y)));
+        }
+    }
+
+    #[test]
+    fn shaped_stroke_undoes_in_one_step() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        let before = session.frame();
+        draw_wavy_line(&mut session);
+        assert!(session.quick_shape_hold(true));
+        assert!(session.stroke(dab(Phase::End, 0.85, 0.50)));
+        assert_ne!(session.frame(), before);
+        assert_eq!(session.undo_depth(), 1);
+        assert!(session.undo());
+        assert_eq!(session.frame(), before);
+    }
+
+    #[test]
+    fn rejected_hold_keeps_the_freehand_pixels() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        assert!(session.stroke(dab(Phase::Begin, 0.2, 0.2)));
+        for i in 1..30 {
+            let t = i as f32;
+            let x = 0.2 + t * 0.015;
+            let y = 0.35 + (t * 0.7).sin() * 0.18;
+            assert!(session.stroke(dab(Phase::Move, x, y)));
+        }
+        session.flush_pending_brush();
+        let freehand = session.frame();
+        assert!(!session.quick_shape_hold(true));
+        assert_eq!(session.frame(), freehand);
+    }
 }

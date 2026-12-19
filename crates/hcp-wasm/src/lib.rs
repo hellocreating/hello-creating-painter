@@ -340,6 +340,43 @@ mod bind {
         true
     }
 
+    /// Recognizes the open freehand stroke and redraws it as a shape.
+    /// Returns false when the samples are not a line, ellipse, or rectangle.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_hold(snap_angle: bool) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_hold(snap_angle)
+    }
+
+    /// Moves a locked quick shape. `x` and `y` are normalized document coordinates.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_drag(x: f32, y: f32, snap_angle: bool) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_drag(x, y, snap_angle)
+    }
+
+    /// Drops a locked quick shape and cancels the open stroke.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_cancel() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.quick_shape_cancel()
+    }
+
     /// Feeds one pointer sample. `phase` is 0 begin, 1 move, 2 end, 3 cancel.
     /// `dtime` is seconds; `xtilt` / `ytilt` use libmypaint's -1..1 range.
     /// `red2..alpha2` is the gradient end color (ignored by other tools).

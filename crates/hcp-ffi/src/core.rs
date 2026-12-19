@@ -105,6 +105,46 @@ pub unsafe extern "C" fn hcp_core_set_feel(
     }
 }
 
+/// Recognizes the open freehand stroke. `snap_angle` is 0 or 1.
+/// Returns `HCP_OK` when the stroke became a shape, otherwise `HCP_REJECTED`.
+///
+/// # Safety
+/// No pointers. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_quick_shape_hold(snap_angle: i32) -> i32 {
+    match with_session(|session| session.quick_shape_hold(snap_angle != 0)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Moves a locked quick shape. `x` and `y` are normalized. `snap_angle` is 0 or 1.
+///
+/// # Safety
+/// No pointers. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_quick_shape_drag(x: f32, y: f32, snap_angle: i32) -> i32 {
+    match with_session(|session| session.quick_shape_drag(x, y, snap_angle != 0)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Drops a locked quick shape and cancels the open stroke.
+///
+/// # Safety
+/// No pointers. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_quick_shape_cancel() -> i32 {
+    match with_session(|session| session.quick_shape_cancel()) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
 /// Feeds one sample through `Session::stroke` (hokusai for brush/eraser).
 /// `phase` is 0 begin, 1 move, 2 end, 3 cancel.
 /// `dtime` is seconds. `xtilt` and `ytilt` are the library's -1..1 range.

@@ -290,6 +290,15 @@ export interface BrushEngine {
   addSample(sample: PointerSample): void;
   endStroke(sample?: PointerSample): void;
   cancelStroke(): void;
+  /**
+   * Optional: after a freehand brush/eraser stroke pauses, ask the core to
+   * redraw it as a line, ellipse, or rectangle. The shell does not classify.
+   */
+  quickShapeHold?(snapAngle: boolean): Promise<boolean> | boolean;
+  /** Optional: drag a shape that `quickShapeHold` already locked. */
+  quickShapeDrag?(sample: PointerSample, snapAngle: boolean): void;
+  /** Optional: drop a locked shape and the open stroke. */
+  quickShapeCancel?(): void;
   listLayers(): LayerInfo[];
   activeLayerId(): string;
   setActiveLayer(id: string): void;

@@ -180,6 +180,16 @@ defineExpose({ rootEl });
       </header>
       <!-- Dock S/O: filled by edge-sliders from the saved hcp-so-bars slots. -->
       <div id="soToolbar" class="so-toolbar" role="toolbar" aria-label="粗细和不透明度"></div>
+      <button
+        type="button"
+        id="angleSnapBtn"
+        class="ws-btn angle-snap-btn"
+        aria-pressed="true"
+        aria-label="角度吸附"
+        data-tooltip="角度吸附"
+      >
+        角度吸附
+      </button>
       <div id="layoutEditBar" class="layout-edit-bar" :hidden="!bridge.ui.layoutEdit">
         <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。点画布三个角的按钮，可以填入撤销、重做或切换橡皮/笔。此状态下不能绘画。</p>
         <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
@@ -364,6 +374,15 @@ defineExpose({ rootEl });
           <button type="button" class="so-virtual" data-so="opacity" aria-label="不透明度">
             <span class="so-virtual-mark" aria-hidden="true">O</span>
             <span class="so-virtual-value" data-so-value>100%</span>
+          </button>
+          <button
+            type="button"
+            id="mobileAngleSnapBtn"
+            class="ws-btn angle-snap-btn"
+            aria-pressed="true"
+            aria-label="角度吸附"
+          >
+            角度吸附
           </button>
           <div id="soPrecise" class="so-precise" hidden>
             <span data-so-precise-label>粗细</span>

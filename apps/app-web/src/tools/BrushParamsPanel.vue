@@ -477,6 +477,32 @@ onBeforeUnmount(() => {
                 aria-label="收笔"
               />
             </label>
+
+            <label class="brush-params-row brush-params-check">
+              <span class="brush-params-label">停笔成型</span>
+              <input v-model="feel.quickShape" type="checkbox" aria-label="停笔成型" />
+            </label>
+
+            <label class="brush-params-row">
+              <span class="brush-params-row-head">
+                <span class="brush-params-label">停笔毫秒</span>
+                <span class="brush-params-val">{{ feel.quickShapeHoldMs }}</span>
+              </span>
+              <input
+                v-model.number="feel.quickShapeHoldMs"
+                type="range"
+                class="brush-params-slider"
+                min="200"
+                max="1200"
+                step="10"
+                aria-label="停笔毫秒"
+              />
+            </label>
+
+            <label class="brush-params-row brush-params-check">
+              <span class="brush-params-label">角度吸附</span>
+              <input v-model="feel.angleSnap" type="checkbox" aria-label="角度吸附" />
+            </label>
           </section>
         </div>
 
