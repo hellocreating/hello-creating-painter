@@ -6,9 +6,9 @@ SPDX-License-Identifier: MPL-2.0
 
 <!--
   Vue port of color-picker-surface.ts: HSV / wheel / RGB / HSL controls.
-  Reads the active color and picker mode from the board bridge, and routes
-  live picks and commits through bridge.actions.color, so the dock picker,
-  the mobile sheet, and the popup palette can never drift apart.
+  Reads the active color and picker mode from a color host, and routes
+  live picks and commits through host.actions.color. The board bridge is one
+  host; settings can pass another so the two never share paint color.
   Two layouts: `artistic` (square shade field with history strip and channel
   bars, used on dock + phone sheet) and `plain` (stacked, popup palette).
 -->
@@ -26,7 +26,7 @@ import {
   snapUnit,
   type Hsv,
 } from "./color-math";
-import type { BoardBridge } from "../board/board-ui";
+import type { ColorPickerHost } from "./color-picker-host";
 import type { ColorPickerMode, PopupPickerShape } from "./color-settings";
 import { iconHtml } from "../icons";
 
@@ -35,7 +35,7 @@ type DisplayMode = ColorPickerMode | "triangle";
 
 const props = withDefaults(
   defineProps<{
-    bridge: BoardBridge;
+    bridge: ColorPickerHost;
     compact?: boolean;
     layout?: "artistic" | "plain";
     /**

@@ -6,16 +6,16 @@ SPDX-License-Identifier: MPL-2.0
 
 <!--
   Vue port of color-picker.ts: hex preview + artistic ColorPickerSurface.
-  The color and the mode both come from the board bridge, so the dock panel
-  and the mobile sheet stay in sync without any manual mirroring.
+  The color and the mode both come from the color host, so the dock panel,
+  the mobile sheet, and a settings swatch stay on the same picker.
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import type { BoardBridge } from "../board/board-ui";
+import type { ColorPickerHost } from "./color-picker-host";
 import ColorPickerSurface from "./ColorPickerSurface.vue";
 
 const props = withDefaults(
-  defineProps<{ bridge: BoardBridge; compact?: boolean }>(),
+  defineProps<{ bridge: ColorPickerHost; compact?: boolean }>(),
   { compact: false },
 );
 

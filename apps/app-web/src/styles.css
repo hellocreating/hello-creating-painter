@@ -3914,6 +3914,33 @@ html[data-debug="1"] .engine-switch {
   cursor: pointer;
 }
 
+/* Accent picker floats above the settings card and reuses the board picker. */
+.accent-picker {
+  position: fixed;
+  z-index: calc(var(--ui-z-modal) + 1);
+  width: 240px;
+  padding: 10px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-3);
+}
+
+.accent-picker-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: var(--ui-font-sm);
+  color: var(--ui-muted);
+}
+
+.accent-picker-mode .color-mode-select {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Desktop shortcut page: two chords, a row reset, and file actions. */
 .shortcut-toolbar {
   display: flex;

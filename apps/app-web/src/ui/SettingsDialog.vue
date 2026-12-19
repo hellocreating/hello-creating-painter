@@ -198,7 +198,7 @@ onBeforeUnmount(() => {
                 选择深色、浅色或跟随系统。默认深色；选择会记住，图库与画板共用。
               </p>
               <ThemeToggle />
-              <AccentSettings />
+              <AccentSettings :bridge="bridge" />
               <GalleryBackgroundSettings v-if="library" :library="library" @pick-from-gallery="closeForGalleryPick" />
               <template v-if="bridge && isDesktop">
                 <h3 class="settings-section-title">右键调色盘</h3>

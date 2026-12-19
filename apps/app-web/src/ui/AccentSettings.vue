@@ -6,10 +6,20 @@ SPDX-License-Identifier: MPL-2.0
 
 <script setup lang="ts">
 /**
- * Appearance control for the shared impression color. The swatch shows the
- * color in use; picking another replaces the blue in both themes.
+ * Appearance control for the shared impression color. The swatch opens the
+ * same picker as the board (HSV, wheel, RGB, HSL) without changing paint color.
  */
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import ColorPickerPanel from "../color/ColorPickerPanel.vue";
+import type { ColorPickerHost } from "../color/color-picker-host";
+import {
+  COLOR_PICKER_MODES,
+  loadMode,
+  modeLabel,
+  saveMode,
+  type ColorPickerMode,
+} from "../color/color-settings";
+import type { BoardBridge } from "../board/board-ui";
 import {
   getAccentColor,
   getSavedAccentColor,
@@ -17,20 +27,57 @@ import {
   setAccentColor,
 } from "./accent-color";
 
+const props = defineProps<{ bridge?: BoardBridge }>();
+
 const color = ref("#3d8eff");
 const custom = ref(false);
+const open = ref(false);
+const swatchEl = ref<HTMLButtonElement | null>(null);
+const panelEl = ref<HTMLElement | null>(null);
+const panelStyle = ref({ top: "0px", left: "0px" });
+
+/** Isolated picker state. Paint color and board recents stay untouched. */
+const host: ColorPickerHost = reactive({
+  ui: {
+    pickerMode: loadMode("hsv"),
+    colorPair: { activeColor: "#3d8eff" },
+    recentColors: [] as string[],
+  },
+  actions: {
+    color: {
+      pick: (hex: string) => applyPick(hex),
+      commit: (hex: string) => rememberPick(hex),
+      pickRecent: (hex: string) => {
+        applyPick(hex);
+        rememberPick(hex);
+      },
+      clearRecent: () => {
+        host.ui.recentColors = [];
+      },
+    },
+  },
+});
 
 /** Reloads the swatch from the color currently painted on the page. */
 function syncFromPage(): void {
   color.value = getAccentColor();
   custom.value = getSavedAccentColor() !== null;
+  host.ui.colorPair.activeColor = color.value;
 }
 
-/** Saves and paints the color chosen in the swatch. */
-function onInput(event: Event): void {
-  const next = (event.target as HTMLInputElement).value;
-  setAccentColor(next);
-  syncFromPage();
+/** Writes a live pick into the accent and the local picker host. */
+function applyPick(hex: string): void {
+  setAccentColor(hex);
+  host.ui.colorPair.activeColor = hex;
+  color.value = hex;
+  custom.value = true;
+}
+
+/** Remembers a settled accent color in this picker's own recent list. */
+function rememberPick(hex: string): void {
+  applyPick(hex);
+  const next = [hex, ...host.ui.recentColors.filter((item) => item !== hex)];
+  host.ui.recentColors = next.slice(0, 12);
 }
 
 /** Returns both themes to their default blue impression color. */
@@ -39,13 +86,73 @@ function onReset(): void {
   syncFromPage();
 }
 
+/** Switches the accent picker mode and keeps the board picker on the same mode. */
+function onModeChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  const mode = COLOR_PICKER_MODES.includes(value as ColorPickerMode)
+    ? (value as ColorPickerMode)
+    : "hsv";
+  host.ui.pickerMode = mode;
+  saveMode(mode);
+  props.bridge?.actions.color?.setMode(mode);
+}
+
+/** Places the picker beside the swatch, flipping up when the viewport is short. */
+function placePanel(): void {
+  const swatch = swatchEl.value;
+  const panel = panelEl.value;
+  if (!swatch || !panel) return;
+  const rect = swatch.getBoundingClientRect();
+  const width = panel.offsetWidth;
+  const height = panel.offsetHeight;
+  const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
+  const below = rect.bottom + 8;
+  const top = below + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 8) : below;
+  panelStyle.value = { top: `${top}px`, left: `${left}px` };
+}
+
+/** Opens the board-style picker on the current impression color. */
+async function openPicker(): Promise<void> {
+  host.ui.pickerMode = props.bridge?.ui.pickerMode ?? loadMode("hsv");
+  host.ui.colorPair.activeColor = getAccentColor();
+  open.value = true;
+  await nextTick();
+  placePanel();
+}
+
+/** Closes the picker without changing the saved accent. */
+function closePicker(): void {
+  open.value = false;
+}
+
+/** Closes the picker when the press lands outside the swatch and the panel. */
+function onPointerDown(event: PointerEvent): void {
+  if (!open.value) return;
+  const target = event.target as Node;
+  if (panelEl.value?.contains(target) || swatchEl.value?.contains(target)) return;
+  closePicker();
+}
+
+/** Escape closes the picker first so the settings dialog stays open. */
+function onKeyDown(event: KeyboardEvent): void {
+  if (!open.value || event.key !== "Escape") return;
+  event.stopPropagation();
+  closePicker();
+}
+
 onMounted(() => {
   syncFromPage();
   window.addEventListener("hcp-accent", syncFromPage);
+  window.addEventListener("pointerdown", onPointerDown, true);
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("resize", placePanel);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("hcp-accent", syncFromPage);
+  window.removeEventListener("pointerdown", onPointerDown, true);
+  window.removeEventListener("keydown", onKeyDown, true);
+  window.removeEventListener("resize", placePanel);
 });
 </script>
 
@@ -54,15 +161,41 @@ onBeforeUnmount(() => {
   <p class="settings-section-text">
     替换现在的蓝色印象色。深色和浅色共用，选择会记住。
   </p>
-  <label class="settings-field accent-settings">
+  <div class="settings-field accent-settings">
     <span class="settings-field-label">印象色</span>
-    <input
+    <button
+      ref="swatchEl"
+      type="button"
       class="accent-settings-swatch"
-      type="color"
-      :value="color"
+      :style="{ background: color }"
       aria-label="调整印象色"
-      @input="onInput"
-    />
+      :aria-expanded="open"
+      @click="openPicker"
+    ></button>
     <button type="button" class="ui-btn" :disabled="!custom" @click="onReset">恢复默认</button>
-  </label>
+  </div>
+  <Teleport to="body">
+    <div
+      v-if="open"
+      ref="panelEl"
+      class="accent-picker"
+      role="dialog"
+      aria-label="调整印象色"
+      :style="panelStyle"
+      @pointerdown.stop
+    >
+      <label class="accent-picker-mode">
+        <span>模式</span>
+        <select
+          class="color-mode-select"
+          aria-label="取色模式"
+          :value="host.ui.pickerMode"
+          @change="onModeChange"
+        >
+          <option v-for="mode in COLOR_PICKER_MODES" :key="mode" :value="mode">{{ modeLabel(mode) }}</option>
+        </select>
+      </label>
+      <ColorPickerPanel :bridge="host" compact />
+    </div>
+  </Teleport>
 </template>
