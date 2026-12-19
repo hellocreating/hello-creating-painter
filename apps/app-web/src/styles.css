@@ -4842,6 +4842,36 @@ html[data-chrome="float"] #mobileAngleSnapBtn[hidden] {
   display: none;
 }
 
+html[data-handset="1"] #mobileAngleSnapBtn,
+html[data-chrome="float"] #mobileAngleSnapBtn {
+  overflow: hidden;
+  transition:
+    height var(--ui-dur-slow) var(--ui-ease),
+    min-height var(--ui-dur-slow) var(--ui-ease),
+    margin-top var(--ui-dur-slow) var(--ui-ease),
+    opacity var(--ui-dur-slow) var(--ui-ease),
+    border-color var(--ui-dur-slow) var(--ui-ease);
+}
+
+html[data-handset="1"] #mobileAngleSnapBtn.is-rail-collapsed,
+html[data-chrome="float"] #mobileAngleSnapBtn.is-rail-collapsed,
+html[data-platform="android"] #mobileAngleSnapBtn.is-rail-collapsed,
+html[data-platform="harmony"] #mobileAngleSnapBtn.is-rail-collapsed {
+  height: 0;
+  min-height: 0;
+  margin-top: -6px;
+  opacity: 0;
+  border-color: transparent;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-handset="1"] #mobileAngleSnapBtn,
+  html[data-chrome="float"] #mobileAngleSnapBtn {
+    transition: none;
+  }
+}
+
 .angle-snap-btn[aria-pressed="true"],
 .angle-snap-btn.is-on {
   color: var(--ui-accent);

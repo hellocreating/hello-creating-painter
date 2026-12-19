@@ -2484,12 +2484,51 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (icon) setIcon(icon, on ? "lock" : "lock_open");
   }
 
-  /** Keeps both quick-shape buttons pressed, and hides the rail angle-snap while hold-to-shape is off. */
+  let snapRailTimer = 0;
+  let snapRailReady = false;
+
+  /** Drops a pending hide so a second toggle can reverse the rail motion. */
+  function clearSnapRailTimer(): void {
+    if (!snapRailTimer) return;
+    window.clearTimeout(snapRailTimer);
+    snapRailTimer = 0;
+  }
+
+  /** Removes the collapsed angle-snap button from the rail after the height motion. */
+  function hideCollapsedSnap(snap: HTMLButtonElement): void {
+    snap.hidden = true;
+    snap.classList.remove("is-rail-collapsed");
+  }
+
+  /** Keeps both quick-shape buttons pressed, and animates the rail angle-snap in or out. */
   function syncQuickShapeButtons(): void {
     const on = feelSettings.quickShape;
     syncFeelButtons(on, ["#quickShapeBtn", "#mobileQuickShapeBtn"]);
     const snap = root.querySelector<HTMLButtonElement>("#mobileAngleSnapBtn");
-    if (snap) snap.hidden = !on;
+    if (!snap) return;
+    clearSnapRailTimer();
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!snapRailReady || reduce) {
+      snap.hidden = !on;
+      snap.classList.remove("is-rail-collapsed");
+      snapRailReady = true;
+      return;
+    }
+    if (on) {
+      snap.hidden = false;
+      snap.classList.add("is-rail-collapsed");
+      void snap.offsetHeight;
+      requestAnimationFrame(() => {
+        if (feelSettings.quickShape) snap.classList.remove("is-rail-collapsed");
+      });
+      return;
+    }
+    snap.hidden = false;
+    snap.classList.add("is-rail-collapsed");
+    snapRailTimer = window.setTimeout(() => {
+      snapRailTimer = 0;
+      if (!feelSettings.quickShape) hideCollapsedSnap(snap);
+    }, 220);
   }
 
   /** Flips the remembered angle snap and refreshes the drawing-chrome buttons. */
