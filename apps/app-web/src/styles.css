@@ -2262,6 +2262,11 @@ html[data-chrome="float"] {
   margin: 0 0 12px;
 }
 
+/* Gallery background import and clear: rounded to match the appearance select. */
+.gallery-bg-actions .ui-btn {
+  border-radius: 8px;
+}
+
 .gallery-bg-brightness input[type="range"] {
   flex: 1;
   min-width: 0;
@@ -3888,6 +3893,11 @@ html[data-debug="1"] .engine-switch {
 
 .settings-field .color-mode-select {
   min-width: 8em;
+}
+
+/* Appearance display-mode select: rounded, unlike the square canvas controls. */
+.theme-mode-select {
+  border-radius: 8px;
 }
 
 .accent-settings-swatch {

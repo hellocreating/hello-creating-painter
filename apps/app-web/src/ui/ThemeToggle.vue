@@ -38,7 +38,7 @@ function onChange(event: Event): void {
   <label class="settings-field">
     <span class="settings-field-label">显示模式</span>
     <select
-      class="color-mode-select"
+      class="color-mode-select theme-mode-select"
       aria-label="显示模式"
       :value="preference"
       @change="onChange"
