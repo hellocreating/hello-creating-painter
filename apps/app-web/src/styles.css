@@ -4813,6 +4813,8 @@ html[data-chrome="float"] #mobileAngleSnapBtn {
   height: var(--ui-hit-touch);
   min-height: var(--ui-hit-touch);
   padding: 0;
+  /* 画布按钮默认直角；这两颗按用户要求做成与角钮相同的圆角。ID 压过 .room-screen button。 */
+  border-radius: calc(var(--ui-radius-card) * 2);
 }
 
 html[data-handset="1"] #mobileQuickShapeBtn .tool-lucide-icon svg,
