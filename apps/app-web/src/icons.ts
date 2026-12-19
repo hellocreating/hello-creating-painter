@@ -429,9 +429,9 @@ const MATERIAL_SVG: Record<string, string> = {
   grip_vertical: lucideSvgHtml(
     `<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>`,
   ),
-  /** Freehand stroke settling into a circle — hold-to-shape. */
+  /** A single freehand pen mark — hold-to-shape acts on the stroke just drawn. */
   quick_shape: lucideSvgHtml(
-    `<path d="M2.8 17.2c1.8-1.3 1.5-5.8 3.8-6.6 1.7-.6 2.2 2.2 3.8.8"/><circle cx="16.4" cy="11.6" r="4.3"/>`,
+    `<path d="M4.2 16.8c1.4-6.6 3.6-9.4 6.1-7.6 2.2 1.6.6 6.4 3.2 7.2 2 .6 3.6-1.8 5.3-5.2"/>`,
   ),
 };
 
