@@ -47,6 +47,7 @@ type LayerPayload = {
   index?: number;
   blend?: string;
   delta?: number;
+  ids?: unknown;
 };
 
 const PAINT_TOOLS = new Set<string>([
@@ -215,6 +216,9 @@ function replayLayer(
     case "mergeDown":
       if (typeof payload.id !== "string") return false;
       return engine.mergeLayerDown(payload.id);
+    case "mergeSelected":
+      if (!Array.isArray(payload.ids) || !engine.mergeSelectedLayers) return false;
+      return engine.mergeSelectedLayers(payload.ids.filter((id): id is string => typeof id === "string"));
     case "blend":
       if (typeof payload.id !== "string" || typeof payload.blend !== "string") return false;
       engine.setLayerBlend?.(payload.id, payload.blend as never);

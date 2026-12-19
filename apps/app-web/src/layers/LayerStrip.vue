@@ -371,7 +371,16 @@ const detailView = computed<LayerView | null>(() => {
 const detailAvailability = computed(() => {
   const view = detailView.value;
   if (!view) {
-    return { canUp: false, canDown: false, canMerge: false, canDelete: false, canDeleteHidden: false };
+    return {
+      canUp: false,
+      canDown: false,
+      canMerge: false,
+      canDelete: false,
+      canDeleteHidden: false,
+      multiCount: 0,
+      canMergeSelected: false,
+      selectedIds: [] as string[],
+    };
   }
   const siblings = siblingsOf(view.parentId || "");
   const siblingIndex = siblings.findIndex((item) => item.id === view.id);
@@ -385,8 +394,31 @@ const detailAvailability = computed(() => {
     canMerge: view.kind === "paint" && Boolean(lower) && lower?.kind === "paint",
     canDelete: view.kind === "group" || paintCount > 1,
     canDeleteHidden: hiddenCount > 0 && visiblePaintCount > 0,
+    multiCount: multi.size,
+    canMergeSelected: canMergeSelected(),
+    selectedIds: [...multi],
   };
 });
+
+/**
+ * True when the Shift-selection is two or more paint layers that sit in one
+ * unbroken run under the same parent, which is what the engine can merge.
+ */
+function canMergeSelected(): boolean {
+  if (multi.size < 2 || !ops.value?.mergeSelected) return false;
+  const picked = views.value.filter((item) => multi.has(item.id));
+  if (picked.length !== multi.size || picked.some((item) => item.kind !== "paint")) return false;
+  const parent = picked[0]?.parentId || "";
+  if (picked.some((item) => (item.parentId || "") !== parent)) return false;
+  const slots = siblingsOf(parent)
+    .map((item, index) => (multi.has(item.id) ? index : -1))
+    .filter((index) => index >= 0);
+  if (slots.length < 2) return false;
+  for (let i = 1; i < slots.length; i += 1) {
+    if (slots[i] !== slots[0] + i) return false;
+  }
+  return true;
+}
 
 /** 1-based position from the top, for the "3 / 5" counter in the menu head. */
 const detailIndexLabel = computed(() => {
@@ -541,8 +573,12 @@ function onClick(event: MouseEvent): void {
       return;
     }
     if (id !== activeId.value) {
-      multi.clear();
-      multi.add(id);
+      // A gear on a Shift-selected row keeps the multi-selection so the
+      // properties menu can offer "合并选中的图层".
+      if (!multi.has(id)) {
+        multi.clear();
+        multi.add(id);
+      }
       ops.value?.select(id, true);
     }
     openDetail(id);
@@ -872,6 +908,9 @@ onBeforeUnmount(() => {
           :can-up="detailAvailability.canUp"
           :can-down="detailAvailability.canDown"
           :can-merge="detailAvailability.canMerge"
+          :multi-count="detailAvailability.multiCount"
+          :can-merge-selected="detailAvailability.canMergeSelected"
+          :selected-ids="detailAvailability.selectedIds"
           :can-delete="detailAvailability.canDelete"
           :can-delete-hidden="detailAvailability.canDeleteHidden"
           :caps="caps"

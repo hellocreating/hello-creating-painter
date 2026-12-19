@@ -99,6 +99,8 @@ export type LayerOps = {
   selectAlpha?(id: string): void;
   stampVisible?(): void;
   deleteHidden?(): void;
+  /** Merges the current multi-selection into its lowest layer. */
+  mergeSelected?(ids: string[]): void;
   filterBegin?(id: string): Promise<boolean>;
   filterPreview?(payload: LayerFilterPayload): void;
   filterCommit?(label: string): void;

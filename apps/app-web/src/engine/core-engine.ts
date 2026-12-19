@@ -1065,6 +1065,13 @@ class CoreBrushEngine implements WebBrushEngine {
     return ok;
   }
 
+  /** Merges contiguous selected paint layers into the lowest one. */
+  mergeSelectedLayers(ids: string[]): boolean {
+    const ok = this.command({ op: "mergeSelected", ids }).ok;
+    this.present();
+    return ok;
+  }
+
   /** Adds an empty group and returns its id. */
   createGroup(name?: string): string | null {
     const answer = this.command({ op: "group", name: name ?? "" });

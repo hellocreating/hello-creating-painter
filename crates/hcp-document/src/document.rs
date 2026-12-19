@@ -1089,6 +1089,31 @@ impl Document {
 
     /// Paints the layer onto the paint sibling directly below it, then removes the row.
     pub fn merge_down(&mut self, id: &str) -> bool {
+        if !self.can_merge_down(id) {
+            return false;
+        }
+        self.push_structure("向下合并");
+        self.merge_down_pixels(id)
+    }
+
+    /// Merges a contiguous run of selected paint siblings into the lowest one.
+    /// One undo step. Non-contiguous ids, groups, or mixed parents are refused.
+    pub fn merge_selected(&mut self, ids: &[String]) -> bool {
+        let Some(ordered) = self.contiguous_paint_selection(ids) else {
+            return false;
+        };
+        let bottom_id = ordered[0].clone();
+        self.push_structure("合并选中的图层");
+        for id in ordered.iter().skip(1).rev() {
+            if !self.merge_down_pixels(id) {
+                return false;
+            }
+        }
+        self.set_active(&bottom_id)
+    }
+
+    /// True when `id` is a paint layer with a paint sibling directly below it.
+    fn can_merge_down(&self, id: &str) -> bool {
         let Some(index) = self.index_of(id) else {
             return false;
         };
@@ -1103,11 +1128,73 @@ impl Document {
         if pos == 0 {
             return false;
         }
-        let lower = siblings[pos - 1];
-        if self.layers[lower].kind != LayerKind::Paint {
+        self.layers[siblings[pos - 1]].kind == LayerKind::Paint
+    }
+
+    /// Selected paint ids in bottom-to-top sibling order, or `None` when they
+    /// are fewer than two, mixed across parents, include a group, or leave a gap.
+    fn contiguous_paint_selection(&self, ids: &[String]) -> Option<Vec<String>> {
+        let mut unique: Vec<String> = Vec::new();
+        for id in ids {
+            if !unique.iter().any(|seen| seen == id) {
+                unique.push(id.clone());
+            }
+        }
+        if unique.len() < 2 {
+            return None;
+        }
+        let mut parent: Option<String> = None;
+        let mut slots: Vec<usize> = Vec::new();
+        for id in &unique {
+            let index = self.index_of(id)?;
+            if self.layers[index].kind != LayerKind::Paint {
+                return None;
+            }
+            let layer_parent = self.layers[index].parent_id.clone();
+            match &parent {
+                Some(expected) if expected != &layer_parent => return None,
+                None => parent = Some(layer_parent),
+                _ => {}
+            }
+        }
+        let siblings = self.sibling_indexes(parent.as_deref().unwrap_or(""));
+        for id in &unique {
+            let index = self.index_of(id)?;
+            let slot = siblings.iter().position(|item| *item == index)?;
+            slots.push(slot);
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        if slots.len() < 2 {
+            return None;
+        }
+        for pair in slots.windows(2) {
+            if pair[1] != pair[0] + 1 {
+                return None;
+            }
+        }
+        Some(
+            slots
+                .iter()
+                .map(|slot| self.layers[siblings[*slot]].id.clone())
+                .collect(),
+        )
+    }
+
+    /// Blends `id` into the paint sibling below and drops the upper row.
+    /// The caller records undo before the first call in a merge gesture.
+    fn merge_down_pixels(&mut self, id: &str) -> bool {
+        if !self.can_merge_down(id) {
             return false;
         }
-        self.push_structure("向下合并");
+        let index = self.index_of(id).expect("merge target exists");
+        let parent = self.layers[index].parent_id.clone();
+        let siblings = self.sibling_indexes(&parent);
+        let pos = siblings
+            .iter()
+            .position(|slot| *slot == index)
+            .expect("merge target is a sibling");
+        let lower = siblings[pos - 1];
         let mut upper = masked_pixels(&self.layers[index], self.width, self.height);
         let opacity = self.layers[index].opacity;
         let blend = self.layers[index].blend;
@@ -2839,6 +2926,40 @@ mod tests {
         // Merging down preserves clipped appearance identically.
         assert!(document.merge_down(&top_id));
         assert_eq!(document.composite().bytes, full.bytes);
+    }
+
+    #[test]
+    fn merge_selected_folds_a_contiguous_run_into_the_lowest_layer() {
+        let mut document = doc();
+        let bottom = document.active_id().to_string();
+        document.poke(&bottom, 0, 0, [255, 0, 0, 255]);
+        let middle = document.add_layer("中");
+        document.poke(&middle, 1, 0, [0, 255, 0, 255]);
+        let top = document.add_layer("上");
+        document.poke(&top, 2, 0, [0, 0, 255, 255]);
+        let before = document.composite().bytes;
+        let depth = document.undo_depth();
+
+        assert!(document.merge_selected(&[top.clone(), bottom.clone(), middle.clone()]));
+        assert_eq!(document.layers().len(), 1);
+        assert_eq!(document.active_id(), bottom);
+        assert_eq!(document.composite().bytes, before);
+        assert_eq!(document.undo_depth(), depth + 1);
+
+        assert!(document.undo().is_some());
+        assert_eq!(document.layers().len(), 3);
+        assert_eq!(document.composite().bytes, before);
+    }
+
+    #[test]
+    fn merge_selected_refuses_a_gap_between_layers() {
+        let mut document = doc();
+        let bottom = document.active_id().to_string();
+        let _middle = document.add_layer("中");
+        let top = document.add_layer("上");
+        let before = document.layers().len();
+        assert!(!document.merge_selected(&[bottom, top]));
+        assert_eq!(document.layers().len(), before);
     }
 
     #[test]

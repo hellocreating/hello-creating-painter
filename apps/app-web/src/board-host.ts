@@ -197,6 +197,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     selectLayerAlpha?(id: string): Promise<boolean>;
     stampVisibleLayers?(): boolean;
     deleteHiddenLayers?(): boolean;
+    mergeSelectedLayers?(ids: string[]): boolean;
     beginLayerFilter?(id: string): Promise<boolean>;
     previewLayerFilter?(payload: LayerFilterPayload): void;
     commitLayerFilter?(label: string): void;
@@ -966,6 +967,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         noteEdit();
         selectionOverlay?.sync();
         renderLayers({ thumbs: false });
+      });
+    },
+    mergeSelected: (ids) => {
+      if (!tiledCore.mergeSelectedLayers) return;
+      tiledCore.mergeSelectedLayers(ids);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
       });
     },
     stampVisible: () => {

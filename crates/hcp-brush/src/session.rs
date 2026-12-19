@@ -1157,6 +1157,18 @@ impl Session {
             "active" => self.document.set_active(id),
             "clear" => self.document.clear_layer(id),
             "mergeDown" => self.document.merge_down(id),
+            "mergeSelected" => {
+                let ids = command
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .map(|ids| {
+                        ids.iter()
+                            .filter_map(|id| id.as_str().map(str::to_string))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                self.document.merge_selected(&ids)
+            }
             "blend" => self.document.set_blend(id, command.get("blend").and_then(Value::as_str).unwrap_or("")),
             "mask" => self.document.set_mask_enabled(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
             "maskEditing" => {

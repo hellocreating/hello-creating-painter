@@ -35,6 +35,7 @@ type GridActionId =
   | "clear"
   | "delete"
   | "merge"
+  | "mergeSelected"
   | "stampVisible"
   | "flipH"
   | "flipV"
@@ -54,6 +55,9 @@ const props = defineProps<{
   canUp: boolean;
   canDown: boolean;
   canMerge: boolean;
+  multiCount: number;
+  canMergeSelected: boolean;
+  selectedIds: string[];
   canDelete: boolean;
   canDeleteHidden: boolean;
   caps: LayerPanelCapabilities;
@@ -154,6 +158,9 @@ const gridActions = computed(() => {
     { id: "clear" as GridActionId, icon: "layers_clear", label: "清除", disabled: v.locked, active: false },
     { id: "delete" as GridActionId, icon: "delete", label: "删除", disabled: !props.canDelete, active: false },
     { id: "merge" as GridActionId, icon: "merge_type", label: "向下合并", disabled: !props.canMerge, active: false },
+    ...(props.multiCount > 1
+      ? [{ id: "mergeSelected" as GridActionId, icon: "merge_type", label: "合并选中的图层", disabled: !props.canMergeSelected, active: false }]
+      : []),
     { id: "stampVisible" as GridActionId, icon: "stamp_visible", label: "盖印可见", disabled: !props.ops?.stampVisible, active: false },
     { id: "flipH" as GridActionId, icon: "flip_horizontal", label: "水平翻转", disabled: v.locked || !props.ops?.flip, active: false },
     { id: "flipV" as GridActionId, icon: "flip_vertical", label: "垂直翻转", disabled: v.locked || !props.ops?.flip, active: false },
@@ -304,6 +311,9 @@ function onGridAction(id: GridActionId): void {
       break;
     case "merge":
       props.ops.action("merge");
+      break;
+    case "mergeSelected":
+      props.ops.mergeSelected?.(props.selectedIds);
       break;
     case "stampVisible":
       props.ops.stampVisible?.();
