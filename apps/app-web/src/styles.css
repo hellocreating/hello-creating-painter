@@ -4396,7 +4396,7 @@ html[data-chrome="float"] .filled-bar.is-on {
   height: 18px;
 }
 
-/* 画布右上角合集：撤销、重做、图层、设置、保存、返回图库。 */
+/* 画布右上角合集：撤销、重做、图层，以及收起设置、保存、返回图库的三条杠。 */
 #dockCenter {
   position: relative;
 }
@@ -4428,8 +4428,35 @@ html[data-chrome="float"] .filled-bar.is-on {
 }
 
 /* Dropdown hangs below the 36px bar; reveal it without permanently unclipping hover chrome. */
-.studio-cluster:has(.topbar-more.is-open) {
+.studio-cluster:has(.topbar-more.is-open),
+.studio-cluster.is-more-open {
   overflow: visible;
+}
+
+/* Three corner actions stay folded until the three-bar button opens them. */
+.studio-more-fold {
+  display: flex;
+  align-items: center;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition:
+    max-width var(--ui-dur-slow) var(--ui-ease),
+    opacity var(--ui-dur-slow) var(--ui-ease);
+}
+
+.studio-more-fold[data-open="true"] {
+  max-width: 104px;
+  opacity: 1;
+  overflow: visible;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-more-fold {
+    transition: none;
+  }
 }
 
 /* Dock chrome already lists layers in the right pane; the corner button is the float-sheet trigger. */

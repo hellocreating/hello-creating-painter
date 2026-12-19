@@ -254,6 +254,19 @@ defineExpose({ rootEl });
             <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>
             </button>
+            <button
+              type="button"
+              id="studioMoreBtn"
+              class="ws-btn studio-cluster-btn"
+              data-tooltip="更多"
+              aria-label="更多"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="studioMoreFold"
+            >
+              <span v-html="iconHtml('menu')"></span>
+            </button>
+            <div id="studioMoreFold" class="studio-more-fold" data-open="false" aria-hidden="true" inert>
             <div class="topbar-more">
               <button
                 type="button"
@@ -286,6 +299,7 @@ defineExpose({ rootEl });
             <button type="button" id="backGalleryBtn" class="ws-btn studio-cluster-btn" data-tooltip="返回图库" aria-label="返回图库">
               <span v-html="iconHtml('arrow_back')"></span>
             </button>
+            </div>
           </div>
           <MobilePalette :bridge="bridge" />
           <SelectionBar :bridge="bridge" />

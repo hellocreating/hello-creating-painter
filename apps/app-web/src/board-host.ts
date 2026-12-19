@@ -561,6 +561,23 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const topbarMore = root.querySelector<HTMLElement>(".topbar-more");
   const topbarMoreMenu = root.querySelector<HTMLElement>("#topbarMoreMenu");
   const topbarMoreBtn = root.querySelector<HTMLButtonElement>("#topbarMoreBtn");
+  const studioCluster = root.querySelector<HTMLElement>("#studioCluster");
+  const studioMoreBtn = root.querySelector<HTMLButtonElement>("#studioMoreBtn");
+  const studioMoreFold = root.querySelector<HTMLElement>("#studioMoreFold");
+
+  /**
+   * Folds or unfolds the corner buttons stored behind the three-bar control.
+   * Closing also closes the settings sheet, which lives inside the fold.
+   */
+  function setStudioMoreOpen(open: boolean): void {
+    studioCluster?.classList.toggle("is-more-open", open);
+    studioMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!studioMoreFold) return;
+    studioMoreFold.dataset.open = open ? "true" : "false";
+    studioMoreFold.setAttribute("aria-hidden", open ? "false" : "true");
+    studioMoreFold.toggleAttribute("inert", !open);
+    if (!open) setTopbarMoreOpen(false);
+  }
 
   /**
    * Opens or closes the settings gear menu with matching open/close sheet motion.
@@ -2606,6 +2623,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   root.querySelector("#layoutEditDone")?.addEventListener("click", () => setLayoutEdit(false));
 
+  /** Opens or closes the three-bar fold that holds settings, save, and back. */
+  studioMoreBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setStudioMoreOpen(!(studioCluster?.classList.contains("is-more-open") ?? false));
+  });
+
   /** Opens the float topbar menu that holds theme, fullscreen, and layout edit. */
   topbarMoreBtn?.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -2621,6 +2644,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (!(target instanceof Node)) return;
     if (topbarMore?.classList.contains("is-open") && !topbarMore.contains(target)) {
       setTopbarMoreOpen(false);
+    }
+    if (
+      studioCluster?.classList.contains("is-more-open") &&
+      !studioMoreFold?.contains(target) &&
+      !studioMoreBtn?.contains(target)
+    ) {
+      setStudioMoreOpen(false);
     }
     if (document.documentElement.dataset.toolMenu !== "open") return;
     if (document.documentElement.dataset.layoutEdit === "1") return;
