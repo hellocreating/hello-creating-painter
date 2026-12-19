@@ -681,6 +681,11 @@ button.color-pair-slot.is-active {
   outline-offset: -1px;
 }
 
+/* Boxed but not the active layer: a lighter wash than the active row. */
+.layer-strip-row.is-multi:not(.is-active) {
+  background: color-mix(in srgb, var(--ui-accent) 8%, transparent);
+}
+
 /* Hidden layers fade, but stay selectable so they can be brought back. */
 .layer-strip-row.is-hidden .layer-thumb-image,
 .layer-strip-row.is-hidden .layer-strip-name,
