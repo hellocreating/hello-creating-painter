@@ -2,11 +2,10 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Closed willow regions for the seven leaf presets.
+//! Closed willow regions for the leaf presets.
 //!
 //! The press point and the current tip are joined by a straight edge, and the
-//! enclosed area is filled. Brush size does not change that region. The radial
-//! burst preset stays on the ordinary dab path and is not handled here.
+//! enclosed area is filled. Brush size does not change that region.
 
 use crate::grain::GrainBinding;
 use crate::surface::DirtyRect;
@@ -34,7 +33,7 @@ pub struct LeafStyle {
 /// Half-width of the visible closing edge, in pixels. Size slider is ignored.
 const EDGE_HALF: f32 = 0.85;
 
-/// True for the seven willow presets. The radial burst is not a willow region.
+/// True for the willow presets that paint a closed region.
 #[cfg(test)]
 pub fn is_leaf_preset(id: &str) -> bool {
     leaf_style(id).is_some()
@@ -67,23 +66,11 @@ pub fn leaf_style(id: &str) -> Option<LeafStyle> {
             dual_band: true,
             grain: false,
         },
-        "classic/willow-texture" => LeafStyle {
-            edge_px: 1.2,
-            opacity: 0.94,
-            dual_band: false,
-            grain: true,
-        },
         "classic/willow-blur" => LeafStyle {
             edge_px: 3.4,
             opacity: 0.62,
             dual_band: false,
             grain: false,
-        },
-        "classic/willow-overlay" => LeafStyle {
-            edge_px: 1.05,
-            opacity: 0.88,
-            dual_band: false,
-            grain: true,
         },
         _ => return None,
     };
@@ -639,8 +626,8 @@ mod tests {
     }
 
     #[test]
-    fn burst_is_not_a_leaf_preset() {
-        assert!(!is_leaf_preset("classic/willow-burst"));
+    fn ordinary_dab_is_not_a_leaf_preset() {
+        assert!(!is_leaf_preset("classic/pen"));
         assert!(is_leaf_preset("classic/willow"));
     }
 }

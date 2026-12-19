@@ -1096,23 +1096,6 @@ mod feel_regression {
         assert_eq!(session.undo_depth(), 1);
     }
 
-    /// Radial burst still sizes itself from pressure, unlike the willow regions.
-    #[test]
-    fn willow_burst_still_follows_pressure() {
-        let ink = |pressure: f32| {
-            let mut session = Session::open(128, 64, [255, 255, 255]).unwrap();
-            assert!(session.set_brush("classic/willow-burst"));
-            let id = session.active_id().to_string();
-            session.stroke(mk_sample(Phase::Begin, 0.2, 0.5, pressure, 22.0, 6.0));
-            session.stroke(mk_sample(Phase::Move, 0.8, 0.5, pressure, 22.0, 0.02));
-            session.stroke(mk_sample(Phase::End, 0.8, 0.5, pressure, 22.0, 0.016));
-            ink_sum(&session.layer_rgba(&id).unwrap())
-        };
-        let light = ink(0.2);
-        let heavy = ink(0.95);
-        assert!(heavy > light, "burst should still eat pressure ({light} vs {heavy})");
-    }
-
     /// Flow airbrush must scale ink smoothly with stylus pressure while keeping soft buildup.
     #[test]
     fn flow_airbrush_responds_to_pressure_and_soft_airbrush_feathers_edge() {

@@ -44,10 +44,7 @@ pub const ALL_BUILTIN_PRESET_IDS: &[&str] = &[
     "classic/willow-edge",
     "classic/willow-fine",
     "classic/willow-dual",
-    "classic/willow-texture",
     "classic/willow-blur",
-    "classic/willow-overlay",
-    "classic/willow-burst",
 ];
 
 /// Optional built-in grain spec `(grain_id, scale, strength)` associated with a preset.
@@ -60,15 +57,13 @@ pub fn preset_grain_spec(id: &str) -> Option<(&'static str, f32, f32)> {
         "classic/impasto-flat" => Some(("canvas-weave", 1.0, 0.24)),
         "classic/canvas-dry" => Some(("canvas-weave", 0.95, 0.76)),
         "classic/watercolor" => Some(("rough-charcoal", 0.8, 0.28)),
-        "classic/willow-texture" => Some(("rough-charcoal", 0.9, 0.42)),
-        "classic/willow-overlay" => Some(("fine-noise", 0.7, 0.55)),
         _ => None,
     }
 }
 
 /// Style for a preset that paints a closed willow region.
 ///
-/// Returns `None` for ordinary dab presets, including the radial burst.
+/// Returns `None` for ordinary dab presets.
 pub fn willow_leaf_style(id: &str) -> Option<crate::willow::LeafStyle> {
     crate::willow::leaf_style(id)
 }
@@ -110,10 +105,7 @@ pub fn load_preset(id: &str) -> Option<Brush> {
         "classic/willow-edge" => return Some(willow_edge_brush()),
         "classic/willow-fine" => return Some(willow_fine_brush()),
         "classic/willow-dual" => return Some(willow_dual_brush()),
-        "classic/willow-texture" => return Some(willow_texture_brush()),
         "classic/willow-blur" => return Some(willow_blur_brush()),
-        "classic/willow-overlay" => return Some(willow_overlay_brush()),
-        "classic/willow-burst" => return Some(willow_burst_brush()),
         _ => return None,
     };
     hokusai::myb::from_str(myb).ok()
@@ -140,15 +132,12 @@ pub fn preset_eats(id: &str) -> &'static str {
         | "classic/canvas-dry"
         |         "classic/marker"
         | "classic/marker_fat"
-        | "classic/brush"
-        | "classic/willow-burst" => "吃压力",
+        | "classic/brush" => "吃压力",
         "classic/willow"
         | "classic/willow-edge"
         | "classic/willow-fine"
         | "classic/willow-dual"
-        | "classic/willow-texture"
-        | "classic/willow-blur"
-        | "classic/willow-overlay" => "定宽",
+        | "classic/willow-blur" => "定宽",
         _ => "",
     }
 }
@@ -530,9 +519,9 @@ fn blender_soft_brush() -> Brush {
     brush
 }
 
-/// Dab fallback kept for library loading. The seven willow presets fill a closed
-/// region in `willow.rs`; this nib is what the radial burst still uses, and what a
-/// shell would see if it asked for the `.myb` without going through the session.
+/// Dab fallback kept for library loading. The willow presets fill a closed
+/// region in `willow.rs`; this nib is what a shell would see if it asked for
+/// the `.myb` without going through the session.
 /// Shared willow nib: hard ink, hairline at light pressure, full width when pressed.
 fn willow_base() -> Brush {
     let mut brush = hokusai::myb::from_str(PEN).expect("pen");
@@ -595,14 +584,6 @@ fn willow_dual_brush() -> Brush {
     brush
 }
 
-/// Texture willow (纹理柳叶): the closed region broken up by charcoal paper tooth.
-fn willow_texture_brush() -> Brush {
-    let mut brush = willow_base();
-    set_const(&mut brush, BrushSetting::Hardness, 0.8);
-    set_const(&mut brush, BrushSetting::Opaque, 0.92);
-    brush
-}
-
 /// Blur willow (模糊柳叶): a soft-edged closed region for shading rather than line art.
 fn willow_blur_brush() -> Brush {
     let mut brush = willow_base();
@@ -614,25 +595,5 @@ fn willow_blur_brush() -> Brush {
         BrushInput::Pressure,
         vec![(0.0, -0.45), (0.5, -0.1), (1.0, 0.2)],
     );
-    brush
-}
-
-/// Overlay stroke (叠加描边): the closed willow region with visible grain ridges.
-fn willow_overlay_brush() -> Brush {
-    let mut brush = willow_base();
-    set_const(&mut brush, BrushSetting::Hardness, 0.74);
-    set_const(&mut brush, BrushSetting::DabsPerActualRadius, 1.6);
-    set_const(&mut brush, BrushSetting::Opaque, 0.88);
-    brush
-}
-
-/// Radial burst (放射对话组): scattered spikes around the stroke, still pressure-sized.
-fn willow_burst_brush() -> Brush {
-    let mut brush = willow_base();
-    set_const(&mut brush, BrushSetting::Hardness, 0.7);
-    set_const(&mut brush, BrushSetting::DabsPerActualRadius, 0.4);
-    set_const(&mut brush, BrushSetting::DabsPerBasicRadius, 2.4);
-    set_const(&mut brush, BrushSetting::OffsetByRandom, 1.15);
-    set_const(&mut brush, BrushSetting::RadiusByRandom, 0.55);
     brush
 }

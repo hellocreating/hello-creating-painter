@@ -64,10 +64,7 @@ const PRESET_LOOK: Record<string, PresetLook> = {
   "classic/willow-edge": { base: 6.2, alpha: 1, taper: 0, leaf: true },
   "classic/willow-fine": { base: 3.6, alpha: 1, taper: 0, leaf: true },
   "classic/willow-dual": { base: 7.2, alpha: 0.42, taper: 0, leaf: true },
-  "classic/willow-texture": { base: 6.6, alpha: 0.9, taper: 0, leaf: true },
   "classic/willow-blur": { base: 8.4, alpha: 0.58, taper: 0, leaf: true },
-  "classic/willow-overlay": { base: 6.5, alpha: 0.88, taper: 0, leaf: true },
-  "classic/willow-burst": { base: 7.4, alpha: 0.8, taper: 0.2, spray: 1.15 },
   "classic/eraser": { base: 5.5, alpha: 0.9, taper: 0.2 },
   "classic/eraser-soft": { base: 6.5, alpha: 0.5, taper: 0.4, blur: 4 },
 };
