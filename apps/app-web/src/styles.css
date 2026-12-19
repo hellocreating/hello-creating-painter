@@ -4730,7 +4730,7 @@ html[data-chrome="dock"] .so-toolbar {
   display: flex;
 }
 
-/* Angle snap sits with the size bar on desktop, and inside the handset size row. */
+/* Quick shape and angle snap sit with the size bar on desktop, and at the rail foot on float chrome. */
 .angle-snap-btn {
   display: none;
   flex: 0 0 auto;
@@ -4739,12 +4739,15 @@ html[data-chrome="dock"] .so-toolbar {
   font-size: var(--ui-font-xs);
 }
 
+html[data-chrome="dock"] #quickShapeBtn,
 html[data-chrome="dock"] #angleSnapBtn {
-  display: inline-flex;
-  align-self: stretch;
+  display: flex;
+  width: max-content;
   margin: 4px 10px 4px 0;
 }
 
+html[data-handset="1"] #mobileQuickShapeBtn,
+html[data-chrome="float"] #mobileQuickShapeBtn,
 html[data-handset="1"] #mobileAngleSnapBtn,
 html[data-chrome="float"] #mobileAngleSnapBtn {
   display: inline-flex;

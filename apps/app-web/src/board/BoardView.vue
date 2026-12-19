@@ -182,6 +182,16 @@ defineExpose({ rootEl });
       <div id="soToolbar" class="so-toolbar" role="toolbar" aria-label="粗细和不透明度"></div>
       <button
         type="button"
+        id="quickShapeBtn"
+        class="ws-btn angle-snap-btn"
+        aria-pressed="true"
+        aria-label="停笔成型"
+        data-tooltip="停笔成型"
+      >
+        停笔成型
+      </button>
+      <button
+        type="button"
         id="angleSnapBtn"
         class="ws-btn angle-snap-btn"
         aria-pressed="true"
@@ -209,6 +219,15 @@ defineExpose({ rootEl });
             <button type="button" class="so-virtual" data-so="opacity" aria-label="不透明度">
               <span class="so-virtual-mark" aria-hidden="true">O</span>
               <span class="so-virtual-value" data-so-value>100%</span>
+            </button>
+            <button
+              type="button"
+              id="mobileQuickShapeBtn"
+              class="ws-btn angle-snap-btn"
+              aria-pressed="true"
+              aria-label="停笔成型"
+            >
+              停笔成型
             </button>
             <button
               type="button"

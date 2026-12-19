@@ -2443,15 +2443,24 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   root.querySelector("#uiRestoreBtn")?.addEventListener("click", () => setUiHidden(false));
   const stopBrowserFullscreen = onBrowserFullscreenChange(syncBrowserFullscreen);
-  /** Keeps both angle-snap buttons pressed when the shared feel flag is on. */
-  function syncAngleSnapButtons(): void {
-    const on = feelSettings.angleSnap;
-    for (const id of ["#angleSnapBtn", "#mobileAngleSnapBtn"]) {
+  /** Paints a pair of drawing-chrome toggles from one remembered feel flag. */
+  function syncFeelButtons(on: boolean, ids: string[]): void {
+    for (const id of ids) {
       const btn = root.querySelector<HTMLButtonElement>(id);
       if (!btn) continue;
       btn.setAttribute("aria-pressed", on ? "true" : "false");
       btn.classList.toggle("is-on", on);
     }
+  }
+
+  /** Keeps both angle-snap buttons pressed when the shared feel flag is on. */
+  function syncAngleSnapButtons(): void {
+    syncFeelButtons(feelSettings.angleSnap, ["#angleSnapBtn", "#mobileAngleSnapBtn"]);
+  }
+
+  /** Keeps both quick-shape buttons pressed when hold-to-shape is on. */
+  function syncQuickShapeButtons(): void {
+    syncFeelButtons(feelSettings.quickShape, ["#quickShapeBtn", "#mobileQuickShapeBtn"]);
   }
 
   /** Flips the remembered angle snap and refreshes the drawing-chrome buttons. */
@@ -2460,12 +2469,25 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     syncAngleSnapButtons();
   }
 
+  /** Flips hold-to-shape and refreshes the drawing-chrome buttons. */
+  function toggleQuickShape(): void {
+    feelSettings.quickShape = !feelSettings.quickShape;
+    syncQuickShapeButtons();
+  }
+
   syncAngleSnapButtons();
+  syncQuickShapeButtons();
   root.querySelector("#angleSnapBtn")?.addEventListener("click", toggleAngleSnap);
   root.querySelector("#mobileAngleSnapBtn")?.addEventListener("click", toggleAngleSnap);
+  root.querySelector("#quickShapeBtn")?.addEventListener("click", toggleQuickShape);
+  root.querySelector("#mobileQuickShapeBtn")?.addEventListener("click", toggleQuickShape);
   watch(
     () => feelSettings.angleSnap,
     () => syncAngleSnapButtons(),
+  );
+  watch(
+    () => feelSettings.quickShape,
+    () => syncQuickShapeButtons(),
   );
 
   bindHistoryPress("#undoBtn", performUndo);
