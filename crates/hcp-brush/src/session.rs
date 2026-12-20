@@ -1847,6 +1847,12 @@ impl Session {
         .to_string()
     }
 
+    /// Downsampled thumbnail of one layer on one frame. Other layers are not included.
+    pub fn cel_thumb_at(&self, id: &str, frame: u32, max_size: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let rgba = self.document.layer_frame_rgba(id, frame)?;
+        thumb_rgba(&rgba, self.size(), max_size)
+    }
+
     /// Downsampled composite of one frame, without onion skin. Empty when out of range.
     pub fn frame_thumb_at(&self, frame: u32, max_size: u32) -> Option<(u32, u32, Vec<u8>)> {
         let bytes = if self.document.is_animation() {

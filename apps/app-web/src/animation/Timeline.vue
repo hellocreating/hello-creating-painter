@@ -14,7 +14,7 @@ import AnimationSettings from "./AnimationSettings.vue";
 import {
   animationPlaying,
   animationSnapshot,
-  animationThumbUrl,
+  animationCelThumbUrl,
   onAnimationChange,
   runAnimation,
   selectAnimationCell,
@@ -32,7 +32,7 @@ const menu = ref(false);
 const drag = ref<{ id: string; from: number } | null>(null);
 const timelineEl = ref<HTMLElement | null>(null);
 const timelineHeight = ref<number | null>(readTimelineHeight());
-const thumbs = ref<string[]>([]);
+const thumbs = ref<Record<string, string>>({});
 let resizeDrag: { startY: number; startH: number } | null = null;
 let fitRaf = 0;
 let thumbGen = 0;
@@ -57,12 +57,18 @@ onUnmounted(() => {
   if (fitRaf) cancelAnimationFrame(fitRaf);
 });
 
-/** Reloads frame previews for the timeline cells. A newer reload drops an older one. */
+/** Reloads each animated layer's own drawing for the timeline cells. A newer reload drops an older one. */
 async function reloadThumbs(): Promise<void> {
   const gen = ++thumbGen;
   const count = snap.value?.frameCount ?? 0;
-  const next: string[] = [];
-  for (let frame = 0; frame < count; frame += 1) next.push(await animationThumbUrl(frame));
+  const layers = snap.value?.layers ?? [];
+  const next: Record<string, string> = {};
+  for (const layer of layers) {
+    if (!layer.animated) continue;
+    for (let frame = 0; frame < count; frame += 1) {
+      next[`${layer.id}:${frame}`] = await animationCelThumbUrl(layer.id, frame);
+    }
+  }
   if (gen !== thumbGen) return;
   thumbs.value = next;
 }
@@ -294,7 +300,7 @@ const activeAnimated = computed(() => {
             @pointerdown="onCelDown($event, layer.id, frame)"
             @pointerup="onCelUp(frame, layer.id)"
           >
-            <img v-if="thumbs[frame]" :src="thumbs[frame]" alt="" />
+            <img v-if="thumbs[`${layer.id}:${frame}`]" :src="thumbs[`${layer.id}:${frame}`]" alt="" />
           </button>
         </template>
         <span v-else class="anim-static-bar">静态</span>

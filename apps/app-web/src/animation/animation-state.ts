@@ -38,6 +38,8 @@ export type AnimationSnapshot = {
 export type AnimationEngine = {
   animationCommand(body: object): Promise<string>;
   frameThumbAt(frame: number, maxSize: number): Promise<Uint8Array>;
+  /** One layer on one frame. Missing on engines that only composite the whole frame. */
+  celThumbAt?(id: string, frame: number, maxSize: number): Promise<Uint8Array>;
   setActiveLayer(id: string): void;
   /** Waits until the worker has applied the layer command. Missing on engines that select synchronously. */
   applyLayer?(body: { op: string; id: string }): Promise<unknown>;
@@ -165,7 +167,17 @@ export function animationPlaying(): boolean {
 /** Loads one composited thumbnail as a data URL. */
 export async function animationThumbUrl(frame: number): Promise<string> {
   if (!engine) return "";
-  const packed = await engine.frameThumbAt(frame, 72);
+  return packedThumbUrl(await engine.frameThumbAt(frame, 72));
+}
+
+/** Loads one layer's drawing on one frame. Other layers are not included. */
+export async function animationCelThumbUrl(id: string, frame: number): Promise<string> {
+  if (!engine?.celThumbAt) return "";
+  return packedThumbUrl(await engine.celThumbAt(id, frame, 72));
+}
+
+/** Turns packed thumbnail bytes into a PNG data URL. Empty when the buffer is short. */
+function packedThumbUrl(packed: Uint8Array): string {
   if (packed.length < 8) return "";
   const view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
   const width = view.getUint32(0, true);

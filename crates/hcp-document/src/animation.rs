@@ -408,6 +408,22 @@ impl Document {
         self.composite_onion_rect(x, y, width, height)
     }
 
+    /// RGBA of one layer on one frame. Other layers and the paper are left out.
+    /// A hold shows that layer's earlier drawing. An empty cel is fully transparent.
+    pub fn layer_frame_rgba(&self, id: &str, frame: u32) -> Option<Vec<u8>> {
+        let layer = self.layers.iter().find(|layer| layer.id == id)?;
+        if layer.kind != LayerKind::Paint {
+            return None;
+        }
+        let current = self.animation.as_ref().map(|anim| anim.current);
+        let pixels = display_pixels(layer, frame, current);
+        let len = (self.width * self.height * 4) as usize;
+        if pixels.len() == len {
+            return Some(pixels.to_vec());
+        }
+        Some(vec![0u8; len])
+    }
+
     /// Flattens one frame without changing the current frame. Used for thumbnails.
     pub fn composite_frame(&self, frame: u32) -> Vec<u8> {
         let mut bytes = Vec::with_capacity((self.width * self.height * 4) as usize);
@@ -915,6 +931,25 @@ mod tests {
         assert_eq!(&onion[paper..paper + 3], &plain[paper..paper + 3]);
         assert_ne!(&onion[previous..previous + 3], &plain[previous..previous + 3]);
         assert_eq!(&onion[current..current + 4], &plain[current..current + 4]);
+    }
+
+    /// A cel preview keeps one layer's pixel and drops the other layer and the paper.
+    #[test]
+    fn layer_frame_rgba_keeps_one_layer() {
+        let mut doc = Document::new_animation(4, 4, [255, 255, 255]).unwrap();
+        let lower = doc.active_id().to_string();
+        doc.poke(&lower, 0, 0, [10, 0, 0, 255]);
+        let upper = doc.add_layer("上");
+        doc.poke(&upper, 1, 0, [0, 0, 20, 255]);
+        let only_upper = doc.layer_frame_rgba(&upper, 0).unwrap();
+        let only_lower = doc.layer_frame_rgba(&lower, 0).unwrap();
+        let merged = doc.composite_frame(0);
+        assert_eq!(&only_upper[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&only_upper[4..8], &[0, 0, 20, 255]);
+        assert_eq!(&only_lower[0..4], &[10, 0, 0, 255]);
+        assert_eq!(&only_lower[4..8], &[0, 0, 0, 0]);
+        assert_ne!(&merged[0..4], &only_upper[0..4]);
+        assert_eq!(&merged[4..8], &[0, 0, 20, 255]);
     }
 
     /// A stroke present reads one rectangle. That rectangle must keep the onion preview.
