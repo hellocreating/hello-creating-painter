@@ -14,6 +14,7 @@ import AnimationSettings from "./AnimationSettings.vue";
 import {
   animationPlaying,
   animationSnapshot,
+  animationThumbUrl,
   onAnimationChange,
   runAnimation,
   selectAnimationCell,
@@ -31,8 +32,10 @@ const menu = ref(false);
 const drag = ref<{ id: string; from: number } | null>(null);
 const timelineEl = ref<HTMLElement | null>(null);
 const timelineHeight = ref<number | null>(readTimelineHeight());
+const thumbs = ref<string[]>([]);
 let resizeDrag: { startY: number; startH: number } | null = null;
 let fitRaf = 0;
+let thumbGen = 0;
 
 const frames = computed(() => Array.from({ length: snap.value?.frameCount ?? 0 }, (_, index) => index));
 const rows = computed(() => [...(snap.value?.layers ?? [])].reverse());
@@ -43,7 +46,9 @@ onMounted(() => {
   stopListen = onAnimationChange(() => {
     snap.value = animationSnapshot();
     playing.value = animationPlaying();
+    if (!playing.value) void reloadThumbs();
   });
+  void reloadThumbs();
 });
 
 onUnmounted(() => {
@@ -51,6 +56,16 @@ onUnmounted(() => {
   stopTimelineResize();
   if (fitRaf) cancelAnimationFrame(fitRaf);
 });
+
+/** Reloads frame previews for the timeline cells. A newer reload drops an older one. */
+async function reloadThumbs(): Promise<void> {
+  const gen = ++thumbGen;
+  const count = snap.value?.frameCount ?? 0;
+  const next: string[] = [];
+  for (let frame = 0; frame < count; frame += 1) next.push(await animationThumbUrl(frame));
+  if (gen !== thumbGen) return;
+  thumbs.value = next;
+}
 
 /** Last desktop timeline height, or null before the user resizes it. */
 function readTimelineHeight(): number | null {
@@ -278,7 +293,9 @@ const activeAnimated = computed(() => {
             @click="onCell(frame, layer.id)"
             @pointerdown="onCelDown($event, layer.id, frame)"
             @pointerup="onCelUp(frame, layer.id)"
-          ></button>
+          >
+            <img v-if="thumbs[frame]" :src="thumbs[frame]" alt="" />
+          </button>
         </template>
         <span v-else class="anim-static-bar">静态</span>
       </div>
