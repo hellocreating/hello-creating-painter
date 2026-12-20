@@ -196,9 +196,12 @@ function isItemActive(item: ChromeItem): boolean {
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
 }
 
-/** True when the current tool is one of the shelved buttons, so the shelf button can show the same left stripe. */
+/**
+ * True when a shelved tool is the current tool, so the shelf button can show the same left stripe.
+ * Animation and layers stay highlighted inside the shelf, but they do not light the shelf button.
+ */
 const shelfHoldsActive = computed(() =>
-  shelfItems.value.some((id) => isItemActive(itemOf(id))),
+  shelfItems.value.some((id) => id !== "animation" && id !== "layers" && isItemActive(itemOf(id))),
 );
 
 /** True when a second tap opens the tool-rail flyout (multi-entry groups). */
