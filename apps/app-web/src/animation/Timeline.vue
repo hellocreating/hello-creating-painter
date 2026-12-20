@@ -38,7 +38,8 @@ let fitRaf = 0;
 let thumbGen = 0;
 
 const frames = computed(() => Array.from({ length: snap.value?.frameCount ?? 0 }, (_, index) => index));
-const rows = computed(() => [...(snap.value?.layers ?? [])].reverse());
+/** Animated layers only, top layer first. Static layers stay in the right list. */
+const rows = computed(() => [...(snap.value?.layers ?? [])].reverse().filter((layer) => layer.animated));
 
 let stopListen: (() => void) | null = null;
 
@@ -289,21 +290,18 @@ const activeAnimated = computed(() => {
         class="anim-layer-row"
         :class="{ 'is-active': layer.id === snap?.active }"
       >
-        <template v-if="layer.animated">
-          <button
-            v-for="frame in frames"
-            :key="frame"
-            type="button"
-            class="anim-cell"
-            :class="[`is-${cellKind(layer.id, frame)}`, { 'is-current': frame === snap?.current }]"
-            @click="onCell(frame, layer.id)"
-            @pointerdown="onCelDown($event, layer.id, frame)"
-            @pointerup="onCelUp(frame, layer.id)"
-          >
-            <img v-if="thumbs[`${layer.id}:${frame}`]" :src="thumbs[`${layer.id}:${frame}`]" alt="" />
-          </button>
-        </template>
-        <span v-else class="anim-static-bar">静态</span>
+        <button
+          v-for="frame in frames"
+          :key="frame"
+          type="button"
+          class="anim-cell"
+          :class="[`is-${cellKind(layer.id, frame)}`, { 'is-current': frame === snap?.current }]"
+          @click="onCell(frame, layer.id)"
+          @pointerdown="onCelDown($event, layer.id, frame)"
+          @pointerup="onCelUp(frame, layer.id)"
+        >
+          <img v-if="thumbs[`${layer.id}:${frame}`]" :src="thumbs[`${layer.id}:${frame}`]" alt="" />
+        </button>
       </div>
     </div>
   </section>
