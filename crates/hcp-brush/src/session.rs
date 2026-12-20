@@ -571,7 +571,8 @@ impl Session {
     /// Returns false when no brush stroke is open or the samples are not a
     /// supported shape. Failure leaves the freehand pixels untouched.
     /// `perfect` immediately snaps an ellipse, rectangle, or triangle to its
-    /// regular form. Mouse holds pass true; touch holds pass false.
+    /// regular form. Holds pass false so the drawn proportions stay until a
+    /// second finger or Shift asks for the regular form.
     pub fn quick_shape_hold(&mut self, snap_angle: bool, perfect: bool) -> bool {
         if self.quick_live.is_some() || self.last.is_none() || self.quick_samples.len() < 4 {
             return false;
