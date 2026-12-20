@@ -9,7 +9,8 @@
  * pauses drawing. This module is the single non-blocking channel for "something
  * happened" or "this action can't run, here is why".
  *
- * Only the latest toast is shown (no stack). It sits above the screen midline.
+ * Only the latest toast is shown (no stack). It sits above the screen midline,
+ * or above the canvas midline when the caller asks for canvas placement.
  *
  * Levels:
  *  - `info` / `success` → L1, auto-dismiss after 2s.
@@ -17,6 +18,7 @@
  */
 
 import { setIcon } from "../icons";
+import { shellScale } from "../shell-scale";
 
 export type NotifyLevel = "info" | "success" | "warn" | "error";
 
@@ -46,6 +48,29 @@ function ensureHost(): HTMLElement {
   return element;
 }
 
+/** Where a toast is anchored. Canvas placement follows the visible painting stage. */
+export type NotifyPlace = "screen" | "canvas";
+
+/**
+ * Places the toast host on the screen midline, or above the canvas midline.
+ * Canvas coordinates come from getBoundingClientRect, so they are divided by
+ * the shell scale before they are written as fixed CSS pixels.
+ */
+function placeHost(parent: HTMLElement, place: NotifyPlace): void {
+  const stage = place === "canvas" ? document.getElementById("canvasStage") : null;
+  if (!stage) {
+    parent.classList.remove("is-canvas");
+    parent.style.left = "";
+    parent.style.top = "";
+    return;
+  }
+  const rect = stage.getBoundingClientRect();
+  const scale = shellScale();
+  parent.classList.add("is-canvas");
+  parent.style.left = `${(rect.left + rect.width / 2) / scale}px`;
+  parent.style.top = `${(rect.top + rect.height * 0.38) / scale}px`;
+}
+
 /** Removes every toast currently in the host (instant, no leave animation). */
 function clearToasts(): void {
   activeDismiss?.();
@@ -58,9 +83,11 @@ function clearToasts(): void {
 /**
  * Shows a short message. Replaces any visible toast so only one tip is on screen.
  * L1 levels self-dismiss; L2 levels stay until the user clicks close.
+ * `place` defaults to the screen midline; `"canvas"` anchors above the canvas midline.
  */
-export function notify(message: string, level: NotifyLevel = "info"): void {
+export function notify(message: string, level: NotifyLevel = "info", place: NotifyPlace = "screen"): void {
   const parent = ensureHost();
+  placeHost(parent, place);
   clearToasts();
 
   const toast = document.createElement("div");

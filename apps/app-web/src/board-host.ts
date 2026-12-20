@@ -2570,10 +2570,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     syncAngleSnapButtons();
   }
 
-  /** Flips hold-to-shape and refreshes the drawing-chrome buttons. */
+  /** Flips hold-to-shape, refreshes the buttons, and shows the new state above the canvas midline. */
   function toggleQuickShape(): void {
     feelSettings.quickShape = !feelSettings.quickShape;
     syncQuickShapeButtons();
+    notify(feelSettings.quickShape ? "停笔成型 · 开" : "停笔成型 · 关", "info", "canvas");
   }
 
   syncAngleSnapButtons();
