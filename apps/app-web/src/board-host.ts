@@ -2632,7 +2632,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     enableAnimationBtn.hidden = !desktop || Boolean(animationSnapshot()?.animation);
   }
   syncEnableAnimationBtn();
-  onAnimationChange(syncEnableAnimationBtn);
+  /** Keeps the layer list on the layer a timeline cell just selected. */
+  function syncLayersFromTimeline(): void {
+    syncEnableAnimationBtn();
+    const active = animationSnapshot()?.active ?? "";
+    if (!active || active === bridge.ui.activeLayerId) return;
+    renderLayers();
+  }
+  onAnimationChange(syncLayersFromTimeline);
   enableAnimationBtn?.addEventListener("click", () => {
     setStudioMoreOpen(false);
     void enableAnimation().then((ok) => {

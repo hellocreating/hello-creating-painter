@@ -251,7 +251,6 @@ const activeAnimated = computed(() => {
     </div>
     <div class="anim-timeline-grid">
       <div class="anim-ruler">
-        <span class="anim-layer-name"></span>
         <button
           v-for="frame in frames"
           :key="frame"
@@ -269,7 +268,6 @@ const activeAnimated = computed(() => {
         class="anim-layer-row"
         :class="{ 'is-active': layer.id === snap?.active }"
       >
-        <span class="anim-layer-name">{{ layer.name }}</span>
         <template v-if="layer.animated">
           <button
             v-for="frame in frames"
