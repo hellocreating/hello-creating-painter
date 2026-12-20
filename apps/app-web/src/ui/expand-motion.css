@@ -162,6 +162,21 @@
   transform: translate3d(0, 2px, 0);
 }
 
+/* Layer properties card: spring scale so the pop stays visible when the shell is scaled. */
+.ui-expand-pop-enter-active,
+.ui-expand-pop-leave-active {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring);
+  transform-origin: center center;
+}
+
+.ui-expand-pop-enter-from,
+.ui-expand-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.94);
+}
+
 .ui-expand-modal-enter-active,
 .ui-expand-modal-leave-active {
   transition:
