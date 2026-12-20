@@ -149,6 +149,41 @@ impl Document {
         self.insert_frame(true)
     }
 
+    /// Moves the current frame one slot earlier (`delta < 0`) or later (`delta > 0`).
+    /// The selection follows the frame. The first frame cannot move earlier, and the last cannot move later.
+    pub fn move_frame(&mut self, delta: i32) -> bool {
+        let Some(anim) = self.animation.as_ref() else {
+            return false;
+        };
+        if self.live.is_some() || delta == 0 {
+            return false;
+        }
+        let from = anim.current;
+        let to = if delta < 0 {
+            if from == 0 {
+                return false;
+            }
+            from - 1
+        } else if from + 1 >= anim.frame_count {
+            return false;
+        } else {
+            from + 1
+        };
+        let count = anim.frame_count;
+        self.flush_cels();
+        self.push_structure(if delta < 0 { "帧前移" } else { "帧后移" });
+        for layer in &mut self.layers {
+            if layer.animated {
+                reorder_layer_column(layer, count, from, to);
+            }
+        }
+        if let Some(anim) = self.animation.as_mut() {
+            anim.current = to;
+        }
+        self.load_frame_display();
+        true
+    }
+
     /// Removes the current frame. The last remaining frame cannot be deleted.
     pub fn delete_frame(&mut self) -> bool {
         let Some(anim) = self.animation.as_ref() else {
@@ -651,6 +686,50 @@ fn soften_current(base: &mut [u8]) {
     }
 }
 
+/// One frame column on a layer: the drawing shown there, and whether that frame owns a cel.
+struct FrameSlot {
+    pixels: Arc<Vec<u8>>,
+    owned: bool,
+}
+
+/// Swaps two frame columns on one layer, then rebuilds cels so holds still show the moved drawings.
+fn reorder_layer_column(layer: &mut Layer, frame_count: u32, from: u32, to: u32) {
+    let blank = Arc::new(vec![0u8; layer.pixels.len()]);
+    let keys: Vec<u32> = layer.cels.keys().copied().collect();
+    let mut slots = Vec::with_capacity(frame_count as usize);
+    for frame in 0..frame_count {
+        if let Some(pixels) = layer.cels.get(&frame) {
+            slots.push(FrameSlot {
+                pixels: Arc::clone(pixels),
+                owned: true,
+            });
+        } else if let Some(pixels) = hold_source(&keys, frame).and_then(|source| layer.cels.get(&source)) {
+            slots.push(FrameSlot {
+                pixels: Arc::clone(pixels),
+                owned: false,
+            });
+        } else {
+            slots.push(FrameSlot {
+                pixels: Arc::clone(&blank),
+                owned: false,
+            });
+        }
+    }
+    slots.swap(from as usize, to as usize);
+    layer.cels.clear();
+    let mut previous: Option<Arc<Vec<u8>>> = None;
+    for (index, slot) in slots.iter().enumerate() {
+        let differs = previous
+            .as_ref()
+            .map(|pixels| pixels.as_slice() != slot.pixels.as_slice())
+            .unwrap_or(true);
+        if index == 0 || slot.owned || differs {
+            layer.cels.insert(index as u32, Arc::clone(&slot.pixels));
+        }
+        previous = Some(Arc::clone(&slot.pixels));
+    }
+}
+
 fn tint_over(base: &mut [u8], ghost: &[u8], tint: [u8; 3], strength: u8) {
     for (dst, src) in base.chunks_exact_mut(4).zip(ghost.chunks_exact(4)) {
         if src[3] == 0 {
@@ -767,6 +846,66 @@ mod tests {
         assert_eq!(anim.play_mode, 1);
         assert_eq!(anim.onion_opacity, 70);
         assert!(!anim.onion_blend);
+    }
+
+    /// Moving a frame swaps that column with its neighbor and keeps the selection on the moved drawing.
+    #[test]
+    fn moving_a_frame_reorders_the_drawings_and_follows_the_selection() {
+        let mut doc = Document::new_animation(4, 4, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        paint_mark(&mut doc, &id, [10, 0, 0, 255]);
+        assert!(doc.add_blank_frame());
+        paint_mark(&mut doc, &id, [0, 20, 0, 255]);
+        assert!(doc.add_blank_frame());
+        paint_mark(&mut doc, &id, [0, 0, 30, 255]);
+        assert!(doc.set_frame(1));
+        assert!(doc.move_frame(-1));
+        assert_eq!(doc.animation_state().unwrap().current, 0);
+        assert_eq!(frame_mark(&mut doc, &id, 0), [0, 20, 0, 255]);
+        assert_eq!(frame_mark(&mut doc, &id, 1), [10, 0, 0, 255]);
+        assert_eq!(frame_mark(&mut doc, &id, 2), [0, 0, 30, 255]);
+        assert!(doc.set_frame(0));
+        assert!(doc.move_frame(1));
+        assert_eq!(doc.animation_state().unwrap().current, 1);
+        assert_eq!(frame_mark(&mut doc, &id, 0), [10, 0, 0, 255]);
+        assert_eq!(frame_mark(&mut doc, &id, 1), [0, 20, 0, 255]);
+        assert!(doc.set_frame(0));
+        assert!(!doc.move_frame(-1));
+        assert!(doc.set_frame(2));
+        assert!(!doc.move_frame(1));
+        assert!(doc.set_frame(1));
+        assert!(doc.move_frame(-1));
+        assert!(doc.undo().is_some());
+        assert!(doc.set_frame(1));
+        assert_eq!(doc.layer_pixel(&id, 0, 0).unwrap(), [0, 20, 0, 255]);
+    }
+
+    /// A held frame keeps its drawing after a neighbor moves past it.
+    #[test]
+    fn moving_past_a_hold_keeps_the_held_drawing() {
+        let mut doc = Document::new_animation(4, 4, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        paint_mark(&mut doc, &id, [10, 0, 0, 255]);
+        assert!(doc.add_blank_frame());
+        assert!(doc.add_blank_frame());
+        paint_mark(&mut doc, &id, [0, 0, 30, 255]);
+        assert!(doc.move_frame(-1));
+        assert_eq!(frame_mark(&mut doc, &id, 0), [10, 0, 0, 255]);
+        assert_eq!(frame_mark(&mut doc, &id, 1), [0, 0, 30, 255]);
+        assert_eq!(frame_mark(&mut doc, &id, 2), [10, 0, 0, 255]);
+    }
+
+    /// Paints one pixel on the current frame.
+    fn paint_mark(doc: &mut Document, id: &str, rgba: [u8; 4]) {
+        assert!(doc.begin_stroke());
+        doc.poke(id, 0, 0, rgba);
+        assert!(doc.end_stroke());
+    }
+
+    /// Reads the mark pixel after selecting `frame`.
+    fn frame_mark(doc: &mut Document, id: &str, frame: u32) -> [u8; 4] {
+        assert!(doc.set_frame(frame));
+        doc.layer_pixel(id, 0, 0).unwrap()
     }
 
     /// Lower onion opacity changes the tinted neighbor and leaves the current drawing.

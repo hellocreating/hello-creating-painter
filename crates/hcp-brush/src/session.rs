@@ -1753,6 +1753,7 @@ impl Session {
             "blank" => self.document.add_blank_frame(),
             "duplicate" => self.document.duplicate_frame(),
             "delete" => self.document.delete_frame(),
+            "move" => self.document.move_frame(command.get("delta").and_then(Value::as_i64).unwrap_or(0) as i32),
             "moveCel" => self.document.move_cel(
                 command.get("id").and_then(Value::as_str).unwrap_or(""),
                 command.get("from").and_then(Value::as_u64).unwrap_or(0) as u32,

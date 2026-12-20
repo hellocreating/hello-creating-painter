@@ -98,18 +98,9 @@ function onPressEnd(): void {
   window.clearTimeout(pressTimer);
 }
 
-/** Hold length for the active animated layer on the current frame. */
-function setHold(): void {
-  const layer = snap.value?.layers.find((row) => row.id === snap.value?.active && row.animated)
-    ?? snap.value?.layers.find((row) => row.animated);
-  if (!layer || !snap.value) return;
-  const cel = [...layer.cels].reverse().find((frame) => frame <= snap.value!.current);
-  if (cel == null) return;
-  const raw = window.prompt("停留帧数", "2");
-  const frames = Number(raw);
-  if (!Number.isFinite(frames) || frames < 1) return;
-  menu.value = false;
-  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: Math.round(frames) });
+/** Moves the selected frame one slot earlier or later and leaves the menu open. */
+function moveSelectedFrame(delta: number): void {
+  void runAnimation({ op: "move", delta });
 }
 </script>
 
@@ -140,10 +131,11 @@ function setHold(): void {
       </button>
     </div>
     <div v-if="menu" class="anim-frame-menu" role="menu" aria-label="帧操作">
+      <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
+      <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
       <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
-      <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">空白</button>
-      <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
-      <button type="button" role="menuitem" @click="setHold">停留</button>
+      <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
+      <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
     </div>
     <AnimationSettings v-if="settingsOpen" />
   </section>
