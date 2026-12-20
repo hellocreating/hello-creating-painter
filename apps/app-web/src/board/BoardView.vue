@@ -187,8 +187,12 @@ function onToggleFrameStrip(): void {
 }
 
 /** Desktop canvas grows or shrinks when the timeline is shown or hidden. */
-watch(frameStripOn, () => {
+function refitDockStage(): void {
   if (chrome === "dock") window.dispatchEvent(new Event("resize"));
+}
+
+watch(frameStripOn, () => {
+  refitDockStage();
 });
 
 /** Lets the wrench menu escape the clipped corner cluster. */
@@ -425,7 +429,9 @@ defineExpose({ rootEl });
                 <canvas id="tileViewportCanvas" class="tile-viewport-canvas" hidden></canvas>
               </div>
             </div>
-            <Timeline v-if="animationOn && chrome === 'dock' && frameStripOn" />
+            <Transition name="anim-timeline-fold" @after-enter="refitDockStage" @after-leave="refitDockStage">
+              <Timeline v-if="animationOn && chrome === 'dock' && frameStripOn" />
+            </Transition>
             <AnimationBar v-if="animationOn && chrome === 'float'" />
           </div>
         </div>
