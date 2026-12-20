@@ -1826,6 +1826,11 @@ body.is-dock-split-dragging * {
   transform: translate(-50%, -50%);
 }
 .popup-palette-tool-glyph.is-active { color: var(--ui-on-accent); }
+.popup-palette-brush-arc {
+  color: var(--ui-text);
+  pointer-events: none;
+}
+.popup-palette-brush-arc.is-active { color: var(--ui-on-accent); }
 .popup-palette-tool-icon { font-size: var(--ui-icon-lg); }
 .popup-palette-tools.is-dense .popup-palette-tool-icon { font-size: 16px; }
 .popup-palette-tools.is-dense .popup-palette-tool-icon.tool-lucide-icon svg,

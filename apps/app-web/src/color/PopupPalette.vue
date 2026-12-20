@@ -18,6 +18,7 @@ import { entryOfGroup, getToolGroups, type ToolEntry } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
 import type { ColorSlot } from "./color-pair-state";
 import { popupSlots, resolvePopupSlots } from "./popup-slots";
+import BrushArcStroke from "../tools/BrushArcStroke.vue";
 import ColorPickerSurface from "./ColorPickerSurface.vue";
 
 const props = defineProps<{ bridge: BoardBridge }>();
@@ -122,6 +123,11 @@ const toolSegs = computed(() => {
         x2: CENTER + TOOL_OUTER * Math.cos(start),
         y2: CENTER + TOOL_OUTER * Math.sin(start),
       },
+      brush: entry.tool === "brush",
+      presetId: entry.presetId,
+      start,
+      end,
+      radius: iconR,
       glyph: {
         x: CENTER + Math.cos(mid) * iconR,
         y: CENTER + Math.sin(mid) * iconR,
@@ -279,10 +285,22 @@ onBeforeUnmount(() => {
                   :x2="seg.cut.x2"
                   :y2="seg.cut.y2"
                 />
+                <BrushArcStroke
+                  v-if="seg.brush"
+                  :cx="CENTER"
+                  :cy="CENTER"
+                  :radius="seg.radius"
+                  :start="seg.start"
+                  :end="seg.end"
+                  :preset-id="seg.presetId"
+                  :ring="TOOL_OUTER - TOOL_INNER"
+                  :active="seg.active"
+                />
               </template>
             </svg>
             <span
               v-for="seg in toolSegs"
+              v-show="!seg.brush"
               :key="`glyph-${seg.slot}`"
               class="popup-palette-tool-glyph"
               :class="{ 'is-active': seg.active }"

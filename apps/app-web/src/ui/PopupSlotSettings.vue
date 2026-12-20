@@ -16,6 +16,7 @@ import type { BoardBridge } from "../board/board-ui";
 import { shellScale } from "../shell-scale";
 import { entryOfGroup, findEntry, findGroup } from "../tools/tool-set";
 import BrushStrokePreview from "../tools/BrushStrokePreview.vue";
+import BrushArcStroke from "../tools/BrushArcStroke.vue";
 import {
   POPUP_SLOT_MAX,
   POPUP_SLOT_MIN,
@@ -132,6 +133,11 @@ const segs = computed(() => {
         x2: CENTER + TOOL_OUTER * Math.cos(start),
         y2: CENTER + TOOL_OUTER * Math.sin(start),
       },
+      brush: slot.entry.tool === "brush",
+      presetId: slot.entry.presetId,
+      start,
+      end,
+      radius: iconR,
       glyph: {
         x: CENTER + Math.cos(mid) * iconR,
         y: CENTER + Math.sin(mid) * iconR,
@@ -336,10 +342,22 @@ onBeforeUnmount(() => {
                 :x2="seg.cut.x2"
                 :y2="seg.cut.y2"
               />
+              <BrushArcStroke
+                v-if="seg.brush"
+                :cx="CENTER"
+                :cy="CENTER"
+                :radius="seg.radius"
+                :start="seg.start"
+                :end="seg.end"
+                :preset-id="seg.presetId"
+                :ring="TOOL_OUTER - TOOL_INNER"
+                :active="seg.selected"
+              />
             </template>
           </svg>
           <span
             v-for="seg in segs"
+            v-show="!seg.brush"
             :key="`glyph-${seg.slot}`"
             class="popup-palette-tool-glyph"
             :class="{ 'is-active': seg.selected }"
