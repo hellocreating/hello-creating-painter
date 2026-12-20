@@ -33,7 +33,7 @@ import {
 type SettingsCategory = { id: string; label: string; icon: string };
 
 /** Board-only entries need the bridge; the gallery gets app-wide settings only. */
-const props = defineProps<{ bridge?: BoardBridge; library?: GalleryLibrary }>();
+const props = defineProps<{ bridge?: BoardBridge; library?: GalleryLibrary; menuItem?: boolean }>();
 
 /** True on desktop UA so phone/tablet settings stay shorter. */
 const isDesktop = computed(
@@ -68,7 +68,7 @@ watch(
   { immediate: true },
 );
 
-/** Opens the settings window. The host folds the topbar menu on the same click. */
+/** Opens the settings window. The host folds the hamburger menu on the same click. */
 function show(): void {
   open.value = true;
 }
@@ -127,6 +127,7 @@ onBeforeUnmount(() => {
     type="button"
     id="settingsBtn"
     class="ws-btn"
+    :class="{ 'studio-more-item': menuItem }"
     data-tooltip="压感等应用设置"
     aria-label="设置"
     @click="show"

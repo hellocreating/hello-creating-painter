@@ -3786,34 +3786,6 @@ html[data-debug="1"] .engine-switch {
   display: inline-flex;
 }
 
-.topbar-more {
-  position: relative;
-  display: inline-flex;
-}
-
-.topbar-more-btn {
-  display: inline-flex;
-}
-
-/* Expand motion (data-expand) owns show/hide; keep flex layout always.
- * Square top (seats under the cluster), rounded bottom corners (card). */
-.topbar-more-menu {
-  display: flex;
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 1;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 140px;
-  padding: 8px;
-  background: var(--ui-panel);
-  border: 1px solid var(--ui-line);
-  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
-  box-shadow: var(--ui-shadow-2);
-  transform-origin: top right;
-}
-
 /* 设置浮窗：左侧分类 + 右侧内容。 */
 .settings-backdrop {
   position: fixed;
@@ -4590,7 +4562,6 @@ html[data-chrome="float"] .filled-bar.is-on {
 }
 
 /* Dropdown hangs below the 36px bar; reveal it without permanently unclipping hover chrome. */
-.studio-cluster:has(.topbar-more.is-open),
 .studio-cluster.is-more-open {
   overflow: visible;
 }
@@ -4626,19 +4597,6 @@ html[data-chrome="float"] .filled-bar.is-on {
   width: 100%;
   min-height: 32px;
   padding: 4px 8px;
-}
-
-/* Settings sheet opens beside the popup so it does not cover save and back. */
-.studio-more-menu .topbar-more {
-  display: flex;
-  width: 100%;
-}
-
-.studio-more-menu .topbar-more-menu,
-html[data-chrome="float"] .studio-more-menu .topbar-more-menu {
-  top: 0;
-  right: calc(100% + 8px);
-  border-radius: var(--ui-radius-card);
 }
 
 /* Dock chrome already lists layers in the right pane; the corner button is the float-sheet trigger. */
@@ -4683,10 +4641,6 @@ html[data-chrome="dock"] #cornerLayersBtn {
   height: 16px;
   margin: 0 4px;
   background: var(--ui-line-strong);
-}
-
-html[data-chrome="float"] .topbar-more-menu {
-  top: calc(100% + 6px);
 }
 
 /* 窄屏 float 顶栏按钮只留图标（tooltip/aria-label 仍在），避免文字挤换行。 */

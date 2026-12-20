@@ -558,16 +558,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const mobileSizeBar = root.querySelector<HTMLElement>("#mobileSizeBar");
   const mobileToolBtn = root.querySelector<HTMLButtonElement>("#mobileToolBtn");
   const dockRight = root.querySelector<HTMLElement>("#dockRight");
-  const topbarMore = root.querySelector<HTMLElement>(".topbar-more");
-  const topbarMoreMenu = root.querySelector<HTMLElement>("#topbarMoreMenu");
-  const topbarMoreBtn = root.querySelector<HTMLButtonElement>("#topbarMoreBtn");
   const studioCluster = root.querySelector<HTMLElement>("#studioCluster");
   const studioMoreBtn = root.querySelector<HTMLButtonElement>("#studioMoreBtn");
   const studioMoreFold = root.querySelector<HTMLElement>("#studioMoreFold");
 
   /**
-   * Opens or closes the small popup under the three-bar button.
-   * The popup holds settings, save, and back. Closing it also closes settings.
+   * Opens or closes the popup under the three-bar button.
+   * The popup holds save, export, timelapse, settings, fullscreen, and back.
    */
   function setStudioMoreOpen(open: boolean): void {
     studioMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
@@ -579,7 +576,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       setExpandOpen(studioMoreFold, true, "sheet");
       return;
     }
-    setTopbarMoreOpen(false);
     if (!studioMoreFold) {
       studioCluster?.classList.remove("is-more-open");
       return;
@@ -591,31 +587,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         studioMoreFold.setAttribute("aria-hidden", "true");
         studioMoreFold.setAttribute("inert", "");
         studioCluster?.classList.remove("is-more-open");
-      },
-    });
-  }
-
-  /**
-   * Opens or closes the settings gear menu with matching open/close sheet motion.
-   * Keeps `.is-open` (overflow:visible) until the leave transition finishes so
-   * the cluster does not clip the retract animation.
-   */
-  function setTopbarMoreOpen(open: boolean): void {
-    topbarMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) {
-      topbarMore?.classList.add("is-open");
-      if (topbarMoreMenu) setExpandOpen(topbarMoreMenu, true, "sheet");
-      return;
-    }
-    if (!topbarMoreMenu) {
-      topbarMore?.classList.remove("is-open");
-      return;
-    }
-    setExpandOpen(topbarMoreMenu, false, "sheet", {
-      afterClosed: () => {
-        // Re-opened during leave — leave the cluster unclipped.
-        if (topbarMoreMenu.dataset.expand === "open") return;
-        topbarMore?.classList.remove("is-open");
       },
     });
   }
@@ -1705,7 +1676,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   }
 
-  /** Writes 全屏 or 退出全屏 onto the settings-menu button from the browser state. */
+  /** Writes 全屏 or 退出全屏 onto the hamburger-menu button from the browser state. */
   function syncFullscreenButton(): void {
     const active = Boolean(browserFullscreenElement());
     const toggle = root.querySelector<HTMLButtonElement>("#uiToggleBtn");
@@ -1724,7 +1695,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * chrome visible. A missing or refused API leaves the window as it is.
    */
   function enterBoardFullscreen(): void {
-    setTopbarMoreOpen(false);
+    setStudioMoreOpen(false);
     void enterBrowserFullscreen().then((entered) => {
       if (entered) browserFullscreen = true;
       syncFullscreenButton();
@@ -2616,16 +2587,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     // The shelf rows, fold buttons, and edit bar all render from this flag.
     bridge.ui.layoutEdit = on;
-    setTopbarMoreOpen(false);
+    setStudioMoreOpen(false);
   }
 
   // 自定义布局的入口在设置窗口「布局」页（bridge.actions.chrome.setLayoutEdit）。
-  // Opening the settings window folds the topbar menu on the same click.
+  // Opening the settings window folds the hamburger menu on the same click.
   root.querySelector("#settingsBtn")?.addEventListener("click", () => {
-    setTopbarMoreOpen(false);
+    setStudioMoreOpen(false);
   });
   root.querySelector("#exportBtn")?.addEventListener("click", () => {
-    setTopbarMoreOpen(false);
+    setStudioMoreOpen(false);
     void openExportFormatDialog()
       .then((format) => (format ? exportDocumentFile(format) : undefined))
       .catch((err) => {
@@ -2633,7 +2604,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
   });
   root.querySelector("#timelapseExportBtn")?.addEventListener("click", () => {
-    setTopbarMoreOpen(false);
+    setStudioMoreOpen(false);
     void exportTimelapse().catch((err) => {
       notify(`延时摄影失败：${err instanceof Error ? err.message : String(err)}`, "error");
     });
@@ -2646,22 +2617,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setStudioMoreOpen(studioMoreBtn?.getAttribute("aria-expanded") !== "true");
   });
 
-  /** Opens the float topbar menu that holds theme, fullscreen, and layout edit. */
-  topbarMoreBtn?.addEventListener("click", (event) => {
-    event.stopPropagation();
-    setTopbarMoreOpen(!(topbarMore?.classList.contains("is-open") ?? false));
-  });
-
   /**
-   * Closes the topbar menu and the phone tool menu when the pointer lands
+   * Closes the hamburger menu and the phone tool menu when the pointer lands
    * outside them. Flyout items sit on document.body, so they count as inside.
    */
   document.addEventListener("pointerdown", (event) => {
     const target = event.target;
     if (!(target instanceof Node)) return;
-    if (topbarMore?.classList.contains("is-open") && !topbarMore.contains(target)) {
-      setTopbarMoreOpen(false);
-    }
     if (
       studioCluster?.classList.contains("is-more-open") &&
       !studioMoreFold?.contains(target) &&
