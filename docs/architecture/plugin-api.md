@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 插件接口
 
-> **更新时间：** 2026-12-20 22:40 +0800  
+> **更新时间：** 2026-12-20 23:20 +0800  
 > **状态：** 规划。尚未实现。  
 > **上位：** [`docs/开发方针.md`](../开发方针.md) §8。嵌入与网页 JIT 见文档仓 `docs/plugins/pyawa-host.md`。  
 > **读者：** 宿主、壳、插件作者。先看目录，只读需要的小节。  
@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 5. 安装是用户选一个 `.hcp-plugin`，看清权限后确认。安装和管理放在图库设置页新增的「插件」里。管理界面学 Minecraft 启动器管模组：列表、开关、搜索、筛选、详情、更新、卸载。没有商店。
 6. 七端同一套包、同一套 API、同一套管理语义。网页和移动把包装进应用库，不把系统路径当安装位置。
 7. 插件功能只从第 7 节列出的入口调用。插件可以在左侧栏加按钮，用来启用自己的命令或工具。
+8. 插件作者用对象调用能力。文档、图层、命令、界面都是对象上的属性和方法。宿主内部可以仍是函数，插件代码不走面向过程的模块函数。
 
 ---
 
@@ -56,36 +57,36 @@ HCP 按用途重排。名字跟自己的文档模型。
 |----------|--------------|----------|------|
 | `package.json`、`.aseprite-extension` | 打包、安装 | `plugin.json`、`.hcp-plugin` | v0 |
 | `init` / `exit` | 注册、收尾 | `activate` / `deactivate` | v0 |
-| `plugin:newCommand`、`newMenuGroup`、`newMenuSeparator` | 菜单命令、分组、分隔 | `hcp.commands` | v0 |
-| 没有对应物 | 在左侧栏放一颗按钮，点了就启用插件功能 | `hcp.ui.register_rail_button` | v0 |
-| `onenabled` / `onchecked` | 命令何时可用、是否勾选 | `when` / `checked` | v0 |
+| `plugin:newCommand`、`newMenuGroup`、`newMenuSeparator` | 菜单命令、分组、分隔 | `plugin.commands` | v0 |
+| 没有对应物 | 在左侧栏放一颗按钮，点了就启用插件功能 | `plugin.rail.add` | v0 |
+| `onenabled` / `onchecked` | 命令何时可用、是否勾选 | `Command.enabled` / `Command.checked` | v0 |
 | 快捷键 | 用户改键 | 命令只给默认键，用户绑定优先 | v0 |
-| `app.command.*` | 调用已有命令 | `hcp.commands.run`，只认公开命令 ID | v0 |
-| `Dialog`、`app.alert`、`app.tip` | 对话框、提示 | `hcp.ui` | v0 |
-| `plugin.preferences` | 插件自己的设置 | `hcp.storage` | v0 |
-| `app.sprite`、`app.layer`、`app.sprites` | 当前文档、图层、已打开文档 | `hcp.doc` | v0 |
-| `Sprite:newLayer`、删层、图层属性 | 改图层结构 | `hcp.doc` 图层命令 | v0 |
-| `sprite.selection` | 选区 | `hcp.doc` 选区。v0 给范围和是否为空；v1 给掩码 | v0 / v1 |
-| `app.fgColor`、`app.bgColor`、`Color` | 前景、背景色 | `hcp.color` | v0 |
-| `app.brush`、`app.tool`、`app.useTool` | 当前笔刷、模拟一笔 | `hcp.brush`。插件工具只提交宿主笔画 | v0 |
-| `app.transaction`、`undo`、`redo` | 一次撤销 | `hcp.doc.transaction` | v0 |
+| `app.command.*` | 调用已有命令 | `app.commands.run`，只认公开命令 ID | v0 |
+| `Dialog`、`app.alert`、`app.tip` | 对话框、提示 | `app.ui` | v0 |
+| `plugin.preferences` | 插件自己的设置 | `plugin.preferences` | v0 |
+| `app.sprite`、`app.layer`、`app.sprites` | 当前文档、图层、已打开文档 | `app.document`、`app.documents` | v0 |
+| `Sprite:newLayer`、删层、图层属性 | 改图层结构 | `Document.layers`、`Layer` | v0 |
+| `sprite.selection` | 选区 | `Document.selection`。v0 给范围和是否为空；v1 给掩码 | v0 / v1 |
+| `app.fgColor`、`app.bgColor`、`Color` | 前景、背景色 | `app.color` | v0 |
+| `app.brush`、`app.tool`、`app.useTool` | 当前笔刷、模拟一笔 | `app.brush`、`Layer.stroke`。插件工具只提交宿主笔画 | v0 |
+| `app.transaction`、`undo`、`redo` | 一次撤销 | `Document.transaction` | v0 |
 | `app.open`、`saveAs`、`saveCopyAs` | 打开、保存、另存副本 | 打开走图库或用户选中的文件；保存由宿主执行 | v0 |
-| `app.fs` | 读写文件 | `hcp.fs`，只有授权作用域 | v0 |
-| `app.events`、`sprite.events` | 听文档和颜色变化 | `hcp.events` | v0 |
-| `Plugin:newFileFormat` | 新格式 | `hcp.formats` | v0 |
+| `app.fs` | 读写文件 | `app.fs`，只有授权作用域 | v0 |
+| `app.events`、`sprite.events` | 听文档和颜色变化 | `app.events`、`Document.events` | v0 |
+| `Plugin:newFileFormat` | 新格式 | `plugin.formats` | v0 |
 | 纯资源扩展：色板、主题、语言 | 不写代码也能装 | `contributes` 资源。v0 先做笔刷预设 | v0 笔刷；主题和语言后置 |
-| `Image` 像素、`pixels()`、`drawPixel` | 读写像素 | `hcp.pixels` | v1 |
-| `Sprite.frames`、`Tag` | 帧与时间轴 | `hcp.doc` 帧操作，与静图同一命令模型 | v1 |
-| `Palette` | 色板 | `hcp.color` 读当前色板 | v1 |
-| `app.clipboard` | 剪贴板 | `hcp.clipboard` | v1 |
-| `Timer` | 定时 | `hcp.tasks`，不给插件事件循环 | v0 |
-| `WebSocket` | 自己连网 | 只给 `hcp.net.fetch` 白名单 | v0，不做原始 socket |
+| `Image` 像素、`pixels()`、`drawPixel` | 读写像素 | `Layer.pixels` | v1 |
+| `Sprite.frames`、`Tag` | 帧与时间轴 | `Document.frames`，与静图同一命令模型 | v1 |
+| `Palette` | 色板 | `app.color` 读当前色板 | v1 |
+| `app.clipboard` | 剪贴板 | `app.clipboard` | v1 |
+| `Timer` | 定时 | `app.tasks`，不给插件事件循环 | v0 |
+| `WebSocket` | 自己连网 | 只给 `app.net.fetch` 白名单 | v0，不做原始 socket |
 | `Dialog:canvas`、`GraphicsContext` | 插件自己画控件 | 不做。预览用宿主覆盖层 | 不做 |
 | `app.exit`、改主题、改用户偏好 | 控制整个应用 | 不提供退出。主题只读。用户偏好不给插件改 | 不做 |
 | 切片、瓦片、tilemap | Aseprite 像素动画专用 | 不单独立项。产品有对应对象后再加通用文档接口 | 不做专用 API |
 | `Sprite.data` / `properties` | 跟文档走的自定义数据 | `plugin_data[plugin_id]`，宿主原样保留 | v0 |
 
-v0 必须能写出三类包：一条菜单命令、一个要参数的对话框、一个只带笔刷预设的资源包。像素滤镜不是 v0 出口，那是 v1 的 `hcp.pixels`。
+v0 必须能写出三类包：一条菜单命令、一个要参数的对话框、一个只带笔刷预设的资源包。像素滤镜不是 v0 出口，那是 v1 的 `Layer.pixels`。
 
 ---
 
@@ -100,7 +101,9 @@ v0 必须能写出三类包：一条菜单命令、一个要参数的对话框�
 | 核心 | 文档、像素、撤销、格式、图库权威 | 依赖某个插件 |
 | 壳 | 画声明式 UI、系统文件选择、插件管理页 | 自己实现另一套插件 API |
 
-`hcp.*` 由宿主按实例注入，不是 pip 包。跨边界只传数字、字符串、列表、字典、字节和不透明句柄。`Document`、`Layer` 是代理，内部是句柄加代际号。句柄不能写入存储。文档关闭或图层删除后，旧代理调用失败。
+插件看到的入口是宿主注入的对象：`app` 和 `activate` 收到的 `plugin`。它们不是 pip 包。跨边界只传数字、字符串、列表、字典、字节和不透明句柄。`Document`、`Layer` 是代理对象，内部是句柄加代际号。句柄不能写入存储。文档关闭或图层删除后，旧对象的方法调用失败。
+
+宿主和 Pyawa 之间仍可以注册底层函数。那一层只给宿主实现用。插件代码调用对象，不调用这些函数，也不 `import hcp` 后再调模块函数。
 
 每个插件一个 Pyawa 实例。宿主用 `pa_create` / `pa_register` / `pa_interrupt`。不注册 `proc`、`tty`、`ipc`、原始 `net`。
 
@@ -162,31 +165,28 @@ brushes/*.abcbru
 
 - 安装确认后才启用。用户也可以只安装不启用。
 - 关闭的插件不执行代码，菜单里不出现它的命令。
-- `activate(plugin)` 只注册。`plugin` 提供 `id`、`version`、`preferences`。`preferences` 是 `hcp.storage` 的便利入口，会话间保留。
+- `activate(plugin)` 只注册。`plugin` 是这个插件自己的对象：`id`、`version`、`preferences`、`commands`、`rail`、`panels`、`tools`、`formats`。`preferences` 会话间保留。
 - 注册结束后宿主冻结这次的注册表。
 - 卸载先停用，再删包。卸载确认里给「保留数据」。
 - 更新走同一安装流程。权限变多时必须重新确认。
 
 ```python
-_plugin = None
-
 def activate(plugin):
-    global _plugin
-    _plugin = plugin
     plugin.preferences.setdefault("count", 0)
-    hcp.commands.register(
+
+    def run():
+        plugin.preferences["count"] += 1
+
+    plugin.commands.add(Command(
         id="org.example.hello.run",
         title="Hello",
         group="document",
-        handler=run,
-        when=lambda: hcp.doc.active() is not None,
-    )
+        run=run,
+        enabled=lambda: app.document is not None,
+    ))
 
 def deactivate(plugin):
     pass
-
-def run():
-    _plugin.preferences["count"] += 1
 ```
 
 ---
@@ -220,69 +220,81 @@ def run():
 
 ## 6. 插件 API
 
-### 6.1 模块
+### 6.1 对象
 
-| 模块 | 做什么 | 阶段 |
+插件 API 是面向对象的。能力挂在对象上，不做成一组模块函数。
+
+| 对象 | 做什么 | 阶段 |
 |------|--------|------|
-| `hcp.app` | 版本、API 版本、平台、语言、能力、当前文档 | v0 |
-| `hcp.commands` | 注册命令、菜单组、分隔；查询；执行公开命令 | v0 |
-| `hcp.ui` | 面板、左侧栏按钮、对话框、通知、确认、选文件 | v0 |
-| `hcp.doc` | 文档、图层、选区、事务、撤销、导出 | v0 |
-| `hcp.color` | 前景色、背景色 | v0 |
-| `hcp.brush` | 当前笔刷；按点列提交一笔 | v0 |
-| `hcp.tools` | 注册工具 | v0 |
-| `hcp.formats` | 注册导入、导出 | v0 |
-| `hcp.events` | 订阅变化 | v0 |
-| `hcp.gallery` | 列文件夹、作品、缩略图 | v0 只读 |
-| `hcp.fs` | 作用域内读写 | v0 |
-| `hcp.net` | 白名单 HTTPS `fetch` | v0 |
-| `hcp.storage` | 本插件键值 | v0 |
-| `hcp.tasks` | 长任务，可报进度、可取消 | v0 |
-| `hcp.log` / `hcp.i18n` / `hcp.errors` | 日志、文案、错误 | v0 |
-| `hcp.pixels` | 按矩形读、写 RGBA | v1 |
-| `hcp.clipboard` | 剪贴板 | v1 |
-| 帧与色板 | 增删帧、当前帧、帧时长、当前色板 | v1 |
+| `app` | 版本、平台、当前文档、颜色、笔刷、界面、图库、文件、网络、事件 | v0 |
+| `plugin` | 这个插件的命令、左侧栏按钮、面板、工具、格式、偏好 | v0 |
+| `Document` | 图层、选区、事务、撤销、导出 | v0 |
+| `Layer` | 名称、可见、锁定、透明度、混合 | v0 |
+| `Selection` | 范围、全选、取消、反选、矩形 | v0 |
+| `Stroke` | 一笔宿主笔画 | v0 |
+| `Command` | 一条可执行的命令 | v0 |
+| `Folder` / `File` | 授权作用域里的文件 | v0 |
+| `Gallery` | 文件夹、作品、缩略图 | v0 只读 |
+| `Task` | 长任务 | v0 |
+| `Layer.pixels` | 按矩形读、写 RGBA | v1 |
+| `app.clipboard` | 剪贴板 | v1 |
+| `Document.frames` | 帧 | v1 |
 
-### 6.2 `hcp.app`
+`app`、`Document`、`Layer` 由宿主给出。`Command`、`Tool`、`Panel`、`RailButton` 由插件构造，再交给 `plugin`。插件不拿宿主指针，只调用这些对象。
 
-| 入口 | 含义 |
+### 6.2 `app`
+
+`app` 是应用对象。插件直接读它的属性，并调用它下面的子对象。
+
+| 成员 | 含义 |
 |------|------|
-| `version` / `api_version` | HCP 版本、插件 API 版本 |
-| `platform` | `web` / `windows` / `macos` / `linux` / `ios` / `android` / `harmony` |
-| `locale` | 当前语言 |
-| `capabilities` | 本端实际有的能力名列表 |
-| `ui_available` | 能否开对话框。无界面的测试宿主为假 |
-| `documents()` | 已打开文档的只读列表 |
-| `active()` | 当前文档，没有则空 |
+| `app.version` / `app.api_version` | HCP 版本、插件 API 版本 |
+| `app.platform` | `web` / `windows` / `macos` / `linux` / `ios` / `android` / `harmony` |
+| `app.locale` | 当前语言 |
+| `app.capabilities` | 本端实际有的能力名列表 |
+| `app.ui_available` | 能否开对话框。无界面的测试宿主为假 |
+| `app.documents` | 已打开文档的只读集合 |
+| `app.document` | 当前 `Document`，没有则空 |
+| `app.color` | 前景色、背景色 |
+| `app.brush` | 当前笔刷 |
+| `app.ui` | 对话框、提示、选文件 |
+| `app.commands` | 执行已公开的命令 |
+| `app.gallery` | 图库 |
+| `app.fs` | 授权文件 |
+| `app.net` | 网络 |
+| `app.events` | 应用级事件 |
+| `app.tasks` | 长任务 |
+| `app.log` / `app.i18n` | 日志、文案 |
 
 不提供退出应用、读系统环境变量、读任意偏好。
 
-### 6.3 `hcp.commands`
+### 6.3 `plugin` 与 `Command`
 
-对应 Aseprite 的 `newCommand`、`newMenuGroup`、`newMenuSeparator` 和 `app.command`。
+对应 Aseprite 的 `Plugin:newCommand`、`newMenuGroup`、`newMenuSeparator`。命令是对象，由 `plugin.commands` 收下。
 
 ```python
-hcp.commands.register(
+plugin.commands.add(Command(
     id="org.example.hello.run",
     title="Hello",
     group="document",
-    handler=run,
+    run=run,
     shortcut="Ctrl+Alt+H",
-    when=lambda: True,
+    enabled=lambda: True,
     checked=lambda: False,
-)
-hcp.commands.register_group(id="org.example.hello.menu", title="Hello", group="document")
-hcp.commands.register_separator(group="org.example.hello.menu")
-hcp.commands.run("document.undo")
+))
+plugin.commands.add_group(id="org.example.hello.menu", title="Hello", group="document")
+plugin.commands.add_separator(group="org.example.hello.menu")
+app.commands.run("document.undo")
 ```
 
 | 项 | 约定 |
 |----|------|
 | `group` | 稳定组 ID：`document`、`layer`、`selection`、`gallery`、`plugin`。壳映射到自己的菜单。左侧栏按钮不靠这个字段，见第 7 节 |
 | `shortcut` | 只是默认值。被用户或系统占用时让位 |
-| `when` | 必须快、无副作用 |
-| 事务 | 宿主在 `handler` 外包一层隐式事务 |
-| `run` | 只能跑宿主公开命令和已启用插件的命令。失败返回原因，不抛到半个文档状态 |
+| `enabled` | 必须快、无副作用 |
+| 事务 | 宿主在 `run` 外包一层隐式事务 |
+| `app.commands.run` | 只能跑宿主公开命令和已启用插件的命令。失败返回原因，不抛到半个文档状态 |
+| `plugin.commands.get` | 按 ID 取回本插件刚加上的 `Command`，给左侧栏按钮用 |
 
 v0 公开给插件调用的宿主命令：
 
@@ -290,24 +302,24 @@ v0 公开给插件调用的宿主命令：
 
 界面专用命令，例如打开某个设置页、缩放视图，v0 不给插件调用。
 
-### 6.4 `hcp.doc`
+### 6.4 `Document`、`Layer`、`Selection`
 
-对应 Aseprite 的 `Sprite` 和 `Layer`。
+对应 Aseprite 的 `Sprite`、`Layer` 和选区。当前文档是 `app.document`。
 
 ```python
-doc = hcp.doc.active()
+doc = app.document
 doc.id, doc.title, doc.width, doc.height, doc.revision
 doc.modified
-layer = doc.layers.active()
-doc.layers.all()
-doc.layers.create(name)
-doc.layers.create_group(name)
+layer = doc.layers.active
+doc.layers
+doc.layers.add(name)
+doc.layers.add_group(name)
 doc.layers.duplicate(layer)
 doc.layers.delete(layer)
 doc.layers.move(layer, index)
 doc.layers.merge_down(layer)
 layer.name, layer.visible, layer.locked, layer.opacity, layer.blend_mode
-doc.selection.bounds()      # 空选区返回空
+doc.selection.bounds      # 空选区返回空
 doc.selection.empty
 doc.selection.all()
 doc.selection.none()
@@ -319,8 +331,8 @@ doc.undo()
 doc.redo()
 doc.export(format, target)
 doc.close()
-hcp.doc.create(width, height, title=None)
-hcp.doc.open(document_id)
+app.documents.create(width, height, title=None)
+app.documents.open(document_id)
 ```
 
 | 规则 | 含义 |
@@ -331,17 +343,17 @@ hcp.doc.open(document_id)
 | 保存 | 插件不能自己写 `.hcpcan`。`save` 由宿主做 |
 | 打开 | `open` 只接受图库里的文档 ID，或用户刚选中的文件句柄 |
 | 关闭 | 有未保存修改时，由壳询问用户。插件不能静默丢掉修改 |
-| 数据 | `doc.plugin_data()` 读写本插件在该文档里的 JSON。随 `.hcpcan` 往返 |
+| 数据 | `doc.plugin_data` 读写本插件在该文档里的数据。随 `.hcpcan` 往返 |
 
-动画文档在 v1 增加 `doc.frames`：列表、当前帧、新建、删除、帧时长。没有帧的文档调用帧接口返回 `Unsupported`。不另做「动画插件」类型。
+动画文档在 v1 增加 `doc.frames`：列表、当前帧、新建、删除、帧时长。没有帧的文档访问帧对象时返回 `Unsupported`。不另做「动画插件」类型。
 
-### 6.5 `hcp.color` 与 `hcp.brush`
+### 6.5 `app.color`、`app.brush`、`Stroke`
 
 ```python
-hcp.color.foreground          # {r, g, b, a}，0 到 255
-hcp.color.background
-hcp.brush.current()           # 当前预设 ID 和用户可见参数
-stroke = hcp.brush.begin(layer)
+app.color.foreground          # Color，分量 0 到 255
+app.color.background
+app.brush                     # 当前笔刷对象：预设和用户可见参数
+stroke = layer.stroke()
 stroke.add(x, y, pressure=1.0)
 stroke.end()
 ```
@@ -350,46 +362,48 @@ stroke.end()
 
 v0 不允许插件在指针回调里逐点改像素。
 
-### 6.6 `hcp.tools`
+### 6.6 工具对象
 
 ```python
-hcp.tools.register(
+plugin.tools.add(Tool(
     id="org.example.stamp",
     title="Stamp",
     icon="star",
     on_pointer=on_pointer,
-)
+))
 ```
 
 指针事件含 `phase`（`down` / `move` / `up` / `cancel`）、文档坐标、压力、指针类型。v0 工具可以：
 
-- 用 `hcp.brush` 画一笔
+- 用 `layer.stroke()` 画一笔
 - 读当前颜色、笔刷、图层元数据
 - 画不进文档的临时预览，抬笔后清除
 
 `cancel`、停用工具、关闭文档时，宿主回滚本笔。一次按下到抬起是一条命令。
 
-### 6.7 `hcp.formats`
+### 6.7 格式对象
 
-对应 Aseprite 的 `newFileFormat`。宿主持有文件选择和目标，插件只拿流句柄。
+对应 Aseprite 的 `newFileFormat`。宿主持有文件选择和目标，插件只拿流对象。
 
 ```python
-hcp.formats.register_importer(
+plugin.formats.add_importer(Importer(
     id="org.example.lite",
     extensions=["lite"],
     probe=probe,     # 文件头，返回 0 到 100
-    load=load,       # (stream) -> 用 hcp.doc.create 建文档
-)
-hcp.formats.register_exporter(
+    load=load,       # (stream) -> 用 app.documents.create 建文档
+))
+plugin.formats.add_exporter(Exporter(
     id="org.example.lite",
     extensions=["lite"],
     save=save,       # (doc, stream) -> None
-)
+))
 ```
 
 扩展名不能覆盖宿主已有格式。需要旁边的关联文件时，再让用户选一次。
 
-### 6.8 `hcp.events`
+### 6.8 事件
+
+应用事件在 `app.events` 上订阅。文档自己的变化在 `doc.events` 上订阅。
 
 | 事件 | 对应 Aseprite | 载荷 |
 |------|----------------|------|
@@ -402,19 +416,18 @@ hcp.formats.register_exporter(
 
 `command.before` 的处理函数可以返回 `cancel`，取消这一次命令。绘画指针移动过程中不派发插件事件。
 
-### 6.9 文件、网络、图库、任务、存储
+### 6.9 文件、网络、图库、任务、偏好
 
 ```python
-root = hcp.fs.plugin_data()
-root.write_text("note.txt", "ok")
-picked = hcp.ui.choose_file(mode="open", extensions=["png"])
-hcp.net.fetch("https://api.example.com/v1/item")
-hcp.storage.get("count", 0)
-hcp.storage.set("count", 1)
-hcp.gallery.folders()
-hcp.gallery.documents(folder=None)
-hcp.gallery.thumbnail(document_id, max_size=96)
-hcp.tasks.map(items, fn, title="Export")
+root = app.fs.plugin_data
+root.file("note.txt").write_text("ok")
+picked = app.ui.choose_file(mode="open", extensions=["png"])
+app.net.fetch("https://api.example.com/v1/item")
+plugin.preferences["count"] = plugin.preferences.get("count", 0)
+app.gallery.folders
+app.gallery.documents(folder=None)
+app.gallery.thumbnail(document_id, max_size=96)
+app.tasks.map(items, fn, title="Export")
 ```
 
 - 路径相对授权根，不能有 `..` 或绝对路径。
@@ -433,20 +446,20 @@ with doc.transaction("Resize layers"):
 
 事务里抛错则整笔回滚。嵌套事务并进最外层。撤销标题用最外层的名字。这对应 Aseprite 的 `app.transaction`。
 
-### 6.11 `hcp.pixels`（v1）
+### 6.11 `Layer.pixels`（v1）
 
-Aseprite 脚本大量直接改 `Image`。HCP 在 v1 开放同等能力，规则更严：
+Aseprite 脚本大量直接改 `Image`。HCP 在 v1 把像素放在图层对象上，规则更严：
 
 | 规则 | 含义 |
 |------|------|
 | 权限 | 读要 `document.pixels.read`，写要 `document.pixels.write` |
-| 读取 | `hcp.pixels.read(layer, rect)` 返回 RGBA 字节。超过上限则拒绝，插件分块读 |
-| 写入 | 先读到自己的缓冲，改完后 `hcp.pixels.write(layer, rect, bytes)`。写入必须在事务里 |
+| 读取 | `layer.pixels.read(rect)` 返回 RGBA 字节。超过上限则拒绝，插件分块读 |
+| 写入 | 先读到自己的缓冲，改完后 `layer.pixels.write(rect, bytes)`。写入必须在事务里 |
 | 撤销 | 宿主保存被改区域的旧像素。插件不直接拿图层的活缓冲 |
 | 热路径 | 指针移动中的工具回调仍然禁止像素读写 |
 | 选区与锁定 | 宿主按选区和图层锁定裁剪写入 |
 
-单独的内存图，对应 Aseprite 的独立 `Image`，v1 可以做。它不进入撤销，直到写回某一层。
+单独的内存图是 `Image` 对象，对应 Aseprite 的独立 `Image`，v1 可以做。它不进入撤销，直到写回某一层。
 
 ### 6.12 错误
 
@@ -482,18 +495,18 @@ Aseprite 脚本大量直接改 `Image`。HCP 在 v1 开放同等能力，规则�
 插件可以在左侧栏添加按钮，用来启用自己的功能。按钮和填充、吸管、形状在同一段。笔刷、橡皮保持在上方。粗细、不透明度、锁定保持在原位。
 
 ```python
-hcp.ui.register_rail_button(
+plugin.rail.add(RailButton(
     id="org.example.hello.rail",
     title="Hello",
     icon="extension",
-    command="org.example.hello.run",
-)
+    command=plugin.commands.get("org.example.hello.run"),
+))
 ```
 
 | 项 | 约定 |
 |----|------|
 | 清单 | `contributes.railButtons` 声明按钮。安装确认页据此列出，不先跑代码 |
-| `command` | 必须是本插件已声明的命令。点按钮等于执行这条命令 |
+| `command` | 必须是本插件已声明的 `Command`。点按钮等于执行这条命令 |
 | 工具 | 命令可以激活本插件的工具。激活后按钮显示当前工具的选中条 |
 | 面板 | 命令可以打开本插件的面板 |
 | `icon` | 宿主图标名，或包内图片。壳按左侧栏的尺寸来画，插件不提交 HTML |
@@ -501,7 +514,7 @@ hcp.ui.register_rail_button(
 | 默认位置 | 新按钮加在左侧栏这一段的末尾，默认露在栏上，不先藏进收纳 |
 | 用户布局 | 用户可以像其它左侧栏按钮一样拖动排序，或收进收纳。插件不能锁住位置 |
 | 停用 | 插件关闭或出错后，按钮从左侧栏和收纳里消失 |
-| 不可用 | `when` 为假时按钮变灰，仍占原来的位置 |
+| 不可用 | 命令的 `enabled` 为假时按钮变灰，仍占原来的位置 |
 | 多个按钮 | 一个插件可以加多颗。栏上放不下时，多出来的进收纳 |
 
 左侧栏按钮的点击只走已注册命令。按钮本身不直接改文档。
@@ -519,13 +532,13 @@ Aseprite 的 `Dialog` 由脚本逐个加控件。HCP 改成一次交出控件树
 v0 控件：`label`、`button`、`input`、`number`、`slider`、`checkbox`、`radio`、`select`、`color`、`separator`、`row`、`column`。
 
 ```python
-hcp.ui.register_panel(
+plugin.panels.add(Panel(
     id="org.example.hello.panel",
     title="Hello",
     location="side",
     build=build,
     on_event=on_event,
-)
+))
 
 def build():
     return {
@@ -539,11 +552,11 @@ def build():
 
 | 入口 | 对应 |
 |------|------|
-| `hcp.ui.dialog(tree)` | `Dialog` |
-| `hcp.ui.alert(text, buttons)` | `app.alert` |
-| `hcp.ui.notify(text)` | `app.tip` |
-| `hcp.ui.confirm(text)` | 确认框，由壳画 |
-| `hcp.ui.choose_file(...)` | `Dialog:file`，返回句柄 |
+| `app.ui.dialog(tree)` | `Dialog` |
+| `app.ui.alert(text, buttons)` | `app.alert` |
+| `app.ui.notify(text)` | `app.tip` |
+| `app.ui.confirm(text)` | 确认框，由壳画 |
+| `app.ui.choose_file(...)` | `Dialog:file`，返回文件对象 |
 
 面板位置是 `side`、`bottom`、`modal`。移动端可以把 `side` 画成底部抽屉。插件不能假设宽高。面板标题带插件名。危险按钮用 `tone="danger"`，壳再确认一次。
 
@@ -694,6 +707,7 @@ HCP 的插件是整个应用一份。不为每张作品建一套插件配置。�
 - v0 不开放像素。
 - 不做按作品切换的插件配置档。
 - 不让插件在顶栏、右侧栏、画布角或图库里自己加按钮。
+- 不把插件 API 做成一组面向过程的模块函数。
 
 ---
 
