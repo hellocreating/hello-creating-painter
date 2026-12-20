@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * mobile floaters. Behaviour stays in the board controller (board-host.ts),
  * which queries the same ids this markup has always emitted.
  */
-import { computed, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
@@ -24,6 +24,10 @@ import MobilePalette from "../color/MobilePalette.vue";
 import PopupPalette from "../color/PopupPalette.vue";
 import SettingsDialog from "../ui/SettingsDialog.vue";
 import CanvasCorners from "./CanvasCorners.vue";
+import Timeline from "../animation/Timeline.vue";
+import AnimationBar from "../animation/AnimationBar.vue";
+import { detectChrome } from "../platform";
+import { animationSnapshot, onAnimationChange } from "../animation/animation-state";
 import SelectionBar from "./SelectionBar.vue";
 import {
   COLOR_PICKER_MODES,
@@ -150,6 +154,18 @@ const mobileToolIcon = computed(() => {
   const entry = findEntry(props.bridge.ui.activeEntryId);
   if (entry) return toolIconHtml(entry, "mobile-corner-icon");
   return iconHtml("brush", "mobile-corner-icon");
+});
+
+const chrome = detectChrome();
+const animationOn = ref(Boolean(animationSnapshot()?.animation));
+let stopAnimationListen: (() => void) | null = null;
+onMounted(() => {
+  stopAnimationListen = onAnimationChange(() => {
+    animationOn.value = Boolean(animationSnapshot()?.animation);
+  });
+});
+onUnmounted(() => {
+  stopAnimationListen?.();
 });
 
 defineExpose({ rootEl });
@@ -355,6 +371,8 @@ defineExpose({ rootEl });
                 <canvas id="tileViewportCanvas" class="tile-viewport-canvas" hidden></canvas>
               </div>
             </div>
+            <Timeline v-if="animationOn && chrome === 'dock'" />
+            <AnimationBar v-if="animationOn && chrome === 'float'" />
           </div>
         </div>
 

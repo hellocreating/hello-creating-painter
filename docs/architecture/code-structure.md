@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-18 18:02 +0800  
+> **更新时间：** 2026-12-20 14:40 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -104,7 +104,8 @@ Workspace 成员（`Cargo.toml`）：
 
 | Crate | 职责 | 主要源 |
 |-------|------|--------|
-| `hcp-document` | 静图层、RGBA8、撤销、视图框、选区 mask/组合/轮廓 | `document.rs` `blend.rs` `view.rs` `persist.rs` `selection.rs` `outline.rs` |
+| `hcp-animation` | 帧序、停留查找、插帧删帧时的赛璐璐下标 | `lib.rs` |
+| `hcp-document` | 图层、RGBA8、撤销、视图框、选区，以及可选动画赛璐璐 | `document.rs` `animation.rs` `blend.rs` `view.rs` `persist.rs` `selection.rs` `outline.rs` |
 | `hcp-brush` | 会话；hokusai `.myb` dab；形状/填充/选区 | `session.rs` `presets.rs` `shape.rs` `fill.rs` … |
 | `hcp-brush-api` | 可替换笔刷引擎的 Rust trait 面 | `lib.rs` |
 | `hcp-file` | 内存编解码：`.hcpcan` / `.psd` / `.abcbru`；`.abccan` 只读 | `hcpcan.rs` `psd.rs` `abcbru.rs` `abccan.rs` |
@@ -151,6 +152,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 | `board/` | `BoardView`、工具轨、导出对话框 |
 | `canvas/` | 指针会话、视口、压感、选区、手势、自动保存 |
 | `engine/` | `core-engine`、`paint-bridge`、`paint-worker`（笔刷 Session 在 Worker） |
+| `animation/` | 桌面 `Timeline.vue`、移动 `AnimationBar.vue`、共用 `animation-state.ts` |
 | `engine-registry.ts` | 默认 `core`；stub 可选 |
 | `gallery/` | 图库页、缩略图、打开请求 |
 | `layers/` | 图层条 UI |
@@ -214,7 +216,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 
 - `apps/app-desktop` / `app-mobile` 等六端壳
 - `crates/hcp-plugin-host` / 插件运行时
-- 动图时间轴一等实现（方针有，代码侧以静图为主）
+- 动图导出 GIF / 视频（第一期只做时间轴、播放、洋葱皮和保存）
 - 云账号 / 联机业务实现（`hcp-collab-api` 仅为占位）
 
 不要在本文把规划目录写成已存在路径。

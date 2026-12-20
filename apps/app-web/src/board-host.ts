@@ -38,6 +38,14 @@ import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { watch } from "vue";
 import { feelSettings, watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
+import {
+  animationSnapshot,
+  bindAnimationEngine,
+  onAnimationEdit,
+  refreshAnimation,
+  stopAnimationPlayback,
+  type AnimationEngine,
+} from "./animation/animation-state";
 import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-shape-edit";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
@@ -121,7 +129,10 @@ export type BoardHostOptions = {
   width?: number;
   height?: number;
   /** When true, load existing .abccan v0 composite into the engine. */
-  openExisting?: boolean;  onCloseToGallery: () => void;
+  openExisting?: boolean;
+  /** New animation canvas. Existing documents restore animation from the saved blob. */
+  animation?: boolean;
+  onCloseToGallery: () => void;
 };
 
 /**
@@ -168,6 +179,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       height,
       background: "#ffffff",
       paintingStack: true,
+      animationStack: Boolean(options.animation) && !options.openExisting,
       deferInitialFrame: Boolean(options.openExisting),
     }),
     openStatePromise,
@@ -423,6 +435,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
+  const animationEngine = engine as typeof engine & Partial<AnimationEngine>;
+  if (typeof animationEngine.animationCommand === "function" && typeof animationEngine.frameThumbAt === "function") {
+    await bindAnimationEngine(animationEngine as AnimationEngine);
+  }
+
   /**
    * Aligns the oplog head with the opened snapshot and keeps future revs above any discarded branch.
    */
@@ -511,6 +528,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     // A stroke does not change the mask. Only the buttons need the new view.
     requestAnimationFrame(() => selectionOverlay?.followView());
   }
+
+  onAnimationEdit(() => {
+    noteEdit();
+  });
+  if (!options.openExisting && animationSnapshot()?.animation) autosave.schedule();
 
   /**
    * Queues one oplog line per edit that advanced the document revision.
@@ -1563,6 +1585,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (!moved) return;
 
+    void refreshAnimation();
     syncHistoryButtons();
     historyLogDelta += moved;
     if (!historyChromeRaf) {
@@ -1812,6 +1835,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     commitEdit: () => {
       afterEngine(() => {
         noteEdit();
+        void refreshAnimation();
         syncHistoryButtons();
         selectionOverlay?.sync();
       });
@@ -2857,6 +2881,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onBlur);
+  stage.addEventListener("pointerdown", () => {
+    stopAnimationPlayback();
+    void refreshAnimation();
+  }, true);
   stage.addEventListener("pointerdown", onShortcutPointerDown, true);
   stage.addEventListener("pointerup", onShortcutPointerUp, true);
   stage.addEventListener("pointercancel", onShortcutPointerUp, true);
@@ -2881,6 +2909,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   };
   const onVisibilityChange = () => {
     if (document.visibilityState === "hidden") {
+      stopAnimationPlayback();
       cancelLayerThumbIdle();
       void flushPendingHistory()
         .then(() => autosave.flush())
@@ -2896,6 +2925,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   };
   const onPageHide = () => {
+    stopAnimationPlayback();
     void flushPendingHistory()
       .then(() => autosave.flush())
       .catch(() => {
@@ -2914,6 +2944,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   lastResizeKey = `${stage.clientWidth}x${stage.clientHeight}|${document.documentElement.dataset.chrome ?? ""}`;
 
   return () => {
+    stopAnimationPlayback();
+    void bindAnimationEngine(null);
     paintDodge.end();
     canvasPointer?.destroy();
     quickShapeEdit?.destroy();
@@ -2956,6 +2988,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     cancelLayerThumbIdle();
     colorPair.persistNow();
     delete document.documentElement.dataset.layoutEdit;
+    onAnimationEdit(null);
     autosave.destroy();
     dropPersistBridge();
     for (const preview of sizePreviews) preview.destroy();

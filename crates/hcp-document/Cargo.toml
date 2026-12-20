@@ -8,6 +8,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Still-image layers, RGBA8 pixels, and undo"
+description = "Layer document, RGBA8 pixels, undo, and optional animation cels"
 
 [dependencies]
+hcp-animation = { path = "../hcp-animation" }

@@ -276,6 +276,8 @@ export interface WebBrushEngineOptions extends BrushEngineOptions {
    * Omitted keeps the legacy opaque-paper blank used by history replay of older works.
    */
   paintingStack?: boolean;
+  /** New animation document: static background, animated layer, one frame. */
+  animationStack?: boolean;
 }
 
 /**
