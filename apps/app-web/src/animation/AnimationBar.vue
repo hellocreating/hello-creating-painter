@@ -73,10 +73,23 @@ async function reloadThumbs(): Promise<void> {
   current?.scrollIntoView({ inline: "center", block: "nearest" });
 }
 
+/** Opens or closes settings. Opening it closes the frame menu. */
+function toggleSettings(): void {
+  settingsOpen.value = !settingsOpen.value;
+  if (settingsOpen.value) menu.value = false;
+}
+
+/** Opens the frame menu and closes settings, so only the latest panel stays. */
+function openFrameMenu(): void {
+  settingsOpen.value = false;
+  menu.value = true;
+}
+
 /** First tap selects the frame. A second tap on the current frame opens the menu. */
 function onThumb(frame: number): void {
   if (snap.value?.current === frame) {
-    menu.value = !menu.value;
+    if (menu.value) menu.value = false;
+    else openFrameMenu();
     return;
   }
   menu.value = false;
@@ -88,7 +101,7 @@ function onPressStart(frame: number): void {
   window.clearTimeout(pressTimer);
   pressTimer = window.setTimeout(() => {
     void selectAnimationCell(frame).then(() => {
-      menu.value = true;
+      openFrameMenu();
     });
   }, 450);
 }
@@ -110,7 +123,7 @@ function moveSelectedFrame(delta: number): void {
     <div class="anim-bar-head">
       <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
       <div class="anim-bar-head-end">
-        <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen">设置</button>
+        <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
         <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
       </div>
     </div>
