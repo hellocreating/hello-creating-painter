@@ -14,22 +14,30 @@ use hcp_animation::{
 use crate::blend::blend_pixel;
 use crate::document::{AnimationState, Document, Layer, LayerKind};
 
+/// Playback and onion defaults for a new or converted animation.
+fn default_animation_state() -> AnimationState {
+    AnimationState {
+        frame_count: 1,
+        current: 0,
+        fps: DEFAULT_FPS,
+        looping: true,
+        play_mode: 1,
+        play_start: 0,
+        play_end: 0,
+        onion_before: DEFAULT_ONION,
+        onion_after: DEFAULT_ONION,
+        onion_prev: [220, 64, 64],
+        onion_next: [64, 180, 96],
+        onion_opacity: 70,
+        onion_blend: false,
+    }
+}
+
 impl Document {
     /// New animation painting: static white background, empty animated layer, one frame.
     pub fn new_animation(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
         let mut doc = Self::new_painting(width, height, paper)?;
-        doc.animation = Some(AnimationState {
-            frame_count: 1,
-            current: 0,
-            fps: DEFAULT_FPS,
-            looping: true,
-            play_start: 0,
-            play_end: 0,
-            onion_before: DEFAULT_ONION,
-            onion_after: DEFAULT_ONION,
-            onion_prev: [220, 64, 64],
-            onion_next: [64, 180, 96],
-        });
+        doc.animation = Some(default_animation_state());
         if let Some(bg) = doc.layers.first_mut() {
             bg.animated = false;
             bg.owns_current = false;
@@ -50,6 +58,31 @@ impl Document {
     /// Animation header, if this is an animation document.
     pub fn animation_state(&self) -> Option<&AnimationState> {
         self.animation.as_ref()
+    }
+
+    /// Turns a still painting into a one-frame animation without changing pixels.
+    /// The bottom layer stays static so onion skin can show through. Other paint
+    /// layers become animated cels on frame 0. A single-layer painting stays drawable.
+    pub fn enable_animation(&mut self) -> bool {
+        if self.animation.is_some() || self.layers.is_empty() {
+            return false;
+        }
+        self.push_structure("转为动画");
+        self.animation = Some(default_animation_state());
+        let last = self.layers.len() - 1;
+        for (index, layer) in self.layers.iter_mut().enumerate() {
+            let keep_static = layer.kind != LayerKind::Paint || (index == 0 && last > 0);
+            if keep_static {
+                layer.animated = false;
+                layer.owns_current = false;
+                layer.cels.clear();
+            } else {
+                layer.animated = true;
+                layer.owns_current = true;
+                layer.cels.insert(0, Arc::clone(&layer.pixels));
+            }
+        }
+        true
     }
 
     /// Frames that own a cel on `id`, in order. Empty on static layers.
@@ -256,14 +289,44 @@ impl Document {
         true
     }
 
-    /// Turns looped playback on or off.
+    /// Turns looped playback on or off. Off means play once.
     pub fn set_looping(&mut self, looping: bool) -> bool {
+        self.set_play_mode(if looping { 1 } else { 0 })
+    }
+
+    /// Sets playback to once (0), loop (1), or ping-pong (2).
+    pub fn set_play_mode(&mut self, mode: u8) -> bool {
+        if self.animation.is_none() || mode > 2 {
+            return false;
+        }
+        if self.animation.as_ref().is_some_and(|anim| anim.play_mode == mode) {
+            return true;
+        }
+        self.push_structure("播放方式");
+        if let Some(anim) = self.animation.as_mut() {
+            anim.play_mode = mode;
+            anim.looping = mode != 0;
+        }
+        true
+    }
+
+    /// Saves onion-skin opacity and whether the current frame is blended with the ghosts.
+    pub fn set_onion_look(&mut self, opacity: u8, blend: bool) -> bool {
         if self.animation.is_none() {
             return false;
         }
-        self.push_structure("循环");
+        let opacity = opacity.min(100);
+        if self
+            .animation
+            .as_ref()
+            .is_some_and(|anim| anim.onion_opacity == opacity && anim.onion_blend == blend)
+        {
+            return true;
+        }
+        self.push_structure("洋葱皮外观");
         if let Some(anim) = self.animation.as_mut() {
-            anim.looping = looping;
+            anim.onion_opacity = opacity;
+            anim.onion_blend = blend;
         }
         true
     }
@@ -504,12 +567,16 @@ impl Document {
         let mut base = self.composite_frame(anim.current);
         let before = anim.onion_before as u32;
         let after = anim.onion_after as u32;
+        let strength = ((anim.onion_opacity.min(100) as u16 * 255) / 100) as u8;
+        if anim.onion_blend {
+            soften_current(&mut base);
+        }
         for step in 1..=before {
             if anim.current < step {
                 break;
             }
             let ghost = self.composite_animated_frame(anim.current - step);
-            tint_over(&mut base, &ghost, anim.onion_prev, 70);
+            tint_over(&mut base, &ghost, anim.onion_prev, strength);
         }
         for step in 1..=after {
             let frame = anim.current + step;
@@ -517,7 +584,7 @@ impl Document {
                 break;
             }
             let ghost = self.composite_animated_frame(frame);
-            tint_over(&mut base, &ghost, anim.onion_next, 70);
+            tint_over(&mut base, &ghost, anim.onion_next, strength);
         }
         base
     }
@@ -577,6 +644,13 @@ fn display_pixels<'a>(layer: &'a Layer, frame: u32, current: Option<u32>) -> &'a
 }
 
 /// Paints a tinted ghost of `ghost` over `base` at `strength` / 255.
+/// Lowers current-frame coverage so a blended onion preview can show neighbors through it.
+fn soften_current(base: &mut [u8]) {
+    for pixel in base.chunks_exact_mut(4) {
+        pixel[3] = ((pixel[3] as u16 * 160) / 255) as u8;
+    }
+}
+
 fn tint_over(base: &mut [u8], ghost: &[u8], tint: [u8; 3], strength: u8) {
     for (dst, src) in base.chunks_exact_mut(4).zip(ghost.chunks_exact(4)) {
         if src[3] == 0 {
@@ -622,7 +696,7 @@ mod tests {
         doc.store_current_cel(1);
         assert!(doc.add_blank_frame());
         let blob = doc.export_state();
-        assert_eq!(blob[4], 7);
+        assert_eq!(blob[4], 8);
         let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         other.import_state(&blob).unwrap();
         assert!(other.is_animation());
@@ -663,4 +737,92 @@ mod tests {
         other.import_state(&blob).unwrap();
         assert!(!other.is_animation());
     }
+
+    /// Converting a still painting keeps the picture and stores one frame.
+    #[test]
+    fn enabling_animation_keeps_pixels_and_one_frame() {
+        let mut doc = Document::new_painting(4, 4, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        doc.poke(&id, 1, 1, [9, 8, 7, 255]);
+        let before = doc.composite_frame(0);
+        assert!(doc.enable_animation());
+        assert!(!doc.enable_animation());
+        assert_eq!(doc.animation_state().unwrap().frame_count, 1);
+        assert_eq!(doc.composite_frame(0), before);
+        assert_eq!(doc.layer_pixel(&id, 1, 1).unwrap(), [9, 8, 7, 255]);
+        assert!(doc.undo().is_some());
+        assert!(!doc.is_animation());
+        assert_eq!(doc.layer_pixel(&id, 1, 1).unwrap(), [9, 8, 7, 255]);
+    }
+
+    /// A v7 animation blob still opens after the v8 header grew.
+    #[test]
+    fn v7_animation_blob_still_imports() {
+        let blob = V7_ANIMATION_BLOB;
+        assert_eq!(blob[4], 7);
+        let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        other.import_state(&blob).unwrap();
+        let anim = other.animation_state().unwrap();
+        assert_eq!(anim.frame_count, 2);
+        assert_eq!(anim.play_mode, 1);
+        assert_eq!(anim.onion_opacity, 70);
+        assert!(!anim.onion_blend);
+    }
+
+    /// Lower onion opacity changes the tinted neighbor and leaves the current drawing.
+    #[test]
+    fn onion_opacity_changes_the_previous_drawing() {
+        let mut doc = Document::new_animation(8, 8, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 1, 1, [20, 0, 0, 255]);
+        assert!(doc.end_stroke());
+        assert!(doc.add_blank_frame());
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 6, 6, [0, 0, 20, 255]);
+        assert!(doc.end_stroke());
+        doc.set_onion_preview(true);
+        let strong = doc.preview_bytes();
+        assert!(doc.set_onion_look(20, false));
+        let weak = doc.preview_bytes();
+        let previous = ((1 * 8 + 1) * 4) as usize;
+        let current = ((6 * 8 + 6) * 4) as usize;
+        assert_ne!(&strong[previous..previous + 3], &weak[previous..previous + 3]);
+        assert_eq!(&strong[current..current + 4], &weak[current..current + 4]);
+    }
+
+    /// HCPD v7 animation snapshot: 4×4, two frames, written before the v8 header fields.
+    const V7_ANIMATION_BLOB: &[u8] = &[
+        0x48, 0x43, 0x50, 0x44, 0x07, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00,
+        0x6c, 0x31, 0x08, 0x00, 0xe5, 0x9b, 0xbe, 0xe5, 0xb1, 0x82, 0x20, 0x31, 0x00, 0x00, 0x01, 0x00,
+        0x00, 0x80, 0x3f, 0x00, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x02, 0x00, 0x6c, 0x32, 0x08, 0x00, 0xe5, 0x9b, 0xbe, 0xe5,
+        0xb1, 0x82, 0x20, 0x32, 0x00, 0x00, 0x01, 0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0xe7, 0xa9,
+        0xba, 0xe7, 0x99, 0xbd, 0xe5, 0xb8, 0xa7, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+        0x00, 0x6c, 0x31, 0x08, 0x00, 0xe5, 0x9b, 0xbe, 0xe5, 0xb1, 0x82, 0x20, 0x31, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x80, 0x3f, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x6c, 0x32, 0x08,
+        0x00, 0xe5, 0x9b, 0xbe, 0xe5, 0xb1, 0x82, 0x20, 0x32, 0x00, 0x00, 0x01, 0x00, 0x00, 0x80, 0x3f,
+        0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0xdc, 0x40, 0x40, 0x40, 0xb4,
+        0x60, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00,
+        0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x01, 0xdc, 0x40, 0x40, 0x40, 0xb4, 0x60, 0x02, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00,
+    ];
 }

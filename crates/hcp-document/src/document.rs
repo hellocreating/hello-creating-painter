@@ -80,13 +80,20 @@ pub struct AnimationState {
     pub frame_count: u32,
     pub current: u32,
     pub fps: u32,
+    /// True when playback repeats. Kept in step with `play_mode`.
     pub looping: bool,
+    /// 0 = once, 1 = loop, 2 = ping-pong.
+    pub play_mode: u8,
     pub play_start: u32,
     pub play_end: u32,
     pub onion_before: u8,
     pub onion_after: u8,
     pub onion_prev: [u8; 3],
     pub onion_next: [u8; 3],
+    /// Onion ghost strength, 0–100.
+    pub onion_opacity: u8,
+    /// When true, the current frame is drawn softer so neighbor ghosts stay visible.
+    pub onion_blend: bool,
 }
 
 /// What the last undo step restored. Tests use this to tell a dab from a structure edit.

@@ -41,6 +41,8 @@ import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-
 import {
   animationSnapshot,
   bindAnimationEngine,
+  enableAnimation,
+  onAnimationChange,
   onAnimationEdit,
   refreshAnimation,
   stopAnimationPlayback,
@@ -2204,8 +2206,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Downloads the open painting in the format the user picked.
    * The gallery copy is left as it is.
    */
-  async function exportDocumentFile(format: ExportFormat): Promise<void> {
-    const stem = exportStem();
+  async function exportDocumentFile(format: ExportFormat, currentFrameOnly = false, frame = 1): Promise<void> {
+    const stem = currentFrameOnly ? `${exportStem()}-frame-${frame}` : exportStem();
     const kinds: Record<ExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
       png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
       jpg: { fileName: `${stem}.jpg`, kind: { description: "JPEG", mime: "image/jpeg", extension: ".jpg" }, label: "JPG" },
@@ -2621,10 +2623,26 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#settingsBtn")?.addEventListener("click", () => {
     setStudioMoreOpen(false);
   });
+  const enableAnimationBtn = root.querySelector<HTMLButtonElement>("#enableAnimationBtn");
+  /** Desktop still paintings can become animations from the overflow menu. */
+  function syncEnableAnimationBtn(): void {
+    if (!enableAnimationBtn) return;
+    const desktop = document.documentElement.dataset.chrome === "dock";
+    enableAnimationBtn.hidden = !desktop || Boolean(animationSnapshot()?.animation);
+  }
+  syncEnableAnimationBtn();
+  onAnimationChange(syncEnableAnimationBtn);
+  enableAnimationBtn?.addEventListener("click", () => {
+    setStudioMoreOpen(false);
+    void enableAnimation().then((ok) => {
+      if (!ok) notify("不能转为动画", "info");
+    });
+  });
   root.querySelector("#exportBtn")?.addEventListener("click", () => {
     setStudioMoreOpen(false);
-    void openExportFormatDialog()
-      .then((format) => (format ? exportDocumentFile(format) : undefined))
+    const snap = animationSnapshot();
+    void openExportFormatDialog(snap?.animation ? { frame: snap.current + 1 } : undefined)
+      .then((choice) => (choice ? exportDocumentFile(choice.format, choice.currentFrameOnly, choice.frame) : undefined))
       .catch((err) => {
         notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
       });
