@@ -6334,6 +6334,7 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   z-index: 5;
   white-space: nowrap;
 }
+.anim-frame-menu button:disabled { opacity: 0.4; }
 .anim-settings {
   position: absolute;
   right: 0;
