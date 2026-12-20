@@ -9,7 +9,7 @@ SPDX-License-Identifier: MPL-2.0
  * Desktop animation timeline: layer rows by frame columns.
  * Shown only for dock chrome on an animation document.
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import AnimationSettings from "./AnimationSettings.vue";
 import {
   animationPlaying,
@@ -17,6 +17,7 @@ import {
   onAnimationChange,
   runAnimation,
   selectAnimationCell,
+  setAnimationFrameStripVisible,
   toggleAnimationPlayback,
   type AnimationSnapshot,
 } from "./animation-state";
@@ -25,7 +26,6 @@ const HEIGHT_KEY = "hcp-anim-timeline-height";
 
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 const playing = ref(animationPlaying());
-const collapsed = ref(false);
 const settingsOpen = ref(false);
 const menu = ref(false);
 const drag = ref<{ id: string; from: number } | null>(null);
@@ -77,7 +77,7 @@ function refitStage(): void {
 
 /** Starts a height drag from the top edge of the desktop timeline. */
 function onTimelineResizeDown(event: PointerEvent): void {
-  if (collapsed.value || !timelineEl.value) return;
+  if (!timelineEl.value) return;
   resizeDrag = {
     startY: event.clientY,
     startH: timelineEl.value.getBoundingClientRect().height,
@@ -154,10 +154,11 @@ function moveSelectedFrame(delta: number): void {
   void runAnimation({ op: "move", delta });
 }
 
-/** Folding the timeline also closes any panel opened from it. */
-watch(collapsed, (on) => {
-  if (on) closePanels();
-});
+/** Hides the whole desktop timeline. The shelf 动画 button brings it back. */
+function collapseTimeline(): void {
+  closePanels();
+  setAnimationFrameStripVisible(false);
+}
 
 /** Selects the frame and layer, and stops playback. */
 function onCell(frame: number, layerId: string): void {
@@ -210,12 +211,11 @@ const activeAnimated = computed(() => {
     v-if="snap?.animation"
     ref="timelineEl"
     class="anim-timeline"
-    :class="{ 'is-collapsed': collapsed, 'is-sized': timelineHeight != null && !collapsed }"
-    :style="timelineHeight != null && !collapsed ? { height: `${timelineHeight}px` } : undefined"
+    :class="{ 'is-sized': timelineHeight != null }"
+    :style="timelineHeight != null ? { height: `${timelineHeight}px` } : undefined"
     aria-label="动画时间轴"
   >
     <button
-      v-if="!collapsed"
       type="button"
       class="anim-timeline-resize"
       aria-label="调整时间轴高度"
@@ -224,7 +224,7 @@ const activeAnimated = computed(() => {
     <div class="anim-timeline-tools">
       <div class="anim-bar-head">
         <div class="anim-timeline-transport">
-          <button type="button" class="anim-bar-action" @click="collapsed = !collapsed">{{ collapsed ? "展开" : "折叠" }}</button>
+          <button type="button" class="anim-bar-action" @click="collapseTimeline">折叠</button>
           <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
           <span class="anim-frame-readout">{{ (snap?.current ?? 0) + 1 }} / {{ snap?.frameCount ?? 0 }}</span>
         </div>
@@ -235,7 +235,7 @@ const activeAnimated = computed(() => {
         </div>
       </div>
       <Transition name="anim-frame-pop">
-        <div v-if="menu && !collapsed" class="anim-frame-menu" role="menu" aria-label="帧操作">
+        <div v-if="menu" class="anim-frame-menu" role="menu" aria-label="帧操作">
           <button type="button" role="menuitem" @click="selectAnimationCell(Math.max(0, (snap?.current ?? 0) - 1))">上一帧</button>
           <button type="button" role="menuitem" @click="selectAnimationCell(Math.min((snap?.frameCount ?? 1) - 1, (snap?.current ?? 0) + 1))">下一帧</button>
           <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
@@ -247,9 +247,9 @@ const activeAnimated = computed(() => {
           <button type="button" role="menuitem" @click="menu = false; onStatic()">{{ activeAnimated ? "静态层" : "动画层" }}</button>
         </div>
       </Transition>
-      <AnimationSettings v-if="settingsOpen && !collapsed" />
+      <AnimationSettings v-if="settingsOpen" />
     </div>
-    <div v-if="!collapsed" class="anim-timeline-grid">
+    <div class="anim-timeline-grid">
       <div class="anim-ruler">
         <span class="anim-layer-name"></span>
         <button

@@ -6430,8 +6430,24 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   z-index: 6;
 }
 .studio-wrench-menu button { text-align: left; min-height: 32px; border: 0; background: transparent; color: inherit; }
-.anim-timeline.is-collapsed { max-height: 36px; overflow: hidden; }
 .anim-timeline.is-sized { max-height: none; }
+/* Collapse hides the timeline. Showing it again slides it up from below. */
+.anim-timeline-fold-enter-active,
+.anim-timeline-fold-leave-active {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring);
+}
+.anim-timeline-fold-enter-from,
+.anim-timeline-fold-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+}
+.anim-timeline-fold-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-timeline-fold-enter-active,
+  .anim-timeline-fold-leave-active { transition: none; }
+}
 /* Top edge drag changes the desktop timeline height. */
 .anim-timeline-resize {
   flex: 0 0 8px;
