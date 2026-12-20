@@ -11,7 +11,7 @@
 - **[笔刷引擎改进提纲](docs/architecture/brush-engine-improve.md)**
 - **[笔刷手感调研](docs/architecture/brush-feel.md)**（用户「手感好」要求与实现原因，改引擎对照）
 - **[笔刷运行时检查](docs/architecture/brush-runtime-check.md)**
-- **[插件 API 设计（草案）](docs/architecture/plugin-api.md)**
+- **[插件接口](docs/architecture/plugin-api.md)**（API、安装与管理）
 - **[Web UI 设计语言](docs/web-ui-design-language.md)**
 - **[UI 路线图](docs/ui-roadmap.md)**
 - **[功能模块思维导图](docs/architecture/hcp软件功能模块.pdf)**

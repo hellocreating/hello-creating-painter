@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-18 18:02 +0800  
+> **更新时间：** 2026-12-20 16:10 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -51,7 +51,7 @@ hello_create_painter/
 | 原生壳以后怎么链 | `crates/hcp-ffi` |
 | 画板 UI / 指针 / Worker | `apps/app-web/src/{board,canvas,engine}` |
 | 跨端复用规则 | [`portable-core.md`](portable-core.md) |
-| 插件规划（未实现） | [`plugin-api.md`](plugin-api.md)；私有仓大纲 |
+| 插件规划（未实现） | [`plugin-api.md`](plugin-api.md)（接口、安装、管理）；私有仓大纲 |
 
 ---
 
@@ -191,7 +191,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 | [`开发方针.md`](../开发方针.md) | 产品冻结项、阶段、插件原则 |
 | [`mvp-board.md`](../mvp-board.md) | Web 画板验收 |
 | [`portable-core.md`](portable-core.md) | 七端复用与切片 |
-| [`plugin-api.md`](plugin-api.md) | 插件 API 草案（未实现） |
+| [`plugin-api.md`](plugin-api.md) | 插件接口、安装与管理（未实现） |
 | [`brush-engine-improve.md`](brush-engine-improve.md) / [`brush-feel.md`](brush-feel.md) 等 | 笔刷改进 / 手感调研 / 检查 |
 | [`web-ui-design-language.md`](../web-ui-design-language.md) / [`ui-roadmap.md`](../ui-roadmap.md) | UI |
 | **本文** | 目录与落点速查 |
