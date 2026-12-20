@@ -34,6 +34,7 @@ import init, {
   core_open_painting,
   core_animation,
   core_frame_thumb_at,
+  core_cel_thumb_at,
   core_paper_alpha,
   core_paper_hex,
   core_picked,
@@ -102,6 +103,7 @@ export type WorkerRequest =
   | { id: number; op: "layer"; command: string }
   | { id: number; op: "animation"; command: string }
   | { id: number; op: "frameThumbAt"; frame: number; maxSize: number }
+  | { id: number; op: "celThumbAt"; idKey: string; frame: number; maxSize: number }
   | { id: number; op: "undo" }
   | { id: number; op: "redo" }
   | { id: number; op: "undoLabel" }
@@ -381,6 +383,10 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_animation(msg.command) };
       case "frameThumbAt": {
         const copy = Uint8Array.from(core_frame_thumb_at(msg.frame, msg.maxSize));
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
+      case "celThumbAt": {
+        const copy = Uint8Array.from(core_cel_thumb_at(msg.idKey, msg.frame, msg.maxSize));
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
       case "undo":

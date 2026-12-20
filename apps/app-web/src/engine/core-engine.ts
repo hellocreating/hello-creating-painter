@@ -45,6 +45,7 @@ import {
   core_open_painting,
   core_animation,
   core_frame_thumb_at,
+  core_cel_thumb_at,
   core_paper_alpha,
   core_paper_hex,
   core_set_brush,
@@ -2360,6 +2361,15 @@ class CoreBrushEngine implements WebBrushEngine {
       return raw instanceof Uint8Array ? raw : new Uint8Array();
     }
     return core_frame_thumb_at(frame, maxSize);
+  }
+
+  /** Thumbnail bytes for one layer on one frame. Other layers are not included. */
+  async celThumbAt(id: string, frame: number, maxSize: number): Promise<Uint8Array> {
+    if (this.remote) {
+      const raw = await this.post({ op: "celThumbAt", idKey: id, frame, maxSize });
+      return raw instanceof Uint8Array ? raw : new Uint8Array();
+    }
+    return core_cel_thumb_at(id, frame, maxSize);
   }
 
   /** Latest layer rows, bottom to top, plus the active id. */

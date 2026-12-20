@@ -738,6 +738,25 @@ mod bind {
         session.animation(command_json)
     }
 
+    /// Thumbnail of one layer on one animation frame. Other layers are left out.
+    #[wasm_bindgen]
+    pub fn core_cel_thumb_at(id: &str, frame: u32, max_size: u32) -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let Some((w, h, rgba)) = session.cel_thumb_at(id, frame, max_size) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(8 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        out
+    }
+
     /// Thumbnail of one animation frame, without onion skin.
     #[wasm_bindgen]
     pub fn core_frame_thumb_at(frame: u32, max_size: u32) -> Vec<u8> {
