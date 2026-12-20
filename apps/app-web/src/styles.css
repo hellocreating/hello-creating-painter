@@ -6329,10 +6329,18 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   padding: 6px;
   border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
   border-radius: 14px;
-  background: color-mix(in srgb, var(--ui-panel) 82%, transparent);
+  /* 75% transparent glass: the fill is 25% of the panel, blur shows what is behind. */
+  background: color-mix(in srgb, var(--ui-panel) 25%, transparent);
   box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   z-index: 5;
   white-space: nowrap;
+}
+/* Buttons stay clear so the menu glass is the surface, not a solid chip. */
+.anim-frame-menu button {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--ui-line) 70%, transparent);
 }
 .anim-frame-menu button:disabled { opacity: 0.4; }
 .anim-settings {
