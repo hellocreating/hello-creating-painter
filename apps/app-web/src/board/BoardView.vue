@@ -180,11 +180,16 @@ function onEnableAnimation(): void {
   void enableAnimation();
 }
 
-/** Shows or hides the mobile frame strip. */
+/** Shows or hides the frame sequence. Desktop also refits the canvas after the timeline leaves. */
 function onToggleFrameStrip(): void {
   wrenchOpen.value = false;
   setAnimationFrameStripVisible(!frameStripOn.value);
 }
+
+/** Desktop canvas grows or shrinks when the timeline is shown or hidden. */
+watch(frameStripOn, () => {
+  if (chrome === "dock") window.dispatchEvent(new Event("resize"));
+});
 
 /** Lets the wrench menu escape the clipped corner cluster. */
 watch(wrenchOpen, (open) => {
@@ -420,7 +425,7 @@ defineExpose({ rootEl });
                 <canvas id="tileViewportCanvas" class="tile-viewport-canvas" hidden></canvas>
               </div>
             </div>
-            <Timeline v-if="animationOn && chrome === 'dock'" />
+            <Timeline v-if="animationOn && chrome === 'dock' && frameStripOn" />
             <AnimationBar v-if="animationOn && chrome === 'float'" />
           </div>
         </div>
