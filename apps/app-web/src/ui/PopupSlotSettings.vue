@@ -8,10 +8,10 @@ SPDX-License-Identifier: MPL-2.0
 /**
  * Desktop slot editor that uses the radial wheel itself. Left-click a sector
  * to open a picker beside it, drag a sector onto another to change order, and
- * keep between 1 and 10 sectors. Brush choices show the stroke preview card.
+ * keep between 1 and 10 sectors. Brush choices sit in a submenu under 画笔.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { toolIconHtml } from "../icons";
+import { iconHtml, toolIconHtml } from "../icons";
 import type { BoardBridge } from "../board/board-ui";
 import { shellScale } from "../shell-scale";
 import { entryOfGroup, findEntry, findGroup } from "../tools/tool-set";
@@ -43,6 +43,8 @@ const DRAG_PX = 6;
 const selected = ref(0);
 const dragFrom = ref(-1);
 const pickerOpen = ref(false);
+const brushMenuOpen = ref(false);
+const submenuOnLeft = ref(false);
 const pickerStyle = ref({ left: "0px", top: "0px" });
 const wheelEl = ref<HTMLElement | null>(null);
 const pickerEl = ref<HTMLElement | null>(null);
@@ -159,9 +161,17 @@ function choiceIcon(slot: PopupSlot): string {
   return entry ? toolIconHtml(entry, "popup-slot-choice-icon") : "";
 }
 
-/** Closes the beside-slot picker. */
+/** Closes the beside-slot picker and its brush submenu. */
 function closePicker(): void {
   pickerOpen.value = false;
+  brushMenuOpen.value = false;
+}
+
+/** True when the selected slot is the brush group or one brush. */
+function brushSlotSelected(): boolean {
+  const slot = popupSlots.value[selected.value];
+  if (!slot) return false;
+  return slot.kind === "entry" || (slot.kind === "group" && slot.groupId === "brush");
 }
 
 /**
@@ -176,12 +186,29 @@ function placePicker(index: number): void {
   const wheelBox = wheel.getBoundingClientRect();
   const sector = wheel.querySelector(`[data-slot="${index}"]`);
   const sectorBox = sector instanceof Element ? sector.getBoundingClientRect() : wheelBox;
-  const width = pickerEl.value?.offsetWidth ?? 280;
-  const height = pickerEl.value?.offsetHeight ?? 360;
+  const main = pickerEl.value?.querySelector(".popup-slot-picker-main");
+  const submenu = pickerEl.value?.querySelector(".popup-slot-submenu");
+  const mainW = main instanceof HTMLElement ? main.offsetWidth : 180;
+  const subW = submenu instanceof HTMLElement ? submenu.offsetWidth + 4 : 0;
+  const width = mainW + subW;
+  const height = Math.max(
+    main instanceof HTMLElement ? main.offsetHeight : 280,
+    submenu instanceof HTMLElement ? submenu.offsetHeight : 0,
+  );
   const viewW = window.innerWidth / scale;
   const viewH = window.innerHeight / scale;
   let left = wheelBox.right / scale + 8;
-  if (left + width > viewW - 8) left = wheelBox.left / scale - width - 8;
+  submenuOnLeft.value = false;
+  if (left + width > viewW - 8) {
+    const flipped = wheelBox.left / scale - width - 8;
+    if (flipped >= 8) {
+      left = flipped;
+      submenuOnLeft.value = subW > 0;
+    } else {
+      left = Math.max(8, viewW - width - 8);
+      submenuOnLeft.value = subW > 0 && left + mainW + subW > viewW - 8;
+    }
+  }
   left = Math.max(8, Math.min(left, viewW - width - 8));
   let top = (sectorBox.top + sectorBox.height / 2) / scale - 28;
   top = Math.max(8, Math.min(top, viewH - height - 8));
@@ -191,9 +218,17 @@ function placePicker(index: number): void {
 /** Opens the picker for one sector after a left click or keyboard activate. */
 async function openPicker(index: number): Promise<void> {
   selected.value = index;
+  brushMenuOpen.value = false;
   pickerOpen.value = true;
   await nextTick();
   placePicker(index);
+}
+
+/** Opens the brush submenu beside the tool list and keeps both on screen. */
+async function openBrushMenu(): Promise<void> {
+  brushMenuOpen.value = true;
+  await nextTick();
+  placePicker(selected.value);
 }
 
 /** Selects a sector and starts a possible drag to another sector. */
@@ -271,11 +306,16 @@ function onDocPointerDown(event: PointerEvent): void {
   closePicker();
 }
 
-/** Escape closes the picker before the settings window handles the key. */
+/** Escape closes the brush submenu first, then the picker, before settings sees it. */
 function onDocKey(event: KeyboardEvent): void {
   if (event.key !== "Escape" || !pickerOpen.value) return;
   event.preventDefault();
   event.stopImmediatePropagation();
+  if (brushMenuOpen.value) {
+    brushMenuOpen.value = false;
+    void nextTick(() => placePicker(selected.value));
+    return;
+  }
   closePicker();
 }
 
@@ -390,18 +430,48 @@ onBeforeUnmount(() => {
         :aria-label="`第 ${selected + 1} 格显示内容`"
         @pointerdown.stop
       >
-        <p class="popup-slot-picker-title">第 {{ selected + 1 }} 格</p>
-        <div class="popup-slot-choices" aria-label="更换所选槽位">
+        <div class="popup-slot-picker-main">
+          <p class="popup-slot-picker-title">第 {{ selected + 1 }} 格</p>
+          <div class="popup-slot-choices" aria-label="更换所选槽位">
+            <button
+              v-for="tool in choices.tools"
+              :key="`group:${tool.groupId}`"
+              type="button"
+              class="popup-slot-choice"
+              :class="{
+                'is-on': tool.groupId === 'brush'
+                  ? brushSlotSelected()
+                  : popupSlotValue(popupSlots[selected]) === `group:${tool.groupId}`,
+              }"
+              :aria-haspopup="tool.groupId === 'brush' ? 'menu' : undefined"
+              :aria-expanded="tool.groupId === 'brush' ? brushMenuOpen : undefined"
+              @click="tool.groupId === 'brush' ? openBrushMenu() : assign({ kind: 'group', groupId: tool.groupId })"
+            >
+              <span v-html="choiceIcon({ kind: 'group', groupId: tool.groupId })"></span>
+              <span>{{ tool.label }}</span>
+              <span
+                v-if="tool.groupId === 'brush'"
+                class="popup-slot-choice-more"
+                v-html="iconHtml('chevron_right')"
+              ></span>
+            </button>
+          </div>
+        </div>
+        <div
+          v-if="brushMenuOpen"
+          class="popup-slot-submenu"
+          :class="{ 'is-left': submenuOnLeft }"
+          role="menu"
+          aria-label="画笔"
+        >
           <button
-            v-for="tool in choices.tools"
-            :key="`group:${tool.groupId}`"
             type="button"
             class="popup-slot-choice"
-            :class="{ 'is-on': popupSlotValue(popupSlots[selected]) === `group:${tool.groupId}` }"
-            @click="assign({ kind: 'group', groupId: tool.groupId })"
+            :class="{ 'is-on': popupSlotValue(popupSlots[selected]) === 'group:brush' }"
+            @click="assign({ kind: 'group', groupId: 'brush' })"
           >
-            <span v-html="choiceIcon({ kind: 'group', groupId: tool.groupId })"></span>
-            <span>{{ tool.label }}</span>
+            <span v-html="choiceIcon({ kind: 'group', groupId: 'brush' })"></span>
+            <span>画笔</span>
           </button>
           <button
             v-for="brush in brushChoices"

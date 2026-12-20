@@ -4062,16 +4062,36 @@ html[data-debug="1"] .engine-switch {
 .popup-slot-picker {
   position: fixed;
   z-index: calc(var(--ui-z-modal) + 1);
+  color: var(--ui-text);
+}
+
+.popup-slot-picker-main,
+.popup-slot-submenu {
   display: flex;
   flex-direction: column;
-  width: 268px;
-  max-height: min(420px, calc((100dvh - 24px) / var(--shell-scale, 1)));
   padding: 8px;
   border: 1px solid var(--ui-line);
   border-radius: 8px;
   background: var(--ui-panel);
   box-shadow: var(--ui-shadow-2);
-  color: var(--ui-text);
+}
+
+.popup-slot-picker-main {
+  width: 168px;
+}
+
+.popup-slot-submenu {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 4px);
+  width: 268px;
+  max-height: min(420px, calc((100dvh - 24px) / var(--shell-scale, 1)));
+  overflow: auto;
+}
+
+.popup-slot-submenu.is-left {
+  left: auto;
+  right: calc(100% + 4px);
 }
 
 .popup-slot-picker-title {
@@ -4115,6 +4135,18 @@ html[data-debug="1"] .engine-switch {
   width: 16px;
   height: 16px;
   font-size: 16px;
+}
+
+.popup-slot-choice-more {
+  display: inline-flex;
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+}
+
+.popup-slot-choice-more svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* Brush choice uses the same stroke preview card as the brush library. */
