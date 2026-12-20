@@ -54,9 +54,12 @@ watch(
   },
 );
 
-/** Closes the settings sheet when the frame strip is hidden. */
+/** Closes the settings sheet and the frame menu when the frame strip is hidden. */
 watch(stripVisible, (visible) => {
-  if (!visible) settingsOpen.value = false;
+  if (!visible) {
+    settingsOpen.value = false;
+    menu.value = false;
+  }
 });
 
 /** Rebuilds frame thumbnails and scrolls the current frame into view. */
@@ -136,11 +139,11 @@ function setHold(): void {
         <span v-else>{{ frame + 1 }}</span>
       </button>
     </div>
-    <div v-if="menu" class="anim-frame-menu">
-      <button type="button" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
-      <button type="button" @click="menu = false; runAnimation({ op: 'blank' })">空白</button>
-      <button type="button" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
-      <button type="button" @click="setHold">停留</button>
+    <div v-if="menu" class="anim-frame-menu" role="menu" aria-label="帧操作">
+      <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+      <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">空白</button>
+      <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
+      <button type="button" role="menuitem" @click="setHold">停留</button>
     </div>
     <AnimationSettings v-if="settingsOpen" />
   </section>
