@@ -564,7 +564,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /**
    * Opens or closes the popup under the three-bar button.
-   * The popup holds fullscreen, export, timelapse, settings, save, and back.
+   * The popup holds save, export, timelapse, settings, fullscreen, and back.
    */
   function setStudioMoreOpen(open: boolean): void {
     studioMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
