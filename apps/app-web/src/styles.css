@@ -6323,6 +6323,7 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   left: 50%;
   bottom: calc(100% + 8px);
   transform: translateX(-50%);
+  transform-origin: bottom center;
   display: flex;
   gap: 6px;
   align-items: center;
@@ -6336,6 +6337,23 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   z-index: 5;
   white-space: nowrap;
+}
+/* Keep the centering shift while the menu pops up from the strip and drops back. */
+.anim-frame-pop-enter-active,
+.anim-frame-pop-leave-active {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring);
+}
+.anim-frame-pop-enter-from,
+.anim-frame-pop-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translate3d(0, 10px, 0) scale(0.96);
+}
+.anim-frame-pop-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-frame-pop-enter-active,
+  .anim-frame-pop-leave-active { transition: none; }
 }
 /* Buttons stay clear so the menu glass is the surface, not a solid chip. */
 .anim-frame-menu button {

@@ -130,13 +130,15 @@ function moveSelectedFrame(delta: number): void {
         <span v-else>{{ frame + 1 }}</span>
       </button>
     </div>
-    <div v-if="menu" class="anim-frame-menu" role="menu" aria-label="帧操作">
-      <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
-      <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
-      <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
-      <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
-      <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
-    </div>
+    <Transition name="anim-frame-pop">
+      <div v-if="menu" class="anim-frame-menu" role="menu" aria-label="帧操作">
+        <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
+        <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
+        <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+        <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
+        <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
+      </div>
+    </Transition>
     <AnimationSettings v-if="settingsOpen" />
   </section>
   </Transition>
