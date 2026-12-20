@@ -6269,8 +6269,13 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   width: min(420px, calc(100% - 24px));
   margin: 0 auto;
   padding: 8px 10px 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
   border-radius: 16px;
-  background: color-mix(in srgb, var(--ui-panel) 88%, transparent);
+  /* 75% transparent glass: the fill is 25% of the panel, blur shows the canvas behind. */
+  background: color-mix(in srgb, var(--ui-panel) 25%, transparent);
+  box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   max-height: none;
   overflow: visible;
   flex-direction: column;
