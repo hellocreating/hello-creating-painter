@@ -6338,7 +6338,7 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   z-index: 5;
   white-space: nowrap;
 }
-/* Keep the centering shift while the menu pops up from the strip and drops back. */
+/* Straight up and down only. Keep the centering shift; do not scale the menu. */
 .anim-frame-pop-enter-active,
 .anim-frame-pop-leave-active {
   transition:
@@ -6348,7 +6348,7 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
 .anim-frame-pop-enter-from,
 .anim-frame-pop-leave-to {
   opacity: 0;
-  transform: translateX(-50%) translate3d(0, 10px, 0) scale(0.96);
+  transform: translateX(-50%) translate3d(0, 10px, 0);
 }
 .anim-frame-pop-leave-active { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
