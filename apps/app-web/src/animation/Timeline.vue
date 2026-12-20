@@ -9,7 +9,8 @@ SPDX-License-Identifier: MPL-2.0
  * Desktop animation timeline: layer rows by frame columns.
  * Shown only for dock chrome on an animation document.
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import AnimationSettings from "./AnimationSettings.vue";
 import {
   animationPlaying,
   animationSnapshot,
@@ -25,7 +26,8 @@ const HEIGHT_KEY = "hcp-anim-timeline-height";
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 const playing = ref(animationPlaying());
 const collapsed = ref(false);
-const onionOpen = ref(false);
+const settingsOpen = ref(false);
+const menu = ref(false);
 const drag = ref<{ id: string; from: number } | null>(null);
 const timelineEl = ref<HTMLElement | null>(null);
 const timelineHeight = ref<number | null>(readTimelineHeight());
@@ -119,6 +121,44 @@ function cellKind(layerId: string, frame: number): "paint" | "blank" | "hold" | 
   return held ? "hold" : "blank";
 }
 
+/** Closes the settings sheet and the frame menu. */
+function closePanels(): void {
+  settingsOpen.value = false;
+  menu.value = false;
+}
+
+/** Opens or closes settings. Opening it closes the frame menu. */
+function toggleSettings(): void {
+  settingsOpen.value = !settingsOpen.value;
+  if (settingsOpen.value) menu.value = false;
+}
+
+/** Opens or closes the frame menu. Opening it closes settings. */
+function toggleFrameMenu(): void {
+  menu.value = !menu.value;
+  if (menu.value) settingsOpen.value = false;
+}
+
+/** A second click on the current frame number opens the frame menu. */
+function onFrameNo(frame: number): void {
+  if (snap.value?.current === frame) {
+    toggleFrameMenu();
+    return;
+  }
+  menu.value = false;
+  void selectAnimationCell(frame);
+}
+
+/** Moves the selected frame one slot earlier or later and leaves the menu open. */
+function moveSelectedFrame(delta: number): void {
+  void runAnimation({ op: "move", delta });
+}
+
+/** Folding the timeline also closes any panel opened from it. */
+watch(collapsed, (on) => {
+  if (on) closePanels();
+});
+
 /** Selects the frame and layer, and stops playback. */
 function onCell(frame: number, layerId: string): void {
   void selectAnimationCell(frame, layerId);
@@ -159,18 +199,10 @@ function onStatic(): void {
   void runAnimation({ op: "animated", id: layer.id, value: !layer.animated });
 }
 
-/** Applies onion reach and keeps the saved colors. */
-function applyOnion(before: number, after: number): void {
-  const current = snap.value;
-  if (!current) return;
-  void runAnimation({
-    op: "onion",
-    before,
-    after,
-    prev: current.onionPrev,
-    next: current.onionNext,
-  });
-}
+const activeAnimated = computed(() => {
+  const layer = snap.value?.layers.find((row) => row.id === snap.value?.active);
+  return layer?.animated ?? true;
+});
 </script>
 
 <template>
@@ -190,50 +222,32 @@ function applyOnion(before: number, after: number): void {
       @pointerdown="onTimelineResizeDown"
     ></button>
     <div class="anim-timeline-tools">
-      <button type="button" @click="collapsed = !collapsed">{{ collapsed ? "展开" : "折叠" }}</button>
-      <button type="button" @click="selectAnimationCell(Math.max(0, (snap?.current ?? 0) - 1))">上一帧</button>
-      <button type="button" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
-      <button type="button" @click="selectAnimationCell(Math.min((snap?.frameCount ?? 1) - 1, (snap?.current ?? 0) + 1))">下一帧</button>
-      <span class="anim-frame-readout">{{ (snap?.current ?? 0) + 1 }} / {{ snap?.frameCount ?? 0 }}</span>
-      <button type="button" @click="runAnimation({ op: 'blank' })">空白帧</button>
-      <button type="button" @click="runAnimation({ op: 'duplicate' })">复制帧</button>
-      <button type="button" @click="runAnimation({ op: 'delete' })">删除帧</button>
-      <button type="button" @click="onHold">停留</button>
-      <button type="button" @click="onStatic">静态层</button>
-      <label class="anim-fps">
-        帧率
-        <input
-          type="number"
-          min="1"
-          max="60"
-          :value="snap?.fps ?? 12"
-          @change="runAnimation({ op: 'fps', value: Number(($event.target as HTMLInputElement).value) })"
-        />
-      </label>
-      <button type="button" @click="runAnimation({ op: 'playMode', value: 1 })">循环</button>
-      <button type="button" @click="runAnimation({ op: 'playMode', value: 2 })">来回</button>
-      <button type="button" @click="runAnimation({ op: 'playMode', value: 0 })">单次</button>
-      <label class="anim-fps">
-        洋葱透明度
-        <input
-          type="number"
-          min="0"
-          max="100"
-          :value="snap?.onionOpacity ?? 70"
-          @change="runAnimation({ op: 'onionLook', opacity: Number(($event.target as HTMLInputElement).value), blend: snap?.onionBlend ?? false })"
-        />
-      </label>
-      <button type="button" :aria-pressed="snap?.onionBlend ?? false" @click="runAnimation({ op: 'onionLook', opacity: snap?.onionOpacity ?? 70, blend: !(snap?.onionBlend ?? false) })">
-        混合主帧
-      </button>
-      <button type="button" :aria-pressed="snap?.onionOn" @click="runAnimation({ op: 'onionPreview', value: !(snap?.onionOn ?? false) })">
-        洋葱皮
-      </button>
-      <button type="button" @click="onionOpen = !onionOpen">洋葱设置</button>
-      <div v-if="onionOpen" class="anim-onion-pop">
-        <label>前 <input type="number" min="0" max="8" :value="snap?.onionBefore ?? 1" @change="applyOnion(Number(($event.target as HTMLInputElement).value), snap?.onionAfter ?? 1)" /></label>
-        <label>后 <input type="number" min="0" max="8" :value="snap?.onionAfter ?? 1" @change="applyOnion(snap?.onionBefore ?? 1, Number(($event.target as HTMLInputElement).value))" /></label>
+      <div class="anim-bar-head">
+        <div class="anim-timeline-transport">
+          <button type="button" class="anim-bar-action" @click="collapsed = !collapsed">{{ collapsed ? "展开" : "折叠" }}</button>
+          <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
+          <span class="anim-frame-readout">{{ (snap?.current ?? 0) + 1 }} / {{ snap?.frameCount ?? 0 }}</span>
+        </div>
+        <div class="anim-bar-head-end">
+          <button type="button" class="anim-bar-action" :aria-expanded="menu" aria-haspopup="menu" @click="toggleFrameMenu">帧</button>
+          <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
+          <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
+        </div>
       </div>
+      <Transition name="anim-frame-pop">
+        <div v-if="menu && !collapsed" class="anim-frame-menu" role="menu" aria-label="帧操作">
+          <button type="button" role="menuitem" @click="selectAnimationCell(Math.max(0, (snap?.current ?? 0) - 1))">上一帧</button>
+          <button type="button" role="menuitem" @click="selectAnimationCell(Math.min((snap?.frameCount ?? 1) - 1, (snap?.current ?? 0) + 1))">下一帧</button>
+          <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
+          <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
+          <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+          <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
+          <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
+          <button type="button" role="menuitem" @click="menu = false; onHold()">停留</button>
+          <button type="button" role="menuitem" @click="menu = false; onStatic()">{{ activeAnimated ? "静态层" : "动画层" }}</button>
+        </div>
+      </Transition>
+      <AnimationSettings v-if="settingsOpen && !collapsed" />
     </div>
     <div v-if="!collapsed" class="anim-timeline-grid">
       <div class="anim-ruler">
@@ -244,7 +258,7 @@ function applyOnion(before: number, after: number): void {
           type="button"
           class="anim-frame-no"
           :class="{ 'is-current': frame === snap?.current }"
-          @click="selectAnimationCell(frame)"
+          @click="onFrameNo(frame)"
         >
           {{ frame + 1 }}
         </button>

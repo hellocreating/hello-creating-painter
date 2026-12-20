@@ -6229,7 +6229,17 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
   max-height: 33vh;
   overflow: auto;
 }
-.anim-timeline-tools,
+/* Panels open above the desktop timeline, so the section itself must not clip them. */
+.anim-timeline {
+  position: relative;
+  overflow: visible;
+}
+.anim-timeline-tools {
+  position: relative;
+  flex-direction: column;
+  align-items: stretch;
+}
+.anim-timeline-transport { display: flex; align-items: center; gap: 8px; }
 .anim-bar {
   flex-direction: row;
   flex-wrap: wrap;
@@ -6244,7 +6254,7 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
   background: var(--ui-panel-2, #222);
   color: inherit;
 }
-.anim-timeline-grid { display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+.anim-timeline-grid { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow: auto; }
 .anim-ruler,
 .anim-layer-row { display: flex; align-items: center; gap: 2px; }
 .anim-layer-name { width: 88px; flex: 0 0 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
@@ -6301,14 +6311,16 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
 .anim-bar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .anim-bar-head-end { display: flex; gap: 8px; }
 /* Local radius only; do not change the global --ui-radius-control. */
-.anim-bar .anim-bar-action {
+.anim-bar .anim-bar-action,
+.anim-timeline .anim-bar-action {
   border-radius: 999px;
   border-color: color-mix(in srgb, var(--ui-line) 70%, transparent);
   background: var(--ui-panel-glass);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
 }
-.anim-bar .anim-bar-action[aria-expanded="true"] {
+.anim-bar .anim-bar-action[aria-expanded="true"],
+.anim-timeline .anim-bar-action[aria-expanded="true"] {
   background: color-mix(in srgb, var(--ui-panel) 55%, transparent);
 }
 .anim-bar-strip { display: flex; gap: 10px; overflow-x: auto; justify-content: center; padding: 10px 8px 8px; }
@@ -6361,6 +6373,13 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   border-color: color-mix(in srgb, var(--ui-line) 70%, transparent);
 }
 .anim-frame-menu button:disabled { opacity: 0.4; }
+/* Desktop frame menu has more actions than the timeline is wide. */
+.anim-timeline .anim-frame-menu {
+  max-width: calc(100% - 12px);
+  flex-wrap: wrap;
+  justify-content: center;
+  white-space: normal;
+}
 .anim-settings {
   position: absolute;
   right: 0;
@@ -6382,7 +6401,8 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   border-radius: 8px;
   background: var(--ui-panel-2);
 }
-.anim-bar .anim-settings-mode {
+.anim-bar .anim-settings-mode,
+.anim-timeline .anim-settings-mode {
   flex: 1;
   min-height: 32px;
   padding: 0 6px;
@@ -6392,7 +6412,8 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   color: inherit;
   text-align: center;
 }
-.anim-bar .anim-settings-mode.is-on { background: #2f6fed; color: #fff; }
+.anim-bar .anim-settings-mode.is-on,
+.anim-timeline .anim-settings-mode.is-on { background: #2f6fed; color: #fff; }
 .anim-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 .anim-settings-row input[type="range"] { flex: 1; }
 .studio-wrench { position: relative; }
