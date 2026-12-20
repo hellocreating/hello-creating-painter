@@ -2564,10 +2564,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }, 220);
   }
 
-  /** Flips the remembered angle snap and refreshes the drawing-chrome buttons. */
+  /** Flips angle snap, refreshes the buttons, and shows the new state above the canvas midline. */
   function toggleAngleSnap(): void {
     feelSettings.angleSnap = !feelSettings.angleSnap;
     syncAngleSnapButtons();
+    notify(feelSettings.angleSnap ? "锁定角度 · 开" : "锁定角度 · 关", "info", "canvas");
   }
 
   /** Flips hold-to-shape, refreshes the buttons, and shows the new state above the canvas midline. */
