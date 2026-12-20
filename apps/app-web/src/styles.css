@@ -2821,6 +2821,13 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
   pointer-events: none;
 }
 
+/* Stage placement: left stays centered, top is the toast's own top edge. */
+.ui-toast-host.is-canvas {
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, 0);
+}
+
 .ui-toast {
   display: flex;
   align-items: center;

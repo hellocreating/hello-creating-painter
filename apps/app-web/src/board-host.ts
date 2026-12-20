@@ -2559,16 +2559,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }, 220);
   }
 
-  /** Flips the remembered angle snap and refreshes the drawing-chrome buttons. */
+  /** Flips angle snap, refreshes the buttons, and shows the new state at the top of the painting stage. */
   function toggleAngleSnap(): void {
     feelSettings.angleSnap = !feelSettings.angleSnap;
     syncAngleSnapButtons();
+    notify(feelSettings.angleSnap ? "锁定角度 · 开" : "锁定角度 · 关", "info", "canvas");
   }
 
-  /** Flips hold-to-shape and refreshes the drawing-chrome buttons. */
+  /** Flips hold-to-shape, refreshes the buttons, and shows the new state at the top of the painting stage. */
   function toggleQuickShape(): void {
     feelSettings.quickShape = !feelSettings.quickShape;
     syncQuickShapeButtons();
+    notify(feelSettings.quickShape ? "停笔成型 · 开" : "停笔成型 · 关", "info", "canvas");
   }
 
   syncAngleSnapButtons();
