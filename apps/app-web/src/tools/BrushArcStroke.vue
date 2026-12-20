@@ -6,8 +6,8 @@ SPDX-License-Identifier: MPL-2.0
 
 <script setup lang="ts">
 /**
- * Brush preview drawn along one wheel sector. Replaces the brush icon.
- * The stroke follows the ring, light at both ends and heavy in the middle.
+ * Brush preview drawn inside one wheel sector. Replaces the brush icon.
+ * The stroke is an S, light at both ends and heavy in the middle.
  */
 import { computed } from "vue";
 import { brushArcPreview } from "./brush-arc-preview";

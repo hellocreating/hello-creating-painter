@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Arc stroke samples for a brush shown inside a radial-palette sector.
+ * S-stroke samples for a brush shown inside a radial-palette sector.
  *
- * The stroke follows the sector arc. Pressure is light at both ends and
- * heaviest in the middle, and the peak width follows the brush preset.
+ * The stroke is the same S as the brush library card, turned to sit in the
+ * sector. Pressure is light at both ends and heaviest in the middle, and the
+ * peak width follows the brush preset.
  */
 
 /** One stroked piece of the arc, or one spray dot. */
@@ -70,18 +71,35 @@ function pressureAt(t: number): number {
   return Math.sin(Math.max(0, Math.min(1, t)) * Math.PI);
 }
 
-/** SVG arc from one angle to another, clockwise, matching the wheel sectors. */
-function arcPath(cx: number, cy: number, radius: number, start: number, end: number): string {
-  const large = end - start > Math.PI ? 1 : 0;
-  const x1 = cx + radius * Math.cos(start);
-  const y1 = cy + radius * Math.sin(start);
-  const x2 = cx + radius * Math.cos(end);
-  const y2 = cy + radius * Math.sin(end);
-  return `M ${x1} ${y1} A ${radius} ${radius} 0 ${large} 1 ${x2} ${y2}`;
+/** Point on the sector S: along the ring tangent, waving across the ring. */
+function sPoint(
+  cx: number,
+  cy: number,
+  radius: number,
+  mid: number,
+  halfLen: number,
+  amp: number,
+  t: number,
+): { x: number; y: number } {
+  const along = (t - 0.5) * 2 * halfLen;
+  const wave = Math.sin(t * Math.PI * 2) * amp;
+  const tx = -Math.sin(mid);
+  const ty = Math.cos(mid);
+  const rx = Math.cos(mid);
+  const ry = Math.sin(mid);
+  return {
+    x: cx + radius * rx + along * tx + wave * rx,
+    y: cy + radius * ry + along * ty + wave * ry,
+  };
+}
+
+/** Short line between two S samples, used so each piece can carry its own width. */
+function linePath(a: { x: number; y: number }, b: { x: number; y: number }): string {
+  return `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
 }
 
 /**
- * Builds the stroke that replaces a brush icon inside one wheel sector.
+ * Builds the S stroke that replaces a brush icon inside one wheel sector.
  * `ring` is the radial thickness of the sector, used to keep the stroke inside it.
  */
 export function brushArcPreview(
@@ -95,10 +113,10 @@ export function brushArcPreview(
 ): ArcBrushPreview {
   const look = ARC_LOOK[presetId ?? ""] ?? ARC_LOOK["classic/pen"]!;
   const span = Math.max(0.08, end - start);
-  const pad = Math.min(0.1, span * 0.16);
-  const a0 = start + pad;
-  const a1 = end - pad;
-  const peak = Math.min(ring * 0.55, Math.max(5.5, look.base * 1.8));
+  const mid = (start + end) / 2;
+  const peak = Math.min(ring * 0.42, Math.max(4.2, look.base * 1.45));
+  const halfLen = Math.min(radius * span * 0.34, ring * 1.15);
+  const amp = Math.max(3.2, (ring - peak) * 0.28);
   const pieces: ArcStrokePiece[] = [];
   const dots: ArcSprayDot[] = [];
 
@@ -107,11 +125,11 @@ export function brushArcPreview(
     for (let i = 0; i <= count; i += 1) {
       const t = i / count;
       const pressure = pressureAt(t);
-      const angle = a0 + (a1 - a0) * t;
-      const wobble = Math.sin(i * 2.3) * peak * 0.35 * pressure;
+      const point = sPoint(cx, cy, radius, mid, halfLen, amp, t);
+      const scatter = Math.sin(i * 2.3) * peak * 0.28 * pressure;
       dots.push({
-        x: cx + (radius + wobble) * Math.cos(angle),
-        y: cy + (radius + wobble) * Math.sin(angle),
+        x: point.x + Math.cos(mid) * scatter,
+        y: point.y + Math.sin(mid) * scatter,
         r: 0.6 + peak * 0.16 * (0.25 + 0.75 * pressure),
         opacity: look.alpha * (0.2 + 0.8 * pressure),
       });
@@ -119,13 +137,16 @@ export function brushArcPreview(
     return { pieces, dots, blur: 0 };
   }
 
-  const steps = 16;
+  const steps = 20;
   for (let i = 0; i < steps; i += 1) {
     const t0 = i / steps;
     const t1 = (i + 1) / steps;
     const pressure = pressureAt((t0 + t1) / 2);
     pieces.push({
-      d: arcPath(cx, cy, radius, a0 + (a1 - a0) * t0, a0 + (a1 - a0) * t1),
+      d: linePath(
+        sPoint(cx, cy, radius, mid, halfLen, amp, t0),
+        sPoint(cx, cy, radius, mid, halfLen, amp, t1),
+      ),
       width: Math.max(1.1, peak * (0.22 + 0.78 * pressure)),
       opacity: look.alpha * (0.55 + 0.45 * pressure),
     });
