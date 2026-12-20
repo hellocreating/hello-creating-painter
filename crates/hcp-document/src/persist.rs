@@ -4,7 +4,7 @@
 
 //! Compact binary snapshot of a [`Document`](super::Document), including full undo/redo.
 //!
-//! Format `HCPD` v7:
+//! Format `HCPD` v8:
 //! - Dimensions, paper, active layer, `next_id`, `mask_editing`, `current_rev`, `next_rev`.
 //! - Pointer-deduplicated 64×64 sparse-tile RGBA & A8 buffers (tag `4` back-references
 //!   shared `Arc<Vec<u8>>` instances across `layers` and `UndoStep::Structure`, so
@@ -33,8 +33,9 @@ const MAGIC: &[u8; 4] = b"HCPD";
 /// - 5: layer attribute flags (alpha_lock, clipping, reference, tag_color) + extended blend modes.
 /// - 6: `current_rev`/`next_rev` cursor + deduplicated CoW buffer pool + sparse 64x64 tile undo steps.
 /// - 7: optional animation block after undo/redo (frames, cels, holds, static layers).
-/// All earlier versions (1..=6) still decode cleanly.
-const VERSION: u8 = 7;
+/// - 8: animation play mode, onion opacity, and onion blend.
+/// All earlier versions (1..=7) still decode cleanly.
+const VERSION: u8 = 8;
 /// Edge length (in pixels) of one sparse tile in `HCPD` v4+.
 const SPARSE_TILE: u32 = 64;
 /// Maximum persisted undo/redo depth (matches in-memory safety ceiling so normal works keep all steps).
@@ -100,7 +101,7 @@ fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     out
 }
 
-/// Replaces `doc` with the contents of an `HCPD` v1–v7 blob.
+/// Replaces `doc` with the contents of an `HCPD` v1–v8 blob.
 pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if doc.live.is_some() {
         return Err("stroke open");
@@ -112,7 +113,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if !(1..=7).contains(&version) {
+    if !(1..=8).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -152,7 +153,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     let undo = read_steps(&mut cur, width, height, version, &mut pool)?;
     let redo = read_steps(&mut cur, width, height, version, &mut pool)?;
     let animation = if version >= 7 {
-        read_animation(&mut cur, &mut layers, width, height)?
+        read_animation(&mut cur, &mut layers, width, height, version)?
     } else {
         None
     };
@@ -565,7 +566,7 @@ fn read_step(
                 return Err("bad structure active");
             }
             let animation = if version >= 7 {
-                read_animation(cur, &mut layers, width, height)?
+                read_animation(cur, &mut layers, width, height, version)?
             } else {
                 None
             };
@@ -1062,6 +1063,9 @@ fn write_animation_parts(
     out.push(anim.onion_after);
     out.extend_from_slice(&anim.onion_prev);
     out.extend_from_slice(&anim.onion_next);
+    out.push(anim.play_mode.min(2));
+    out.push(anim.onion_opacity.min(100));
+    out.push(u8::from(anim.onion_blend));
     write_u32(out, layers.len() as u32);
     let px = layers
         .first()
@@ -1102,6 +1106,7 @@ fn read_animation(
     layers: &mut [Layer],
     width: u32,
     height: u32,
+    version: u8,
 ) -> Result<Option<crate::document::AnimationState>, &'static str> {
     if cur.read_u8()? == 0 {
         return Ok(None);
@@ -1118,6 +1123,18 @@ fn read_animation(
     let mut onion_next = [0u8; 3];
     cur.read_exact(&mut onion_prev)?;
     cur.read_exact(&mut onion_next)?;
+    let (play_mode, onion_opacity, onion_blend) = if version >= 8 {
+        let play_mode = cur.read_u8()?;
+        let onion_opacity = cur.read_u8()?;
+        let onion_blend = cur.read_u8()? != 0;
+        if play_mode > 2 || onion_opacity > 100 {
+            return Err("bad animation");
+        }
+        (play_mode, onion_opacity, onion_blend)
+    } else {
+        (if looping { 1 } else { 0 }, 70, false)
+    };
+    let looping = play_mode != 0;
     let layer_count = cur.read_u32()? as usize;
     if layer_count != layers.len() || frame_count == 0 || frame_count > 240 || current >= frame_count {
         return Err("bad animation");
@@ -1152,12 +1169,15 @@ fn read_animation(
         current,
         fps: fps.clamp(1, 60),
         looping,
+        play_mode,
         play_start,
         play_end,
         onion_before,
         onion_after,
         onion_prev,
         onion_next,
+        onion_opacity,
+        onion_blend,
     }))
 }
 

@@ -80,6 +80,28 @@ pub fn next_play_frame(current: u32, start: u32, end: u32, looping: bool) -> Opt
     }
 }
 
+/// Next ping-pong frame and the direction to keep after that step.
+/// `forward` is true while the playhead is moving toward `end`.
+/// A one-frame span stays on that frame.
+pub fn next_pingpong_frame(current: u32, start: u32, end: u32, forward: bool) -> (u32, bool) {
+    let start = start.min(end);
+    let end = end.max(start);
+    if start == end {
+        return (start, forward);
+    }
+    if forward {
+        if current < end {
+            (current + 1, true)
+        } else {
+            (end.saturating_sub(1).max(start), false)
+        }
+    } else if current > start {
+        (current - 1, false)
+    } else {
+        ((start + 1).min(end), true)
+    }
+}
+
 /// Inclusive playback span, clamped to the document.
 pub fn clamp_range(start: u32, end: u32, frame_count: u32) -> (u32, u32) {
     if frame_count == 0 {
@@ -118,5 +140,12 @@ mod tests {
         assert_eq!(next_play_frame(1, 0, 2, true), Some(2));
         assert_eq!(next_play_frame(2, 0, 2, true), Some(0));
         assert_eq!(next_play_frame(2, 0, 2, false), None);
+    }
+
+    #[test]
+    fn pingpong_turns_around_at_both_ends() {
+        assert_eq!(next_pingpong_frame(0, 0, 2, true), (1, true));
+        assert_eq!(next_pingpong_frame(2, 0, 2, true), (1, false));
+        assert_eq!(next_pingpong_frame(0, 0, 2, false), (1, true));
     }
 }

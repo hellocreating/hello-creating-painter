@@ -1769,6 +1769,12 @@ impl Session {
             ),
             "fps" => self.document.set_fps(command.get("value").and_then(Value::as_u64).unwrap_or(12) as u32),
             "loop" => self.document.set_looping(command.get("value").and_then(Value::as_bool).unwrap_or(true)),
+            "enable" => self.document.enable_animation(),
+            "playMode" => self.document.set_play_mode(command.get("value").and_then(Value::as_u64).unwrap_or(1) as u8),
+            "onionLook" => self.document.set_onion_look(
+                command.get("opacity").and_then(Value::as_u64).unwrap_or(70) as u8,
+                command.get("blend").and_then(Value::as_bool).unwrap_or(false),
+            ),
             "onion" => self.document.set_onion(
                 command.get("before").and_then(Value::as_u64).unwrap_or(1) as u8,
                 command.get("after").and_then(Value::as_u64).unwrap_or(1) as u8,
@@ -1824,6 +1830,9 @@ impl Session {
             "current": anim.current,
             "fps": anim.fps,
             "looping": anim.looping,
+            "playMode": anim.play_mode,
+            "onionOpacity": anim.onion_opacity,
+            "onionBlend": anim.onion_blend,
             "playStart": anim.play_start,
             "playEnd": anim.play_end,
             "onionBefore": anim.onion_before,

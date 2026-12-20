@@ -23,6 +23,9 @@ export type AnimationSnapshot = {
   current: number;
   fps: number;
   looping: boolean;
+  playMode: number;
+  onionOpacity: number;
+  onionBlend: boolean;
   onionBefore: number;
   onionAfter: number;
   onionPrev: number[];
@@ -47,6 +50,10 @@ let snapshot: AnimationSnapshot | null = null;
 let playing = false;
 let playRaf = 0;
 let lastTick = 0;
+/** Ping-pong direction. True while the playhead moves toward the last frame. */
+let playForward = true;
+/** Mobile frame strip visibility. View state, not saved with the document. */
+let frameStripVisible = true;
 
 /** True while playback should ignore brush strokes. */
 export function animationPlaybackBlocksPaint(): boolean {
@@ -93,6 +100,7 @@ export async function runAnimation(body: object): Promise<void> {
   emit();
   const op = "op" in body ? String((body as { op?: string }).op ?? "") : "";
   if (op && op !== "query" && op !== "frame" && op !== "onionPreview") editListener?.();
+  if (op === "enable") frameStripVisible = true;
 }
 
 /** Selects a frame and, when given, the layer under the clicked cell. */
@@ -110,9 +118,28 @@ export function toggleAnimationPlayback(): void {
   }
   if (!snapshot?.animation) return;
   playing = true;
+  playForward = true;
   lastTick = performance.now();
   emit();
   playRaf = requestAnimationFrame(tickPlayback);
+}
+
+/** Turns the open still painting into a one-frame animation. */
+export async function enableAnimation(): Promise<boolean> {
+  if (!engine || snapshot?.animation) return false;
+  await runAnimation({ op: "enable" });
+  return Boolean(snapshot?.animation);
+}
+
+/** Whether the mobile frame strip is shown. */
+export function animationFrameStripVisible(): boolean {
+  return frameStripVisible;
+}
+
+/** Shows or hides the mobile frame strip without changing the document. */
+export function setAnimationFrameStripVisible(visible: boolean): void {
+  frameStripVisible = visible;
+  emit();
 }
 
 /** Stops playback without changing the frame. */
@@ -156,25 +183,43 @@ function tickPlayback(now: number): void {
   const step = 1000 / Math.max(1, snapshot.fps);
   if (now - lastTick >= step) {
     lastTick = now;
-    const next = snapshot.current + 1;
     const end = snapshot.frameCount - 1;
-    if (next > end) {
-      if (!snapshot.looping) {
+    const mode = snapshot.playMode ?? (snapshot.looping ? 1 : 0);
+    if (mode === 2) {
+      const next = nextPingpong(snapshot.current, end, playForward);
+      playForward = next.forward;
+      void runAnimation({ op: "frame", frame: next.frame });
+    } else if (snapshot.current >= end) {
+      if (mode === 0) {
         stopAnimationPlayback();
         return;
       }
       void runAnimation({ op: "frame", frame: 0 });
     } else {
-      void runAnimation({ op: "frame", frame: next });
+      void runAnimation({ op: "frame", frame: snapshot.current + 1 });
     }
   }
   playRaf = requestAnimationFrame(tickPlayback);
+}
+
+/** Next ping-pong frame. A single-frame document stays on frame 0. */
+function nextPingpong(current: number, end: number, forward: boolean): { frame: number; forward: boolean } {
+  if (end <= 0) return { frame: 0, forward };
+  if (forward) {
+    if (current < end) return { frame: current + 1, forward: true };
+    return { frame: Math.max(0, end - 1), forward: false };
+  }
+  if (current > 0) return { frame: current - 1, forward: false };
+  return { frame: Math.min(end, 1), forward: true };
 }
 
 function parseSnapshot(raw: string): AnimationSnapshot | null {
   try {
     const value = JSON.parse(raw) as AnimationSnapshot;
     if (!value || value.animation !== true) return null;
+    value.playMode = value.playMode ?? (value.looping ? 1 : 0);
+    value.onionOpacity = value.onionOpacity ?? 70;
+    value.onionBlend = Boolean(value.onionBlend);
     return value;
   } catch {
     return null;

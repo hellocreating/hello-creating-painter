@@ -129,8 +129,21 @@ function applyOnion(before: number, after: number): void {
           @change="runAnimation({ op: 'fps', value: Number(($event.target as HTMLInputElement).value) })"
         />
       </label>
-      <button type="button" @click="runAnimation({ op: 'loop', value: !(snap?.looping ?? true) })">
-        {{ snap?.looping ? "循环" : "播一次" }}
+      <button type="button" @click="runAnimation({ op: 'playMode', value: 1 })">循环</button>
+      <button type="button" @click="runAnimation({ op: 'playMode', value: 2 })">来回</button>
+      <button type="button" @click="runAnimation({ op: 'playMode', value: 0 })">单次</button>
+      <label class="anim-fps">
+        洋葱透明度
+        <input
+          type="number"
+          min="0"
+          max="100"
+          :value="snap?.onionOpacity ?? 70"
+          @change="runAnimation({ op: 'onionLook', opacity: Number(($event.target as HTMLInputElement).value), blend: snap?.onionBlend ?? false })"
+        />
+      </label>
+      <button type="button" :aria-pressed="snap?.onionBlend ?? false" @click="runAnimation({ op: 'onionLook', opacity: snap?.onionOpacity ?? 70, blend: !(snap?.onionBlend ?? false) })">
+        混合主帧
       </button>
       <button type="button" :aria-pressed="snap?.onionOn" @click="runAnimation({ op: 'onionPreview', value: !(snap?.onionOn ?? false) })">
         洋葱皮

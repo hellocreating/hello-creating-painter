@@ -6,11 +6,13 @@ SPDX-License-Identifier: MPL-2.0
 
 <script setup lang="ts">
 /**
- * Mobile animation bar: composited thumbnails, playback, and a frame menu.
- * Shown only for float chrome on an animation document.
+ * Mobile animation bar: play on the left, settings and add-frame on the right,
+ * frame thumbnails in the middle. Settings open as a sheet above the bar.
  */
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import AnimationSettings from "./AnimationSettings.vue";
 import {
+  animationFrameStripVisible,
   animationPlaying,
   animationSnapshot,
   animationThumbUrl,
@@ -23,9 +25,9 @@ import {
 
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 const playing = ref(animationPlaying());
-const collapsed = ref(false);
+const stripVisible = ref(animationFrameStripVisible());
+const settingsOpen = ref(false);
 const menu = ref(false);
-const onionOpen = ref(false);
 const thumbs = ref<string[]>([]);
 const strip = ref<HTMLElement | null>(null);
 let pressTimer = 0;
@@ -35,6 +37,7 @@ onMounted(() => {
   stopListen = onAnimationChange(() => {
     snap.value = animationSnapshot();
     playing.value = animationPlaying();
+    stripVisible.value = animationFrameStripVisible();
   });
   void reloadThumbs();
 });
@@ -82,6 +85,7 @@ function onPressStart(frame: number): void {
   }, 450);
 }
 
+/** Cancels a pending long-press menu. */
 function onPressEnd(): void {
   window.clearTimeout(pressTimer);
 }
@@ -102,39 +106,36 @@ function setHold(): void {
 </script>
 
 <template>
-  <section v-if="snap?.animation" class="anim-bar" :class="{ 'is-collapsed': collapsed }" aria-label="动画条">
-    <button type="button" class="anim-bar-fold" @click="collapsed = !collapsed">{{ collapsed ? "动画" : "收起" }}</button>
-    <template v-if="!collapsed">
+  <section v-if="snap?.animation && stripVisible" class="anim-bar" aria-label="动画条">
+    <div class="anim-bar-head">
       <button type="button" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
-      <div ref="strip" class="anim-bar-strip">
-        <button
-          v-for="(thumb, frame) in thumbs"
-          :key="frame"
-          type="button"
-          class="anim-thumb"
-          :class="{ 'is-current': frame === snap?.current }"
-          @click="onThumb(frame)"
-          @pointerdown="onPressStart(frame)"
-          @pointerup="onPressEnd"
-          @pointercancel="onPressEnd"
-        >
-          <img v-if="thumb" :src="thumb" alt="" />
-          <span v-else>{{ frame + 1 }}</span>
-        </button>
+      <div class="anim-bar-head-end">
+        <button type="button" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen">设置</button>
+        <button type="button" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
       </div>
-      <button type="button" @click="runAnimation({ op: 'duplicate' })">加帧</button>
-      <button type="button" @click="runAnimation({ op: 'blank' })">空白</button>
-      <button type="button" :aria-pressed="snap?.onionOn" @click="runAnimation({ op: 'onionPreview', value: !(snap?.onionOn ?? false) })">洋葱皮</button>
-      <button type="button" @click="onionOpen = !onionOpen">范围</button>
-      <div v-if="onionOpen" class="anim-onion-pop">
-        <label>前 <input type="number" min="0" max="8" :value="snap?.onionBefore ?? 1" @change="runAnimation({ op: 'onion', before: Number(($event.target as HTMLInputElement).value), after: snap?.onionAfter ?? 1, prev: snap?.onionPrev, next: snap?.onionNext })" /></label>
-        <label>后 <input type="number" min="0" max="8" :value="snap?.onionAfter ?? 1" @change="runAnimation({ op: 'onion', before: snap?.onionBefore ?? 1, after: Number(($event.target as HTMLInputElement).value), prev: snap?.onionPrev, next: snap?.onionNext })" /></label>
-      </div>
-      <div v-if="menu" class="anim-frame-menu">
-        <button type="button" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
-        <button type="button" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
-        <button type="button" @click="setHold">停留</button>
-      </div>
-    </template>
+    </div>
+    <div ref="strip" class="anim-bar-strip">
+      <button
+        v-for="(thumb, frame) in thumbs"
+        :key="frame"
+        type="button"
+        class="anim-thumb"
+        :class="{ 'is-current': frame === snap?.current }"
+        @click="onThumb(frame)"
+        @pointerdown="onPressStart(frame)"
+        @pointerup="onPressEnd"
+        @pointercancel="onPressEnd"
+      >
+        <img v-if="thumb" :src="thumb" alt="" />
+        <span v-else>{{ frame + 1 }}</span>
+      </button>
+    </div>
+    <div v-if="menu" class="anim-frame-menu">
+      <button type="button" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+      <button type="button" @click="menu = false; runAnimation({ op: 'blank' })">空白</button>
+      <button type="button" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
+      <button type="button" @click="setHold">停留</button>
+    </div>
+    <AnimationSettings v-if="settingsOpen" />
   </section>
 </template>
