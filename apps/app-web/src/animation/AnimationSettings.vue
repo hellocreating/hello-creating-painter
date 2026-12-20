@@ -92,15 +92,17 @@ function setOnionPreview(on: boolean): void {
 <template>
   <div v-if="snap?.animation" class="anim-settings" role="dialog" aria-label="动画设置">
     <h2>设置</h2>
-    <button type="button" class="anim-settings-mode" :class="{ 'is-on': (snap.playMode ?? 1) === 1 }" @click="setPlayMode(1)">
-      循环
-    </button>
-    <button type="button" class="anim-settings-mode" :class="{ 'is-on': snap.playMode === 2 }" @click="setPlayMode(2)">
-      来回
-    </button>
-    <button type="button" class="anim-settings-mode" :class="{ 'is-on': snap.playMode === 0 }" @click="setPlayMode(0)">
-      单次
-    </button>
+    <div class="anim-settings-modes" role="radiogroup" aria-label="播放方式">
+      <button type="button" role="radio" class="anim-settings-mode" :aria-checked="(snap.playMode ?? 1) === 1" :class="{ 'is-on': (snap.playMode ?? 1) === 1 }" @click="setPlayMode(1)">
+        循环
+      </button>
+      <button type="button" role="radio" class="anim-settings-mode" :aria-checked="snap.playMode === 2" :class="{ 'is-on': snap.playMode === 2 }" @click="setPlayMode(2)">
+        来回
+      </button>
+      <button type="button" role="radio" class="anim-settings-mode" :aria-checked="snap.playMode === 0" :class="{ 'is-on': snap.playMode === 0 }" @click="setPlayMode(0)">
+        单次
+      </button>
+    </div>
     <label class="anim-settings-row">
       <span>帧/秒</span>
       <input type="range" min="1" max="60" :value="snap.fps" @input="setFps(Number(($event.target as HTMLInputElement).value))" />
