@@ -114,10 +114,10 @@ function setHold(): void {
   <Transition name="anim-bar-pop">
   <section v-if="snap?.animation && stripVisible" class="anim-bar" aria-label="动画条">
     <div class="anim-bar-head">
-      <button type="button" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
+      <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
       <div class="anim-bar-head-end">
-        <button type="button" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen">设置</button>
-        <button type="button" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
+        <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen">设置</button>
+        <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
       </div>
     </div>
     <div ref="strip" class="anim-bar-strip">
