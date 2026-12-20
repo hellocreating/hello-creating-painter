@@ -39,6 +39,8 @@ export type AnimationEngine = {
   animationCommand(body: object): Promise<string>;
   frameThumbAt(frame: number, maxSize: number): Promise<Uint8Array>;
   setActiveLayer(id: string): void;
+  /** Waits until the worker has applied the layer command. Missing on engines that select synchronously. */
+  applyLayer?(body: { op: string; id: string }): Promise<unknown>;
 };
 
 type Listener = () => void;
@@ -106,7 +108,11 @@ export async function runAnimation(body: object): Promise<void> {
 /** Selects a frame and, when given, the layer under the clicked cell. */
 export async function selectAnimationCell(frame: number, layerId?: string): Promise<void> {
   stopAnimationPlayback();
-  if (layerId && engine) engine.setActiveLayer(layerId);
+  if (layerId && engine) {
+    // The worker applies layer commands after this call returns. Wait, or the frame query still reports the previous layer.
+    if (engine.applyLayer) await engine.applyLayer({ op: "active", id: layerId });
+    else engine.setActiveLayer(layerId);
+  }
   await runAnimation({ op: "frame", frame });
 }
 
