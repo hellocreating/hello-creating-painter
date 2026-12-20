@@ -23,18 +23,12 @@ import {
   type AnimationSnapshot,
 } from "./animation-state";
 
-const HEIGHT_KEY = "hcp-anim-timeline-height";
-
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 const playing = ref(animationPlaying());
 const settingsOpen = ref(false);
 const menu = ref(false);
 const drag = ref<{ id: string; from: number } | null>(null);
-const timelineEl = ref<HTMLElement | null>(null);
-const timelineHeight = ref<number | null>(readTimelineHeight());
 const thumbs = ref<Record<string, string>>({});
-let resizeDrag: { startY: number; startH: number } | null = null;
-let fitRaf = 0;
 let thumbGen = 0;
 
 const frames = computed(() => Array.from({ length: snap.value?.frameCount ?? 0 }, (_, index) => index));
@@ -54,8 +48,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopListen?.();
-  stopTimelineResize();
-  if (fitRaf) cancelAnimationFrame(fitRaf);
 });
 
 /** Reloads each animated layer's own drawing for the timeline cells. A newer reload drops an older one. */
@@ -72,65 +64,6 @@ async function reloadThumbs(): Promise<void> {
   }
   if (gen !== thumbGen) return;
   thumbs.value = next;
-}
-
-/** Last desktop timeline height, or null before the user resizes it. */
-function readTimelineHeight(): number | null {
-  const raw = Number(window.localStorage.getItem(HEIGHT_KEY));
-  return Number.isFinite(raw) && raw >= 72 ? raw : null;
-}
-
-/** Keeps the timeline tall enough for its tools and short enough to leave the canvas visible. */
-function clampTimelineHeight(next: number): number {
-  const column = timelineEl.value?.parentElement;
-  const room = column?.clientHeight ?? window.innerHeight;
-  const max = Math.max(96, Math.round(room * 0.7));
-  return Math.min(max, Math.max(72, Math.round(next)));
-}
-
-/** Asks the board to refit the canvas after the timeline changes the stage height. */
-function refitStage(): void {
-  if (fitRaf) return;
-  fitRaf = requestAnimationFrame(() => {
-    fitRaf = 0;
-    window.dispatchEvent(new Event("resize"));
-  });
-}
-
-/** Starts a height drag from the top edge of the desktop timeline. */
-function onTimelineResizeDown(event: PointerEvent): void {
-  if (!timelineEl.value) return;
-  resizeDrag = {
-    startY: event.clientY,
-    startH: timelineEl.value.getBoundingClientRect().height,
-  };
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-  window.addEventListener("pointermove", onTimelineResizeMove);
-  window.addEventListener("pointerup", onTimelineResizeUp);
-  window.addEventListener("pointercancel", onTimelineResizeUp);
-}
-
-/** Updates the timeline height while the top edge is dragged. */
-function onTimelineResizeMove(event: PointerEvent): void {
-  if (!resizeDrag) return;
-  timelineHeight.value = clampTimelineHeight(resizeDrag.startH + (resizeDrag.startY - event.clientY));
-  refitStage();
-}
-
-/** Ends the height drag and remembers the chosen height. */
-function onTimelineResizeUp(): void {
-  if (!resizeDrag) return;
-  resizeDrag = null;
-  stopTimelineResize();
-  if (timelineHeight.value != null) window.localStorage.setItem(HEIGHT_KEY, String(timelineHeight.value));
-  refitStage();
-}
-
-/** Drops the window listeners used by a timeline height drag. */
-function stopTimelineResize(): void {
-  window.removeEventListener("pointermove", onTimelineResizeMove);
-  window.removeEventListener("pointerup", onTimelineResizeUp);
-  window.removeEventListener("pointercancel", onTimelineResizeUp);
 }
 
 /** Cell kind for one layer on one frame. */
@@ -231,18 +164,9 @@ const activeAnimated = computed(() => {
 <template>
   <section
     v-if="snap?.animation"
-    ref="timelineEl"
     class="anim-timeline"
-    :class="{ 'is-sized': timelineHeight != null }"
-    :style="timelineHeight != null ? { height: `${timelineHeight}px` } : undefined"
     aria-label="动画时间轴"
   >
-    <button
-      type="button"
-      class="anim-timeline-resize"
-      aria-label="调整时间轴高度"
-      @pointerdown="onTimelineResizeDown"
-    ></button>
     <div class="anim-timeline-tools">
       <div class="anim-bar-head">
         <div class="anim-timeline-transport">
