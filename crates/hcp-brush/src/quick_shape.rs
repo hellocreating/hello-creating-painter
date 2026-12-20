@@ -54,9 +54,10 @@ pub enum QuickShape {
 
 /// Classifies `points` as a line, arc, polyline, triangle, rectangle, quad, or ellipse.
 ///
-/// Open strokes prefer a straight line, then a polyline with clear corners, then
-/// a smooth arc. Closed strokes prefer a triangle, then a rectangle, then a
-/// general quad, then an ellipse. Scribbles return `None`.
+/// Open strokes prefer a straight line, then a smooth arc when no corner is
+/// clear, and only then a polyline. Closed strokes prefer an ellipse when the
+/// loop is round and has no hard corner, and only then a triangle, rectangle,
+/// or quad. Scribbles return `None`.
 /// `snap_angle` only pulls a nearly axis-aligned or 45° result onto that angle.
 pub fn recognize(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
     let cleaned = dedup(points, 0.6);
@@ -73,10 +74,20 @@ pub fn recognize(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
         if let Some(line) = fit_line(&cleaned, snap_angle) {
             return Some(line);
         }
+        if !open_has_hard_corner(&cleaned) {
+            if let Some(arc) = fit_arc(&cleaned, snap_angle) {
+                return Some(arc);
+            }
+        }
         if let Some(poly) = fit_polyline(&cleaned) {
             return Some(poly);
         }
         return fit_arc(&cleaned, snap_angle);
+    }
+    if !closed_has_hard_corner(&cleaned) {
+        if let Some(ellipse) = fit_ellipse(&cleaned, snap_angle) {
+            return Some(ellipse);
+        }
     }
     if let Some(triangle) = fit_triangle(&cleaned, snap_angle) {
         return Some(triangle);
@@ -88,6 +99,36 @@ pub fn recognize(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
         return Some(quad);
     }
     fit_ellipse(&cleaned, snap_angle)
+}
+
+/// True when an open stroke has at least one clear fold after simplification.
+fn open_has_hard_corner(points: &[QPoint]) -> bool {
+    let length = path_length(points);
+    let simple = rdp(points, (length * 0.03).max(3.2));
+    simple.windows(3).any(|triple| turn_amount(triple[0], triple[1], triple[2]) >= 0.62)
+}
+
+/// True when a closed loop still shows a real corner after simplification.
+fn closed_has_hard_corner(points: &[QPoint]) -> bool {
+    let diag = bbox_diag(points).max(1.0);
+    let mut loop_pts = points.to_vec();
+    if let Some(last) = loop_pts.last().copied() {
+        if loop_pts.len() >= 2 && loop_pts[0].dist(last) < diag * 0.12 {
+            loop_pts.pop();
+        }
+    }
+    if loop_pts.len() < 3 {
+        return false;
+    }
+    let simple = rdp_closed(&loop_pts, (diag * 0.045).max(2.5));
+    if simple.len() < 3 {
+        return false;
+    }
+    (0..simple.len()).any(|i| {
+        let prev = simple[(i + simple.len() - 1) % simple.len()];
+        let next = simple[(i + 1) % simple.len()];
+        turn_amount(prev, simple[i], next) >= 0.62
+    })
 }
 
 /// Samples `shape` at roughly `spacing` pixels along its outline.
@@ -1614,6 +1655,30 @@ mod tests {
             .collect()
     }
 
+    /// Open circular bend from 210° to 330°, shallow enough to have no fold.
+    fn shallow_bend_points() -> Vec<QPoint> {
+        (0..25)
+            .map(|i| {
+                let t = (210.0 + i as f32 * 5.0).to_radians();
+                QPoint::new(70.0 + 42.0 * t.cos(), 78.0 + 42.0 * t.sin())
+            })
+            .collect()
+    }
+
+    /// Closed oval with a hand-drawn wobble, still without hard corners.
+    fn wobbly_loop_points() -> Vec<QPoint> {
+        (0..56)
+            .map(|i| {
+                let t = i as f32 / 56.0 * std::f32::consts::TAU;
+                let wobble = if i % 2 == 0 { 1.4 } else { -1.1 };
+                QPoint::new(
+                    80.0 + t.cos() * 36.0 + wobble,
+                    80.0 + t.sin() * 22.0 - wobble * 0.4,
+                )
+            })
+            .collect()
+    }
+
     /// Open L made of two long segments.
     fn polyline_points() -> Vec<QPoint> {
         let mut out = Vec::new();
@@ -1750,6 +1815,18 @@ mod tests {
     fn open_bend_is_an_arc() {
         let shape = recognize(&arc_points(), false).expect("arc");
         assert!(matches!(shape, QuickShape::Arc { .. }), "{shape:?}");
+    }
+
+    #[test]
+    fn shallow_open_bend_prefers_an_arc() {
+        let shape = recognize(&shallow_bend_points(), false).expect("arc");
+        assert!(matches!(shape, QuickShape::Arc { .. }), "{shape:?}");
+    }
+
+    #[test]
+    fn wobbly_closed_loop_prefers_an_ellipse() {
+        let shape = recognize(&wobbly_loop_points(), false).expect("ellipse");
+        assert!(matches!(shape, QuickShape::Ellipse { .. }), "{shape:?}");
     }
 
     #[test]

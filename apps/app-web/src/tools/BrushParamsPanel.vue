@@ -492,8 +492,8 @@ onBeforeUnmount(() => {
                 v-model.number="feel.quickShapeHoldMs"
                 type="range"
                 class="brush-params-slider"
-                min="200"
-                max="1200"
+                min="100"
+                max="1500"
                 step="10"
                 aria-label="停笔毫秒"
               />

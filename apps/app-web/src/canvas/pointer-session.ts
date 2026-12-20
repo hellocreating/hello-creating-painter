@@ -44,6 +44,12 @@ const HOLD_PICK_MS = 700;
 const HOLD_PICK_SLOP = 4;
 /** Tighter slop for stylus tips so short strokes start with minimal deadzone. */
 const HOLD_PICK_SLOP_PEN = 2;
+/** Stillness for QuickShape, looser than the eyedropper so a jittery tip can pause. */
+const HOLD_SHAPE_SLOP_MOUSE = 6;
+/** Pen and finger pause tolerance, in CSS pixels. */
+const HOLD_SHAPE_SLOP_PEN = 9;
+/** After a snap, travel this far in CSS pixels before the shape scales or rotates. */
+const QUICK_DRAG_UNLOCK_PX = 9;
 /** A drag smaller than this on either side stays a click-to-zoom. */
 const ZOOM_MARQUEE_MIN_PX = 8;
 /**
@@ -158,11 +164,19 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let quickBuffered: PointerSample[] = [];
   /** Pointer-up arrived while the hold request was still in flight. */
   let quickRelease: PointerSample | null = null;
-  /** Mouse holds snap to a regular form; touch and pen keep the drawn proportions. */
+  /** Pointer type of the stroke that may snap, used only for hold slop. */
   let quickPointerType = "mouse";
-  /** True after the locked shape has been dragged. */
+  /** True after the locked shape has been dragged past the unlock distance. */
   let quickDragged = false;
-  /** True while a second finger asks for 15° rotation. */
+  /** Screen point where the stroke snapped, used to ignore lock-in jitter. */
+  let quickSnapX = 0;
+  let quickSnapY = 0;
+  /** Latest screen point of the shaped stroke. */
+  let quickClientX = 0;
+  let quickClientY = 0;
+  /** True while Shift is held, so a snap that happens under Shift can perfect. */
+  let quickShiftHeld = false;
+  /** True while a second finger or Shift asks for 15° rotation. */
   let quickMagnet = false;
   /** True after pen-up left the shaped stroke open for editing. */
   let quickPending = false;
@@ -171,7 +185,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   const stopAngleSnapWatch = watch(
     () => feelSettings.angleSnap,
     () => {
-      if (!quickShaped || !quickLastSample) return;
+      if (!quickShaped || !quickDragged || !quickLastSample) return;
       engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap, quickMagnet);
     },
   );
@@ -359,6 +373,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     quickRelease = null;
     quickDragged = false;
     quickMagnet = false;
+    quickSnapX = 0;
+    quickSnapY = 0;
   }
 
   /** Ends a shaped stroke that stayed open after pen-up. */
@@ -387,14 +403,21 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     deps.onQuickShapePending?.();
   }
 
+  /** CSS-pixel pause slop: pen and finger stay looser than the mouse. */
+  function quickHoldSlop(pointerType: string): number {
+    return pointerType === "pen" || pointerType === "touch" ? HOLD_SHAPE_SLOP_PEN : HOLD_SHAPE_SLOP_MOUSE;
+  }
+
   /**
-   * Restarts the hold clock after the stroke has moved past the eyedropper slop.
-   * A still press that never drew stays on the long-press eyedropper instead.
+   * Restarts the QuickShape hold clock only after the stroke has left the
+   * eyedropper slop. Jitter inside the shape slop keeps the same timer.
    */
   function armQuickHold(event: PointerEvent): void {
     if (!feelSettings.quickShape || !quickMoved || quickShaped || quickHoldPending) return;
     if (!LONG_PRESS_PICK_TOOLS.has(engine.getParams().tool)) return;
-    const slop = event.pointerType === "pen" ? HOLD_PICK_SLOP_PEN : HOLD_PICK_SLOP;
+    quickClientX = event.clientX;
+    quickClientY = event.clientY;
+    const slop = quickHoldSlop(event.pointerType || quickPointerType);
     const moved = Math.hypot(event.clientX - quickStillX, event.clientY - quickStillY);
     if (moved >= slop || quickHoldTimer === 0) {
       quickStillX = event.clientX;
@@ -407,13 +430,17 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
   }
 
-  /** Asks the core to recognize the paused stroke. Failure keeps freehand drawing. */
+  /**
+   * Asks the core to recognize the paused stroke and keep the drawn proportions.
+   * Failure keeps freehand drawing. A successful snap stays locked until the
+   * pointer travels past the unlock distance.
+   */
   async function tryQuickHold(): Promise<void> {
     if (!drawing || quickShaped || !engine.quickShapeHold) return;
     quickHoldPending = true;
     let ok = false;
     try {
-      ok = Boolean(await engine.quickShapeHold(feelSettings.angleSnap, quickPointerType === "mouse"));
+      ok = Boolean(await engine.quickShapeHold(feelSettings.angleSnap, false));
     } finally {
       quickHoldPending = false;
     }
@@ -421,9 +448,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     quickBuffered = [];
     if (ok && (drawing || quickRelease)) {
       quickShaped = true;
-      const tip = quickRelease ?? quickLastSample;
-      if (tip && quickRelease == null) {
-        engine.quickShapeDrag?.(tip, feelSettings.angleSnap, quickMagnet);
+      quickDragged = false;
+      quickSnapX = quickClientX;
+      quickSnapY = quickClientY;
+      if (quickShiftHeld && quickRelease == null) {
+        engine.quickShapePerfect?.();
       }
     } else if (drawing) {
       for (const sample of buffered) engine.addSample(sample);
@@ -675,8 +704,46 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     endSizeDrag(true);
   }
 
-  /** Window blur ends a live size drag the same way releasing Shift does. */
+  /**
+   * While a snapped shape is still held, Shift perfects the proportions or,
+   * after a drag has started, snaps rotation to 15°.
+   */
+  function onQuickShiftKeyDown(event: KeyboardEvent): void {
+    if (event.key !== "Shift") return;
+    quickShiftHeld = true;
+    if (event.repeat || !quickShaped) return;
+    if (!quickDragged) {
+      engine.quickShapePerfect?.();
+      return;
+    }
+    quickMagnet = true;
+    if (quickLastSample) {
+      engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap, quickMagnet);
+    }
+  }
+
+  /** Releasing Shift drops the 15° magnet; later drags stay free unless Shift returns. */
+  function onQuickShiftKeyUp(event: KeyboardEvent): void {
+    if (event.key !== "Shift") return;
+    quickShiftHeld = false;
+    if (!quickMagnet) return;
+    quickMagnet = false;
+    if (quickShaped && quickDragged && quickLastSample) {
+      engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap, false);
+    }
+  }
+
+  /** Window blur ends a live size drag and drops a held Shift magnet. */
   function onSizeDragBlur(): void {
+    if (quickShiftHeld) {
+      quickShiftHeld = false;
+      if (quickMagnet) {
+        quickMagnet = false;
+        if (quickShaped && quickDragged && quickLastSample) {
+          engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap, false);
+        }
+      }
+    }
     if (!sizeDrag) return;
     endSizeDrag(true);
   }
@@ -901,12 +968,25 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (quickHoldPending) {
       quickBuffered.push(...freshSamples(samplesFromEvent(event)));
       quickLastSample = sampleFromEvent(event);
+      quickClientX = event.clientX;
+      quickClientY = event.clientY;
       return;
     }
     if (quickShaped) {
       const sample = sampleFromEvent(event);
       quickLastSample = sample;
-      quickDragged = true;
+      quickClientX = event.clientX;
+      quickClientY = event.clientY;
+      if (!quickDragged) {
+        const unlocked =
+          Math.hypot(event.clientX - quickSnapX, event.clientY - quickSnapY) >= QUICK_DRAG_UNLOCK_PX;
+        if (!unlocked) {
+          trackPaintDodge(event);
+          return;
+        }
+        quickDragged = true;
+        if (quickShiftHeld) quickMagnet = true;
+      }
       engine.quickShapeDrag?.(sample, feelSettings.angleSnap, quickMagnet);
       trackPaintDodge(event);
       return;
@@ -921,6 +1001,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
     quickMoved = true;
     quickLastSample = sampleFromEvent(event);
+    quickClientX = event.clientX;
+    quickClientY = event.clientY;
     armQuickHold(event);
     trackPaintDodge(event);
   }
@@ -1092,6 +1174,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerUp);
   window.addEventListener("keyup", onSizeDragKeyUp);
+  window.addEventListener("keydown", onQuickShiftKeyDown);
+  window.addEventListener("keyup", onQuickShiftKeyUp);
   window.addEventListener("blur", onSizeDragBlur);
 
   return {
@@ -1104,12 +1188,14 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     quickShapeDragged(): boolean {
       return quickDragged;
     },
+    /** Turns 15° rotation on or off for the locked shape. */
     setQuickMagnet(on: boolean): void {
       quickMagnet = on;
-      if (quickShaped && quickLastSample) {
+      if (quickShaped && quickDragged && quickLastSample) {
         engine.quickShapeDrag?.(quickLastSample, feelSettings.angleSnap, quickMagnet);
       }
     },
+    /** Snaps the locked ellipse, rectangle, or triangle to its regular form. */
     perfectQuickShape(): void {
       if (!quickShaped) return;
       engine.quickShapePerfect?.();
@@ -1165,6 +1251,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
       window.removeEventListener("keyup", onSizeDragKeyUp);
+      window.removeEventListener("keydown", onQuickShiftKeyDown);
+      window.removeEventListener("keyup", onQuickShiftKeyUp);
       window.removeEventListener("blur", onSizeDragBlur);
     },
   };

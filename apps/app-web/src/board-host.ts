@@ -1772,6 +1772,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     holdsQuickShape(): boolean {
       return canvasPointer?.isQuickShapeLocked() ?? false;
     },
+    /** Second finger on a locked shape: perfect the form, or snap rotation to 15° after a drag. */
     onQuickShapeFinger(down: boolean): void {
       if (!canvasPointer?.isQuickShapeLocked()) return;
       if (down && !canvasPointer.quickShapeDragged()) canvasPointer.perfectQuickShape();
