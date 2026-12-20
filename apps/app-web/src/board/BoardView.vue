@@ -268,8 +268,8 @@ defineExpose({ rootEl });
                 <span v-html="iconHtml('menu')"></span>
               </button>
               <div id="studioMoreFold" class="studio-more-menu ui-expand is-sheet" data-expand="closed" aria-hidden="true" inert>
-                <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
-                  <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
+                <button type="button" id="saveBtn" class="ws-btn studio-more-item" data-tooltip="保存" aria-label="保存">
+                  <span v-html="iconHtml('save')"></span><span>保存</span>
                 </button>
                 <button type="button" id="exportBtn" class="ws-btn studio-more-item" data-tooltip="选择格式并下载当前作品" aria-label="导出">
                   <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出</span>
@@ -278,8 +278,8 @@ defineExpose({ rootEl });
                   <span class="ws-btn-icon" v-html="iconHtml('movie')"></span><span>延时摄影</span>
                 </button>
                 <SettingsDialog :bridge="bridge" menu-item />
-                <button type="button" id="saveBtn" class="ws-btn studio-more-item" data-tooltip="保存" aria-label="保存">
-                  <span v-html="iconHtml('save')"></span><span>保存</span>
+                <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
+                  <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
                 <button type="button" id="backGalleryBtn" class="ws-btn studio-more-item" data-tooltip="返回图库" aria-label="返回图库">
                   <span v-html="iconHtml('arrow_back')"></span><span>返回图库</span>
