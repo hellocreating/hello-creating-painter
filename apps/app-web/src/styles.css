@@ -6320,8 +6320,24 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   z-index: 4;
 }
 .anim-settings h2 { margin: 0 0 4px; font-size: 16px; }
-.anim-settings-mode { text-align: left; border: 0; background: transparent; color: inherit; min-height: 32px; }
-.anim-settings-mode.is-on { background: #2f6fed; color: #fff; border-radius: 8px; }
+.anim-settings-modes {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ui-panel-2);
+}
+.anim-bar .anim-settings-mode {
+  flex: 1;
+  min-height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: center;
+}
+.anim-bar .anim-settings-mode.is-on { background: #2f6fed; color: #fff; }
 .anim-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 .anim-settings-row input[type="range"] { flex: 1; }
 .studio-wrench { position: relative; }
