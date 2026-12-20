@@ -3090,6 +3090,12 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
   padding: 6px 10px;
 }
 
+.canvas-size-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .canvas-size-scales {
   display: flex;
   flex-wrap: wrap;

@@ -8,7 +8,7 @@
  * Left column is the category list (Krita's new-image dialog). The right side
  * is a grid of size cards (画世界 Pro), not a vertical list. 动画 uses the
  * same cards and marks the choice as an animation. 自定义 edits pixels, with a remembered size, a ratio lock,
- * and a scale.
+ * a scale, and an animation switch.
  */
 
 import { CANVAS_SIZE_CATEGORIES, type CanvasPreset } from "../gallery/canvas-presets";
@@ -91,7 +91,7 @@ export type CanvasSizeChoice = {
   presetId: string;
   width: number;
   height: number;
-  /** True when the size was chosen from the 动画 category. */
+  /** True when the size came from 动画, or 自定义 had the animation switch on. */
   animation?: boolean;
 };
 
@@ -128,6 +128,8 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
   /** A preset clicked in this dialog should fill 自定义 once, at 1×. */
   let presetPicked = false;
   let seededFromPreset = false;
+  /** Custom canvases stay still unless this switch is on. Not remembered across opens. */
+  let customAnimation = false;
   /** Wired after `openDialog`; grid builders run before the handle exists. */
   let confirmDialog: (value: string) => void = () => {};
 
@@ -153,7 +155,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     else renderGrid();
   }
 
-  /** Builds the custom size form: pixels, ratio lock, and a scale choice. */
+  /** Builds the custom size form: pixels, ratio lock, scale, and the animation switch. */
   function renderCustom(): void {
     panel.className = "canvas-size-custom";
     panel.removeAttribute("role");
@@ -201,6 +203,20 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       renderCustom();
     });
 
+    const animation = document.createElement("button");
+    animation.type = "button";
+    animation.className = customAnimation ? "canvas-size-lock is-on" : "canvas-size-lock";
+    animation.setAttribute("aria-pressed", customAnimation ? "true" : "false");
+    animation.textContent = customAnimation ? "动画已开" : "动画";
+    animation.addEventListener("click", () => {
+      customAnimation = !customAnimation;
+      renderCustom();
+    });
+
+    const switches = document.createElement("div");
+    switches.className = "canvas-size-switches";
+    switches.append(lock, animation);
+
     const scales = document.createElement("div");
     scales.className = "canvas-size-scales";
     scales.setAttribute("role", "group");
@@ -224,7 +240,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     const shown = customPixels();
     hint.textContent = `${shown.width}×${shown.height} px`;
 
-    panel.append(fields, lock, scales, hint);
+    panel.append(fields, switches, scales, hint);
   }
 
   /** Updates the pixel readout and the field that was not being edited. */
@@ -402,7 +418,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       if (chosen?.presetId === CANVAS_CHOICE_OPEN_FILE) return true;
       if (categoryId === "custom") {
         const size = customPixels();
-        chosen = { presetId: "custom", width: size.width, height: size.height, animation: false };
+        chosen = { presetId: "custom", width: size.width, height: size.height, animation: customAnimation };
         rememberCustom();
         return size.width >= SIZE_MIN && size.height >= SIZE_MIN;
       }
