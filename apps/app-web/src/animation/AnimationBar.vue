@@ -54,6 +54,11 @@ watch(
   },
 );
 
+/** Closes the settings sheet when the frame strip is hidden. */
+watch(stripVisible, (visible) => {
+  if (!visible) settingsOpen.value = false;
+});
+
 /** Rebuilds frame thumbnails and scrolls the current frame into view. */
 async function reloadThumbs(): Promise<void> {
   const count = snap.value?.frameCount ?? 0;
@@ -106,6 +111,7 @@ function setHold(): void {
 </script>
 
 <template>
+  <Transition name="anim-bar-pop">
   <section v-if="snap?.animation && stripVisible" class="anim-bar" aria-label="动画条">
     <div class="anim-bar-head">
       <button type="button" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
@@ -138,4 +144,5 @@ function setHold(): void {
     </div>
     <AnimationSettings v-if="settingsOpen" />
   </section>
+  </Transition>
 </template>
