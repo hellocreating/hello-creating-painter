@@ -6268,7 +6268,6 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
 .anim-cell.is-current,
 .anim-frame-no.is-current { outline: 1px solid var(--ui-accent); }
 .anim-layer-row.is-active { outline: 1px solid var(--ui-accent); outline-offset: 1px; }
-.anim-static-bar { font-size: 12px; opacity: 0.7; padding-left: 6px; }
 /* Overlay the stage so showing or hiding the strip does not resize the canvas. */
 .canvas-column { position: relative; }
 html[data-chrome="float"] .canvas-column { overflow: visible; }
