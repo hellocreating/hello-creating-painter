@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 <script setup lang="ts">
 /**
- * Mobile animation settings: playback mode, frame rate, and onion-skin look.
+ * Animation settings: playback mode, frame rate, and onion-skin look.
  * Changes go straight to the document through the shared animation commands.
  */
 import { onMounted, onUnmounted, ref } from "vue";
