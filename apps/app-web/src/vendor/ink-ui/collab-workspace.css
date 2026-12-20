@@ -1785,6 +1785,23 @@ body.is-dock-split-dragging * {
   fill: transparent;
   cursor: pointer;
   pointer-events: all;
+  outline: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.popup-palette-tool-seg:focus,
+.popup-palette-tool-seg:focus-visible {
+  outline: none;
+}
+.popup-palette,
+.popup-slot-wheel {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.popup-palette ::selection,
+.popup-slot-wheel ::selection {
+  background: transparent;
 }
 .popup-palette-tool-seg:hover {
   fill: var(--ui-panel-3);
@@ -1810,6 +1827,12 @@ body.is-dock-split-dragging * {
 }
 .popup-palette-tool-glyph.is-active { color: var(--ui-on-accent); }
 .popup-palette-tool-icon { font-size: var(--ui-icon-lg); }
+.popup-palette-tools.is-dense .popup-palette-tool-icon { font-size: 16px; }
+.popup-palette-tools.is-dense .popup-palette-tool-icon.tool-lucide-icon svg,
+.popup-palette-tools.is-dense .popup-palette-tool-icon.tool-shape-icon svg {
+  width: 16px;
+  height: 16px;
+}
 /* 主/背景色：轮盘外独立层（不受 overflow 裁切），叠在轮盘左上 */
 .popup-palette-fg-bg {
   position: absolute; left: 6px; top: 6px; z-index: 5;

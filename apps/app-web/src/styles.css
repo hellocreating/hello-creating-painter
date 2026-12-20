@@ -4014,6 +4014,140 @@ html[data-debug="1"] .engine-switch {
   font-size: 12px;
 }
 
+.popup-slot-settings {
+  margin-top: 8px;
+}
+
+.popup-slot-editor {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.popup-slot-wheel.popup-palette-wheel {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+}
+
+.popup-slot-wheel-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 5;
+  width: 120px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  text-align: center;
+}
+
+.popup-slot-wheel-current {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup-slot-wheel-hint {
+  margin: 4px 0 0;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+
+/* Beside-slot picker. Above the settings window, which is teleported to body. */
+.popup-slot-picker {
+  position: fixed;
+  z-index: calc(var(--ui-z-modal) + 1);
+  display: flex;
+  flex-direction: column;
+  width: 268px;
+  max-height: min(420px, calc((100dvh - 24px) / var(--shell-scale, 1)));
+  padding: 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow-2);
+  color: var(--ui-text);
+}
+
+.popup-slot-picker-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.popup-slot-choices {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.popup-slot-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.popup-slot-choice.is-on {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+.popup-slot-choice-icon {
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
+/* Brush choice uses the same stroke preview card as the brush library. */
+.popup-slot-brush-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--ui-panel-3);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.popup-slot-brush-card.is-on {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+.popup-slot-brush-card .brush-library-stroke {
+  height: 48px;
+}
+
+.popup-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 /* 压感开关、灵敏度、曲线、实时读数与试笔区。 */
 .pressure-settings {
   display: flex;
