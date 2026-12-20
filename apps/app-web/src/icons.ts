@@ -209,6 +209,11 @@ export const SVG_TUNE = lucideSvgHtml(
   `<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>`,
 );
 
+/** Lucide frames: the animation shelf button that shows the frame sequence. */
+export const SVG_ANIMATION = lucideSvgHtml(
+  `<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>`,
+);
+
 /** Lucide film for timelapse. */
 export const SVG_MOVIE = lucideSvgHtml(
   `<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>`,
@@ -350,6 +355,7 @@ const MATERIAL_SVG: Record<string, string> = {
   settings_applications: SVG_SETTINGS,
   save: SVG_SAVE,
   tune: SVG_TUNE,
+  animation: SVG_ANIMATION,
   movie: SVG_MOVIE,
   fullscreen: SVG_FULLSCREEN,
   fullscreen_exit: SVG_FULLSCREEN_EXIT,

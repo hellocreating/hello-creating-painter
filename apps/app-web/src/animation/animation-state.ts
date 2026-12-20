@@ -52,7 +52,7 @@ let playRaf = 0;
 let lastTick = 0;
 /** Ping-pong direction. True while the playhead moves toward the last frame. */
 let playForward = true;
-/** Mobile frame strip visibility. View state, not saved with the document. */
+/** Frame sequence visibility on mobile and desktop. View state, not saved with the document. */
 let frameStripVisible = true;
 
 /** True while playback should ignore brush strokes. */
@@ -131,12 +131,12 @@ export async function enableAnimation(): Promise<boolean> {
   return Boolean(snapshot?.animation);
 }
 
-/** Whether the mobile frame strip is shown. */
+/** Whether the frame sequence is shown. */
 export function animationFrameStripVisible(): boolean {
   return frameStripVisible;
 }
 
-/** Shows or hides the mobile frame strip without changing the document. */
+/** Shows or hides the frame sequence without changing the document. */
 export function setAnimationFrameStripVisible(visible: boolean): void {
   frameStripVisible = visible;
   emit();

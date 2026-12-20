@@ -18,6 +18,12 @@ import { iconHtml, toolIconHtml } from "../icons";
 import { setScaledDragImage } from "../shell-scale";
 import { entryOfGroup, findGroup, railIconEntryOfGroup, resolveGroupEntryId } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
+import {
+  animationFrameStripVisible,
+  animationSnapshot,
+  onAnimationChange,
+  setAnimationFrameStripVisible,
+} from "../animation/animation-state";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -32,7 +38,8 @@ type ChromeItemId =
   | "line"
   | "shape"
   | "selection"
-  | "view";
+  | "view"
+  | "animation";
 
 type ChromeKind = "widget" | "tool";
 
@@ -54,10 +61,11 @@ const ITEMS: ChromeItem[] = [
   { id: "view", label: "视图", icon: "pan_tool", kind: "tool" },
   { id: "color", label: "调色", icon: "palette", kind: "widget" },
   { id: "layers", label: "图层", icon: "layers", kind: "widget" },
+  { id: "animation", label: "动画", icon: "animation", kind: "widget" },
 ];
 
 const DEFAULT_ORDER: ChromeItemId[] = ITEMS.map((item) => item.id);
-const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers"];
+const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation"];
 
 type LayoutState = {
   order: ChromeItemId[];
@@ -73,11 +81,13 @@ function isChromeId(value: string): value is ChromeItemId {
 function sanitize(raw: unknown): LayoutState {
   const order: ChromeItemId[] = [];
   const source = raw && typeof raw === "object" ? (raw as { order?: unknown; shelved?: unknown }) : {};
+  const savedOrder = Array.isArray(source.order) ? source.order : [];
   if (Array.isArray(source.order)) {
     for (const id of source.order) {
       if (typeof id === "string" && isChromeId(id) && !order.includes(id)) order.push(id);
     }
   }
+  const animationIsNew = !savedOrder.includes("animation");
   for (const id of DEFAULT_ORDER) {
     if (!order.includes(id)) order.push(id);
   }
@@ -86,6 +96,8 @@ function sanitize(raw: unknown): LayoutState {
   for (const id of shelvedSource) {
     if (typeof id === "string" && isChromeId(id) && !shelved.includes(id)) shelved.push(id);
   }
+  // Older layouts never listed 动画. Put that new button in the shelf.
+  if (animationIsNew && !shelved.includes("animation")) shelved.push("animation");
   return { order, shelved };
 }
 
@@ -126,10 +138,19 @@ function dropPos(id: ChromeItemId): "before" | "after" | null {
   return target.after ? "after" : "before";
 }
 
-const railItems = computed(() => state.order.filter((id) => !state.shelved.includes(id)));
-const shelfItems = computed(() => state.order.filter((id) => state.shelved.includes(id)));
-/** The shelf button appears once anything is shelved, and always while editing. */
-const showShelfBtn = computed(() => state.shelved.length > 0 || editing.value);
+const animationOn = ref(Boolean(animationSnapshot()?.animation));
+const frameStripOn = ref(animationFrameStripVisible());
+let stopAnimationListen: (() => void) | null = null;
+
+/** The animation button is only useful after the painting has a timeline. */
+function itemAvailable(id: ChromeItemId): boolean {
+  return id !== "animation" || animationOn.value;
+}
+
+const railItems = computed(() => state.order.filter((id) => itemAvailable(id) && !state.shelved.includes(id)));
+const shelfItems = computed(() => state.order.filter((id) => itemAvailable(id) && state.shelved.includes(id)));
+/** The shelf button appears once anything visible is shelved, and always while editing. */
+const showShelfBtn = computed(() => shelfItems.value.length > 0 || editing.value);
 
 /** Item record for an id that sanitize already checked. */
 function itemOf(id: ChromeItemId): ChromeItem {
@@ -169,6 +190,7 @@ function shelvedButtonHtml(item: ChromeItem): string {
 
 /** Highlights the tool button that owns the active entry. */
 function isItemActive(item: ChromeItem): boolean {
+  if (item.id === "animation") return frameStripOn.value;
   if (item.kind !== "tool") return false;
   const group = findGroup(item.id);
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
@@ -225,6 +247,7 @@ function activate(item: ChromeItem, event: MouseEvent): void {
     if (item.id === "library") props.bridge.apis.library?.toggle();
     else if (item.id === "color") props.bridge.actions.chrome?.openColor();
     else if (item.id === "layers") props.bridge.actions.chrome?.openLayers();
+    else if (item.id === "animation") setAnimationFrameStripVisible(!animationFrameStripVisible());
     return;
   }
   const group = findGroup(item.id);
@@ -362,9 +385,16 @@ const onDocPointerDown = (event: PointerEvent): void => {
   shelfOpen.value = false;
 };
 
-onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true));
+onMounted(() => {
+  document.addEventListener("pointerdown", onDocPointerDown, true);
+  stopAnimationListen = onAnimationChange(() => {
+    animationOn.value = Boolean(animationSnapshot()?.animation);
+    frameStripOn.value = animationFrameStripVisible();
+  });
+});
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointerDown, true);
+  stopAnimationListen?.();
   cleanupTouchDrag();
 });
 
