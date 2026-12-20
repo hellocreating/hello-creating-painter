@@ -45,6 +45,7 @@ import {
   onAnimationChange,
   onAnimationEdit,
   refreshAnimation,
+  selectAnimationCell,
   stopAnimationPlayback,
   type AnimationEngine,
 } from "./animation/animation-state";
@@ -2827,6 +2828,21 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       return;
     }
     if (id === "layer.delete") runLayerAction("delete");
+    if (id === "animation.prev" || id === "animation.next") {
+      void stepAnimationFrame(id === "animation.next" ? 1 : -1);
+    }
+  }
+
+  /**
+   * Moves the selected frame by one step and stops at the first or last frame.
+   * Playback stops, the same way the frame menu changes the current frame.
+   */
+  async function stepAnimationFrame(delta: number): Promise<void> {
+    const snap = animationSnapshot();
+    if (!snap?.animation) return;
+    const last = Math.max(0, snap.frameCount - 1);
+    const next = Math.min(last, Math.max(0, snap.current + delta));
+    await selectAnimationCell(next);
   }
 
   /** Key chords from the shortcut map. Undo and redo still work inside text fields. */
@@ -2841,6 +2857,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const action = findShortcut(chord);
     if (!action || action.kind === "wheel") return;
     if (isTextTarget(event.target) && action.id !== "edit.undo" && action.id !== "edit.redo") return;
+    if (action.id === "animation.prev" || action.id === "animation.next") {
+      if (document.documentElement.dataset.chrome !== "dock" || !animationSnapshot()?.animation) return;
+    }
     if (action.kind === "hold") {
       if (!event.repeat) beginPanHold(event.code);
       event.preventDefault();
