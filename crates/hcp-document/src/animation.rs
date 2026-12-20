@@ -400,6 +400,14 @@ impl Document {
         }
     }
 
+    /// One preview rectangle. Stroke presents use this so onion skin stays visible while drawing.
+    pub fn preview_rect(&self, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
+        if !self.onion_on {
+            return self.composite_rect(x, y, width, height);
+        }
+        self.composite_onion_rect(x, y, width, height)
+    }
+
     /// Flattens one frame without changing the current frame. Used for thumbnails.
     pub fn composite_frame(&self, frame: u32) -> Vec<u8> {
         let mut bytes = Vec::with_capacity((self.width * self.height * 4) as usize);
@@ -624,6 +632,43 @@ impl Document {
         base
     }
 
+    /// Onion preview for one rectangle. Empty when the rectangle misses the document.
+    fn composite_onion_rect(&self, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
+        let Some(anim) = self.animation.as_ref() else {
+            return self.composite_rect(x, y, width, height);
+        };
+        if x >= self.width || y >= self.height || width == 0 || height == 0 {
+            return Vec::new();
+        }
+        let width = width.min(self.width - x);
+        let height = height.min(self.height - y);
+        let mut base = vec![0u8; (width * height * 4) as usize];
+        for pixel in base.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&self.paper);
+        }
+        self.blend_frame_rect(&mut base, anim.current, x, y, width, height);
+        let strength = ((anim.onion_opacity.min(100) as u16 * 255) / 100) as u8;
+        if anim.onion_blend {
+            soften_current(&mut base);
+        }
+        for step in 1..=anim.onion_before as u32 {
+            if anim.current < step {
+                break;
+            }
+            let ghost = self.composite_animated_rect(anim.current - step, x, y, width, height);
+            tint_over(&mut base, &ghost, anim.onion_prev, strength);
+        }
+        for step in 1..=anim.onion_after as u32 {
+            let frame = anim.current + step;
+            if frame >= anim.frame_count {
+                break;
+            }
+            let ghost = self.composite_animated_rect(frame, x, y, width, height);
+            tint_over(&mut base, &ghost, anim.onion_next, strength);
+        }
+        base
+    }
+
     /// Neighbor drawing only: animated layers on `frame`, without paper or static layers.
     fn composite_animated_frame(&self, frame: u32) -> Vec<u8> {
         let mut bytes = vec![0u8; (self.width * self.height * 4) as usize];
@@ -654,6 +699,70 @@ impl Document {
                 let sample = [src[0], src[1], src[2], src[3]];
                 blend_pixel(dst, sample, opacity, layer.blend);
             }
+        }
+    }
+
+    /// Blends one frame into a rectangle that already holds the paper color.
+    fn blend_frame_rect(
+        &self,
+        dest: &mut [u8],
+        frame: u32,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) {
+        let current = self.animation.as_ref().map(|anim| anim.current);
+        for layer in &self.layers {
+            if layer.kind != LayerKind::Paint || !layer.visible || layer.opacity <= 0.0 {
+                continue;
+            }
+            let pixels = display_pixels(layer, frame, current);
+            if pixels.len() < (self.width * self.height * 4) as usize {
+                continue;
+            }
+            let opacity = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+            blend_layer_rect(dest, pixels, self.width, x, y, width, height, opacity, layer.blend);
+        }
+    }
+
+    /// Animated neighbor pixels inside one rectangle, without paper or static layers.
+    fn composite_animated_rect(&self, frame: u32, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = vec![0u8; (width * height * 4) as usize];
+        let current = self.animation.as_ref().map(|anim| anim.current);
+        for layer in &self.layers {
+            if layer.kind != LayerKind::Paint || !layer.visible || !layer.animated || layer.opacity <= 0.0 {
+                continue;
+            }
+            let pixels = display_pixels(layer, frame, current);
+            if pixels.len() < (self.width * self.height * 4) as usize {
+                continue;
+            }
+            let opacity = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+            blend_layer_rect(&mut bytes, pixels, self.width, x, y, width, height, opacity, layer.blend);
+        }
+        bytes
+    }
+}
+
+/// Copies one layer rectangle into `dest`, blending with the pixels already there.
+fn blend_layer_rect(
+    dest: &mut [u8],
+    pixels: &[u8],
+    doc_width: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    opacity: u32,
+    blend: crate::blend::BlendMode,
+) {
+    for row in 0..height {
+        for col in 0..width {
+            let src = (((y + row) * doc_width + (x + col)) * 4) as usize;
+            let dst = ((row * width + col) * 4) as usize;
+            let sample = [pixels[src], pixels[src + 1], pixels[src + 2], pixels[src + 3]];
+            blend_pixel(&mut dest[dst..dst + 4], sample, opacity, blend);
         }
     }
 }
@@ -806,6 +915,27 @@ mod tests {
         assert_eq!(&onion[paper..paper + 3], &plain[paper..paper + 3]);
         assert_ne!(&onion[previous..previous + 3], &plain[previous..previous + 3]);
         assert_eq!(&onion[current..current + 4], &plain[current..current + 4]);
+    }
+
+    /// A stroke present reads one rectangle. That rectangle must keep the onion preview.
+    #[test]
+    fn onion_preview_rect_keeps_the_ghost_during_a_stroke() {
+        let mut doc = Document::new_animation(8, 8, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 1, 1, [20, 0, 0, 255]);
+        assert!(doc.end_stroke());
+        assert!(doc.add_blank_frame());
+        doc.set_onion_preview(true);
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 6, 6, [0, 0, 20, 255]);
+        let full = doc.preview_bytes();
+        let rect = doc.preview_rect(1, 1, 2, 2);
+        let origin = ((1 * 8 + 1) * 4) as usize;
+        assert_eq!(&rect[0..4], &full[origin..origin + 4]);
+        let plain = doc.composite_rect(1, 1, 1, 1);
+        assert_ne!(&rect[0..3], &plain[0..3]);
+        assert!(doc.end_stroke());
     }
 
     #[test]

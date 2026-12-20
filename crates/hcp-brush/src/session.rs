@@ -1857,9 +1857,9 @@ impl Session {
         thumb_rgba(&bytes, self.size(), max_size)
     }
 
-    /// Returns one source-over rectangle. Empty when the rectangle misses the document.
+    /// Returns one preview rectangle. Onion skin stays in this rectangle while the preview is on.
     pub fn frame_rect(&self, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
-        self.document.composite_rect(x, y, width, height)
+        self.document.preview_rect(x, y, width, height)
     }
 
     /// Runs one layer command. The JSON shape is shared by wasm and the C ABI.
