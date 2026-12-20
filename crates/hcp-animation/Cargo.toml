@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 baitang_bt
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "hcp-animation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Timeline rules for frames, holds, and cel index moves. No pixels."
+
+[dependencies]

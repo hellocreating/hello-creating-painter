@@ -41,7 +41,10 @@ import {
   core_layer_thumb,
   core_load_rgba,
   core_open,
+  core_open_animation,
   core_open_painting,
+  core_animation,
+  core_frame_thumb_at,
   core_paper_alpha,
   core_paper_hex,
   core_set_brush,
@@ -74,6 +77,7 @@ import {
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 import { PaintBridge } from "./paint-bridge";
+import { animationPlaybackBlocksPaint } from "../animation/animation-state";
 import type { TileFetchResult, TileViewportHandle } from "../canvas/tile-viewport";
 
 /** Move samples one batch can carry before it flushes mid-frame. */
@@ -199,6 +203,9 @@ class CoreBrushEngine implements WebBrushEngine {
   private paper: [number, number, number] = [255, 255, 255];
   /** New paintings open with a transparent substrate and a white fill layer. */
   private paintingStack = false;
+  private animationStack = false;
+  /** Onion preview must use a full composite, not tile uploads. */
+  private onionPreview = false;
   private undoLabel = "";
 
   private readonly canvas: HTMLCanvasElement;
@@ -289,6 +296,7 @@ class CoreBrushEngine implements WebBrushEngine {
     this.height = options.height || 1080;
     this.paper = parseHex(options.background || "#ffffff");
     this.paintingStack = Boolean(options.paintingStack);
+    this.animationStack = Boolean(options.animationStack);
     this.canvas.width = this.width;
     this.canvas.height = this.height;
     if (!remote) {
@@ -316,6 +324,7 @@ class CoreBrushEngine implements WebBrushEngine {
       green: this.paper[1],
       blue: this.paper[2],
       painting: this.paintingStack,
+      animation: this.animationStack,
     });
     if (!opened) throw new Error("无法打开 Rust 画布");
     await this.pushTolerance(true);
@@ -330,7 +339,7 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Opens the main-thread session as a new painting or as the legacy opaque blank. */
   private openSession(): boolean {
-    const open = this.paintingStack ? core_open_painting : core_open;
+    const open = this.animationStack ? core_open_animation : this.paintingStack ? core_open_painting : core_open;
     return open(this.width, this.height, this.paper[0], this.paper[1], this.paper[2]);
   }
 
@@ -480,7 +489,7 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Copies a full worker frame onto the canvas (or invalidates visible tiles when zoomed in). */
   private async pullFrame(forceFull = false): Promise<void> {
-    if (!forceFull && this.tileViewport?.invalidateAll()) return;
+    if (!forceFull && !this.onionPreview && this.tileViewport?.invalidateAll()) return;
     const frame = (await this.post({ op: "frame" })) as Uint8Array;
     this.blitFull(frame);
   }
@@ -683,6 +692,7 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Starts a stroke or a one-shot tool. */
   beginStroke(sample: PointerSample): void {
+    if (animationPlaybackBlocksPaint()) return;
     const tool = this.params.tool;
     if (tool !== "eyedropper" && tool !== "selectRect" && tool !== "selectLasso" && tool !== "selectWand") {
       this.ensureVisiblePaintLayer();
@@ -2216,7 +2226,7 @@ class CoreBrushEngine implements WebBrushEngine {
       void this.enqueue(() => this.pullFrame());
       return;
     }
-    if (this.tileViewport?.invalidateAll()) return;
+    if (!this.onionPreview && this.tileViewport?.invalidateAll()) return;
     this.presentFullMain();
   }
 
@@ -2315,6 +2325,41 @@ class CoreBrushEngine implements WebBrushEngine {
       }
       return answer;
     });
+  }
+
+  /** Runs one animation command and returns the timeline JSON. */
+  async animationCommand(body: object): Promise<string> {
+    const command = JSON.stringify(body);
+    if (this.remote) {
+      const raw = await this.post({ op: "animation", command });
+      this.noteOnion(String(raw ?? ""));
+      await this.refreshLayerCache();
+      this.present();
+      return String(raw ?? "");
+    }
+    const raw = core_animation(command);
+    this.noteOnion(raw);
+    this.present();
+    return raw;
+  }
+
+  /** Remembers whether the last timeline answer asked for an onion preview. */
+  private noteOnion(raw: string): void {
+    try {
+      const parsed = JSON.parse(raw) as { onionOn?: boolean };
+      this.onionPreview = Boolean(parsed.onionOn);
+    } catch {
+      this.onionPreview = false;
+    }
+  }
+
+  /** Thumbnail bytes for one frame: width, height, then RGBA. Onion skin is excluded. */
+  async frameThumbAt(frame: number, maxSize: number): Promise<Uint8Array> {
+    if (this.remote) {
+      const raw = await this.post({ op: "frameThumbAt", frame, maxSize });
+      return raw instanceof Uint8Array ? raw : new Uint8Array();
+    }
+    return core_frame_thumb_at(frame, maxSize);
   }
 
   /** Latest layer rows, bottom to top, plus the active id. */

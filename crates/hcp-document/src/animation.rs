@@ -1,0 +1,666 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! Animation documents: load the current frame into `Layer.pixels` and keep other cels aside.
+
+use std::sync::Arc;
+
+use hcp_animation::{
+    clamp_fps, clamp_range, hold_end, hold_source, relocate_cel, shift_for_delete, shift_for_insert,
+    DEFAULT_FPS, DEFAULT_ONION, MAX_FRAMES,
+};
+
+use crate::blend::blend_pixel;
+use crate::document::{AnimationState, Document, Layer, LayerKind};
+
+impl Document {
+    /// New animation painting: static white background, empty animated layer, one frame.
+    pub fn new_animation(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
+        let mut doc = Self::new_painting(width, height, paper)?;
+        doc.animation = Some(AnimationState {
+            frame_count: 1,
+            current: 0,
+            fps: DEFAULT_FPS,
+            looping: true,
+            play_start: 0,
+            play_end: 0,
+            onion_before: DEFAULT_ONION,
+            onion_after: DEFAULT_ONION,
+            onion_prev: [220, 64, 64],
+            onion_next: [64, 180, 96],
+        });
+        if let Some(bg) = doc.layers.first_mut() {
+            bg.animated = false;
+            bg.owns_current = false;
+        }
+        if let Some(paint) = doc.layers.get_mut(1) {
+            paint.animated = true;
+            paint.owns_current = true;
+            paint.cels.insert(0, Arc::clone(&paint.pixels));
+        }
+        Ok(doc)
+    }
+
+    /// True when this document has a timeline.
+    pub fn is_animation(&self) -> bool {
+        self.animation.is_some()
+    }
+
+    /// Animation header, if this is an animation document.
+    pub fn animation_state(&self) -> Option<&AnimationState> {
+        self.animation.as_ref()
+    }
+
+    /// Frames that own a cel on `id`, in order. Empty on static layers.
+    pub fn cel_frames(&self, id: &str) -> Vec<u32> {
+        let Some(layer) = self.layers.iter().find(|layer| layer.id == id) else {
+            return Vec::new();
+        };
+        if !layer.animated {
+            return Vec::new();
+        }
+        let mut frames: Vec<u32> = layer.cels.keys().copied().collect();
+        if layer.owns_current {
+            if let Some(anim) = &self.animation {
+                if !frames.contains(&anim.current) {
+                    frames.push(anim.current);
+                    frames.sort_unstable();
+                }
+            }
+        }
+        frames
+    }
+
+    /// True when the cel on `frame` has any non-zero pixel.
+    pub fn cel_has_paint(&self, id: &str, frame: u32) -> bool {
+        let Some(pixels) = self.cel_pixels(id, frame) else {
+            return false;
+        };
+        pixels.chunks_exact(4).any(|px| px[3] != 0 || px[0] != 0 || px[1] != 0 || px[2] != 0)
+    }
+
+    /// Last frame covered by the cel at `frame`, if that frame owns a cel.
+    pub fn cel_hold_end(&self, id: &str, frame: u32) -> Option<u32> {
+        let anim = self.animation.as_ref()?;
+        let frames = self.cel_frames(id);
+        if !frames.contains(&frame) {
+            return None;
+        }
+        Some(hold_end(&frames, anim.frame_count, frame))
+    }
+
+    /// Shows `frame` by writing the current cel back and loading the next display.
+    pub fn set_frame(&mut self, frame: u32) -> bool {
+        let Some(anim) = self.animation.as_ref() else {
+            return false;
+        };
+        if frame >= anim.frame_count || self.live.is_some() {
+            return false;
+        }
+        self.flush_cels();
+        if let Some(anim) = self.animation.as_mut() {
+            anim.current = frame;
+        }
+        self.load_frame_display();
+        true
+    }
+
+    /// Inserts a blank frame after the current one and selects it.
+    pub fn add_blank_frame(&mut self) -> bool {
+        self.insert_frame(false)
+    }
+
+    /// Copies the current frame's displayed drawings onto a new frame after it.
+    pub fn duplicate_frame(&mut self) -> bool {
+        self.insert_frame(true)
+    }
+
+    /// Removes the current frame. The last remaining frame cannot be deleted.
+    pub fn delete_frame(&mut self) -> bool {
+        let Some(anim) = self.animation.as_ref() else {
+            return false;
+        };
+        if anim.frame_count <= 1 || self.live.is_some() {
+            return false;
+        }
+        let deleted = anim.current;
+        self.flush_cels();
+        self.push_structure("删除帧");
+        for layer in &mut self.layers {
+            if !layer.animated {
+                continue;
+            }
+            let old = std::mem::take(&mut layer.cels);
+            for (frame, pixels) in old {
+                if let Some(next) = shift_for_delete(frame, deleted) {
+                    layer.cels.insert(next, pixels);
+                }
+            }
+        }
+        if let Some(anim) = self.animation.as_mut() {
+            anim.frame_count -= 1;
+            anim.current = deleted.min(anim.frame_count - 1);
+            let (start, end) = clamp_range(anim.play_start, anim.play_end, anim.frame_count);
+            anim.play_start = start;
+            anim.play_end = end;
+        }
+        self.load_frame_display();
+        true
+    }
+
+    /// Moves one layer's cel from `from` to `to`. A cel already on `to` swaps places.
+    pub fn move_cel(&mut self, id: &str, from: u32, to: u32) -> bool {
+        let Some(anim) = self.animation.as_ref() else {
+            return false;
+        };
+        if from == to || from >= anim.frame_count || to >= anim.frame_count || self.live.is_some() {
+            return false;
+        }
+        let Some(index) = self.layers.iter().position(|layer| layer.id == id) else {
+            return false;
+        };
+        if !self.layers[index].animated {
+            return false;
+        }
+        self.flush_cels();
+        if !self.layers[index].cels.contains_key(&from) {
+            return false;
+        }
+        self.push_structure("移动赛璐璐");
+        let layer = &mut self.layers[index];
+        let moved = layer.cels.remove(&from);
+        let occupant = layer.cels.remove(&to);
+        if let Some(pixels) = moved {
+            layer.cels.insert(relocate_cel(from, from, to), pixels);
+        }
+        if let Some(pixels) = occupant {
+            layer.cels.insert(from, pixels);
+        }
+        self.load_frame_display();
+        true
+    }
+
+    /// Sets how many frames the cel at `frame` stays visible, moving the next cel on that layer.
+    pub fn set_hold(&mut self, id: &str, frame: u32, frames: u32) -> bool {
+        let Some(anim) = self.animation.clone() else {
+            return false;
+        };
+        if frames == 0 || self.live.is_some() {
+            return false;
+        }
+        let cels = self.cel_frames(id);
+        if !cels.contains(&frame) {
+            return false;
+        }
+        let next = cels.iter().copied().find(|cel| *cel > frame);
+        let target_next = frame.saturating_add(frames);
+        self.flush_cels();
+        self.push_structure("停留");
+        if let Some(next_frame) = next {
+            if target_next != next_frame && target_next < MAX_FRAMES {
+                if target_next >= anim.frame_count {
+                    self.extend_frames(target_next + 1);
+                }
+                let index = self.layers.iter().position(|layer| layer.id == id).unwrap_or(0);
+                if let Some(pixels) = self.layers[index].cels.remove(&next_frame) {
+                    self.layers[index].cels.insert(target_next, pixels);
+                }
+            }
+        } else if target_next > anim.frame_count {
+            self.extend_frames(target_next.min(MAX_FRAMES));
+        }
+        self.load_frame_display();
+        true
+    }
+
+    /// Marks a paint layer static or animated. Animated layers start with the current drawing.
+    pub fn set_layer_animated(&mut self, id: &str, animated: bool) -> bool {
+        if self.animation.is_none() || self.live.is_some() {
+            return false;
+        }
+        let Some(index) = self.layers.iter().position(|layer| layer.id == id) else {
+            return false;
+        };
+        if self.layers[index].kind != LayerKind::Paint || self.layers[index].animated == animated {
+            return false;
+        }
+        self.flush_cels();
+        self.push_structure(if animated { "动画层" } else { "静态层" });
+        let current = self.animation.as_ref().map(|anim| anim.current).unwrap_or(0);
+        let layer = &mut self.layers[index];
+        layer.animated = animated;
+        if animated {
+            layer.owns_current = true;
+            layer.cels.insert(current, Arc::clone(&layer.pixels));
+        } else {
+            layer.cels.clear();
+            layer.owns_current = false;
+        }
+        true
+    }
+
+    /// Sets the document frame rate.
+    pub fn set_fps(&mut self, fps: u32) -> bool {
+        if self.animation.is_none() {
+            return false;
+        }
+        let fps = clamp_fps(fps);
+        if self.animation.as_ref().is_some_and(|anim| anim.fps == fps) {
+            return true;
+        }
+        self.push_structure("帧率");
+        if let Some(anim) = self.animation.as_mut() {
+            anim.fps = fps;
+        }
+        true
+    }
+
+    /// Turns looped playback on or off.
+    pub fn set_looping(&mut self, looping: bool) -> bool {
+        if self.animation.is_none() {
+            return false;
+        }
+        self.push_structure("循环");
+        if let Some(anim) = self.animation.as_mut() {
+            anim.looping = looping;
+        }
+        true
+    }
+
+    /// Saves onion-skin reach and colors with the document.
+    pub fn set_onion(&mut self, before: u8, after: u8, prev: [u8; 3], next: [u8; 3]) -> bool {
+        if self.animation.is_none() {
+            return false;
+        }
+        self.push_structure("洋葱皮");
+        if let Some(anim) = self.animation.as_mut() {
+            anim.onion_before = before.min(8);
+            anim.onion_after = after.min(8);
+            anim.onion_prev = prev;
+            anim.onion_next = next;
+        }
+        true
+    }
+
+    /// Onion preview is view state. It does not change saved pixels.
+    pub fn set_onion_preview(&mut self, on: bool) {
+        self.onion_on = on && self.animation.is_some();
+    }
+
+    /// Whether the onion preview is showing.
+    pub fn onion_preview(&self) -> bool {
+        self.onion_on
+    }
+
+    /// Composite used for the canvas. Onion skin is included only while the preview is on.
+    pub fn preview_bytes(&self) -> Vec<u8> {
+        if self.onion_on {
+            self.composite_onion()
+        } else {
+            self.composite().bytes
+        }
+    }
+
+    /// Flattens one frame without changing the current frame. Used for thumbnails.
+    pub fn composite_frame(&self, frame: u32) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity((self.width * self.height * 4) as usize);
+        for _ in 0..self.width * self.height {
+            bytes.extend_from_slice(&self.paper);
+        }
+        self.blend_frame(&mut bytes, frame);
+        bytes
+    }
+
+    /// Writes the live current-frame buffers back into owned cels before a snapshot.
+    pub(crate) fn flush_cels(&mut self) {
+        let Some(current) = self.animation.as_ref().map(|anim| anim.current) else {
+            return;
+        };
+        for layer in &mut self.layers {
+            if layer.animated && layer.owns_current {
+                layer.cels.insert(current, Arc::clone(&layer.pixels));
+            }
+        }
+    }
+
+    /// Loads each animated layer's display for the current frame.
+    pub(crate) fn load_frame_display(&mut self) {
+        let Some(current) = self.animation.as_ref().map(|anim| anim.current) else {
+            return;
+        };
+        let blank = vec![0u8; (self.width * self.height * 4) as usize];
+        for layer in &mut self.layers {
+            if !layer.animated || layer.kind != LayerKind::Paint {
+                continue;
+            }
+            if let Some(pixels) = layer.cels.get(&current) {
+                layer.pixels = Arc::clone(pixels);
+                layer.owns_current = true;
+                continue;
+            }
+            layer.owns_current = false;
+            let frames: Vec<u32> = layer.cels.keys().copied().collect();
+            if let Some(source) = hold_source(&frames, current) {
+                if let Some(pixels) = layer.cels.get(&source) {
+                    layer.pixels = Arc::new(pixels.as_ref().clone());
+                    continue;
+                }
+            }
+            layer.pixels = Arc::new(blank.clone());
+        }
+    }
+
+    /// Creates a blank cel when painting a hold frame. Returns whether a cel was created.
+    pub(crate) fn ensure_current_cel(&mut self, index: usize) -> bool {
+        let Some(current) = self.animation.as_ref().map(|anim| anim.current) else {
+            return false;
+        };
+        let Some(layer) = self.layers.get_mut(index) else {
+            return false;
+        };
+        if !layer.animated || layer.owns_current {
+            return false;
+        }
+        let blank = Arc::new(vec![0u8; layer.pixels.len()]);
+        layer.pixels = Arc::clone(&blank);
+        layer.cels.insert(current, blank);
+        layer.owns_current = true;
+        true
+    }
+
+    /// Starts a pixel edit: remembers hold pixels and opens a blank cel when needed.
+    pub(crate) fn begin_cel_edit(&mut self, index: usize) -> (u32, bool, Arc<Vec<u8>>) {
+        let frame = self.animation.as_ref().map(|anim| anim.current).unwrap_or(0);
+        let owned_before = self
+            .layers
+            .get(index)
+            .map(|layer| !layer.animated || layer.owns_current)
+            .unwrap_or(true);
+        let before = self
+            .layers
+            .get(index)
+            .map(|layer| Arc::clone(&layer.pixels))
+            .unwrap_or_else(|| Arc::new(Vec::new()));
+        self.ensure_current_cel(index);
+        (frame, owned_before, before)
+    }
+
+    /// Copies the painted buffer into the current cel after an edit.
+    pub(crate) fn store_current_cel(&mut self, index: usize) {
+        let Some(current) = self.animation.as_ref().map(|anim| anim.current) else {
+            return;
+        };
+        let Some(layer) = self.layers.get_mut(index) else {
+            return;
+        };
+        if layer.animated && layer.owns_current {
+            layer.cels.insert(current, Arc::clone(&layer.pixels));
+        }
+    }
+
+    /// Restores cel ownership after a pixel undo or redo.
+    pub(crate) fn restore_cel_ownership(&mut self, index: usize, frame: u32, owned: bool) {
+        if self.animation.is_none() {
+            return;
+        }
+        let current = self.animation.as_ref().map(|anim| anim.current).unwrap_or(0);
+        let Some(layer) = self.layers.get_mut(index) else {
+            return;
+        };
+        if !layer.animated {
+            return;
+        }
+        if owned {
+            if frame == current {
+                layer.owns_current = true;
+                layer.cels.insert(frame, Arc::clone(&layer.pixels));
+            } else {
+                layer.cels.insert(frame, Arc::clone(&layer.pixels));
+            }
+        } else {
+            layer.cels.remove(&frame);
+            if frame == current {
+                layer.owns_current = false;
+            }
+        }
+        if frame == current && !owned {
+            self.load_frame_display();
+        } else if frame != current {
+            self.load_frame_display();
+        }
+    }
+
+    fn insert_frame(&mut self, copy: bool) -> bool {
+        let Some(anim) = self.animation.as_ref() else {
+            return false;
+        };
+        if anim.frame_count >= MAX_FRAMES || self.live.is_some() {
+            return false;
+        }
+        let at = anim.current + 1;
+        self.flush_cels();
+        self.push_structure(if copy { "复制帧" } else { "空白帧" });
+        let current = self.animation.as_ref().map(|anim| anim.current).unwrap_or(0);
+        for layer in &mut self.layers {
+            if !layer.animated {
+                continue;
+            }
+            let old = std::mem::take(&mut layer.cels);
+            let mut shown = None;
+            for (frame, pixels) in old {
+                if frame == current {
+                    shown = Some(Arc::clone(&pixels));
+                }
+                layer.cels.insert(shift_for_insert(frame, at), pixels);
+            }
+            if copy {
+                let frames: Vec<u32> = layer.cels.keys().copied().collect();
+                let source = shown.or_else(|| {
+                    hold_source(&frames, current).and_then(|frame| layer.cels.get(&frame).cloned())
+                });
+                if let Some(pixels) = source {
+                    layer.cels.insert(at, Arc::new(pixels.as_ref().clone()));
+                } else {
+                    layer.cels.insert(at, Arc::new(vec![0u8; layer.pixels.len().max(1)]));
+                }
+            }
+        }
+        if let Some(anim) = self.animation.as_mut() {
+            anim.frame_count += 1;
+            anim.current = at;
+            anim.play_end = anim.frame_count - 1;
+        }
+        self.load_frame_display();
+        true
+    }
+
+    fn extend_frames(&mut self, count: u32) {
+        if let Some(anim) = self.animation.as_mut() {
+            let count = count.min(MAX_FRAMES).max(anim.frame_count);
+            anim.frame_count = count;
+            anim.play_end = anim.play_end.max(count - 1).min(count - 1);
+        }
+    }
+
+    fn cel_pixels(&self, id: &str, frame: u32) -> Option<&[u8]> {
+        let layer = self.layers.iter().find(|layer| layer.id == id)?;
+        if !layer.animated {
+            return Some(layer.pixels.as_slice());
+        }
+        if let Some(anim) = &self.animation {
+            if frame == anim.current && layer.owns_current {
+                return Some(layer.pixels.as_slice());
+            }
+        }
+        layer.cels.get(&frame).map(|pixels| pixels.as_slice())
+    }
+
+    /// Current frame plus tinted neighbor drawings. Static paper is not tinted.
+    fn composite_onion(&self) -> Vec<u8> {
+        let Some(anim) = self.animation.as_ref() else {
+            return self.composite().bytes;
+        };
+        let mut base = self.composite_frame(anim.current);
+        let before = anim.onion_before as u32;
+        let after = anim.onion_after as u32;
+        for step in 1..=before {
+            if anim.current < step {
+                break;
+            }
+            let ghost = self.composite_animated_frame(anim.current - step);
+            tint_over(&mut base, &ghost, anim.onion_prev, 70);
+        }
+        for step in 1..=after {
+            let frame = anim.current + step;
+            if frame >= anim.frame_count {
+                break;
+            }
+            let ghost = self.composite_animated_frame(frame);
+            tint_over(&mut base, &ghost, anim.onion_next, 70);
+        }
+        base
+    }
+
+    /// Neighbor drawing only: animated layers on `frame`, without paper or static layers.
+    fn composite_animated_frame(&self, frame: u32) -> Vec<u8> {
+        let mut bytes = vec![0u8; (self.width * self.height * 4) as usize];
+        let current = self.animation.as_ref().map(|anim| anim.current);
+        for layer in &self.layers {
+            if layer.kind != LayerKind::Paint || !layer.visible || !layer.animated || layer.opacity <= 0.0 {
+                continue;
+            }
+            let pixels = display_pixels(layer, frame, current);
+            let opacity = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+            for (dst, src) in bytes.chunks_exact_mut(4).zip(pixels.chunks_exact(4)) {
+                let sample = [src[0], src[1], src[2], src[3]];
+                blend_pixel(dst, sample, opacity, layer.blend);
+            }
+        }
+        bytes
+    }
+
+    fn blend_frame(&self, dest: &mut [u8], frame: u32) {
+        let current = self.animation.as_ref().map(|anim| anim.current);
+        for layer in &self.layers {
+            if layer.kind != LayerKind::Paint || !layer.visible || layer.opacity <= 0.0 {
+                continue;
+            }
+            let pixels = display_pixels(layer, frame, current);
+            let opacity = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+            for (dst, src) in dest.chunks_exact_mut(4).zip(pixels.chunks_exact(4)) {
+                let sample = [src[0], src[1], src[2], src[3]];
+                blend_pixel(dst, sample, opacity, layer.blend);
+            }
+        }
+    }
+}
+
+/// Pixels a layer shows on `frame`, using hold when that frame has no cel.
+fn display_pixels<'a>(layer: &'a Layer, frame: u32, current: Option<u32>) -> &'a [u8] {
+    if !layer.animated {
+        return layer.pixels.as_slice();
+    }
+    if current == Some(frame) {
+        return layer.pixels.as_slice();
+    }
+    if let Some(pixels) = layer.cels.get(&frame) {
+        return pixels.as_slice();
+    }
+    let frames: Vec<u32> = layer.cels.keys().copied().collect();
+    if let Some(source) = hold_source(&frames, frame) {
+        if let Some(pixels) = layer.cels.get(&source) {
+            return pixels.as_slice();
+        }
+    }
+    &[]
+}
+
+/// Paints a tinted ghost of `ghost` over `base` at `strength` / 255.
+fn tint_over(base: &mut [u8], ghost: &[u8], tint: [u8; 3], strength: u8) {
+    for (dst, src) in base.chunks_exact_mut(4).zip(ghost.chunks_exact(4)) {
+        if src[3] == 0 {
+            continue;
+        }
+        let alpha = ((src[3] as u16 * strength as u16) / 255) as u8;
+        let sample = [tint[0], tint[1], tint[2], alpha];
+        blend_pixel(dst, sample, 255, crate::blend::BlendMode::SourceOver);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn painting_a_hold_frame_does_not_change_the_earlier_cel() {
+        let mut doc = Document::new_animation(4, 4, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 0, 0, [10, 0, 0, 255]);
+        assert!(doc.end_stroke());
+        assert!(doc.add_blank_frame());
+        assert_eq!(doc.animation_state().unwrap().current, 1);
+        let held = doc.layer_pixel(&id, 0, 0).unwrap();
+        assert_eq!(held, [10, 0, 0, 255]);
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 1, 0, [0, 20, 0, 255]);
+        assert!(doc.end_stroke());
+        assert_eq!(doc.layer_pixel(&id, 0, 0).unwrap(), [0, 0, 0, 0]);
+        assert!(doc.set_frame(0));
+        assert_eq!(doc.layer_pixel(&id, 0, 0).unwrap(), [10, 0, 0, 255]);
+        assert!(doc.undo().is_some());
+        assert!(doc.set_frame(1));
+        assert_eq!(doc.layer_pixel(&id, 0, 0).unwrap(), [10, 0, 0, 255]);
+    }
+
+    #[test]
+    fn animation_round_trip_keeps_frame_count_and_cel() {
+        let mut doc = Document::new_animation(4, 4, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        doc.poke(&id, 2, 2, [1, 2, 3, 255]);
+        doc.store_current_cel(1);
+        assert!(doc.add_blank_frame());
+        let blob = doc.export_state();
+        assert_eq!(blob[4], 7);
+        let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        other.import_state(&blob).unwrap();
+        assert!(other.is_animation());
+        assert_eq!(other.animation_state().unwrap().frame_count, 2);
+        assert!(other.set_frame(0));
+        let paint = other.layers().iter().find(|layer| layer.animated).unwrap().id.clone();
+        assert_eq!(other.layer_pixel(&paint, 2, 2).unwrap(), [1, 2, 3, 255]);
+    }
+
+    /// Onion skin tints the earlier drawing and does not recolor empty paper.
+    #[test]
+    fn onion_preview_tints_the_previous_drawing_and_leaves_paper() {
+        let mut doc = Document::new_animation(8, 8, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 1, 1, [20, 0, 0, 255]);
+        assert!(doc.end_stroke());
+        assert!(doc.add_blank_frame());
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 6, 6, [0, 0, 20, 255]);
+        assert!(doc.end_stroke());
+        let plain = doc.composite_frame(1);
+        doc.set_onion_preview(true);
+        let onion = doc.preview_bytes();
+        let paper = ((0 * 8 + 0) * 4) as usize;
+        let previous = ((1 * 8 + 1) * 4) as usize;
+        let current = ((6 * 8 + 6) * 4) as usize;
+        assert_eq!(&onion[paper..paper + 3], &plain[paper..paper + 3]);
+        assert_ne!(&onion[previous..previous + 3], &plain[previous..previous + 3]);
+        assert_eq!(&onion[current..current + 4], &plain[current..current + 4]);
+    }
+
+    #[test]
+    fn still_snapshot_has_no_animation_block() {
+        let doc = Document::new_painting(4, 4, [255, 255, 255]).unwrap();
+        let blob = doc.export_state();
+        let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        other.import_state(&blob).unwrap();
+        assert!(!other.is_animation());
+    }
+}

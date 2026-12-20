@@ -6076,3 +6076,53 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
 .corner-picker-option.is-current {
   background: var(--ui-panel-2);
 }
+
+.anim-timeline,
+.anim-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border-top: 1px solid var(--ui-line, #333);
+  max-height: 33vh;
+  overflow: auto;
+}
+.anim-timeline-tools,
+.anim-bar {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.anim-timeline-tools button,
+.anim-bar button,
+.anim-frame-menu button {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line, #444);
+  background: var(--ui-panel-2, #222);
+  color: inherit;
+}
+.anim-timeline-grid { display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+.anim-ruler,
+.anim-layer-row { display: flex; align-items: center; gap: 2px; }
+.anim-layer-name { width: 88px; flex: 0 0 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.anim-frame-no,
+.anim-cell { width: 22px; height: 22px; padding: 0; border: 1px solid #555; background: transparent; }
+.anim-cell.is-paint { background: #d8d2c4; }
+.anim-cell.is-blank { background: transparent; }
+.anim-cell.is-hold { box-shadow: inset 0 -2px 0 #c4b48a; }
+.anim-cell.is-current,
+.anim-frame-no.is-current,
+.anim-layer-row.is-active .anim-layer-name { outline: 1px solid #e0a15a; }
+.anim-static-bar { font-size: 12px; opacity: 0.7; padding-left: 6px; }
+.anim-bar { position: relative; padding-left: 72px; padding-right: 72px; max-height: 96px; }
+.anim-bar-strip { display: flex; gap: 6px; overflow-x: auto; flex: 1; }
+.anim-thumb { width: 48px; height: 48px; padding: 0; border: 2px solid transparent; background: #111; }
+.anim-thumb.is-current { border-color: #e0a15a; }
+.anim-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.anim-frame-menu,
+.anim-onion-pop { display: flex; gap: 6px; align-items: center; }
+.anim-timeline.is-collapsed,
+.anim-bar.is-collapsed { max-height: 36px; overflow: hidden; }

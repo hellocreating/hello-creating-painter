@@ -8,7 +8,7 @@
  * Pixel presets follow 画世界 Pro's new-canvas grid. Paper sizes are stored and
  * shown in pixels at 300 dpi, the same print resolution Krita uses for A4
  * (2480×3508).
- * 动画 has no presets yet and stays a reserved row. 自定义 is a form in the dialog.
+ * 动画 uses the same size cards as 比例. 自定义 is a form in the dialog.
  */
 
 export type CanvasPreset = {
@@ -70,7 +70,18 @@ export const CANVAS_SIZE_CATEGORIES: CanvasSizeCategory[] = [
     ],
   },
   { id: "custom", label: "自定义" },
-  { id: "animation", label: "动画" },
+  {
+    id: "animation",
+    label: "动画",
+    presets: [
+      { id: "anim-16-9", label: "16:9", detail: pxDetail(1640, 922), width: 1640, height: 922 },
+      { id: "anim-screen", label: "屏幕", detail: pxDetail(2360, 1640), width: 2360, height: 1640 },
+      { id: "anim-4-3", label: "4:3", detail: pxDetail(1640, 1230), width: 1640, height: 1230 },
+      { id: "anim-1-1", label: "1:1", detail: pxDetail(1640, 1640), width: 1640, height: 1640 },
+      { id: "anim-3-4", label: "3:4", detail: pxDetail(1640, 2186), width: 1640, height: 2186 },
+      { id: "anim-9-16", label: "9:16", detail: pxDetail(1640, 2915), width: 1640, height: 2915 },
+    ],
+  },
   // Action row: one picker for a picture, a .hcpcan, or a layered .psd.
   { id: "open-file", label: "打开文件" },
 ];

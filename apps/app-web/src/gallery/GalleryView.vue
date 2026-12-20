@@ -511,7 +511,13 @@ async function newDocumentFlow(): Promise<void> {
     importInput.value?.click();
     return;
   }
-  emit("open-board", { kind: "new", folderId, width: size.width, height: size.height });
+  emit("open-board", {
+    kind: "new",
+    folderId,
+    width: size.width,
+    height: size.height,
+    animation: Boolean(size.animation),
+  });
 }
 
 /** Moves the multi-selection into a folder picked (or created) in-app. */

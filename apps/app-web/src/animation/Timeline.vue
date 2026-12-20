@@ -1,0 +1,181 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<script setup lang="ts">
+/**
+ * Desktop animation timeline: layer rows by frame columns.
+ * Shown only for dock chrome on an animation document.
+ */
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import {
+  animationPlaying,
+  animationSnapshot,
+  onAnimationChange,
+  runAnimation,
+  selectAnimationCell,
+  toggleAnimationPlayback,
+  type AnimationSnapshot,
+} from "./animation-state";
+
+const snap = ref<AnimationSnapshot | null>(animationSnapshot());
+const playing = ref(animationPlaying());
+const collapsed = ref(false);
+const onionOpen = ref(false);
+const drag = ref<{ id: string; from: number } | null>(null);
+
+const frames = computed(() => Array.from({ length: snap.value?.frameCount ?? 0 }, (_, index) => index));
+const rows = computed(() => [...(snap.value?.layers ?? [])].reverse());
+
+let stopListen: (() => void) | null = null;
+
+onMounted(() => {
+  stopListen = onAnimationChange(() => {
+    snap.value = animationSnapshot();
+    playing.value = animationPlaying();
+  });
+});
+
+onUnmounted(() => {
+  stopListen?.();
+});
+
+/** Cell kind for one layer on one frame. */
+function cellKind(layerId: string, frame: number): "paint" | "blank" | "hold" | "static" {
+  const layer = snap.value?.layers.find((row) => row.id === layerId);
+  if (!layer?.animated) return "static";
+  const at = layer.cels.indexOf(frame);
+  if (at >= 0) return layer.painted[at] ? "paint" : "blank";
+  const held = layer.cels.some((cel, index) => cel < frame && (layer.holds[index] ?? cel) >= frame);
+  return held ? "hold" : "blank";
+}
+
+/** Selects the frame and layer, and stops playback. */
+function onCell(frame: number, layerId: string): void {
+  void selectAnimationCell(frame, layerId);
+}
+
+/** Starts dragging a cel that belongs to this layer. */
+function onCelDown(event: PointerEvent, layerId: string, frame: number): void {
+  const layer = snap.value?.layers.find((row) => row.id === layerId);
+  if (!layer?.animated || !layer.cels.includes(frame)) return;
+  drag.value = { id: layerId, from: frame };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+/** Drops the dragged cel onto another frame of the same layer. */
+function onCelUp(frame: number, layerId: string): void {
+  const moving = drag.value;
+  drag.value = null;
+  if (!moving || moving.id !== layerId || moving.from === frame) return;
+  void runAnimation({ op: "moveCel", id: layerId, from: moving.from, to: frame });
+}
+
+/** Sets how many frames the current cel stays visible. */
+function onHold(): void {
+  const layer = snap.value?.layers.find((row) => row.id === snap.value?.active);
+  if (!layer?.animated) return;
+  const cel = [...layer.cels].reverse().find((frame) => frame <= (snap.value?.current ?? 0));
+  if (cel == null) return;
+  const raw = window.prompt("停留帧数", "2");
+  const framesHold = Number(raw);
+  if (!Number.isFinite(framesHold) || framesHold < 1) return;
+  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: Math.round(framesHold) });
+}
+
+/** Toggles the active layer between static and animated. */
+function onStatic(): void {
+  const layer = snap.value?.layers.find((row) => row.id === snap.value?.active);
+  if (!layer) return;
+  void runAnimation({ op: "animated", id: layer.id, value: !layer.animated });
+}
+
+/** Applies onion reach and keeps the saved colors. */
+function applyOnion(before: number, after: number): void {
+  const current = snap.value;
+  if (!current) return;
+  void runAnimation({
+    op: "onion",
+    before,
+    after,
+    prev: current.onionPrev,
+    next: current.onionNext,
+  });
+}
+</script>
+
+<template>
+  <section v-if="snap?.animation" class="anim-timeline" :class="{ 'is-collapsed': collapsed }" aria-label="动画时间轴">
+    <div class="anim-timeline-tools">
+      <button type="button" @click="collapsed = !collapsed">{{ collapsed ? "展开" : "折叠" }}</button>
+      <button type="button" @click="selectAnimationCell(Math.max(0, (snap?.current ?? 0) - 1))">上一帧</button>
+      <button type="button" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
+      <button type="button" @click="selectAnimationCell(Math.min((snap?.frameCount ?? 1) - 1, (snap?.current ?? 0) + 1))">下一帧</button>
+      <span class="anim-frame-readout">{{ (snap?.current ?? 0) + 1 }} / {{ snap?.frameCount ?? 0 }}</span>
+      <button type="button" @click="runAnimation({ op: 'blank' })">空白帧</button>
+      <button type="button" @click="runAnimation({ op: 'duplicate' })">复制帧</button>
+      <button type="button" @click="runAnimation({ op: 'delete' })">删除帧</button>
+      <button type="button" @click="onHold">停留</button>
+      <button type="button" @click="onStatic">静态层</button>
+      <label class="anim-fps">
+        帧率
+        <input
+          type="number"
+          min="1"
+          max="60"
+          :value="snap?.fps ?? 12"
+          @change="runAnimation({ op: 'fps', value: Number(($event.target as HTMLInputElement).value) })"
+        />
+      </label>
+      <button type="button" @click="runAnimation({ op: 'loop', value: !(snap?.looping ?? true) })">
+        {{ snap?.looping ? "循环" : "播一次" }}
+      </button>
+      <button type="button" :aria-pressed="snap?.onionOn" @click="runAnimation({ op: 'onionPreview', value: !(snap?.onionOn ?? false) })">
+        洋葱皮
+      </button>
+      <button type="button" @click="onionOpen = !onionOpen">洋葱设置</button>
+      <div v-if="onionOpen" class="anim-onion-pop">
+        <label>前 <input type="number" min="0" max="8" :value="snap?.onionBefore ?? 1" @change="applyOnion(Number(($event.target as HTMLInputElement).value), snap?.onionAfter ?? 1)" /></label>
+        <label>后 <input type="number" min="0" max="8" :value="snap?.onionAfter ?? 1" @change="applyOnion(snap?.onionBefore ?? 1, Number(($event.target as HTMLInputElement).value))" /></label>
+      </div>
+    </div>
+    <div v-if="!collapsed" class="anim-timeline-grid">
+      <div class="anim-ruler">
+        <span class="anim-layer-name"></span>
+        <button
+          v-for="frame in frames"
+          :key="frame"
+          type="button"
+          class="anim-frame-no"
+          :class="{ 'is-current': frame === snap?.current }"
+          @click="selectAnimationCell(frame)"
+        >
+          {{ frame + 1 }}
+        </button>
+      </div>
+      <div
+        v-for="layer in rows"
+        :key="layer.id"
+        class="anim-layer-row"
+        :class="{ 'is-active': layer.id === snap?.active }"
+      >
+        <span class="anim-layer-name">{{ layer.name }}</span>
+        <template v-if="layer.animated">
+          <button
+            v-for="frame in frames"
+            :key="frame"
+            type="button"
+            class="anim-cell"
+            :class="[`is-${cellKind(layer.id, frame)}`, { 'is-current': frame === snap?.current }]"
+            @click="onCell(frame, layer.id)"
+            @pointerdown="onCelDown($event, layer.id, frame)"
+            @pointerup="onCelUp(frame, layer.id)"
+          ></button>
+        </template>
+        <span v-else class="anim-static-bar">静态</span>
+      </div>
+    </div>
+  </section>
+</template>

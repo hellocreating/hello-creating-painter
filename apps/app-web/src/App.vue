@@ -74,10 +74,12 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
   let openExisting = false;
   let width = 1920;
   let height = 1080;
+  let animation = false;
 
   if (req.kind === "new") {
     width = req.width;
     height = req.height;
+    animation = Boolean(req.animation);
     const doc = await lib.createDocument({
       folderId: req.folderId,
       title: req.title,
@@ -123,6 +125,7 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
     width,
     height,
     openExisting,
+    animation,
     onCloseToGallery: () => {
       returnToGallery();
     },

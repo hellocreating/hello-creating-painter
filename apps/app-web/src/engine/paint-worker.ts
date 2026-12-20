@@ -30,7 +30,10 @@ import init, {
   core_layer_thumb,
   core_load_rgba,
   core_open,
+  core_open_animation,
   core_open_painting,
+  core_animation,
+  core_frame_thumb_at,
   core_paper_alpha,
   core_paper_hex,
   core_picked,
@@ -57,7 +60,7 @@ import init, {
 
 export type WorkerRequest =
   | { id: number; op: "init"; wasmUrl: string }
-  | { id: number; op: "open"; width: number; height: number; red: number; green: number; blue: number; painting?: boolean }
+  | { id: number; op: "open"; width: number; height: number; red: number; green: number; blue: number; painting?: boolean; animation?: boolean }
   | {
       id: number;
       op: "stroke";
@@ -97,6 +100,8 @@ export type WorkerRequest =
   | { id: number; op: "frameThumb"; maxSize: number }
   | { id: number; op: "frameTiles"; rects: number[] }
   | { id: number; op: "layer"; command: string }
+  | { id: number; op: "animation"; command: string }
+  | { id: number; op: "frameThumbAt"; frame: number; maxSize: number }
   | { id: number; op: "undo" }
   | { id: number; op: "redo" }
   | { id: number; op: "undoLabel" }
@@ -206,9 +211,11 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return {
           id: msg.id,
           ok: true,
-          result: msg.painting
-            ? core_open_painting(msg.width, msg.height, msg.red, msg.green, msg.blue)
-            : core_open(msg.width, msg.height, msg.red, msg.green, msg.blue),
+          result: msg.animation
+            ? core_open_animation(msg.width, msg.height, msg.red, msg.green, msg.blue)
+            : msg.painting
+              ? core_open_painting(msg.width, msg.height, msg.red, msg.green, msg.blue)
+              : core_open(msg.width, msg.height, msg.red, msg.green, msg.blue),
         };
       case "stroke": {
         const color2 = msg.rgba2 ?? msg.rgba;
@@ -370,6 +377,12 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "layer":
         return { id: msg.id, ok: true, result: core_layer(msg.command) };
+      case "animation":
+        return { id: msg.id, ok: true, result: core_animation(msg.command) };
+      case "frameThumbAt": {
+        const copy = Uint8Array.from(core_frame_thumb_at(msg.frame, msg.maxSize));
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
       case "undo":
         return { id: msg.id, ok: true, result: core_undo() };
       case "redo":

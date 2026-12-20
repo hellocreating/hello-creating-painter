@@ -6,8 +6,8 @@
  * New-canvas size picker.
  *
  * Left column is the category list (Krita's new-image dialog). The right side
- * is a grid of size cards (画世界 Pro), not a vertical list. 动画 stays a
- * disabled row. 自定义 edits pixels, with a remembered size, a ratio lock,
+ * is a grid of size cards (画世界 Pro), not a vertical list. 动画 uses the
+ * same cards and marks the choice as an animation. 自定义 edits pixels, with a remembered size, a ratio lock,
  * and a scale.
  */
 
@@ -91,6 +91,8 @@ export type CanvasSizeChoice = {
   presetId: string;
   width: number;
   height: number;
+  /** True when the size was chosen from the 动画 category. */
+  animation?: boolean;
 };
 
 /** Sentinel presetId resolved when the user picks 打开文件 instead of a size. */
@@ -336,7 +338,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       actionBtn.textContent = category.label;
       const presetId = category.id;
       actionBtn.addEventListener("click", () => {
-        chosen = { presetId, width: 0, height: 0 };
+        chosen = { presetId, width: 0, height: 0, animation: false };
         confirmDialog("accept");
       });
       nav.append(actionBtn);
@@ -400,13 +402,18 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       if (chosen?.presetId === CANVAS_CHOICE_OPEN_FILE) return true;
       if (categoryId === "custom") {
         const size = customPixels();
-        chosen = { presetId: "custom", width: size.width, height: size.height };
+        chosen = { presetId: "custom", width: size.width, height: size.height, animation: false };
         rememberCustom();
         return size.width >= SIZE_MIN && size.height >= SIZE_MIN;
       }
       if (!selected) return false;
       adoptPreset(selected);
-      chosen = { presetId: selected.id, width: selected.width, height: selected.height };
+      chosen = {
+        presetId: selected.id,
+        width: selected.width,
+        height: selected.height,
+        animation: categoryId === "animation",
+      };
       return true;
     },
     onKeyDown: (event) => {
