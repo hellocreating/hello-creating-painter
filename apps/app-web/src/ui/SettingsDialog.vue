@@ -104,11 +104,20 @@ function onPopupShapeChange(event: Event): void {
   props.bridge?.actions.color?.setPopupShape(shape);
 }
 
+/** Opens the dialog shell after the panel mounts, and releases it on close. */
 watch(open, async (isOpen) => {
   if (isOpen) {
     await nextTick();
     if (open.value && dialogEl.value) {
-      shell = attachDialogShell({ dialog: dialogEl.value, onDismiss: hide });
+      shell = attachDialogShell({
+        dialog: dialogEl.value,
+        onDismiss: hide,
+        /** Slot picker is above this window; Escape should close the picker first. */
+        onKeyDown: (event) => {
+          if (event.key !== "Escape") return false;
+          return Boolean(document.querySelector(".popup-slot-picker"));
+        },
+      });
     }
     return;
   }
@@ -166,7 +175,7 @@ onBeforeUnmount(() => {
               </p>
               <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
             </section>
-            <ShortcutSettings v-else-if="active === 'shortcuts'" />
+            <ShortcutSettings v-else-if="active === 'shortcuts'" :bridge="bridge" />
             <section v-else-if="active === 'canvas'" class="settings-section">
               <h3 class="settings-section-title">角度吸附</h3>
               <p class="settings-section-text">

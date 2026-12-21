@@ -6,9 +6,8 @@
  * New-canvas size picker.
  *
  * Left column is the category list (Krita's new-image dialog). The right side
- * is a grid of size cards (画世界 Pro), not a vertical list. 动画 stays a
- * disabled row. 自定义 edits pixels, with a remembered size, a ratio lock,
- * and a scale.
+ * is a grid of size cards (画世界 Pro), not a vertical list. 自定义 edits pixels, with a remembered size, a ratio lock,
+ * and a scale. New canvases start as still paintings.
  */
 
 import { CANVAS_SIZE_CATEGORIES, type CanvasPreset } from "../gallery/canvas-presets";
@@ -91,6 +90,8 @@ export type CanvasSizeChoice = {
   presetId: string;
   width: number;
   height: number;
+  /** Kept so older callers can still read the field. New canvases stay still. */
+  animation?: boolean;
 };
 
 /** Sentinel presetId resolved when the user picks 打开文件 instead of a size. */
@@ -151,7 +152,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     else renderGrid();
   }
 
-  /** Builds the custom size form: pixels, ratio lock, and a scale choice. */
+  /** Builds the custom size form: pixels, ratio lock, and scale. */
   function renderCustom(): void {
     panel.className = "canvas-size-custom";
     panel.removeAttribute("role");
@@ -199,6 +200,10 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       renderCustom();
     });
 
+    const switches = document.createElement("div");
+    switches.className = "canvas-size-switches";
+    switches.append(lock);
+
     const scales = document.createElement("div");
     scales.className = "canvas-size-scales";
     scales.setAttribute("role", "group");
@@ -222,7 +227,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     const shown = customPixels();
     hint.textContent = `${shown.width}×${shown.height} px`;
 
-    panel.append(fields, lock, scales, hint);
+    panel.append(fields, switches, scales, hint);
   }
 
   /** Updates the pixel readout and the field that was not being edited. */
@@ -336,7 +341,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       actionBtn.textContent = category.label;
       const presetId = category.id;
       actionBtn.addEventListener("click", () => {
-        chosen = { presetId, width: 0, height: 0 };
+        chosen = { presetId, width: 0, height: 0, animation: false };
         confirmDialog("accept");
       });
       nav.append(actionBtn);
@@ -400,13 +405,18 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       if (chosen?.presetId === CANVAS_CHOICE_OPEN_FILE) return true;
       if (categoryId === "custom") {
         const size = customPixels();
-        chosen = { presetId: "custom", width: size.width, height: size.height };
+        chosen = { presetId: "custom", width: size.width, height: size.height, animation: false };
         rememberCustom();
         return size.width >= SIZE_MIN && size.height >= SIZE_MIN;
       }
       if (!selected) return false;
       adoptPreset(selected);
-      chosen = { presetId: selected.id, width: selected.width, height: selected.height };
+      chosen = {
+        presetId: selected.id,
+        width: selected.width,
+        height: selected.height,
+        animation: false,
+      };
       return true;
     },
     onKeyDown: (event) => {

@@ -276,6 +276,8 @@ export interface WebBrushEngineOptions extends BrushEngineOptions {
    * Omitted keeps the legacy opaque-paper blank used by history replay of older works.
    */
   paintingStack?: boolean;
+  /** New animation document: static background, animated layer, one frame. */
+  animationStack?: boolean;
 }
 
 /**
@@ -293,7 +295,8 @@ export interface BrushEngine {
   /**
    * Optional: after a freehand brush/eraser stroke pauses, ask the core to
    * redraw it as a recognized shape. The shell does not classify.
-   * `perfect` snaps ellipses, rectangles, and triangles on mouse holds.
+   * `perfect` snaps ellipses, rectangles, and triangles. Holds leave it false
+   * so the drawn proportions stay until a second finger or Shift asks.
    */
   quickShapeHold?(snapAngle: boolean, perfect?: boolean): Promise<boolean> | boolean;
   /** Optional: drag a shape that `quickShapeHold` already locked. */

@@ -899,7 +899,7 @@ onBeforeUnmount(() => {
     </div>
 
     <Teleport to="body">
-      <Transition name="ui-expand-popover">
+      <Transition name="ui-expand-pop">
         <LayerPropertiesPopover
           v-if="detailView"
           ref="detailComp"

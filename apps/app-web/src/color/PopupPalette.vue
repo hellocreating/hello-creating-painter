@@ -17,6 +17,8 @@ import { shellScale } from "../shell-scale";
 import { entryOfGroup, getToolGroups, type ToolEntry } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
 import type { ColorSlot } from "./color-pair-state";
+import { popupSlots, resolvePopupSlots } from "./popup-slots";
+import BrushArcStroke from "../tools/BrushArcStroke.vue";
 import ColorPickerSurface from "./ColorPickerSurface.vue";
 
 const props = defineProps<{ bridge: BoardBridge }>();
@@ -37,13 +39,35 @@ const snap = computed(() => props.bridge.ui.colorPair);
 /** Central shape is independent of the dock picker mode (no RGB sliders here). */
 const popupShape = computed(() => props.bridge.ui.popupPickerShape);
 
-/** Ring entries: the remembered selection of every non-view rail group. */
+/** True on a desktop shell, where the wheel follows the saved slot list. */
+function desktopWheel(): boolean {
+  return typeof document !== "undefined" && document.documentElement.dataset.platform === "desktop";
+}
+
+/**
+ * Ring entries. Desktop follows the saved slots. Phones and tablets keep the
+ * remembered selection of every non-view rail group.
+ */
 const entries = computed<ToolEntry[]>(() => {
   // Re-derive when imported brush packs register new presets.
   void props.bridge.ui.presetsVersion;
+  if (desktopWheel()) {
+    void popupSlots.value;
+    return resolvePopupSlots(props.bridge.ui.groupEntries).map((slot) => slot.entry);
+  }
   return getToolGroups()
     .filter((group) => group.id !== "view")
     .map((group) => entryOfGroup(group, props.bridge.ui.groupEntries[group.id]));
+});
+
+/** Click targets, one per sector. Desktop slots may point at a specific brush. */
+const entryIds = computed<string[]>(() => {
+  void props.bridge.ui.presetsVersion;
+  if (desktopWheel()) {
+    void popupSlots.value;
+    return resolvePopupSlots(props.bridge.ui.groupEntries).map((slot) => slot.entryId);
+  }
+  return entries.value.map((entry) => entry.id);
 });
 
 const activeEntryId = computed(() => props.bridge.ui.activeEntryId);
@@ -86,10 +110,12 @@ const toolSegs = computed(() => {
     const end = start + slice;
     const mid = start + slice / 2;
     const iconR = (TOOL_INNER + TOOL_OUTER) / 2;
+    const entryId = entryIds.value[index] ?? entry.id;
     return {
-      id: entry.id,
+      id: entryId,
+      slot: index,
       label: entry.label,
-      active: entry.id === activeEntryId.value,
+      active: entryId === activeEntryId.value,
       d: ringSegmentPath(CENTER, CENTER, TOOL_INNER, TOOL_OUTER, start, end),
       cut: {
         x1: CENTER + TOOL_INNER * Math.cos(start),
@@ -97,6 +123,11 @@ const toolSegs = computed(() => {
         x2: CENTER + TOOL_OUTER * Math.cos(start),
         y2: CENTER + TOOL_OUTER * Math.sin(start),
       },
+      brush: entry.tool === "brush",
+      presetId: entry.presetId,
+      start,
+      end,
+      radius: iconR,
       glyph: {
         x: CENTER + Math.cos(mid) * iconR,
         y: CENTER + Math.sin(mid) * iconR,
@@ -226,7 +257,7 @@ onBeforeUnmount(() => {
               />
             </svg>
           </div>
-          <div class="popup-palette-tools">
+          <div class="popup-palette-tools" :class="{ 'is-dense': toolSegs.length > 8 }">
             <svg
               v-if="toolSegs.length"
               class="popup-palette-tool-ring"
@@ -234,7 +265,7 @@ onBeforeUnmount(() => {
               :width="POPUP_SIZE"
               :height="POPUP_SIZE"
             >
-              <template v-for="seg in toolSegs" :key="seg.id">
+              <template v-for="seg in toolSegs" :key="seg.slot">
                 <path
                   :d="seg.d"
                   class="popup-palette-tool-seg"
@@ -243,6 +274,7 @@ onBeforeUnmount(() => {
                   tabindex="0"
                   :aria-label="seg.label"
                   :aria-pressed="seg.active"
+                  @pointerdown.prevent
                   @click.stop="choose(seg.id)"
                   @keydown="onSegKey($event, seg.id)"
                 />
@@ -253,11 +285,23 @@ onBeforeUnmount(() => {
                   :x2="seg.cut.x2"
                   :y2="seg.cut.y2"
                 />
+                <BrushArcStroke
+                  v-if="seg.brush"
+                  :cx="CENTER"
+                  :cy="CENTER"
+                  :radius="seg.radius"
+                  :start="seg.start"
+                  :end="seg.end"
+                  :preset-id="seg.presetId"
+                  :ring="TOOL_OUTER - TOOL_INNER"
+                  :active="seg.active"
+                />
               </template>
             </svg>
             <span
               v-for="seg in toolSegs"
-              :key="`glyph-${seg.id}`"
+              v-show="!seg.brush"
+              :key="`glyph-${seg.slot}`"
               class="popup-palette-tool-glyph"
               :class="{ 'is-active': seg.active }"
               :style="{ left: `${seg.glyph.x}px`, top: `${seg.glyph.y}px` }"

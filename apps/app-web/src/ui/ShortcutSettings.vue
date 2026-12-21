@@ -27,6 +27,10 @@ import {
   type ShortcutChord,
 } from "../input/shortcut-map";
 import { saveBlobAs } from "../util/download";
+import type { BoardBridge } from "../board/board-ui";
+import PopupSlotSettings from "./PopupSlotSettings.vue";
+
+const props = defineProps<{ bridge?: BoardBridge }>();
 
 const capturing = ref<{ id: string; slot: 0 | 1 } | null>(null);
 const message = ref("");
@@ -205,5 +209,6 @@ onBeforeUnmount(stopCapture);
         </button>
       </div>
     </template>
+    <PopupSlotSettings :bridge="props.bridge" />
   </section>
 </template>

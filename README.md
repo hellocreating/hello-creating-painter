@@ -14,6 +14,7 @@
 - **[插件 API 设计（草案）](docs/architecture/plugin-api.md)**
 - **[Web UI 设计语言](docs/web-ui-design-language.md)**
 - **[UI 路线图](docs/ui-roadmap.md)**
+- **[动图 UI 规划](docs/animation-ui.md)**
 - **[功能模块思维导图](docs/architecture/hcp软件功能模块.pdf)**
 
 ## 本地运行（Web 画板）

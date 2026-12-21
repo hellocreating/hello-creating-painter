@@ -46,15 +46,15 @@ const DEFAULT_FEEL: FeelSettingsState = {
   endTaper: 25,
   longPressEyedropper: true,
   quickShape: true,
-  quickShapeHoldMs: 450,
+  quickShapeHoldMs: 650,
   angleSnap: true,
 };
 
-/** Keeps the hold delay inside a range that stays distinct from the eyedropper. */
+/** Keeps the hold delay inside 100–1500ms so old saves stay usable. */
 function clampHoldMs(value: unknown, fallback: number): number {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
-  return Math.min(1200, Math.max(200, Math.round(n)));
+  return Math.min(1500, Math.max(100, Math.round(n)));
 }
 
 /** Clamps a slider percentage into `0..=100`. */

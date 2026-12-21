@@ -94,6 +94,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hcp-animation"
+version = "0.1.0"
+
+[[package]]
 name = "hcp-brush"
 version = "0.1.0"
 dependencies = [
@@ -117,6 +121,9 @@ version = "0.1.0"
 [[package]]
 name = "hcp-document"
 version = "0.1.0"
+dependencies = [
+ "hcp-animation",
+]
 
 [[package]]
 name = "hcp-ffi"
