@@ -6181,19 +6181,22 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
   position: fixed;
   inset: 0;
   z-index: var(--ui-z-modal, 80);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ui-modal-scrim);
+  background: transparent;
 }
 
 .corner-picker {
+  position: fixed;
   min-width: 200px;
   padding: 8px;
   border: 1px solid var(--ui-line);
   border-radius: 10px;
   background: var(--ui-panel);
   box-shadow: var(--ui-shadow-2);
+  visibility: hidden;
+}
+
+.corner-picker.is-placed {
+  visibility: visible;
 }
 
 .corner-picker-title {
