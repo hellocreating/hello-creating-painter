@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 插件接口
 
-> **更新时间：** 2026-12-21 09:05 +0800  
+> **更新时间：** 2026-12-21 17:05 +0800  
 > **状态：** 规划。尚未实现。  
 > **上位：** [`docs/开发方针.md`](../开发方针.md) §8。嵌入与网页 JIT 见文档仓 `docs/plugins/pyawa-host.md`。  
 > **读者：** 宿主、壳、插件作者。先看目录，只读需要的小节。  
@@ -43,8 +43,9 @@ SPDX-License-Identifier: MPL-2.0
 5. 安装是用户选一个 `.hcp-plugin`，看清权限后确认。安装和管理放在图库设置页新增的「插件」里。管理界面学 Minecraft 启动器管模组：列表、开关、搜索、筛选、详情、更新、卸载。没有商店。
 6. 七端同一套包、同一套 API、同一套管理语义。网页和移动把包装进应用库，不把系统路径当安装位置。
 7. 插件功能只从第 7 节列出的入口调用。插件可以在左侧栏加按钮。用户也可以把插件功能选进画布上 `CanvasCorners` 的三个自定义槽位，再点这个角上的按钮来执行。
-8. 插件作者用对象调用能力。文档、图层、命令、界面都是对象上的属性和方法。宿主内部可以仍是函数，插件代码不走面向过程的模块函数。
+8. 插件作者用对象调用能力。文档、图层、命令、界面都是对象上的属性和方法。宿主内部可以仍是函数。插件自己的代码可以放在一个主 class 上。
 9. 插件经 `app.audio` 自己打开音频。网页由壳接到 WebAudio，其它端接到系统音频。笔画进行中，已授权的插件可以收只读采样流。
+10. 插件可以有一个主 class。清单写 `mainClass` 后，宿主只建这一个实例，命令、面板和工具的回调可以是这个实例上的方法，状态放在 `self` 上。不写 `mainClass` 时，仍可用入口模块里的 `activate` / `deactivate` 函数。
 
 ---
 
@@ -57,7 +58,7 @@ HCP 按用途重排。名字跟自己的文档模型。
 | Aseprite | 用户要做的事 | HCP 接口 | 阶段 |
 |----------|--------------|----------|------|
 | `package.json`、`.aseprite-extension` | 打包、安装 | `plugin.json`、`.hcp-plugin` | v0 |
-| `init` / `exit` | 注册、收尾 | `activate` / `deactivate` | v0 |
+| `init` / `exit` | 注册、收尾 | 主 class 或模块上的 `activate` / `deactivate` | v0 |
 | `plugin:newCommand`、`newMenuGroup`、`newMenuSeparator` | 菜单命令、分组、分隔 | `plugin.commands` | v0 |
 | 没有对应物 | 在左侧栏放一颗按钮，点了就启用插件功能 | `plugin.rail.add` | v0 |
 | `onenabled` / `onchecked` | 命令何时可用、是否勾选 | `Command.enabled` / `Command.checked` | v0 |
@@ -132,6 +133,7 @@ brushes/*.abcbru
 | `api` | 需要的宿主 API 范围，例如 `">=1.0 <2"` |
 | `runtime` | `pyawa`。预留 `lua`。v0 遇到则拒绝并说明 |
 | `entry` | 包内相对路径，解析后仍在包内 |
+| `mainClass` | 可选。入口模块里的主 class 名。有它时，宿主实例化这个 class，再调用实例上的 `activate` / `deactivate` |
 | `permissions` | 第 5 节的权限。未知权限拒绝安装 |
 | `contributes` | 命令、菜单组、面板、左侧栏按钮、工具、格式、笔刷预设。安装页只读这份，不先跑代码 |
 | `platforms` | 可选。缺省为全部平台 |
@@ -148,6 +150,7 @@ brushes/*.abcbru
   "api": ">=1.0 <2",
   "runtime": "pyawa",
   "entry": "main.py",
+  "mainClass": "HelloPlugin",
   "permissions": ["document.read", "document.write", "ui.panel"],
   "contributes": {
     "commands": [{ "id": "org.example.hello.run", "title": "Hello" }],
@@ -168,29 +171,37 @@ brushes/*.abcbru
 
 - 安装确认后才启用。用户也可以只安装不启用。
 - 关闭的插件不执行代码，菜单里不出现它的命令。
-- `activate(plugin)` 只注册。`plugin` 是这个插件自己的对象：`id`、`version`、`preferences`、`commands`、`rail`、`panels`、`tools`、`formats`。`preferences` 会话间保留。
-- 注册结束后宿主冻结这次的注册表。
+- 有 `mainClass` 时，宿主对这个 class 只构造一次，再调用实例的 `activate(plugin)`。没有 `mainClass` 时，调用入口模块的 `activate(plugin)`。两者都只做注册。
+- `plugin` 是这个插件自己的对象：`id`、`version`、`preferences`、`commands`、`rail`、`panels`、`tools`、`formats`。`preferences` 会话间保留。
+- 主 class 上的方法可以当作命令、面板、工具的回调。插件自己的状态放在这个实例上，不必靠模块全局变量或闭包传来传去。
+- 注册结束后宿主冻结这次的注册表。停用时调用同一个实例或同一个模块上的 `deactivate`。
 - 卸载先停用，再删包。卸载确认里给「保留数据」。
 - 更新走同一安装流程。权限变多时必须重新确认。
 
 ```python
-def activate(plugin):
-    plugin.preferences.setdefault("count", 0)
+class HelloPlugin:
+    def activate(self, plugin):
+        self.plugin = plugin
+        plugin.preferences.setdefault("count", 0)
+        plugin.commands.add(Command(
+            id="org.example.hello.run",
+            title="Hello",
+            group="document",
+            run=self.run,
+            enabled=self.enabled,
+        ))
 
-    def run():
-        plugin.preferences["count"] += 1
+    def run(self):
+        self.plugin.preferences["count"] += 1
 
-    plugin.commands.add(Command(
-        id="org.example.hello.run",
-        title="Hello",
-        group="document",
-        run=run,
-        enabled=lambda: app.document is not None,
-    ))
+    def enabled(self):
+        return app.document is not None
 
-def deactivate(plugin):
-    pass
+    def deactivate(self, plugin):
+        pass
 ```
+
+`mainClass` 必须是入口模块里的 class 名，只能含字母、数字和下划线，且不能以数字开头。宿主用无参数构造。找不到这个 class、构造失败，或实例上没有 `activate`，激活失败。纯资源插件仍然可以不提供 `main.py`。
 
 ---
 
@@ -288,13 +299,15 @@ plugin.commands.add(Command(
     group="document",
     run=run,
     shortcut="Ctrl+Alt+H",
-    enabled=lambda: True,
-    checked=lambda: False,
+    enabled=enabled,
+    checked=checked,
 ))
 plugin.commands.add_group(id="org.example.hello.menu", title="Hello", group="document")
 plugin.commands.add_separator(group="org.example.hello.menu")
 app.commands.run("document.undo")
 ```
+
+`run`、`enabled`、`checked` 可以是普通函数，也可以是主 class 上的方法。面板的 `build`、`on_event` 和工具的 `on_pointer` 同样可以绑到这个实例上。
 
 | 项 | 约定 |
 |----|------|
@@ -810,11 +823,11 @@ HCP 的插件是整个应用一份。不为每张作品建一套插件配置。�
 - v0 不开放像素。
 - 不做按作品切换的插件配置档。
 - 不让插件在顶栏、右侧栏、画布角或图库里自己加按钮。用户把插件命令选进画布上已有的三个槽位，不在此列。
-- 不把插件 API 做成一组面向过程的模块函数。
+- 不把插件 API 做成一组面向过程的模块函数。插件自己的代码可以放在一个主 class 上。
 - 不把 WebAudio 的 `AudioContext` 或系统音频句柄交给插件。
 - 不让笔画采样回调挡住当前笔画。
 
 ---
 
-**文档版本：** 1.3  
+**文档版本：** 1.4  
 **日期：** 2026-12-21
