@@ -185,6 +185,11 @@ export const SVG_REDO = lucideSvgHtml(
 );
 
 /** Lucide settings (gear). */
+/** Lucide wrench: mobile actions between layers and the overflow menu. */
+export const SVG_WRENCH = lucideSvgHtml(
+  `<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>`,
+);
+
 /** Lucide menu: three bars for the corner overflow fold. */
 export const SVG_MENU = lucideSvgHtml(
   `<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>`,
@@ -202,6 +207,11 @@ export const SVG_SAVE = lucideSvgHtml(
 /** Lucide sliders-horizontal (tune). */
 export const SVG_TUNE = lucideSvgHtml(
   `<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>`,
+);
+
+/** Lucide clock: the animation shelf button that shows the frame sequence. */
+export const SVG_ANIMATION = lucideSvgHtml(
+  `<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>`,
 );
 
 /** Lucide film for timelapse. */
@@ -339,11 +349,13 @@ const MATERIAL_SVG: Record<string, string> = {
   upload: SVG_UPLOAD,
   undo: SVG_UNDO,
   redo: SVG_REDO,
+  wrench: SVG_WRENCH,
   menu: SVG_MENU,
   settings: SVG_SETTINGS,
   settings_applications: SVG_SETTINGS,
   save: SVG_SAVE,
   tune: SVG_TUNE,
+  animation: SVG_ANIMATION,
   movie: SVG_MOVIE,
   fullscreen: SVG_FULLSCREEN,
   fullscreen_exit: SVG_FULLSCREEN_EXIT,

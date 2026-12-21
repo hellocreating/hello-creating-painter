@@ -10,8 +10,9 @@ SPDX-License-Identifier: MPL-2.0
   The top-left corner starts as undo.
 -->
 <script setup lang="ts">
-import { reactive, ref } from "vue";
+import { nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { iconHtml } from "../icons";
+import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "./board-ui";
 
 const props = defineProps<{ bridge: BoardBridge }>();
@@ -63,6 +64,15 @@ function loadSlots(): Record<CornerId, CornerAction | null> {
 const slots = reactive(loadSlots());
 /** Corner whose picker is open. Null while the dialog is closed. */
 const pickerSlot = ref<CornerId | null>(null);
+/** Picker panel, measured after it opens so it can sit beside the corner button. */
+const pickerEl = ref<HTMLElement | null>(null);
+/** Fixed position of the open picker. */
+const pickerStyle = ref({ left: "0px", top: "0px" });
+/** False until the first placement, so the panel does not flash at the origin. */
+const pickerPlaced = ref(false);
+/** Corner button that opened the picker. */
+let pickerAnchor: HTMLElement | null = null;
+const PICKER_GAP = 8;
 
 /** Writes the three corners. Private mode keeps them until the tab closes. */
 function saveSlots(): void {
@@ -97,9 +107,69 @@ function onPointerDown(id: CornerId, event: PointerEvent): void {
 }
 
 /** Opens the function picker for one corner while layout edit is on. */
-function onClick(id: CornerId): void {
+function onClick(id: CornerId, event: MouseEvent): void {
   if (!props.bridge.ui.layoutEdit) return;
+  pickerAnchor = event.currentTarget as HTMLElement;
+  pickerPlaced.value = false;
   pickerSlot.value = id;
+  void placePicker();
+}
+
+/**
+ * Places the function picker beside the corner button that opened it.
+ * Left corners open to the right, the right corner opens to the left, and the
+ * panel stays inside the window if that side has no room.
+ */
+async function placePicker(): Promise<void> {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await nextTick();
+    const anchor = pickerAnchor;
+    const el = pickerEl.value;
+    const slot = pickerSlot.value;
+    if (!anchor || !el || !slot) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      continue;
+    }
+    // Fixed coordinates are pre-scale CSS px; getBoundingClientRect is visual.
+    const inv = 1 / shellScale();
+    const rect = anchor.getBoundingClientRect();
+    const anchorLeft = rect.left * inv;
+    const anchorRight = rect.right * inv;
+    const anchorTop = rect.top * inv;
+    const anchorBottom = rect.bottom * inv;
+    const width = el.offsetWidth;
+    const height = el.offsetHeight;
+    const viewW = window.innerWidth * inv;
+    const viewH = window.innerHeight * inv;
+    const preferLeft = slot === "bottomRight";
+    let left = preferLeft ? anchorLeft - PICKER_GAP - width : anchorRight + PICKER_GAP;
+    const fits = left >= PICKER_GAP && left + width <= viewW - PICKER_GAP;
+    if (!fits) {
+      left = preferLeft ? anchorRight + PICKER_GAP : anchorLeft - PICKER_GAP - width;
+    }
+    left = Math.max(PICKER_GAP, Math.min(left, viewW - width - PICKER_GAP));
+    let top = slot === "topLeft" ? anchorTop : anchorBottom - height;
+    top = Math.max(PICKER_GAP, Math.min(top, viewH - height - PICKER_GAP));
+    pickerStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+    pickerPlaced.value = true;
+    return;
+  }
+}
+
+/** Keeps an open picker beside its corner button after the window changes size. */
+function onViewportChange(): void {
+  if (!pickerSlot.value) return;
+  // Shell scale updates on the same resize; place after that write lands.
+  requestAnimationFrame(() => {
+    if (pickerSlot.value) void placePicker();
+  });
+}
+
+/** Closes the function picker without changing the corner. */
+function closePicker(): void {
+  pickerSlot.value = null;
+  pickerAnchor = null;
+  pickerPlaced.value = false;
 }
 
 /** Stores the chosen function and closes the picker. */
@@ -108,8 +178,17 @@ function assign(action: CornerAction | null): void {
   if (!id) return;
   slots[id] = action;
   saveSlots();
-  pickerSlot.value = null;
+  closePicker();
 }
+
+watch(pickerSlot, (slot) => {
+  if (slot) window.addEventListener("resize", onViewportChange);
+  else window.removeEventListener("resize", onViewportChange);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", onViewportChange);
+});
 </script>
 
 <template>
@@ -126,7 +205,7 @@ function assign(action: CornerAction | null): void {
     :aria-label="slots[corner.id] ? actionOf(slots[corner.id]!).label : `为${corner.label}选择功能`"
     :data-tooltip="slots[corner.id] ? actionOf(slots[corner.id]!).label : corner.label"
     @pointerdown="onPointerDown(corner.id, $event)"
-    @click="onClick(corner.id)"
+    @click="onClick(corner.id, $event)"
   >
     <span
       class="canvas-corner-icon"
@@ -134,8 +213,17 @@ function assign(action: CornerAction | null): void {
     ></span>
   </button>
   <Teleport to="body">
-    <div v-if="pickerSlot" class="corner-picker-backdrop" @click="pickerSlot = null">
-      <div class="corner-picker" role="dialog" aria-modal="true" aria-label="选择功能" @click.stop>
+    <div v-if="pickerSlot" class="corner-picker-backdrop" @click="closePicker">
+      <div
+        ref="pickerEl"
+        class="corner-picker"
+        :class="{ 'is-placed': pickerPlaced }"
+        :style="pickerStyle"
+        role="dialog"
+        aria-modal="true"
+        aria-label="选择功能"
+        @click.stop
+      >
         <p class="corner-picker-title">{{ CORNERS.find((corner) => corner.id === pickerSlot)?.label }}</p>
         <button
           v-for="action in ACTIONS"

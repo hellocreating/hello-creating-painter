@@ -2,13 +2,14 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Still-image document: layers of straight RGBA8, undo, and source-over.
+//! Layer document: straight RGBA8, undo, source-over, and optional animation cels.
 //!
 //! This crate does not read the disk, a canvas, or a browser. `hcp-brush`
 //! stamps into the active layer; shells only display `composite`.
 
 #![forbid(unsafe_code)]
 
+mod animation;
 mod blend;
 mod document;
 mod filters;
@@ -19,7 +20,7 @@ mod undo_tiles;
 mod view;
 
 pub use blend::BlendMode;
-pub use document::{Composite, Document, ImportedLayer, LayerKind, LayerView, UndoKind};
+pub use document::{AnimationState, Composite, Document, ImportedLayer, LayerKind, LayerView, UndoKind};
 pub use filters::{EdgeMode, FilterOp};
 pub use outline::mask_outline;
 pub use persist::PERSIST_UNDO_CAP;

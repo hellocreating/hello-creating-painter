@@ -486,14 +486,14 @@ onBeforeUnmount(() => {
           id="feel-quick-hold"
           class="pressure-gain-range"
           type="range"
-          min="200"
-          max="1200"
+          min="100"
+          max="1500"
           step="10"
           :value="feel.quickShapeHoldMs"
           aria-label="停笔毫秒"
           @input="onQuickHoldRange"
         />
-        <span class="feel-slider-note">画出一段之后停住这么久才成型；原地按住仍走长按取色</span>
+        <span class="feel-slider-note">画出一段之后停住这么久才成型，默认约 650ms；原地按住仍走长按取色</span>
       </div>
 
       <div class="pressure-row feel-toggle-row">

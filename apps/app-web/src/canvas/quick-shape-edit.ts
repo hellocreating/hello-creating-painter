@@ -265,8 +265,9 @@ export function createQuickShapeEdit(options: {
   }
 
   /**
-   * A press on the canvas commits the shape.
-   * While editing, a press near the outline starts a uniform scale instead.
+   * Commits a waiting shape. Before edit mode, the same press continues into a
+   * new stroke. While editing, outline presses scale, and a blank press only
+   * commits.
    */
   function onStageDown(event: PointerEvent): void {
     if (!open) return;
@@ -290,10 +291,13 @@ export function createQuickShapeEdit(options: {
         stage.setPointerCapture(event.pointerId);
         return;
       }
+      // Editing: a blank press commits and does not start another stroke.
+      event.preventDefault();
+      event.stopPropagation();
+      commit();
+      return;
     }
-    // Swallow this press so committing the shape does not also start a new stroke.
-    event.preventDefault();
-    event.stopPropagation();
+    // Waiting after lift: commit, then let the canvas start the next stroke.
     commit();
   }
 

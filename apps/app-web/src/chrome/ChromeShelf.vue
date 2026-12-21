@@ -15,9 +15,15 @@ SPDX-License-Identifier: MPL-2.0
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
-import { setScaledDragImage } from "../shell-scale";
+import { setScaledDragImage, shellScale } from "../shell-scale";
 import { entryOfGroup, findGroup, railIconEntryOfGroup, resolveGroupEntryId } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
+import {
+  animationFrameStripVisible,
+  animationSnapshot,
+  onAnimationChange,
+  setAnimationFrameStripVisible,
+} from "../animation/animation-state";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -32,7 +38,8 @@ type ChromeItemId =
   | "line"
   | "shape"
   | "selection"
-  | "view";
+  | "view"
+  | "animation";
 
 type ChromeKind = "widget" | "tool";
 
@@ -54,10 +61,11 @@ const ITEMS: ChromeItem[] = [
   { id: "view", label: "视图", icon: "pan_tool", kind: "tool" },
   { id: "color", label: "调色", icon: "palette", kind: "widget" },
   { id: "layers", label: "图层", icon: "layers", kind: "widget" },
+  { id: "animation", label: "动画", icon: "animation", kind: "widget" },
 ];
 
 const DEFAULT_ORDER: ChromeItemId[] = ITEMS.map((item) => item.id);
-const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers"];
+const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation"];
 
 type LayoutState = {
   order: ChromeItemId[];
@@ -73,11 +81,13 @@ function isChromeId(value: string): value is ChromeItemId {
 function sanitize(raw: unknown): LayoutState {
   const order: ChromeItemId[] = [];
   const source = raw && typeof raw === "object" ? (raw as { order?: unknown; shelved?: unknown }) : {};
+  const savedOrder = Array.isArray(source.order) ? source.order : [];
   if (Array.isArray(source.order)) {
     for (const id of source.order) {
       if (typeof id === "string" && isChromeId(id) && !order.includes(id)) order.push(id);
     }
   }
+  const animationIsNew = !savedOrder.includes("animation");
   for (const id of DEFAULT_ORDER) {
     if (!order.includes(id)) order.push(id);
   }
@@ -86,6 +96,8 @@ function sanitize(raw: unknown): LayoutState {
   for (const id of shelvedSource) {
     if (typeof id === "string" && isChromeId(id) && !shelved.includes(id)) shelved.push(id);
   }
+  // Older layouts never listed 动画. Put that new button in the shelf.
+  if (animationIsNew && !shelved.includes("animation")) shelved.push("animation");
   return { order, shelved };
 }
 
@@ -126,10 +138,19 @@ function dropPos(id: ChromeItemId): "before" | "after" | null {
   return target.after ? "after" : "before";
 }
 
-const railItems = computed(() => state.order.filter((id) => !state.shelved.includes(id)));
-const shelfItems = computed(() => state.order.filter((id) => state.shelved.includes(id)));
-/** The shelf button appears once anything is shelved, and always while editing. */
-const showShelfBtn = computed(() => state.shelved.length > 0 || editing.value);
+const animationOn = ref(Boolean(animationSnapshot()?.animation));
+const frameStripOn = ref(animationFrameStripVisible());
+let stopAnimationListen: (() => void) | null = null;
+
+/** The animation button is only useful after the painting has a timeline. */
+function itemAvailable(id: ChromeItemId): boolean {
+  return id !== "animation" || animationOn.value;
+}
+
+const railItems = computed(() => state.order.filter((id) => itemAvailable(id) && !state.shelved.includes(id)));
+const shelfItems = computed(() => state.order.filter((id) => itemAvailable(id) && state.shelved.includes(id)));
+/** The shelf button appears once anything visible is shelved, and always while editing. */
+const showShelfBtn = computed(() => shelfItems.value.length > 0 || editing.value);
 
 /** Item record for an id that sanitize already checked. */
 function itemOf(id: ChromeItemId): ChromeItem {
@@ -169,14 +190,18 @@ function shelvedButtonHtml(item: ChromeItem): string {
 
 /** Highlights the tool button that owns the active entry. */
 function isItemActive(item: ChromeItem): boolean {
+  if (item.id === "animation") return frameStripOn.value;
   if (item.kind !== "tool") return false;
   const group = findGroup(item.id);
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
 }
 
-/** True when the current tool is one of the shelved buttons, so the shelf button can show the same left stripe. */
+/**
+ * True when a shelved tool is the current tool, so the shelf button can show the same left stripe.
+ * Animation and layers stay highlighted inside the shelf, but they do not light the shelf button.
+ */
 const shelfHoldsActive = computed(() =>
-  shelfItems.value.some((id) => isItemActive(itemOf(id))),
+  shelfItems.value.some((id) => id !== "animation" && id !== "layers" && isItemActive(itemOf(id))),
 );
 
 /** True when a second tap opens the tool-rail flyout (multi-entry groups). */
@@ -225,6 +250,7 @@ function activate(item: ChromeItem, event: MouseEvent): void {
     if (item.id === "library") props.bridge.apis.library?.toggle();
     else if (item.id === "color") props.bridge.actions.chrome?.openColor();
     else if (item.id === "layers") props.bridge.actions.chrome?.openLayers();
+    else if (item.id === "animation") setAnimationFrameStripVisible(!animationFrameStripVisible());
     return;
   }
   const group = findGroup(item.id);
@@ -251,8 +277,14 @@ const popoverEl = ref<HTMLElement>();
 const popoverStyle = ref({ left: "0px", top: "0px" });
 /** Ignores outside-close for one gesture after opening (ghost pointerdown / double-fire). */
 let ignoreCloseUntil = 0;
+/** Gap between the shelf popover, the tool rail, and the window edge. */
+const SHELF_GAP = 8;
 
-/** Positions the shelf popover right of its button, clamped to the window. */
+/**
+ * Positions the shelf popover beside the tool rail, clamped to the window.
+ * The rail is wider than the shelf button, so the popover clears the rail edge
+ * and leaves a gap instead of covering the rail.
+ */
 async function placePopover(): Promise<void> {
   // Teleport to <body> can lag one frame behind v-if; retry so we never leave
   // the menu stuck at the default (0,0) corner on a narrow phone viewport.
@@ -264,14 +296,23 @@ async function placePopover(): Promise<void> {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       continue;
     }
+    // Fixed coordinates are pre-scale CSS px; rects and inner size are visual.
+    const inv = 1 / shellScale();
     const rect = anchor.getBoundingClientRect();
     const width = el.offsetWidth || 196;
     const height = el.offsetHeight || 120;
-    let left = rect.right + 8;
-    if (left + width > window.innerWidth - 8) {
-      left = Math.max(8, Math.min(rect.left - width - 8, window.innerWidth - width - 8));
+    const viewW = window.innerWidth * inv;
+    const viewH = window.innerHeight * inv;
+    const dock = document.getElementById("dockLeft")?.getBoundingClientRect();
+    const railOnLeft = !dock || dock.left * inv < viewW / 2;
+    let left = rect.right * inv + SHELF_GAP;
+    if (railOnLeft && dock) left = Math.max(left, dock.right * inv + SHELF_GAP);
+    if (left + width > viewW - SHELF_GAP) {
+      let flipped = rect.left * inv - width - SHELF_GAP;
+      if (!railOnLeft && dock) flipped = Math.min(flipped, dock.left * inv - width - SHELF_GAP);
+      left = Math.max(SHELF_GAP, Math.min(flipped, viewW - width - SHELF_GAP));
     }
-    const top = Math.max(8, Math.min(rect.top, window.innerHeight - height - 8));
+    const top = Math.max(SHELF_GAP, Math.min(rect.top * inv, viewH - height - SHELF_GAP));
     popoverStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
     return;
   }
@@ -362,9 +403,16 @@ const onDocPointerDown = (event: PointerEvent): void => {
   shelfOpen.value = false;
 };
 
-onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true));
+onMounted(() => {
+  document.addEventListener("pointerdown", onDocPointerDown, true);
+  stopAnimationListen = onAnimationChange(() => {
+    animationOn.value = Boolean(animationSnapshot()?.animation);
+    frameStripOn.value = animationFrameStripVisible();
+  });
+});
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointerDown, true);
+  stopAnimationListen?.();
   cleanupTouchDrag();
 });
 

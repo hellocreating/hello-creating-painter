@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * mobile floaters. Behaviour stays in the board controller (board-host.ts),
  * which queries the same ids this markup has always emitted.
  */
-import { computed, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
@@ -24,6 +24,16 @@ import MobilePalette from "../color/MobilePalette.vue";
 import PopupPalette from "../color/PopupPalette.vue";
 import SettingsDialog from "../ui/SettingsDialog.vue";
 import CanvasCorners from "./CanvasCorners.vue";
+import Timeline from "../animation/Timeline.vue";
+import AnimationBar from "../animation/AnimationBar.vue";
+import { detectChrome } from "../platform";
+import {
+  animationFrameStripVisible,
+  animationSnapshot,
+  enableAnimation,
+  onAnimationChange,
+  setAnimationFrameStripVisible,
+} from "../animation/animation-state";
 import SelectionBar from "./SelectionBar.vue";
 import {
   COLOR_PICKER_MODES,
@@ -31,6 +41,7 @@ import {
   type ColorPickerMode,
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
+import { notify } from "../ui/feedback";
 import { findEntry } from "../tools/tool-set";
 import type { BoardBridge } from "./board-ui";
 
@@ -152,6 +163,61 @@ const mobileToolIcon = computed(() => {
   return iconHtml("brush", "mobile-corner-icon");
 });
 
+const chrome = detectChrome();
+const animationOn = ref(Boolean(animationSnapshot()?.animation));
+const wrenchOpen = ref(false);
+const frameStripOn = ref(animationFrameStripVisible());
+let stopAnimationListen: (() => void) | null = null;
+onMounted(() => {
+  stopAnimationListen = onAnimationChange(() => {
+    animationOn.value = Boolean(animationSnapshot()?.animation);
+    frameStripOn.value = animationFrameStripVisible();
+  });
+});
+
+/** Turns the open still painting into an animation from the corner wrench. */
+function onEnableAnimation(): void {
+  wrenchOpen.value = false;
+  void enableAnimation().then((ok) => {
+    if (!ok) notify("不能转为动画", "info");
+  });
+}
+
+/** Shows or hides the frame sequence. Desktop also refits the canvas after the timeline leaves. */
+function onToggleFrameStrip(): void {
+  wrenchOpen.value = false;
+  setAnimationFrameStripVisible(!frameStripOn.value);
+}
+
+/** Desktop canvas grows or shrinks when the timeline is shown or hidden. */
+function refitDockStage(): void {
+  if (chrome === "dock") window.dispatchEvent(new Event("resize"));
+}
+
+watch(frameStripOn, () => {
+  refitDockStage();
+});
+
+/** Closes the wrench menu when the pointer lands outside it. */
+function onWrenchPointerDown(event: PointerEvent): void {
+  if (!wrenchOpen.value) return;
+  const target = event.target;
+  if (!(target instanceof Node)) return;
+  if (rootEl.value?.querySelector(".studio-wrench")?.contains(target)) return;
+  wrenchOpen.value = false;
+}
+
+/** Lets the wrench menu escape the clipped corner cluster. */
+watch(wrenchOpen, (open) => {
+  rootEl.value?.querySelector("#studioCluster")?.classList.toggle("is-wrench-open", open);
+  if (open) document.addEventListener("pointerdown", onWrenchPointerDown);
+  else document.removeEventListener("pointerdown", onWrenchPointerDown);
+});
+onUnmounted(() => {
+  stopAnimationListen?.();
+  document.removeEventListener("pointerdown", onWrenchPointerDown);
+});
+
 defineExpose({ rootEl });
 </script>
 
@@ -241,7 +307,6 @@ defineExpose({ rootEl });
         </div>
 
         <div id="dockCenter" data-dock-slot="center">
-          <CanvasCorners :bridge="bridge" />
           <div class="studio-cluster" id="studioCluster">
             <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
             <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
@@ -254,6 +319,26 @@ defineExpose({ rootEl });
             <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>
             </button>
+            <div class="studio-wrench">
+              <button
+                type="button"
+                id="studioWrenchBtn"
+                class="ws-btn studio-cluster-btn"
+                data-tooltip="操作"
+                aria-label="操作"
+                aria-haspopup="true"
+                :aria-expanded="wrenchOpen"
+                @click="wrenchOpen = !wrenchOpen"
+              >
+                <span v-html="iconHtml('wrench')"></span>
+              </button>
+              <div v-if="wrenchOpen" class="studio-wrench-menu" role="menu">
+                <button v-if="!animationOn" type="button" role="menuitem" @click="onEnableAnimation">转为动画</button>
+                <button v-else type="button" role="menuitem" :aria-pressed="frameStripOn" @click="onToggleFrameStrip">
+                  {{ frameStripOn ? "隐藏帧序列" : "显示帧序列" }}
+                </button>
+              </div>
+            </div>
             <div class="studio-more">
               <button
                 type="button"
@@ -270,6 +355,9 @@ defineExpose({ rootEl });
               <div id="studioMoreFold" class="studio-more-menu ui-expand is-sheet" data-expand="closed" aria-hidden="true" inert>
                 <button type="button" id="saveBtn" class="ws-btn studio-more-item" data-tooltip="保存" aria-label="保存">
                   <span v-html="iconHtml('save')"></span><span>保存</span>
+                </button>
+                <button type="button" id="enableAnimationBtn" class="ws-btn studio-more-item" data-tooltip="把当前静图转成动画" aria-label="转为动画" hidden>
+                  <span v-html="iconHtml('wrench')"></span><span>转为动画</span>
                 </button>
                 <button type="button" id="exportBtn" class="ws-btn studio-more-item" data-tooltip="选择格式并下载当前作品" aria-label="导出">
                   <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出</span>
@@ -342,6 +430,8 @@ defineExpose({ rootEl });
           </div>
           <div class="canvas-column">
             <div class="canvas-stage-wrap">
+              <!-- Corners sit on the canvas, so a desktop timeline below the stage lifts the bottom shortcuts. -->
+              <CanvasCorners :bridge="bridge" />
               <div id="canvasStage" class="canvas-stage">
                 <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
                 <button type="button" class="canvas-mask-badge" data-mask-badge title="点击退出蒙版编辑" hidden>
@@ -355,6 +445,10 @@ defineExpose({ rootEl });
                 <canvas id="tileViewportCanvas" class="tile-viewport-canvas" hidden></canvas>
               </div>
             </div>
+            <Transition name="anim-timeline-fold" @after-enter="refitDockStage" @after-leave="refitDockStage">
+              <Timeline v-if="animationOn && chrome === 'dock' && frameStripOn" />
+            </Transition>
+            <AnimationBar v-if="animationOn && chrome === 'float'" />
           </div>
         </div>
 

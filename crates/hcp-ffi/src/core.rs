@@ -41,6 +41,25 @@ pub unsafe extern "C" fn hcp_core_open(width: u32, height: u32, red: u8, green: 
     }
 }
 
+/// Replaces the process session with a new animation document.
+///
+/// # Safety
+/// No pointers. Width and height must be in 1..=8192 or this returns bad input.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_open_animation(width: u32, height: u32, red: u8, green: u8, blue: u8) -> i32 {
+    match Session::open_animation(width, height, [red, green, blue]) {
+        Ok(session) => {
+            if let Ok(mut guard) = CORE.lock() {
+                *guard = Some(session);
+                HCP_OK
+            } else {
+                HCP_BAD_INPUT
+            }
+        }
+        Err(_) => HCP_BAD_INPUT,
+    }
+}
+
 /// Loads a built-in `.myb` by UTF-8 id. Unknown ids return bad input.
 ///
 /// # Safety
@@ -518,6 +537,35 @@ pub unsafe extern "C" fn hcp_core_layer(
         } else {
             HCP_BAD_INPUT
         }
+    } else {
+        HCP_OK
+    }
+}
+
+/// Runs one animation command. The input is UTF-8 JSON; the output is timeline JSON.
+///
+/// # Safety
+/// Input span must be readable. `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_animation(
+    command_ptr: *const u8,
+    command_len: usize,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(command) = (unsafe { read_text(command_ptr, command_len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let Some(body) = with_session(|session| session.animation(&command)) else {
+        return HCP_BAD_INPUT;
+    };
+    let written = unsafe { write_out(body.as_bytes(), out_ptr, out_len, needed) };
+    if written != HCP_OK {
+        return written;
+    }
+    if body.contains("\"ok\":false") {
+        HCP_BAD_INPUT
     } else {
         HCP_OK
     }

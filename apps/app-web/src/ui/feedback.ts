@@ -9,7 +9,8 @@
  * pauses drawing. This module is the single non-blocking channel for "something
  * happened" or "this action can't run, here is why".
  *
- * Only the latest toast is shown (no stack). It sits above the screen midline.
+ * Only the latest toast is shown (no stack). It sits above the screen midline,
+ * or at the top of the painting stage when the caller asks for canvas placement.
  *
  * Levels:
  *  - `info` / `success` → L1, auto-dismiss after 2s.
@@ -17,6 +18,7 @@
  */
 
 import { setIcon } from "../icons";
+import { shellScale } from "../shell-scale";
 
 export type NotifyLevel = "info" | "success" | "warn" | "error";
 
@@ -46,6 +48,53 @@ function ensureHost(): HTMLElement {
   return element;
 }
 
+/** Where a toast is anchored. Canvas placement follows the visible painting stage. */
+export type NotifyPlace = "screen" | "canvas";
+
+/** Gap between the painting stage's top edge and a stage-anchored toast. */
+const STAGE_TIP_GAP_PX = 12;
+
+/** True when two viewport rectangles share any area. */
+function rectsOverlap(a: DOMRect, b: DOMRect): boolean {
+  return a.bottom > b.top && a.top < b.bottom && a.left < b.right && a.right > b.left;
+}
+
+/**
+ * Places the toast host on the screen midline, or at the top of `#canvasStage`.
+ * The stage is the gray viewport around the paper, not the paper itself.
+ * Canvas coordinates come from getBoundingClientRect, so they are divided by
+ * the shell scale before they are written as fixed CSS pixels.
+ */
+function placeHost(parent: HTMLElement, place: NotifyPlace): void {
+  const stage = place === "canvas" ? document.getElementById("canvasStage") : null;
+  if (!stage) {
+    parent.classList.remove("is-canvas");
+    parent.style.left = "";
+    parent.style.top = "";
+    return;
+  }
+  const rect = stage.getBoundingClientRect();
+  const scale = shellScale();
+  parent.classList.add("is-canvas");
+  parent.style.left = `${(rect.left + rect.width / 2) / scale}px`;
+  parent.style.top = `${(rect.top + STAGE_TIP_GAP_PX) / scale}px`;
+}
+
+/**
+ * Drops a stage toast below the corner cluster only when the toast itself
+ * would cover it. The cluster can sit on the stage's top-right without
+ * touching a centered toast, and that case must stay at the stage top.
+ */
+function clearStudioCluster(parent: HTMLElement): void {
+  if (!parent.classList.contains("is-canvas")) return;
+  const cluster = document.getElementById("studioCluster");
+  if (!cluster) return;
+  const hostRect = parent.getBoundingClientRect();
+  const clusterRect = cluster.getBoundingClientRect();
+  if (hostRect.width === 0 || !rectsOverlap(hostRect, clusterRect)) return;
+  parent.style.top = `${(clusterRect.bottom + STAGE_TIP_GAP_PX) / shellScale()}px`;
+}
+
 /** Removes every toast currently in the host (instant, no leave animation). */
 function clearToasts(): void {
   activeDismiss?.();
@@ -58,9 +107,11 @@ function clearToasts(): void {
 /**
  * Shows a short message. Replaces any visible toast so only one tip is on screen.
  * L1 levels self-dismiss; L2 levels stay until the user clicks close.
+ * `place` defaults to the screen midline; `"canvas"` anchors at the top of the painting stage.
  */
-export function notify(message: string, level: NotifyLevel = "info"): void {
+export function notify(message: string, level: NotifyLevel = "info", place: NotifyPlace = "screen"): void {
   const parent = ensureHost();
+  placeHost(parent, place);
   clearToasts();
 
   const toast = document.createElement("div");
@@ -101,5 +152,6 @@ export function notify(message: string, level: NotifyLevel = "info"): void {
   }
 
   parent.append(toast);
+  clearStudioCluster(parent);
   if (!sticky) timer = window.setTimeout(dismiss, AUTO_DISMISS_MS);
 }

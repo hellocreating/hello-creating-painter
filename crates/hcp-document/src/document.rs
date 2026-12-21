@@ -4,6 +4,7 @@
 
 //! Layer stack and the undo log. Pixel bytes are straight RGBA8, row-major.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::blend::{blend_pixel, BlendMode};
@@ -69,6 +70,30 @@ pub struct LayerView {
     pub clipping: bool,
     pub reference: bool,
     pub tag_color: u8,
+    /// True when the layer draws a separate cel on each frame.
+    pub animated: bool,
+}
+
+/// Saved animation header. Current frame is view state kept here so a session can resume.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnimationState {
+    pub frame_count: u32,
+    pub current: u32,
+    pub fps: u32,
+    /// True when playback repeats. Kept in step with `play_mode`.
+    pub looping: bool,
+    /// 0 = once, 1 = loop, 2 = ping-pong.
+    pub play_mode: u8,
+    pub play_start: u32,
+    pub play_end: u32,
+    pub onion_before: u8,
+    pub onion_after: u8,
+    pub onion_prev: [u8; 3],
+    pub onion_next: [u8; 3],
+    /// Onion ghost strength, 0–100.
+    pub onion_opacity: u8,
+    /// When true, the current frame is drawn softer so neighbor ghosts stay visible.
+    pub onion_blend: bool,
 }
 
 /// What the last undo step restored. Tests use this to tell a dab from a structure edit.
@@ -99,12 +124,20 @@ pub(crate) struct Layer {
     pub(crate) reference: bool,
     /// Optional color tag: 0 = none, 1..=7 = red, orange, yellow, green, cyan, blue, purple.
     pub(crate) tag_color: u8,
+    /// When true, this layer has its own drawing per frame. Static layers share `pixels`.
+    pub(crate) animated: bool,
+    /// Owned cels keyed by frame. The current frame's cel is also mirrored in `pixels` when owned.
+    pub(crate) cels: BTreeMap<u32, Arc<Vec<u8>>>,
+    /// False while `pixels` is only a hold preview of an earlier cel.
+    pub(crate) owns_current: bool,
 }
 
 /// Active non-destructive filter preview snapshot, cancelled or committed as one undo step.
 pub(crate) struct FilterPreview {
     pub(crate) index: usize,
     pub(crate) pixels: Arc<Vec<u8>>,
+    /// Hold preview restored if the filter is cancelled after creating a blank cel.
+    pub(crate) created_cel: bool,
 }
 
 pub(crate) struct StrokeBase {
@@ -116,6 +149,12 @@ pub(crate) struct StrokeBase {
     /// Union of the rectangles this stroke wrote, so the undo step can save just
     /// that region instead of the whole layer.
     pub(crate) touched: Option<PixelRect>,
+    /// Frame the stroke paints. Still documents stay at 0.
+    pub(crate) frame: u32,
+    /// Whether the layer already owned a cel when the stroke began.
+    pub(crate) owned_before: bool,
+    /// Hold image shown before a stroke created a blank cel. Undo restores this.
+    pub(crate) hold_pixels: Option<Arc<Vec<u8>>>,
 }
 
 /// Half-open document rectangle in pixels, used by rectangle-level undo.
@@ -204,6 +243,10 @@ pub(crate) enum UndoStep {
         mask: Option<SparseA8Patch>,
         before_rev: u64,
         label: String,
+        /// Animation frame this patch belongs to. Still documents use 0.
+        frame: u32,
+        /// Cel ownership to restore when this step is undone.
+        owned_before: bool,
     },
     /// Legacy dense rectangle step (`HCPD` v1–v5 import compatibility).
     Pixels {
@@ -216,6 +259,8 @@ pub(crate) enum UndoStep {
         before_rev: u64,
         /// Short name shown as “撤销 {label}”.
         label: String,
+        frame: u32,
+        owned_before: bool,
     },
     Structure {
         layers: Vec<Layer>,
@@ -223,6 +268,8 @@ pub(crate) enum UndoStep {
         before_rev: u64,
         /// Short name shown as “撤销 {label}”.
         label: String,
+        /// Animation header before the edit. `None` on a still document.
+        animation: Option<AnimationState>,
     },
     /// Document-level selection mask before the edit (`None` = no selection).
     Selection {
@@ -278,6 +325,10 @@ pub struct Document {
     pub(crate) filter_preview: Option<FilterPreview>,
     /// Original opacity before live slider preview so commit records a clean undo step.
     pub(crate) opacity_preview: Option<(usize, f32)>,
+    /// Present only on animation documents. Still documents stay `None`.
+    pub(crate) animation: Option<AnimationState>,
+    /// Onion skin is a preview toggle and is not written into saved pixels.
+    pub(crate) onion_on: bool,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -310,6 +361,8 @@ impl Document {
             selection: None,
             filter_preview: None,
             opacity_preview: None,
+            animation: None,
+            onion_on: false,
         };
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));
@@ -445,6 +498,7 @@ impl Document {
                 clipping: layer.clipping,
                 reference: layer.reference,
                 tag_color: layer.tag_color,
+                animated: layer.animated,
             })
             .collect()
     }
@@ -472,6 +526,8 @@ impl Document {
         };
         self.layers.push(self.blank_layer(id.clone(), &label));
         self.active = self.layers.len() - 1;
+        let index = self.active;
+        self.store_current_cel(index);
         id
     }
 
@@ -676,7 +732,7 @@ impl Document {
             .selection_bounds()
             .map(|(x, y, w, h)| PixelRect { x, y, width: w, height: h })
             .unwrap_or_else(|| PixelRect::full(self.width, self.height));
-        let prev = Arc::clone(&self.layers[index].pixels);
+        let (frame, owned_before, prev) = self.begin_cel_edit(index);
         let alpha_lock = self.layers[index].alpha_lock;
         let sel = self.selection.as_deref().map(Vec::as_slice);
         let count = (self.width as usize) * (self.height as usize);
@@ -722,7 +778,10 @@ impl Document {
             mask: None,
             before_rev,
             label: "填充图层".to_string(),
+            frame,
+            owned_before,
         });
+        self.store_current_cel(index);
         true
     }
 
@@ -736,7 +795,7 @@ impl Document {
         }
         let w = self.width as usize;
         let h = self.height as usize;
-        let prev = Arc::clone(&self.layers[index].pixels);
+        let (frame, owned_before, prev) = self.begin_cel_edit(index);
         let prev_mask = self.layers[index].mask.clone();
         let pixels = Arc::make_mut(&mut self.layers[index].pixels);
         if horizontal {
@@ -802,7 +861,10 @@ impl Document {
             mask: mask_patch,
             before_rev,
             label: if horizontal { "水平翻转" } else { "垂直翻转" }.to_string(),
+            frame,
+            owned_before,
         });
+        self.store_current_cel(index);
         true
     }
 
@@ -818,7 +880,7 @@ impl Document {
             .selection_bounds()
             .map(|(x, y, w, h)| PixelRect { x, y, width: w, height: h })
             .unwrap_or_else(|| PixelRect::full(self.width, self.height));
-        let prev = Arc::clone(&self.layers[index].pixels);
+        let (frame, owned_before, prev) = self.begin_cel_edit(index);
         let sel = self.selection.as_deref().map(Vec::as_slice);
         let count = (self.width as usize) * (self.height as usize);
         let pixels = Arc::make_mut(&mut self.layers[index].pixels);
@@ -858,7 +920,10 @@ impl Document {
             mask: None,
             before_rev,
             label: "反相".to_string(),
+            frame,
+            owned_before,
         });
+        self.store_current_cel(index);
         true
     }
 
@@ -949,9 +1014,12 @@ impl Document {
         if self.layers[index].kind != LayerKind::Paint || self.layers[index].locked {
             return false;
         }
+        let hold = Arc::clone(&self.layers[index].pixels);
+        let created_cel = self.ensure_current_cel(index);
         self.filter_preview = Some(FilterPreview {
             index,
-            pixels: Arc::clone(&self.layers[index].pixels),
+            pixels: if created_cel { hold } else { Arc::clone(&self.layers[index].pixels) },
+            created_cel,
         });
         true
     }
@@ -1013,7 +1081,10 @@ impl Document {
             } else {
                 label.to_string()
             },
+            frame: self.animation.as_ref().map(|anim| anim.current).unwrap_or(0),
+            owned_before: !preview.created_cel,
         });
+        self.store_current_cel(preview.index);
         true
     }
 
@@ -1024,6 +1095,15 @@ impl Document {
         };
         if let Some(layer) = self.layers.get_mut(preview.index) {
             layer.pixels = preview.pixels;
+            if preview.created_cel {
+                if let Some(current) = self.animation.as_ref().map(|anim| anim.current) {
+                    layer.cels.remove(&current);
+                    layer.owns_current = false;
+                }
+            }
+        }
+        if preview.created_cel {
+            self.load_frame_display();
         }
         true
     }
@@ -1099,8 +1179,10 @@ impl Document {
             return true;
         }
         self.push_structure("清空图层");
+        self.ensure_current_cel(index);
         let byte_len = self.layers[index].pixels.len();
         self.layers[index].pixels = Arc::new(vec![0; byte_len]);
+        self.store_current_cel(index);
         true
     }
 
@@ -1253,6 +1335,7 @@ impl Document {
         if self.layers[self.active].locked || self.layers[self.active].kind != LayerKind::Paint {
             return false;
         }
+        let (frame, owned_before, hold_pixels) = self.begin_cel_edit(self.active);
         let base_pixels = Arc::clone(&self.layers[self.active].pixels);
         let base_mask = self.layers[self.active].mask.clone();
         // Detach the active layer buffer once at pen-down so `LayerTileSurface` and
@@ -1267,6 +1350,9 @@ impl Document {
             pixels: base_pixels,
             mask: base_mask,
             touched: None,
+            frame,
+            owned_before,
+            hold_pixels: if owned_before { None } else { Some(hold_pixels) },
         });
         true
     }
@@ -1484,9 +1570,13 @@ impl Document {
             .touched
             .and_then(|rect| rect.clip(self.width, self.height))
             .unwrap_or_else(|| PixelRect::full(self.width, self.height));
+        let undo_base = before
+            .hold_pixels
+            .as_ref()
+            .unwrap_or(&before.pixels);
         let rgba_patch = SparseRgbaPatch::capture(
             self.layers[before.index].pixels.as_slice(),
-            before.pixels.as_slice(),
+            undo_base.as_slice(),
             self.width,
             self.height,
             rect,
@@ -1502,7 +1592,14 @@ impl Document {
         };
         if rgba_patch.is_none() && mask_patch.is_none() {
             // Nothing changed: restore shared CoW pointer so untouched strokes keep sharing.
-            self.layers[before.index].pixels = before.pixels;
+            if let Some(hold) = before.hold_pixels {
+                self.layers[before.index].pixels = hold;
+                self.layers[before.index].cels.remove(&before.frame);
+                self.layers[before.index].owns_current = false;
+                self.load_frame_display();
+            } else {
+                self.layers[before.index].pixels = before.pixels;
+            }
             self.layers[before.index].mask = before.mask;
             return false;
         }
@@ -1514,7 +1611,10 @@ impl Document {
             mask: mask_patch,
             before_rev,
             label: "笔画".to_string(),
+            frame: before.frame,
+            owned_before: before.owned_before,
         });
+        self.store_current_cel(before.index);
         true
     }
 
@@ -1786,6 +1886,9 @@ impl Document {
                     clipping: false,
                     reference: false,
                     tag_color: 0,
+                    animated: false,
+                    cels: BTreeMap::new(),
+                    owns_current: false,
                 }
             })
             .collect();
@@ -1964,11 +2067,15 @@ impl Document {
         if x >= self.width || y >= self.height {
             return false;
         }
-        let Some(layer) = self.layers.iter_mut().find(|layer| layer.id == id) else {
+        if !self.layers.iter().any(|layer| layer.id == id) {
             return false;
-        };
+        }
         let index = ((y * self.width + x) * 4) as usize;
+        let layer_index = self.layers.iter().position(|layer| layer.id == id).unwrap_or(0);
+        self.ensure_current_cel(layer_index);
+        let layer = &mut self.layers[layer_index];
         Arc::make_mut(&mut layer.pixels)[index..index + 4].copy_from_slice(&rgba);
+        self.store_current_cel(layer_index);
         true
     }
 
@@ -1994,6 +2101,9 @@ impl Document {
             clipping: false,
             reference: false,
             tag_color: 0,
+            animated: self.animation.is_some(),
+            cels: BTreeMap::new(),
+            owns_current: self.animation.is_some(),
         }
     }
 
@@ -2013,6 +2123,9 @@ impl Document {
             clipping: false,
             reference: false,
             tag_color: 0,
+            animated: false,
+            cels: BTreeMap::new(),
+            owns_current: false,
         }
     }
 
@@ -2236,15 +2349,18 @@ impl Document {
     }
 
     /// Records the layer stack under a short undo name (zero pixel copies via CoW `Arc`).
-    fn push_structure(&mut self, label: &str) {
+    pub(crate) fn push_structure(&mut self, label: &str) {
+        self.flush_cels();
         let before_rev = self.advance_forward_rev();
         let snapshot = self.layers.clone();
         let active = self.active;
+        let animation = self.animation.clone();
         self.push_undo(UndoStep::Structure {
             layers: snapshot,
             active,
             before_rev,
             label: label.to_string(),
+            animation,
         });
     }
 
@@ -2510,10 +2626,25 @@ impl Document {
                 mut rgba,
                 mut mask,
                 label,
+                frame,
+                owned_before,
                 ..
             } => {
                 let width = self.width;
                 let height = self.height;
+                self.flush_cels();
+                let owned_now = self.layers.get(index).is_some_and(|layer| {
+                    !layer.animated || layer.cels.contains_key(&frame) || (layer.owns_current && self.animation.as_ref().is_some_and(|anim| anim.current == frame))
+                });
+                if self.animation.is_some() {
+                    if let Some(layer) = self.layers.get_mut(index) {
+                        if layer.animated {
+                            if let Some(pixels) = layer.cels.get(&frame) {
+                                layer.pixels = Arc::clone(pixels);
+                            }
+                        }
+                    }
+                }
                 let layer = &mut self.layers[index];
                 if let Some(ref mut patch) = rgba {
                     patch.swap_with_layer(
@@ -2531,6 +2662,7 @@ impl Document {
                         height,
                     );
                 }
+                self.restore_cel_ownership(index, frame, owned_before);
                 UndoStep::Tiles {
                     index,
                     rect,
@@ -2538,6 +2670,8 @@ impl Document {
                     mask,
                     before_rev: prev_current_rev,
                     label,
+                    frame,
+                    owned_before: owned_now,
                 }
             }
             UndoStep::Pixels {
@@ -2546,9 +2680,15 @@ impl Document {
                 before,
                 before_mask,
                 label,
+                frame,
+                owned_before,
                 ..
             } => {
                 let width = self.width;
+                let owned_now = self
+                    .layers
+                    .get(index)
+                    .is_some_and(|layer| !layer.animated || layer.owns_current);
                 let layer = &mut self.layers[index];
                 let mut saved_pixels = before;
                 swap_rect(
@@ -2561,6 +2701,7 @@ impl Document {
                 if let (Some(mask_arc), Some(saved)) = (layer.mask.as_mut(), saved_mask.as_mut()) {
                     swap_mask_rect(Arc::make_mut(mask_arc).as_mut_slice(), width, rect, saved);
                 }
+                self.restore_cel_ownership(index, frame, owned_before);
                 UndoStep::Pixels {
                     index,
                     rect,
@@ -2568,16 +2709,22 @@ impl Document {
                     before_mask: saved_mask,
                     before_rev: prev_current_rev,
                     label,
+                    frame,
+                    owned_before: owned_now,
                 }
             }
-            UndoStep::Structure { layers, active, label, .. } => {
+            UndoStep::Structure { layers, active, label, animation, .. } => {
+                self.flush_cels();
                 let old_layers = std::mem::replace(&mut self.layers, layers);
                 let old_active = std::mem::replace(&mut self.active, active);
+                let old_animation = std::mem::replace(&mut self.animation, animation);
+                self.load_frame_display();
                 UndoStep::Structure {
                     layers: old_layers,
                     active: old_active,
                     before_rev: prev_current_rev,
                     label,
+                    animation: old_animation,
                 }
             }
             UndoStep::Selection { before, label, .. } => {

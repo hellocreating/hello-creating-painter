@@ -57,6 +57,7 @@ export const SHORTCUT_CATEGORIES: { id: string; label: string }[] = [
   { id: "color", label: "颜色" },
   { id: "select", label: "选区" },
   { id: "layer", label: "图层" },
+  { id: "animation", label: "动画" },
 ];
 
 function keyChord(
@@ -200,6 +201,8 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
     kind: "trigger",
     defaults: [keyChord("Backspace", { mod: true, shift: true }), keyChord("Delete", { mod: true, shift: true })],
   },
+  { id: "animation.prev", category: "animation", label: "上一帧", kind: "trigger", defaults: [keyChord("ArrowLeft"), null] },
+  { id: "animation.next", category: "animation", label: "下一帧", kind: "trigger", defaults: [keyChord("ArrowRight"), null] },
 ];
 
 const ACTION_BY_ID = new Map(SHORTCUT_ACTIONS.map((action) => [action.id, action]));
@@ -465,6 +468,10 @@ export function formatChord(chord: ShortcutChord | null): string {
 function formatKey(chord: ShortcutChord): string {
   if (chord.code === "Space" || chord.key === " ") return "Space";
   if (!chord.key) return "";
+  if (chord.key === "ArrowLeft") return "←";
+  if (chord.key === "ArrowRight") return "→";
+  if (chord.key === "ArrowUp") return "↑";
+  if (chord.key === "ArrowDown") return "↓";
   if (chord.key.length === 1) return chord.key.toUpperCase();
   return chord.key;
 }

@@ -5,6 +5,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/hcp-animation",
   "crates/hcp-document",
   "crates/hcp-brush",
   "crates/hcp-brush-api",

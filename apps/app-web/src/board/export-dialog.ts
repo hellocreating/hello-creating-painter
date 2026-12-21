@@ -10,6 +10,13 @@ import { openDialog } from "../ui/dialog";
 
 export type ExportFormat = "png" | "jpg" | "hcpcan" | "psd";
 
+export type ExportChoice = {
+  format: ExportFormat;
+  /** Animation still export: only the frame currently selected. */
+  currentFrameOnly: boolean;
+  frame: number;
+};
+
 const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
   { id: "png", label: "PNG", hint: "合成图，保留透明" },
   { id: "jpg", label: "JPG", hint: "合成图，文件更小" },
@@ -19,10 +26,12 @@ const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
 
 /**
  * Asks which file format to download.
- * Resolves with the chosen format, or null when the dialog is cancelled.
+ * Animation documents can limit PNG and JPG to the selected frame.
+ * Resolves with the choice, or null when the dialog is cancelled.
  */
-export function openExportFormatDialog(): Promise<ExportFormat | null> {
+export function openExportFormatDialog(animation?: { frame: number }): Promise<ExportChoice | null> {
   let format: ExportFormat = "png";
+  let currentFrameOnly = Boolean(animation);
   const body = document.createElement("div");
   body.className = "ui-dialog-field";
 
@@ -34,6 +43,23 @@ export function openExportFormatDialog(): Promise<ExportFormat | null> {
   const hint = document.createElement("p");
   hint.className = "timelapse-preview";
   hint.textContent = FORMATS[0]!.hint;
+
+  const frameRow = document.createElement("label");
+  frameRow.className = "timelapse-radio";
+  const frameInput = document.createElement("input");
+  frameInput.type = "checkbox";
+  frameInput.checked = true;
+  const frameText = document.createElement("span");
+  frameText.textContent = "仅导出当前选中的帧";
+  frameRow.append(frameInput, frameText);
+  frameRow.hidden = !animation;
+
+  /** Shows the current-frame option only for still image formats on an animation. */
+  function syncFrameOption(): void {
+    const still = format === "png" || format === "jpg";
+    frameRow.hidden = !animation || !still;
+    currentFrameOnly = Boolean(animation) && still && frameInput.checked;
+  }
 
   for (const info of FORMATS) {
     const label = document.createElement("label");
@@ -47,13 +73,18 @@ export function openExportFormatDialog(): Promise<ExportFormat | null> {
       if (!input.checked) return;
       format = info.id;
       hint.textContent = info.hint;
+      syncFrameOption();
     });
     const text = document.createElement("span");
     text.textContent = info.label;
     label.append(input, text);
     row.append(label);
   }
-  body.append(row, hint);
+  frameInput.addEventListener("change", () => {
+    syncFrameOption();
+  });
+  body.append(row, hint, frameRow);
+  syncFrameOption();
 
   const dialog = openDialog({
     title: "导出",
@@ -65,5 +96,9 @@ export function openExportFormatDialog(): Promise<ExportFormat | null> {
       { label: "导出", value: "export", primary: true },
     ],
   });
-  return dialog.result.then((value) => (value === "export" ? format : null));
+  return dialog.result.then((value) =>
+    value === "export"
+      ? { format, currentFrameOnly, frame: animation?.frame ?? 1 }
+      : null,
+  );
 }

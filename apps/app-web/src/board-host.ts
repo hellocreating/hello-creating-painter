@@ -38,6 +38,17 @@ import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { watch } from "vue";
 import { feelSettings, watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
+import {
+  animationSnapshot,
+  bindAnimationEngine,
+  enableAnimation,
+  onAnimationChange,
+  onAnimationEdit,
+  refreshAnimation,
+  selectAnimationCell,
+  stopAnimationPlayback,
+  type AnimationEngine,
+} from "./animation/animation-state";
 import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-shape-edit";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
@@ -121,7 +132,10 @@ export type BoardHostOptions = {
   width?: number;
   height?: number;
   /** When true, load existing .abccan v0 composite into the engine. */
-  openExisting?: boolean;  onCloseToGallery: () => void;
+  openExisting?: boolean;
+  /** New animation canvas. Existing documents restore animation from the saved blob. */
+  animation?: boolean;
+  onCloseToGallery: () => void;
 };
 
 /**
@@ -168,6 +182,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       height,
       background: "#ffffff",
       paintingStack: true,
+      animationStack: Boolean(options.animation) && !options.openExisting,
       deferInitialFrame: Boolean(options.openExisting),
     }),
     openStatePromise,
@@ -423,6 +438,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
+  const animationEngine = engine as typeof engine & Partial<AnimationEngine>;
+  if (typeof animationEngine.animationCommand === "function" && typeof animationEngine.frameThumbAt === "function") {
+    await bindAnimationEngine(animationEngine as AnimationEngine);
+  }
+
   /**
    * Aligns the oplog head with the opened snapshot and keeps future revs above any discarded branch.
    */
@@ -511,6 +531,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     // A stroke does not change the mask. Only the buttons need the new view.
     requestAnimationFrame(() => selectionOverlay?.followView());
   }
+
+  onAnimationEdit(() => {
+    noteEdit();
+  });
+  if (!options.openExisting && animationSnapshot()?.animation) autosave.schedule();
 
   /**
    * Queues one oplog line per edit that advanced the document revision.
@@ -1563,6 +1588,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (!moved) return;
 
+    void refreshAnimation();
     syncHistoryButtons();
     historyLogDelta += moved;
     if (!historyChromeRaf) {
@@ -1746,6 +1772,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     holdsQuickShape(): boolean {
       return canvasPointer?.isQuickShapeLocked() ?? false;
     },
+    /** Second finger on a locked shape: perfect the form, or snap rotation to 15° after a drag. */
     onQuickShapeFinger(down: boolean): void {
       if (!canvasPointer?.isQuickShapeLocked()) return;
       if (down && !canvasPointer.quickShapeDragged()) canvasPointer.perfectQuickShape();
@@ -1812,6 +1839,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     commitEdit: () => {
       afterEngine(() => {
         noteEdit();
+        void refreshAnimation();
         syncHistoryButtons();
         selectionOverlay?.sync();
       });
@@ -2180,8 +2208,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Downloads the open painting in the format the user picked.
    * The gallery copy is left as it is.
    */
-  async function exportDocumentFile(format: ExportFormat): Promise<void> {
-    const stem = exportStem();
+  async function exportDocumentFile(format: ExportFormat, currentFrameOnly = false, frame = 1): Promise<void> {
+    const stem = currentFrameOnly ? `${exportStem()}-frame-${frame}` : exportStem();
     const kinds: Record<ExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
       png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
       jpg: { fileName: `${stem}.jpg`, kind: { description: "JPEG", mime: "image/jpeg", extension: ".jpg" }, label: "JPG" },
@@ -2504,10 +2532,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     snap.classList.remove("is-rail-collapsed");
   }
 
-  /** Keeps both quick-shape buttons pressed, and animates the rail angle-snap in or out. */
+  /** Grays the desktop angle-snap button while hold-to-shape is off, and restores it when hold-to-shape returns. */
+  function syncDesktopAngleSnapAvailability(): void {
+    const btn = root.querySelector<HTMLButtonElement>("#angleSnapBtn");
+    if (!btn) return;
+    const available = feelSettings.quickShape;
+    btn.classList.toggle("is-unavailable", !available);
+    btn.setAttribute("aria-disabled", available ? "false" : "true");
+  }
+
+  /** Keeps both quick-shape buttons pressed, grays desktop angle snap when hold-to-shape is off, and animates the rail angle-snap in or out. */
   function syncQuickShapeButtons(): void {
     const on = feelSettings.quickShape;
     syncFeelButtons(on, ["#quickShapeBtn", "#mobileQuickShapeBtn"]);
+    syncDesktopAngleSnapAvailability();
     const snap = root.querySelector<HTMLButtonElement>("#mobileAngleSnapBtn");
     if (!snap) return;
     clearSnapRailTimer();
@@ -2535,16 +2573,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }, 220);
   }
 
-  /** Flips the remembered angle snap and refreshes the drawing-chrome buttons. */
+  /** Flips angle snap, refreshes the buttons, and shows the new state at the top of the painting stage. Desktop ignores the click while hold-to-shape is off. */
   function toggleAngleSnap(): void {
+    if (!feelSettings.quickShape) return;
     feelSettings.angleSnap = !feelSettings.angleSnap;
     syncAngleSnapButtons();
+    notify(feelSettings.angleSnap ? "锁定角度 · 开" : "锁定角度 · 关", "info", "canvas");
   }
 
-  /** Flips hold-to-shape and refreshes the drawing-chrome buttons. */
+  /** Flips hold-to-shape, refreshes the buttons, and shows the new state at the top of the painting stage. */
   function toggleQuickShape(): void {
     feelSettings.quickShape = !feelSettings.quickShape;
     syncQuickShapeButtons();
+    notify(feelSettings.quickShape ? "停笔成型 · 开" : "停笔成型 · 关", "info", "canvas");
   }
 
   syncAngleSnapButtons();
@@ -2595,10 +2636,33 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#settingsBtn")?.addEventListener("click", () => {
     setStudioMoreOpen(false);
   });
+  const enableAnimationBtn = root.querySelector<HTMLButtonElement>("#enableAnimationBtn");
+  /** Desktop still paintings can become animations from the overflow menu. */
+  function syncEnableAnimationBtn(): void {
+    if (!enableAnimationBtn) return;
+    const desktop = document.documentElement.dataset.chrome === "dock";
+    enableAnimationBtn.hidden = !desktop || Boolean(animationSnapshot()?.animation);
+  }
+  syncEnableAnimationBtn();
+  /** Keeps the layer list on the layer a timeline cell just selected. */
+  function syncLayersFromTimeline(): void {
+    syncEnableAnimationBtn();
+    const active = animationSnapshot()?.active ?? "";
+    if (!active || active === bridge.ui.activeLayerId) return;
+    renderLayers();
+  }
+  onAnimationChange(syncLayersFromTimeline);
+  enableAnimationBtn?.addEventListener("click", () => {
+    setStudioMoreOpen(false);
+    void enableAnimation().then((ok) => {
+      if (!ok) notify("不能转为动画", "info");
+    });
+  });
   root.querySelector("#exportBtn")?.addEventListener("click", () => {
     setStudioMoreOpen(false);
-    void openExportFormatDialog()
-      .then((format) => (format ? exportDocumentFile(format) : undefined))
+    const snap = animationSnapshot();
+    void openExportFormatDialog(snap?.animation ? { frame: snap.current + 1 } : undefined)
+      .then((choice) => (choice ? exportDocumentFile(choice.format, choice.currentFrameOnly, choice.frame) : undefined))
       .catch((err) => {
         notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
       });
@@ -2783,6 +2847,21 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       return;
     }
     if (id === "layer.delete") runLayerAction("delete");
+    if (id === "animation.prev" || id === "animation.next") {
+      void stepAnimationFrame(id === "animation.next" ? 1 : -1);
+    }
+  }
+
+  /**
+   * Moves the selected frame by one step and stops at the first or last frame.
+   * Playback stops, the same way the frame menu changes the current frame.
+   */
+  async function stepAnimationFrame(delta: number): Promise<void> {
+    const snap = animationSnapshot();
+    if (!snap?.animation) return;
+    const last = Math.max(0, snap.frameCount - 1);
+    const next = Math.min(last, Math.max(0, snap.current + delta));
+    await selectAnimationCell(next);
   }
 
   /** Key chords from the shortcut map. Undo and redo still work inside text fields. */
@@ -2797,6 +2876,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const action = findShortcut(chord);
     if (!action || action.kind === "wheel") return;
     if (isTextTarget(event.target) && action.id !== "edit.undo" && action.id !== "edit.redo") return;
+    if (action.id === "animation.prev" || action.id === "animation.next") {
+      if (document.documentElement.dataset.chrome !== "dock" || !animationSnapshot()?.animation) return;
+    }
     if (action.kind === "hold") {
       if (!event.repeat) beginPanHold(event.code);
       event.preventDefault();
@@ -2857,6 +2939,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onBlur);
+  stage.addEventListener("pointerdown", () => {
+    stopAnimationPlayback();
+    void refreshAnimation();
+  }, true);
   stage.addEventListener("pointerdown", onShortcutPointerDown, true);
   stage.addEventListener("pointerup", onShortcutPointerUp, true);
   stage.addEventListener("pointercancel", onShortcutPointerUp, true);
@@ -2881,6 +2967,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   };
   const onVisibilityChange = () => {
     if (document.visibilityState === "hidden") {
+      stopAnimationPlayback();
       cancelLayerThumbIdle();
       void flushPendingHistory()
         .then(() => autosave.flush())
@@ -2896,6 +2983,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   };
   const onPageHide = () => {
+    stopAnimationPlayback();
     void flushPendingHistory()
       .then(() => autosave.flush())
       .catch(() => {
@@ -2914,6 +3002,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   lastResizeKey = `${stage.clientWidth}x${stage.clientHeight}|${document.documentElement.dataset.chrome ?? ""}`;
 
   return () => {
+    stopAnimationPlayback();
+    void bindAnimationEngine(null);
     paintDodge.end();
     canvasPointer?.destroy();
     quickShapeEdit?.destroy();
@@ -2956,6 +3046,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     cancelLayerThumbIdle();
     colorPair.persistNow();
     delete document.documentElement.dataset.layoutEdit;
+    onAnimationEdit(null);
     autosave.destroy();
     dropPersistBridge();
     for (const preview of sizePreviews) preview.destroy();

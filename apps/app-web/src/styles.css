@@ -2821,6 +2821,13 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
   pointer-events: none;
 }
 
+/* Stage placement: left stays centered, top is the toast's own top edge. */
+.ui-toast-host.is-canvas {
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, 0);
+}
+
 .ui-toast {
   display: flex;
   align-items: center;
@@ -3088,6 +3095,12 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
 
 .canvas-size-lock {
   padding: 6px 10px;
+}
+
+.canvas-size-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .canvas-size-scales {
@@ -4014,6 +4027,177 @@ html[data-debug="1"] .engine-switch {
   font-size: 12px;
 }
 
+.popup-slot-settings {
+  margin-top: 8px;
+}
+
+.popup-slot-editor {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.popup-slot-wheel.popup-palette-wheel {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+}
+
+.popup-slot-wheel-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 5;
+  width: 120px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  text-align: center;
+}
+
+.popup-slot-wheel-current {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup-slot-wheel-hint {
+  margin: 4px 0 0;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+
+/* Beside-slot picker. Above the settings window, which is teleported to body. */
+.popup-slot-picker {
+  position: fixed;
+  z-index: calc(var(--ui-z-modal) + 1);
+  color: var(--ui-text);
+}
+
+.popup-slot-picker-main,
+.popup-slot-submenu {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow-2);
+}
+
+.popup-slot-picker-main {
+  width: 168px;
+}
+
+.popup-slot-submenu {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 4px);
+  width: 268px;
+  max-height: min(420px, calc((100dvh - 24px) / var(--shell-scale, 1)));
+  overflow: auto;
+}
+
+.popup-slot-submenu.is-left {
+  left: auto;
+  right: calc(100% + 4px);
+}
+
+.popup-slot-picker-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.popup-slot-choices {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.popup-slot-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.popup-slot-choice.is-on {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+.popup-slot-choice.is-taken,
+.popup-slot-brush-card.is-taken {
+  opacity: 0.45;
+}
+
+.popup-slot-choice-icon {
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
+.popup-slot-choice-more {
+  display: inline-flex;
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+}
+
+.popup-slot-choice-more svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Brush choice uses the same stroke preview card as the brush library. */
+.popup-slot-brush-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--ui-panel-3);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.popup-slot-brush-card.is-on {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+
+.popup-slot-brush-card .brush-library-stroke {
+  height: 48px;
+}
+
+.popup-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 /* 压感开关、灵敏度、曲线、实时读数与试笔区。 */
 .pressure-settings {
   display: flex;
@@ -4562,7 +4746,8 @@ html[data-chrome="float"] .filled-bar.is-on {
 }
 
 /* Dropdown hangs below the 36px bar; reveal it without permanently unclipping hover chrome. */
-.studio-cluster.is-more-open {
+.studio-cluster.is-more-open,
+.studio-cluster.is-wrench-open {
   overflow: visible;
 }
 
@@ -4597,6 +4782,12 @@ html[data-chrome="float"] .filled-bar.is-on {
   width: 100%;
   min-height: 32px;
   padding: 4px 8px;
+}
+
+/* Author display beats the hidden attribute, so these controls need an explicit hide. */
+#enableAnimationBtn[hidden],
+.timelapse-radio[hidden] {
+  display: none;
 }
 
 /* Dock chrome already lists layers in the right pane; the corner button is the float-sheet trigger. */
@@ -5064,6 +5255,21 @@ html[data-platform="harmony"] #mobileAngleSnapBtn.is-rail-collapsed {
 .angle-snap-btn[aria-pressed="true"],
 .angle-snap-btn.is-on {
   color: var(--ui-accent);
+}
+
+/* Desktop keeps the angle-snap button in the size bar. Hold-to-shape off leaves it visible but gray and inert. */
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable,
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable.is-on,
+html[data-chrome="dock"] #angleSnapBtn[aria-disabled="true"] {
+  color: var(--ui-muted);
+  opacity: 0.55;
+  cursor: default;
+}
+
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable:hover,
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable:active {
+  background: var(--ui-panel-2);
+  box-shadow: none;
 }
 
 html[data-chrome="float"] .so-toolbar,
@@ -5916,8 +6122,20 @@ html[data-layout-edit="1"] .so-float {
 }
 
 .layout-edit-bar p {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: var(--ui-font-xs);
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+/* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` so this stays rounded. */
+.room-screen #layoutEditDone {
+  flex: 0 0 auto;
+  padding: 4px 12px;
+  white-space: nowrap;
+  border-radius: var(--ui-radius-card);
 }
 
 html[data-layout-edit="1"] #canvasStage,
@@ -5968,6 +6186,10 @@ button.canvas-corner {
 .canvas-corner.is-top-left { top: 40px; left: 8px; }
 .canvas-corner.is-bottom-left { bottom: 8px; left: 8px; }
 .canvas-corner.is-bottom-right { bottom: 8px; right: 8px; }
+/* Desktop timeline takes the foot of the center dock; keep bottom shortcuts on the canvas. */
+html[data-chrome="dock"] .canvas-stage-wrap .canvas-corner {
+  z-index: 8;
+}
 
 .canvas-corner.is-empty {
   border-style: dashed;
@@ -5991,19 +6213,22 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
   position: fixed;
   inset: 0;
   z-index: var(--ui-z-modal, 80);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ui-modal-scrim);
+  background: transparent;
 }
 
 .corner-picker {
+  position: fixed;
   min-width: 200px;
   padding: 8px;
   border: 1px solid var(--ui-line);
   border-radius: 10px;
   background: var(--ui-panel);
   box-shadow: var(--ui-shadow-2);
+  visibility: hidden;
+}
+
+.corner-picker.is-placed {
+  visibility: visible;
 }
 
 .corner-picker-title {
@@ -6029,4 +6254,236 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
 .corner-picker-option:hover,
 .corner-picker-option.is-current {
   background: var(--ui-panel-2);
+}
+
+.anim-timeline,
+.anim-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border-top: 1px solid var(--ui-line, #333);
+  max-height: 33vh;
+  overflow: auto;
+}
+/* Panels open above the desktop timeline, so the section itself must not clip them. */
+.anim-timeline {
+  position: relative;
+  overflow: visible;
+}
+.anim-timeline-tools {
+  position: relative;
+  flex-direction: column;
+  align-items: stretch;
+}
+.anim-timeline-transport { display: flex; align-items: center; gap: 8px; }
+.anim-bar {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.anim-timeline-tools button,
+.anim-bar button,
+.anim-frame-menu button {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line, #444);
+  background: var(--ui-panel-2, #222);
+  color: inherit;
+}
+.anim-timeline-grid { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow: auto; }
+.anim-ruler,
+.anim-layer-row { display: flex; align-items: center; gap: 2px; }
+.anim-frame-no,
+.anim-cell { width: 44px; height: 44px; padding: 0; border: 1px solid #555; background: transparent; }
+.anim-frame-no { font-size: 16px; }
+.anim-cell { overflow: hidden; }
+.anim-cell img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.anim-cell.is-paint { background: #d8d2c4; }
+.anim-cell.is-blank { background: transparent; }
+.anim-cell.is-hold { box-shadow: inset 0 -2px 0 #c4b48a; }
+.anim-cell.is-current,
+.anim-frame-no.is-current { outline: 1px solid var(--ui-accent); }
+.anim-layer-row.is-active { outline: 1px solid var(--ui-accent); outline-offset: 1px; }
+/* Overlay the stage so showing or hiding the strip does not resize the canvas. */
+.canvas-column { position: relative; }
+html[data-chrome="float"] .canvas-column { overflow: visible; }
+.anim-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  z-index: 4;
+  width: min(420px, calc(100% - 24px));
+  margin: 0 auto;
+  padding: 8px 10px 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
+  border-radius: 16px;
+  /* 75% transparent glass: the fill is 25% of the panel, blur shows the canvas behind. */
+  background: color-mix(in srgb, var(--ui-panel) 25%, transparent);
+  box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  max-height: none;
+  overflow: visible;
+  flex-direction: column;
+  align-items: stretch;
+}
+.anim-bar-pop-enter-active,
+.anim-bar-pop-leave-active {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring);
+  transform-origin: bottom center;
+}
+.anim-bar-pop-enter-from,
+.anim-bar-pop-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0) scale(0.96);
+}
+.anim-bar-pop-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-bar-pop-enter-active,
+  .anim-bar-pop-leave-active { transition: none; }
+}
+.anim-bar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.anim-bar-head-end { display: flex; gap: 8px; }
+/* Local radius only; do not change the global --ui-radius-control. */
+.anim-bar .anim-bar-action,
+.anim-timeline .anim-bar-action {
+  border-radius: 999px;
+  border-color: color-mix(in srgb, var(--ui-line) 70%, transparent);
+  background: var(--ui-panel-glass);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+}
+.anim-bar .anim-bar-action[aria-expanded="true"],
+.anim-timeline .anim-bar-action[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ui-panel) 55%, transparent);
+}
+.anim-bar-strip { display: flex; gap: 10px; overflow-x: auto; justify-content: center; padding: 10px 8px 8px; }
+.anim-bar .anim-thumb { width: 52px; height: 52px; min-height: 52px; padding: 0; border: 0; border-radius: 10px; background: #fff; }
+/* Full ring. Beat `.room-screen button:focus { box-shadow: none }` so the stroke stays after a tap. */
+.room-screen .anim-bar .anim-thumb.is-current { box-shadow: 0 0 0 6px #3b82f6; }
+.anim-thumb img { width: 100%; height: 100%; object-fit: contain; border-radius: 10px; }
+.anim-onion-pop { display: flex; gap: 6px; align-items: center; }
+/* Popup above the bar so opening frame actions does not change the strip height. */
+.anim-frame-menu {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  transform-origin: bottom center;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
+  border-radius: 14px;
+  /* 75% transparent glass: the fill is 25% of the panel, blur shows what is behind. */
+  background: color-mix(in srgb, var(--ui-panel) 25%, transparent);
+  box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  z-index: 5;
+  white-space: nowrap;
+}
+/* Straight up and down only. Keep the centering shift; do not scale the menu. */
+.anim-frame-pop-enter-active,
+.anim-frame-pop-leave-active {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring);
+}
+.anim-frame-pop-enter-from,
+.anim-frame-pop-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translate3d(0, 10px, 0);
+}
+.anim-frame-pop-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-frame-pop-enter-active,
+  .anim-frame-pop-leave-active { transition: none; }
+}
+/* Buttons stay clear so the menu glass is the surface, not a solid chip. */
+.anim-frame-menu button {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--ui-line) 70%, transparent);
+}
+.anim-frame-menu button:disabled { opacity: 0.4; }
+/* Desktop frame menu has more actions than the timeline is wide. */
+.anim-timeline .anim-frame-menu {
+  max-width: calc(100% - 12px);
+  flex-wrap: wrap;
+  justify-content: center;
+  white-space: normal;
+}
+.anim-settings {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: min(280px, 78vw);
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--ui-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 4;
+}
+.anim-settings h2 { margin: 0 0 4px; font-size: 16px; }
+.anim-settings-modes {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ui-panel-2);
+}
+.anim-bar .anim-settings-mode,
+.anim-timeline .anim-settings-mode {
+  flex: 1;
+  min-height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: center;
+}
+.anim-bar .anim-settings-mode.is-on,
+.anim-timeline .anim-settings-mode.is-on { background: #2f6fed; color: #fff; }
+.anim-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.anim-settings-row input[type="range"] { flex: 1; }
+.studio-wrench { position: relative; }
+.studio-wrench-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 132px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--ui-panel);
+  display: flex;
+  flex-direction: column;
+  z-index: 6;
+}
+.studio-wrench-menu button { text-align: left; min-height: 32px; border: 0; background: transparent; color: inherit; }
+/* Collapse hides the timeline. Showing it again slides it up from below. */
+.anim-timeline-fold-enter-active,
+.anim-timeline-fold-leave-active {
+  transition:
+    opacity var(--ui-spring),
+    transform var(--ui-spring);
+}
+.anim-timeline-fold-enter-from,
+.anim-timeline-fold-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+}
+.anim-timeline-fold-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-timeline-fold-enter-active,
+  .anim-timeline-fold-leave-active { transition: none; }
 }

@@ -863,4 +863,58 @@ mod tests {
         assert_eq!(read_document_bytes(&fresh_zip).unwrap(), hcpd);
         assert_eq!(read_ops_bytes(&fresh_zip).unwrap(), external_ops);
     }
+
+    #[test]
+    fn animation_document_bytes_survive_hcpcan_round_trip() {
+        let mut doc = hcp_document::Document::new_animation(4, 4, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        doc.poke(&id, 1, 1, [9, 8, 7, 255]);
+        assert!(doc.add_blank_frame());
+        let blob = doc.export_state();
+        let (zip, _) = put_document_bytes(
+            &[],
+            "anim-1",
+            4,
+            4,
+            "#ffffff",
+            "2026-12-20T00:00:00.000Z",
+            Some(1),
+            None,
+            &blob,
+        )
+        .unwrap();
+        let stored = read_document_bytes(&zip).unwrap();
+        let mut opened = hcp_document::Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        opened.import_state(&stored).unwrap();
+        assert!(opened.is_animation());
+        assert_eq!(opened.animation_state().unwrap().frame_count, 2);
+        assert!(opened.set_frame(0));
+        let paint = opened
+            .layers()
+            .into_iter()
+            .find(|layer| layer.animated)
+            .unwrap()
+            .id;
+        assert_eq!(opened.layer_pixel(&paint, 1, 1).unwrap(), [9, 8, 7, 255]);
+
+        let still = hcp_document::Document::new_painting(4, 4, [255, 255, 255]).unwrap();
+        let still_blob = still.export_state();
+        let (still_zip, _) = put_document_bytes(
+            &[],
+            "still-1",
+            4,
+            4,
+            "#ffffff",
+            "2026-12-20T00:00:00.000Z",
+            Some(1),
+            None,
+            &still_blob,
+        )
+        .unwrap();
+        let mut still_open = hcp_document::Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        still_open
+            .import_state(&read_document_bytes(&still_zip).unwrap())
+            .unwrap();
+        assert!(!still_open.is_animation());
+    }
 }

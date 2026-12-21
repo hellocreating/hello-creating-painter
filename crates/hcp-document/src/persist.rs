@@ -4,7 +4,7 @@
 
 //! Compact binary snapshot of a [`Document`](super::Document), including full undo/redo.
 //!
-//! Format `HCPD` v6:
+//! Format `HCPD` v8:
 //! - Dimensions, paper, active layer, `next_id`, `mask_editing`, `current_rev`, `next_rev`.
 //! - Pointer-deduplicated 64×64 sparse-tile RGBA & A8 buffers (tag `4` back-references
 //!   shared `Arc<Vec<u8>>` instances across `layers` and `UndoStep::Structure`, so
@@ -32,8 +32,10 @@ const MAGIC: &[u8; 4] = b"HCPD";
 /// - 4: 64x64 sparse-tile RGBA layers & masks + rectangle undo steps.
 /// - 5: layer attribute flags (alpha_lock, clipping, reference, tag_color) + extended blend modes.
 /// - 6: `current_rev`/`next_rev` cursor + deduplicated CoW buffer pool + sparse 64x64 tile undo steps.
-/// All earlier versions (1..=5) still decode cleanly.
-const VERSION: u8 = 6;
+/// - 7: optional animation block after undo/redo (frames, cels, holds, static layers).
+/// - 8: animation play mode, onion opacity, and onion blend.
+/// All earlier versions (1..=7) still decode cleanly.
+const VERSION: u8 = 8;
 /// Edge length (in pixels) of one sparse tile in `HCPD` v4+.
 const SPARSE_TILE: u32 = 64;
 /// Maximum persisted undo/redo depth (matches in-memory safety ceiling so normal works keep all steps).
@@ -95,10 +97,11 @@ fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
         write_u32(&mut out, 0);
         write_u32(&mut out, 0);
     }
+    write_animation(&mut out, doc);
     out
 }
 
-/// Replaces `doc` with the contents of an `HCPD` v1–v6 blob.
+/// Replaces `doc` with the contents of an `HCPD` v1–v8 blob.
 pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if doc.live.is_some() {
         return Err("stroke open");
@@ -110,7 +113,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if !(1..=6).contains(&version) {
+    if !(1..=8).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -149,6 +152,11 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     };
     let undo = read_steps(&mut cur, width, height, version, &mut pool)?;
     let redo = read_steps(&mut cur, width, height, version, &mut pool)?;
+    let animation = if version >= 7 {
+        read_animation(&mut cur, &mut layers, width, height, version)?
+    } else {
+        None
+    };
     if cur.remaining() != 0 {
         return Err("trailing bytes");
     }
@@ -173,6 +181,9 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     doc.current_rev = current_rev;
     doc.next_rev = next_rev;
     doc.live = None;
+    doc.animation = animation;
+    doc.onion_on = false;
+    doc.load_frame_display();
     Ok(())
 }
 
@@ -208,6 +219,8 @@ fn write_step(
             mask,
             before_rev,
             label,
+            frame,
+            owned_before,
         } => {
             out.push(4);
             write_u64(out, *before_rev);
@@ -278,6 +291,7 @@ fn write_step(
                     }
                 }
             }
+            write_cel_undo(out, *frame, *owned_before);
         }
         UndoStep::Pixels {
             index,
@@ -286,6 +300,8 @@ fn write_step(
             before_mask,
             before_rev,
             label,
+            frame,
+            owned_before,
         } => {
             out.push(3);
             write_u64(out, *before_rev);
@@ -297,12 +313,14 @@ fn write_step(
             write_u32(out, rect.height);
             write_bytes(out, before);
             write_optional_bytes(out, before_mask.as_deref());
+            write_cel_undo(out, *frame, *owned_before);
         }
         UndoStep::Structure {
             layers,
             active,
             before_rev,
             label,
+            animation,
         } => {
             out.push(1);
             write_u64(out, *before_rev);
@@ -312,6 +330,7 @@ fn write_step(
             for layer in layers {
                 write_layer(out, layer, width, height, pool);
             }
+            write_animation_parts(out, animation.as_ref(), layers);
         }
         UndoStep::Selection {
             before,
@@ -362,6 +381,7 @@ fn read_step(
             let index = cur.read_u32()? as usize;
             let before = read_bytes(cur)?;
             let before_mask = read_optional_bytes(cur)?;
+            let (frame, owned_before) = read_cel_undo(cur, version)?;
             Ok(UndoStep::Pixels {
                 index,
                 rect: PixelRect::full(width, height),
@@ -369,6 +389,8 @@ fn read_step(
                 before_mask,
                 before_rev,
                 label,
+                frame,
+                owned_before,
             })
         }
         // Rectangle step (v3..=v6 compatibility).
@@ -394,6 +416,7 @@ fn read_step(
                 return Err("undo rect size mismatch");
             }
             let before_mask = read_optional_bytes(cur)?;
+            let (frame, owned_before) = read_cel_undo(cur, version)?;
             Ok(UndoStep::Pixels {
                 index,
                 rect,
@@ -401,6 +424,8 @@ fn read_step(
                 before_mask,
                 before_rev,
                 label,
+                frame,
+                owned_before,
             })
         }
         // Sparse 64×64 changed-tile step (v6+).
@@ -514,6 +539,7 @@ fn read_step(
                 _ => return Err("bad mask patch flag"),
             };
 
+            let (frame, owned_before) = read_cel_undo(cur, version)?;
             Ok(UndoStep::Tiles {
                 index,
                 rect,
@@ -521,6 +547,8 @@ fn read_step(
                 mask,
                 before_rev,
                 label,
+                frame,
+                owned_before,
             })
         }
         1 => {
@@ -537,11 +565,17 @@ fn read_step(
             if active >= layers.len() {
                 return Err("bad structure active");
             }
+            let animation = if version >= 7 {
+                read_animation(cur, &mut layers, width, height, version)?
+            } else {
+                None
+            };
             Ok(UndoStep::Structure {
                 layers,
                 active,
                 before_rev,
                 label,
+                animation,
             })
         }
         2 => {
@@ -983,7 +1017,168 @@ fn read_layer(
         clipping: flags & 16 != 0,
         reference: flags & 32 != 0,
         tag_color,
+        animated: false,
+        cels: std::collections::BTreeMap::new(),
+        owns_current: false,
     })
+}
+
+/// Writes frame and cel-ownership for a v7 pixel undo step.
+fn write_cel_undo(out: &mut Vec<u8>, frame: u32, owned_before: bool) {
+    write_u32(out, frame);
+    out.push(u8::from(owned_before));
+}
+
+/// Reads v7 cel undo fields. Older files restore ownership as already owned.
+fn read_cel_undo(cur: &mut Cursor<'_>, version: u8) -> Result<(u32, bool), &'static str> {
+    if version < 7 {
+        return Ok((0, true));
+    }
+    Ok((cur.read_u32()?, cur.read_u8()? != 0))
+}
+
+/// Appends the animation block. Still documents write a zero flag.
+fn write_animation(out: &mut Vec<u8>, doc: &crate::document::Document) {
+    write_animation_parts(out, doc.animation.as_ref(), &doc.layers);
+}
+
+/// Writes one animation header plus each layer's cels.
+fn write_animation_parts(
+    out: &mut Vec<u8>,
+    animation: Option<&crate::document::AnimationState>,
+    layers: &[Layer],
+) {
+    let Some(anim) = animation else {
+        out.push(0);
+        return;
+    };
+    out.push(1);
+    write_u32(out, anim.frame_count);
+    write_u32(out, anim.current);
+    write_u32(out, anim.fps);
+    out.push(u8::from(anim.looping));
+    write_u32(out, anim.play_start);
+    write_u32(out, anim.play_end);
+    out.push(anim.onion_before);
+    out.push(anim.onion_after);
+    out.extend_from_slice(&anim.onion_prev);
+    out.extend_from_slice(&anim.onion_next);
+    out.push(anim.play_mode.min(2));
+    out.push(anim.onion_opacity.min(100));
+    out.push(u8::from(anim.onion_blend));
+    write_u32(out, layers.len() as u32);
+    let px = layers
+        .first()
+        .map(|layer| layer.pixels.len())
+        .unwrap_or(0);
+    for layer in layers {
+        out.push(u8::from(layer.animated));
+        out.push(u8::from(layer.owns_current));
+        let mut cels: Vec<(u32, &Vec<u8>)> = layer
+            .cels
+            .iter()
+            .map(|(frame, pixels)| (*frame, pixels.as_ref()))
+            .collect();
+        if layer.animated && layer.owns_current {
+            if let Some(anim_current) = animation.map(|item| item.current) {
+                if !layer.cels.contains_key(&anim_current) {
+                    cels.push((anim_current, layer.pixels.as_ref()));
+                    cels.sort_by_key(|(frame, _)| *frame);
+                }
+            }
+        }
+        write_u32(out, cels.len() as u32);
+        for (frame, pixels) in cels {
+            write_u32(out, frame);
+            let bytes = if pixels.len() == px || layer.kind != crate::document::LayerKind::Paint {
+                pixels.as_slice()
+            } else {
+                pixels.as_slice()
+            };
+            write_bytes(out, bytes);
+        }
+    }
+}
+
+/// Reads the v7 animation block and installs cels on `layers`.
+fn read_animation(
+    cur: &mut Cursor<'_>,
+    layers: &mut [Layer],
+    width: u32,
+    height: u32,
+    version: u8,
+) -> Result<Option<crate::document::AnimationState>, &'static str> {
+    if cur.read_u8()? == 0 {
+        return Ok(None);
+    }
+    let frame_count = cur.read_u32()?;
+    let current = cur.read_u32()?;
+    let fps = cur.read_u32()?;
+    let looping = cur.read_u8()? != 0;
+    let play_start = cur.read_u32()?;
+    let play_end = cur.read_u32()?;
+    let onion_before = cur.read_u8()?;
+    let onion_after = cur.read_u8()?;
+    let mut onion_prev = [0u8; 3];
+    let mut onion_next = [0u8; 3];
+    cur.read_exact(&mut onion_prev)?;
+    cur.read_exact(&mut onion_next)?;
+    let (play_mode, onion_opacity, onion_blend) = if version >= 8 {
+        let play_mode = cur.read_u8()?;
+        let onion_opacity = cur.read_u8()?;
+        let onion_blend = cur.read_u8()? != 0;
+        if play_mode > 2 || onion_opacity > 100 {
+            return Err("bad animation");
+        }
+        (play_mode, onion_opacity, onion_blend)
+    } else {
+        (if looping { 1 } else { 0 }, 70, false)
+    };
+    let looping = play_mode != 0;
+    let layer_count = cur.read_u32()? as usize;
+    if layer_count != layers.len() || frame_count == 0 || frame_count > 240 || current >= frame_count {
+        return Err("bad animation");
+    }
+    let px_len = (width as usize) * (height as usize) * 4;
+    for layer in layers.iter_mut() {
+        layer.animated = cur.read_u8()? != 0;
+        layer.owns_current = cur.read_u8()? != 0;
+        let cel_count = cur.read_u32()? as usize;
+        if cel_count > 240 {
+            return Err("bad cels");
+        }
+        layer.cels.clear();
+        for _ in 0..cel_count {
+            let frame = cur.read_u32()?;
+            let bytes = read_bytes(cur)?;
+            if bytes.len() != px_len && !(layer.kind == LayerKind::Group && bytes.is_empty()) {
+                return Err("bad cel pixels");
+            }
+            if frame >= frame_count {
+                return Err("bad cel frame");
+            }
+            layer.cels.insert(frame, Arc::new(bytes));
+        }
+        if !layer.animated {
+            layer.cels.clear();
+            layer.owns_current = false;
+        }
+    }
+    Ok(Some(crate::document::AnimationState {
+        frame_count,
+        current,
+        fps: fps.clamp(1, 60),
+        looping,
+        play_mode,
+        play_start,
+        play_end,
+        onion_before,
+        onion_after,
+        onion_prev,
+        onion_next,
+        onion_opacity,
+        onion_blend,
+    }))
 }
 
 /// Maps blend modes to a stable byte id for the snapshot.

@@ -458,6 +458,11 @@ impl Session {
         Self::from_document(Document::new_painting(width, height, paper)?)
     }
 
+    /// Opens a new animation: static background, animated paint layer, one frame.
+    pub fn open_animation(width: u32, height: u32, paper: [u8; 3]) -> Result<Self, &'static str> {
+        Self::from_document(Document::new_animation(width, height, paper)?)
+    }
+
     /// Shared session shell around an already built document.
     fn from_document(document: Document) -> Result<Self, &'static str> {
         Ok(Self {
@@ -566,7 +571,8 @@ impl Session {
     /// Returns false when no brush stroke is open or the samples are not a
     /// supported shape. Failure leaves the freehand pixels untouched.
     /// `perfect` immediately snaps an ellipse, rectangle, or triangle to its
-    /// regular form. Mouse holds pass true; touch holds pass false.
+    /// regular form. Holds pass false so the drawn proportions stay until a
+    /// second finger or Shift asks for the regular form.
     pub fn quick_shape_hold(&mut self, snap_angle: bool, perfect: bool) -> bool {
         if self.quick_live.is_some() || self.last.is_none() || self.quick_samples.len() < 4 {
             return false;
@@ -1730,14 +1736,137 @@ impl Session {
         self.document.redo().is_some()
     }
 
-    /// Returns the source-over frame, paper included.
+    /// Returns the source-over frame, paper included. Onion skin is preview only.
     pub fn frame(&self) -> Vec<u8> {
-        self.document.composite().bytes
+        self.document.preview_bytes()
     }
 
-    /// Returns one source-over rectangle. Empty when the rectangle misses the document.
+    /// Runs one animation command and returns the timeline JSON.
+    pub fn animation(&mut self, command_json: &str) -> String {
+        let command = match serde_json::from_str::<Value>(command_json) {
+            Ok(command) => command,
+            Err(_) => return fail("bad_command"),
+        };
+        let op = command.get("op").and_then(Value::as_str).unwrap_or("query");
+        let ok = match op {
+            "query" => true,
+            "frame" => self.document.set_frame(command.get("frame").and_then(Value::as_u64).unwrap_or(0) as u32),
+            "blank" => self.document.add_blank_frame(),
+            "duplicate" => self.document.duplicate_frame(),
+            "delete" => self.document.delete_frame(),
+            "move" => self.document.move_frame(command.get("delta").and_then(Value::as_i64).unwrap_or(0) as i32),
+            "moveCel" => self.document.move_cel(
+                command.get("id").and_then(Value::as_str).unwrap_or(""),
+                command.get("from").and_then(Value::as_u64).unwrap_or(0) as u32,
+                command.get("to").and_then(Value::as_u64).unwrap_or(0) as u32,
+            ),
+            "hold" => self.document.set_hold(
+                command.get("id").and_then(Value::as_str).unwrap_or(""),
+                command.get("frame").and_then(Value::as_u64).unwrap_or(0) as u32,
+                command.get("frames").and_then(Value::as_u64).unwrap_or(1) as u32,
+            ),
+            "animated" => self.document.set_layer_animated(
+                command.get("id").and_then(Value::as_str).unwrap_or(""),
+                command.get("value").and_then(Value::as_bool).unwrap_or(true),
+            ),
+            "fps" => self.document.set_fps(command.get("value").and_then(Value::as_u64).unwrap_or(12) as u32),
+            "loop" => self.document.set_looping(command.get("value").and_then(Value::as_bool).unwrap_or(true)),
+            "enable" => self.document.enable_animation(),
+            "playMode" => self.document.set_play_mode(command.get("value").and_then(Value::as_u64).unwrap_or(1) as u8),
+            "onionLook" => self.document.set_onion_look(
+                command.get("opacity").and_then(Value::as_u64).unwrap_or(70) as u8,
+                command.get("blend").and_then(Value::as_bool).unwrap_or(false),
+            ),
+            "onion" => self.document.set_onion(
+                command.get("before").and_then(Value::as_u64).unwrap_or(1) as u8,
+                command.get("after").and_then(Value::as_u64).unwrap_or(1) as u8,
+                rgb_field(command.get("prev"), [220, 64, 64]),
+                rgb_field(command.get("next"), [64, 180, 96]),
+            ),
+            "onionPreview" => {
+                self.document
+                    .set_onion_preview(command.get("value").and_then(Value::as_bool).unwrap_or(false));
+                true
+            }
+            _ => return fail("bad_command"),
+        };
+        if !ok && op != "query" {
+            return fail("rejected");
+        }
+        self.animation_json()
+    }
+
+    /// Timeline snapshot for the shell. Still documents return `{ "animation": false }`.
+    pub fn animation_json(&self) -> String {
+        let Some(anim) = self.document.animation_state() else {
+            return json!({ "ok": true, "animation": false }).to_string();
+        };
+        let layers: Vec<Value> = self
+            .document
+            .layers()
+            .into_iter()
+            .map(|layer| {
+                let cels = self.document.cel_frames(&layer.id);
+                let painted: Vec<bool> = cels
+                    .iter()
+                    .map(|frame| self.document.cel_has_paint(&layer.id, *frame))
+                    .collect();
+                let holds: Vec<u32> = cels
+                    .iter()
+                    .map(|frame| self.document.cel_hold_end(&layer.id, *frame).unwrap_or(*frame))
+                    .collect();
+                json!({
+                    "id": layer.id,
+                    "name": layer.name,
+                    "animated": layer.animated,
+                    "cels": cels,
+                    "painted": painted,
+                    "holds": holds,
+                })
+            })
+            .collect();
+        json!({
+            "ok": true,
+            "animation": true,
+            "frameCount": anim.frame_count,
+            "current": anim.current,
+            "fps": anim.fps,
+            "looping": anim.looping,
+            "playMode": anim.play_mode,
+            "onionOpacity": anim.onion_opacity,
+            "onionBlend": anim.onion_blend,
+            "playStart": anim.play_start,
+            "playEnd": anim.play_end,
+            "onionBefore": anim.onion_before,
+            "onionAfter": anim.onion_after,
+            "onionPrev": anim.onion_prev,
+            "onionNext": anim.onion_next,
+            "onionOn": self.document.onion_preview(),
+            "active": self.document.active_id(),
+            "layers": layers,
+        })
+        .to_string()
+    }
+
+    /// Downsampled thumbnail of one layer on one frame. Other layers are not included.
+    pub fn cel_thumb_at(&self, id: &str, frame: u32, max_size: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let rgba = self.document.layer_frame_rgba(id, frame)?;
+        thumb_rgba(&rgba, self.size(), max_size)
+    }
+
+    /// Downsampled composite of one frame, without onion skin. Empty when out of range.
+    pub fn frame_thumb_at(&self, frame: u32, max_size: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let bytes = if self.document.is_animation() {
+            self.document.composite_frame(frame)
+        } else {
+            self.document.composite().bytes
+        };
+        thumb_rgba(&bytes, self.size(), max_size)
+    }
+
+    /// Returns one preview rectangle. Onion skin stays in this rectangle while the preview is on.
     pub fn frame_rect(&self, x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
-        self.document.composite_rect(x, y, width, height)
+        self.document.preview_rect(x, y, width, height)
     }
 
     /// Runs one layer command. The JSON shape is shared by wasm and the C ABI.
@@ -1999,7 +2128,7 @@ impl Session {
         if w == 0 || h == 0 || max_size == 0 {
             return None;
         }
-        let rgba = self.frame();
+        let rgba = self.document.composite().bytes;
         if rgba.len() != (w as usize) * (h as usize) * 4 {
             return None;
         }
@@ -2207,7 +2336,8 @@ fn layer_json(layers: Vec<LayerView>) -> Value {
                     "alphaLock": layer.alpha_lock,
                     "clipping": layer.clipping,
                     "reference": layer.reference,
-                    "tagColor": layer.tag_color
+                    "tagColor": layer.tag_color,
+                    "animated": layer.animated
                 })
             })
             .collect(),
@@ -2306,6 +2436,40 @@ fn sample_along(samples: &[Sample], width: u32, height: u32, frac: f32) -> (f32,
 
 fn fail(error: &str) -> String {
     json!({ "ok": false, "error": error }).to_string()
+}
+
+/// Reads an RGB triple from JSON, or `fallback` when the field is missing.
+fn rgb_field(value: Option<&Value>, fallback: [u8; 3]) -> [u8; 3] {
+    let Some(arr) = value.and_then(Value::as_array) else {
+        return fallback;
+    };
+    [
+        arr.first().and_then(Value::as_u64).unwrap_or(fallback[0] as u64).min(255) as u8,
+        arr.get(1).and_then(Value::as_u64).unwrap_or(fallback[1] as u64).min(255) as u8,
+        arr.get(2).and_then(Value::as_u64).unwrap_or(fallback[2] as u64).min(255) as u8,
+    ]
+}
+
+/// Nearest-neighbor thumbnail of a straight RGBA frame.
+fn thumb_rgba(rgba: &[u8], size: (u32, u32), max_size: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let (w, h) = size;
+    if w == 0 || h == 0 || max_size == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
+        return None;
+    }
+    let scale = (max_size as f32 / w.max(h) as f32).min(1.0);
+    let tw = ((w as f32 * scale).round() as u32).max(1);
+    let th = ((h as f32 * scale).round() as u32).max(1);
+    let mut out = vec![0u8; (tw as usize) * (th as usize) * 4];
+    for ty in 0..th {
+        let sy = (ty as u64 * h as u64 / th as u64) as u32;
+        for tx in 0..tw {
+            let sx = (tx as u64 * w as u64 / tw as u64) as u32;
+            let src = ((sy * w + sx) * 4) as usize;
+            let dst = ((ty * tw + tx) * 4) as usize;
+            out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+        }
+    }
+    Some((tw, th, out))
 }
 
 /// Rebuilds a quick shape from a snapshot whose nodes are normalized 0..1.
