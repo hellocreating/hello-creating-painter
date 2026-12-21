@@ -4144,6 +4144,11 @@ html[data-debug="1"] .engine-switch {
   color: var(--ui-on-accent);
 }
 
+.popup-slot-choice.is-taken,
+.popup-slot-brush-card.is-taken {
+  opacity: 0.45;
+}
+
 .popup-slot-choice-icon {
   width: 16px;
   height: 16px;
@@ -5250,6 +5255,21 @@ html[data-platform="harmony"] #mobileAngleSnapBtn.is-rail-collapsed {
 .angle-snap-btn[aria-pressed="true"],
 .angle-snap-btn.is-on {
   color: var(--ui-accent);
+}
+
+/* Desktop keeps the angle-snap button in the size bar. Hold-to-shape off leaves it visible but gray and inert. */
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable,
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable.is-on,
+html[data-chrome="dock"] #angleSnapBtn[aria-disabled="true"] {
+  color: var(--ui-muted);
+  opacity: 0.55;
+  cursor: default;
+}
+
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable:hover,
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable:active {
+  background: var(--ui-panel-2);
+  box-shadow: none;
 }
 
 html[data-chrome="float"] .so-toolbar,

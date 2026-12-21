@@ -2532,10 +2532,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     snap.classList.remove("is-rail-collapsed");
   }
 
-  /** Keeps both quick-shape buttons pressed, and animates the rail angle-snap in or out. */
+  /** Grays the desktop angle-snap button while hold-to-shape is off, and restores it when hold-to-shape returns. */
+  function syncDesktopAngleSnapAvailability(): void {
+    const btn = root.querySelector<HTMLButtonElement>("#angleSnapBtn");
+    if (!btn) return;
+    const available = feelSettings.quickShape;
+    btn.classList.toggle("is-unavailable", !available);
+    btn.setAttribute("aria-disabled", available ? "false" : "true");
+  }
+
+  /** Keeps both quick-shape buttons pressed, grays desktop angle snap when hold-to-shape is off, and animates the rail angle-snap in or out. */
   function syncQuickShapeButtons(): void {
     const on = feelSettings.quickShape;
     syncFeelButtons(on, ["#quickShapeBtn", "#mobileQuickShapeBtn"]);
+    syncDesktopAngleSnapAvailability();
     const snap = root.querySelector<HTMLButtonElement>("#mobileAngleSnapBtn");
     if (!snap) return;
     clearSnapRailTimer();
@@ -2563,8 +2573,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }, 220);
   }
 
-  /** Flips angle snap, refreshes the buttons, and shows the new state at the top of the painting stage. */
+  /** Flips angle snap, refreshes the buttons, and shows the new state at the top of the painting stage. Desktop ignores the click while hold-to-shape is off. */
   function toggleAngleSnap(): void {
+    if (!feelSettings.quickShape) return;
     feelSettings.angleSnap = !feelSettings.angleSnap;
     syncAngleSnapButtons();
     notify(feelSettings.angleSnap ? "锁定角度 · 开" : "锁定角度 · 关", "info", "canvas");
