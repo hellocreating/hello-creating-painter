@@ -5252,6 +5252,21 @@ html[data-platform="harmony"] #mobileAngleSnapBtn.is-rail-collapsed {
   color: var(--ui-accent);
 }
 
+/* Desktop keeps the angle-snap button in the size bar. Hold-to-shape off leaves it visible but gray and inert. */
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable,
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable.is-on,
+html[data-chrome="dock"] #angleSnapBtn[aria-disabled="true"] {
+  color: var(--ui-muted);
+  opacity: 0.55;
+  cursor: default;
+}
+
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable:hover,
+html[data-chrome="dock"] #angleSnapBtn.is-unavailable:active {
+  background: var(--ui-panel-2);
+  box-shadow: none;
+}
+
 html[data-chrome="float"] .so-toolbar,
 html[data-handset="1"] .so-toolbar {
   display: none;
