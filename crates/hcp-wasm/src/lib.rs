@@ -935,6 +935,30 @@ mod bind {
         session.invert_selection()
     }
 
+    /// Checks a plugin package and returns the manifest JSON. Does not run plugin code.
+    #[wasm_bindgen]
+    pub fn plugin_inspect(bytes: &[u8]) -> String {
+        hcp_plugin_host::inspect_json(bytes)
+    }
+
+    /// Activates one plugin package inside this wasm instance.
+    #[wasm_bindgen]
+    pub fn plugin_activate(bytes: &[u8], granted_json: &str) -> String {
+        hcp_plugin_host::activate_json(bytes, granted_json)
+    }
+
+    /// Stops one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_deactivate(id: &str) -> String {
+        hcp_plugin_host::deactivate_json(id)
+    }
+
+    /// Lists commands registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_commands(id: &str) -> String {
+        hcp_plugin_host::commands_json(id)
+    }
+
     /// Clears the document selection.
     #[wasm_bindgen]
     pub fn core_selection_clear() -> bool {

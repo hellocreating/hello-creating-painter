@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 baitang_bt
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "hcp-plugin-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Plugin package checks and the Pyawa host used by native tests and the web shell."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+pyawa-abi = { git = "https://github.com/pyawa-lang/pyawa.git", rev = "9f16d1753371802a5ced3dbd23cb361b77a69a81" }
+pyawa-stdlib = { git = "https://github.com/pyawa-lang/pyawa.git", rev = "9f16d1753371802a5ced3dbd23cb361b77a69a81" }
+
+[dev-dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -23,6 +23,8 @@ export default defineConfig({
       manifest: false,
       workbox: {
         globPatterns: ["**/*.{js,css,html,wasm,png,svg,ico,webmanifest}"],
+        // Pyawa is compiled into the same wasm, which is larger than the 2 MiB default.
+        maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
       },
       devOptions: { enabled: false },
     }),

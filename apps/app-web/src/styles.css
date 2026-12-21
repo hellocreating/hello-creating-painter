@@ -6012,6 +6012,57 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
   color: var(--ui-muted);
 }
 
+.plugin-file {
+  display: none;
+}
+
+.plugin-toolbar,
+.plugin-actions,
+.plugin-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plugin-toolbar {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.plugin-search {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel);
+  color: inherit;
+}
+
+.plugin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plugin-row {
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.plugin-meta {
+  display: block;
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+
+.plugin-permissions {
+  margin: 8px 0 12px;
+  padding-left: 18px;
+}
+
 .corner-picker-option {
   display: flex;
   align-items: center;

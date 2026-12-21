@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-18 18:02 +0800  
+> **更新时间：** 2026-12-21 17:40 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -59,7 +59,7 @@ hello_create_painter/
 
 | 路径 | 角色 |
 |------|------|
-| `Cargo.toml` | Rust workspace：8 个 `crates/*` |
+| `Cargo.toml` | Rust workspace：`crates/*` |
 | `package.json` | npm workspaces：`apps/*`、`packages/*`；`build:wasm` / `lint:web` / `smoke:boot` |
 | `apps/` | 目前只有 `app-web` |
 | `crates/` | 领域库 + `hcp-ffi` + `hcp-wasm` |
@@ -70,7 +70,7 @@ hello_create_painter/
 | `deploy/` | 站点拉 Release 包的服务端脚本 |
 | `.github/workflows/` | `quality.yml`、`deploy.yml` |
 
-**不在本仓：** 桌面 / iOS / Android / 鸿蒙壳；`hcp-plugin-host`；私有规划正文（在 `hello-creating-painter-docx`）。
+**不在本仓：** 桌面 / iOS / Android / 鸿蒙壳；私有规划正文（在 `hello-creating-painter-docx`）。
 
 ---
 
@@ -112,6 +112,7 @@ Workspace 成员（`Cargo.toml`）：
 | `hcp-wasm` | **仅** `wasm32`：bindgen 转发；其它 target 空库 | `lib.rs` |
 | `hcp-ffi` | C ABI（`cdylib`+`staticlib`）；调用方缓冲区 | `lib.rs` `core.rs` |
 | `hcp-collab-api` | 协作**接口占位**，无联网实现（现状仍在 workspace） | `lib.rs` |
+| `hcp-plugin-host` | 插件包校验与 Pyawa 宿主。网页经 `hcp-wasm` 调用 | `manifest.rs` `host.rs` |
 
 依赖方向（简化）：
 
@@ -120,6 +121,7 @@ hcp-brush ──► hcp-document
 hcp-brush ──► third_party/hokusai
 hcp-file  ──► hcp-document
 hcp-wasm / hcp-ffi ──► document, brush, file, gallery
+hcp-wasm ──► hcp-plugin-host
 ```
 
 领域 crate **不**依赖 DOM、wasm-bindgen、JNI、NAPI、`std::fs` 业务路径。
@@ -213,7 +215,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 对照树，**当前仓库没有：**
 
 - `apps/app-desktop` / `app-mobile` 等六端壳
-- `crates/hcp-plugin-host` / 插件运行时
+- 插件命令菜单、对话框、左侧栏和画布角入口
 - 动图时间轴一等实现（方针有，代码侧以静图为主）
 - 云账号 / 联机业务实现（`hcp-collab-api` 仅为占位）
 

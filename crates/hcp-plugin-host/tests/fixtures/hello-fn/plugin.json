@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "org.example.hellofn",
+  "name": "Hello Functions",
+  "version": "1.0.0",
+  "api": ">=1.0 <2",
+  "runtime": "pyawa",
+  "entry": "main.py",
+  "permissions": [],
+  "contributes": {
+    "commands": [{ "id": "org.example.hellofn.run", "title": "Hello" }]
+  }
+}

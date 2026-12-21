@@ -1,0 +1,246 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<script setup lang="ts">
+/**
+ * Gallery settings plugin page: pick a package, confirm the manifest,
+ * then install, search, enable, or uninstall. Does not run painting commands.
+ */
+import { computed, onMounted, ref } from "vue";
+import { deletePlugin, listPlugins, savePlugin, type StoredPlugin } from "@hcp/gallery";
+import { confirmAction } from "../ui/confirm";
+import { notify } from "../ui/feedback";
+import { pluginCall } from "../plugins/plugin-bridge";
+
+type InspectOk = {
+  ok: true;
+  manifest: {
+    id: string;
+    name: string;
+    version: string;
+    author?: string;
+    description?: string;
+    permissions: string[];
+    contributes?: { commands?: { id: string; title: string }[] };
+  };
+  permissionLabels: string[];
+};
+
+const plugins = ref<StoredPlugin[]>([]);
+const query = ref("");
+const confirm = ref<InspectOk | null>(null);
+const pendingBytes = ref<Uint8Array | null>(null);
+const confirmError = ref("");
+const fileInput = ref<HTMLInputElement | null>(null);
+
+const visible = computed(() => {
+  const needle = query.value.trim().toLowerCase();
+  if (!needle) return plugins.value;
+  return plugins.value.filter(
+    (plugin) => plugin.name.toLowerCase().includes(needle) || plugin.author.toLowerCase().includes(needle),
+  );
+});
+
+/** Reloads the installed list and enables plugins that were left on. */
+async function reload(): Promise<void> {
+  plugins.value = await listPlugins();
+  for (const plugin of plugins.value) {
+    if (!plugin.enabled) continue;
+    await enableStored(plugin, false);
+  }
+}
+
+onMounted(() => {
+  void reload();
+});
+
+/** Opens the file picker. */
+function pickFile(): void {
+  fileInput.value?.click();
+}
+
+/** Reads the chosen package and shows the confirm page without running code. */
+async function onFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  pendingBytes.value = bytes;
+  confirm.value = null;
+  confirmError.value = "";
+  try {
+    const json = await pluginCall({ op: "inspect", bytes });
+    const parsed = JSON.parse(json) as InspectOk | { ok: false; error: string };
+    if (!parsed.ok) {
+      confirmError.value = parsed.error;
+      return;
+    }
+    const clash = commandClash(parsed.manifest.id, parsed.manifest.contributes?.commands ?? []);
+    if (clash) {
+      confirmError.value = clash;
+      return;
+    }
+    confirm.value = parsed;
+  } catch (error) {
+    confirmError.value = error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** Rejects a command id already owned by another installed plugin. */
+function commandClash(pluginId: string, commands: { id: string }[]): string {
+  const owned = new Set(
+    plugins.value.filter((plugin) => plugin.id !== pluginId).flatMap((plugin) => plugin.commands.map((item) => item.id)),
+  );
+  const hit = commands.find((command) => owned.has(command.id));
+  return hit ? `命令 ${hit.id} 已被其它插件使用` : "";
+}
+
+/** Stores the package. `enable` also activates it in the worker. */
+async function install(enable: boolean): Promise<void> {
+  const inspected = confirm.value;
+  const bytes = pendingBytes.value;
+  if (!inspected || !bytes) return;
+  const record: StoredPlugin = {
+    id: inspected.manifest.id,
+    name: inspected.manifest.name,
+    version: inspected.manifest.version,
+    author: inspected.manifest.author ?? "",
+    description: inspected.manifest.description ?? "",
+    enabled: false,
+    error: "",
+    installedAt: Date.now(),
+    permissions: [...(inspected.manifest.permissions ?? [])],
+    commands: (inspected.manifest.contributes?.commands ?? []).map((item) => ({ id: item.id, title: item.title })),
+    bytes: bytes.slice().buffer,
+  };
+  await savePlugin(record);
+  confirm.value = null;
+  pendingBytes.value = null;
+  if (enable) await enableStored(record, true);
+  else {
+    plugins.value = await listPlugins();
+    notify("已安装，尚未启用");
+  }
+}
+
+/** Closes the confirm page and drops the pending package. */
+function cancelConfirm(): void {
+  confirm.value = null;
+  pendingBytes.value = null;
+  confirmError.value = "";
+}
+
+/** Turns one plugin on or off. */
+async function toggle(plugin: StoredPlugin, enabled: boolean): Promise<void> {
+  if (enabled) await enableStored(plugin, true);
+  else {
+    await pluginCall({ op: "deactivate", pluginId: plugin.id });
+    plugin.enabled = false;
+    plugin.error = "";
+    await savePlugin(plugin);
+    plugins.value = await listPlugins();
+  }
+}
+
+/** Activates stored bytes and records success or the error summary. */
+async function enableStored(plugin: StoredPlugin, announce: boolean): Promise<void> {
+  try {
+    const json = await pluginCall({
+      op: "activate",
+      bytes: new Uint8Array(plugin.bytes),
+      granted: plugin.permissions,
+    });
+    const parsed = JSON.parse(json) as { ok: boolean; error?: string };
+    plugin.enabled = parsed.ok;
+    plugin.error = parsed.ok ? "" : parsed.error ?? "启用失败";
+  } catch (error) {
+    plugin.enabled = false;
+    plugin.error = error instanceof Error ? error.message : String(error);
+  }
+  await savePlugin(plugin);
+  plugins.value = await listPlugins();
+  if (announce) notify(plugin.enabled ? "已启用" : plugin.error);
+}
+
+/** Removes one plugin after confirmation. */
+async function uninstall(plugin: StoredPlugin): Promise<void> {
+  const ok = await confirmAction({
+    title: `卸载「${plugin.name}」？`,
+    message: "卸载后这个插件会从列表里去掉。",
+    confirmLabel: "卸载",
+  });
+  if (!ok) return;
+  await pluginCall({ op: "deactivate", pluginId: plugin.id });
+  await deletePlugin(plugin.id);
+  plugins.value = await listPlugins();
+}
+</script>
+
+<template>
+  <section class="settings-section plugin-settings">
+    <input
+      ref="fileInput"
+      class="plugin-file"
+      type="file"
+      accept=".hcp-plugin,.zip,application/zip"
+      @change="onFile"
+    />
+    <div v-if="confirm || confirmError" class="plugin-confirm">
+      <h3 class="settings-section-title">{{ confirm ? "安装插件" : "无法安装" }}</h3>
+      <p v-if="confirmError" class="settings-section-text">{{ confirmError }}</p>
+      <template v-if="confirm">
+        <p class="settings-section-text">
+          {{ confirm.manifest.name }} {{ confirm.manifest.version }}
+          <span v-if="confirm.manifest.author"> · {{ confirm.manifest.author }}</span>
+        </p>
+        <p class="settings-section-text">{{ confirm.manifest.description || "没有说明" }}</p>
+        <p class="settings-section-text">
+          将增加：
+          {{
+            (confirm.manifest.contributes?.commands ?? []).map((item) => item.title || item.id).join("、") || "没有可显示的功能"
+          }}
+        </p>
+        <ul class="plugin-permissions">
+          <li v-for="label in confirm.permissionLabels" :key="label">{{ label }}</li>
+          <li>可以使用自己的插件数据</li>
+        </ul>
+        <div class="plugin-actions">
+          <button type="button" class="ui-btn is-primary" @click="install(true)">安装并启用</button>
+          <button type="button" class="ui-btn" @click="install(false)">安装</button>
+          <button type="button" class="ui-btn" @click="cancelConfirm">取消</button>
+        </div>
+      </template>
+      <button v-else type="button" class="ui-btn" @click="cancelConfirm">取消</button>
+    </div>
+    <template v-else>
+      <div class="plugin-toolbar">
+        <input v-model="query" class="plugin-search" type="search" placeholder="搜索名称或作者" aria-label="搜索插件" />
+        <button type="button" class="ui-btn is-primary" @click="pickFile">安装插件</button>
+      </div>
+      <p v-if="plugins.length === 0" class="settings-section-text">还没有插件</p>
+      <ul v-else class="plugin-list">
+        <li v-for="plugin in visible" :key="plugin.id" class="plugin-row">
+          <div>
+            <strong>{{ plugin.name }}</strong>
+            <span class="plugin-meta">{{ plugin.version }} · {{ plugin.author || "未验证" }}</span>
+            <span class="plugin-meta">{{ plugin.error ? "出错" : plugin.enabled ? "已启用" : "已关闭" }}</span>
+            <span v-if="plugin.error" class="plugin-meta">{{ plugin.error }}</span>
+          </div>
+          <div class="plugin-actions">
+            <el-switch
+              :model-value="plugin.enabled"
+              size="small"
+              :aria-label="`启用 ${plugin.name}`"
+              @change="(value: string | number | boolean) => toggle(plugin, Boolean(value))"
+            />
+            <button type="button" class="ui-btn" @click="uninstall(plugin)">卸载</button>
+          </div>
+        </li>
+      </ul>
+    </template>
+  </section>
+</template>
