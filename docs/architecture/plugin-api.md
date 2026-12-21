@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 插件接口
 
-> **更新时间：** 2026-12-20 23:20 +0800  
+> **更新时间：** 2026-12-21 08:50 +0800  
 > **状态：** 规划。尚未实现。  
 > **上位：** [`docs/开发方针.md`](../开发方针.md) §8。嵌入与网页 JIT 见文档仓 `docs/plugins/pyawa-host.md`。  
 > **读者：** 宿主、壳、插件作者。先看目录，只读需要的小节。  
@@ -44,6 +44,7 @@ SPDX-License-Identifier: MPL-2.0
 6. 七端同一套包、同一套 API、同一套管理语义。网页和移动把包装进应用库，不把系统路径当安装位置。
 7. 插件功能只从第 7 节列出的入口调用。插件可以在左侧栏加按钮，用来启用自己的命令或工具。
 8. 插件作者用对象调用能力。文档、图层、命令、界面都是对象上的属性和方法。宿主内部可以仍是函数，插件代码不走面向过程的模块函数。
+9. 插件经 `app.audio` 自己打开音频。网页由壳接到 WebAudio，其它端接到系统音频。笔画进行中，已授权的插件可以收只读采样流。
 
 ---
 
@@ -73,6 +74,8 @@ HCP 按用途重排。名字跟自己的文档模型。
 | `app.open`、`saveAs`、`saveCopyAs` | 打开、保存、另存副本 | 打开走图库或用户选中的文件；保存由宿主执行 | v0 |
 | `app.fs` | 读写文件 | `app.fs`，只有授权作用域 | v0 |
 | `app.events`、`sprite.events` | 听文档和颜色变化 | `app.events`、`Document.events` | v0 |
+| 没有对应物 | 插件自己拿音频 | `app.audio`。网页接到 WebAudio，其它端接到系统音频 | v0 |
+| 没有对应物 | 笔画进行中的采样 | `Document.events` 的 `stroke.samples`，只读 | v0 |
 | `Plugin:newFileFormat` | 新格式 | `plugin.formats` | v0 |
 | 纯资源扩展：色板、主题、语言 | 不写代码也能装 | `contributes` 资源。v0 先做笔刷预设 | v0 笔刷；主题和语言后置 |
 | `Image` 像素、`pixels()`、`drawPixel` | 读写像素 | `Layer.pixels` | v1 |
@@ -209,6 +212,9 @@ def deactivate(plugin):
 | `network:<hosts>` | 访问列出的网站 |
 | `clipboard.read` / `clipboard.write` | 读取或写入剪贴板。v1 |
 | `ui.panel` | 在界面上增加面板 |
+| `audio.output` | 播放声音 |
+| `audio.input` | 使用麦克风或录音。系统还会再问一次 |
+| `input.stroke` | 查看正在绘制的笔画 |
 
 `package/**` 只读、`plugin-data/**` 可写，安装时自动授予，确认页用一句「可以使用自己的插件数据」带过。`user-selected` 只能由系统文件选择产生一次性句柄。插件拿不到绝对路径。
 
@@ -226,7 +232,7 @@ def deactivate(plugin):
 
 | 对象 | 做什么 | 阶段 |
 |------|--------|------|
-| `app` | 版本、平台、当前文档、颜色、笔刷、界面、图库、文件、网络、事件 | v0 |
+| `app` | 版本、平台、当前文档、颜色、笔刷、界面、图库、文件、网络、音频、事件 | v0 |
 | `plugin` | 这个插件的命令、左侧栏按钮、面板、工具、格式、偏好 | v0 |
 | `Document` | 图层、选区、事务、撤销、导出 | v0 |
 | `Layer` | 名称、可见、锁定、透明度、混合 | v0 |
@@ -239,6 +245,7 @@ def deactivate(plugin):
 | `Layer.pixels` | 按矩形读、写 RGBA | v1 |
 | `app.clipboard` | 剪贴板 | v1 |
 | `Document.frames` | 帧 | v1 |
+| `app.audio` | 插件自己打开的音频会话 | v0 |
 
 `app`、`Document`、`Layer` 由宿主给出。`Command`、`Tool`、`Panel`、`RailButton` 由插件构造，再交给 `plugin`。插件不拿宿主指针，只调用这些对象。
 
@@ -263,6 +270,7 @@ def deactivate(plugin):
 | `app.fs` | 授权文件 |
 | `app.net` | 网络 |
 | `app.events` | 应用级事件 |
+| `app.audio` | 插件自己打开的音频。见 6.13 |
 | `app.tasks` | 长任务 |
 | `app.log` / `app.i18n` | 日志、文案 |
 
@@ -403,7 +411,7 @@ plugin.formats.add_exporter(Exporter(
 
 ### 6.8 事件
 
-应用事件在 `app.events` 上订阅。文档自己的变化在 `doc.events` 上订阅。
+应用事件在 `app.events` 上订阅。文档自己的变化在 `doc.events` 上订阅。订阅用 `on(name, handler)`。
 
 | 事件 | 对应 Aseprite | 载荷 |
 |------|----------------|------|
@@ -414,7 +422,29 @@ plugin.formats.add_exporter(Exporter(
 | `color.foreground` / `color.background` | `fgcolorchange` / `bgcolorchange` | 颜色 |
 | `command.before` / `command.after` | `beforecommand` / `aftercommand` | 命令 ID、参数 |
 
-`command.before` 的处理函数可以返回 `cancel`，取消这一次命令。绘画指针移动过程中不派发插件事件。
+`command.before` 的处理函数可以返回 `cancel`，取消这一次命令。
+
+笔画进行中另有一条只读采样流，订在当前文档的 `doc.events` 上：
+
+| 事件 | 载荷 |
+|------|------|
+| `stroke.samples` | 一批采样。每条含 `phase`（`down` / `move` / `up` / `cancel`）、文档坐标、压力、倾斜、时间、指针类型 |
+
+```python
+def on_samples(batch):
+    for sample in batch.samples:
+        sample.x, sample.y, sample.pressure
+
+doc.events.on("stroke.samples", on_samples)
+```
+
+- 订阅要有 `input.stroke`。没有权限时，订阅失败。
+- 宿主自己的笔画和插件工具的笔画都进入这条流。当前工具自己的 `on_pointer` 仍然照发，二者不互相替代。
+- 流是只读的。处理函数不能改这一笔，也不能取消宿主笔画。
+- 宿主把采样合成批再交给插件，不按每一个硬件点回调。插件来不及时，丢掉中间批，保留起笔、最新一批和抬笔。当前笔画不等插件。
+- 采样回调的时间预算比普通命令更短。超时只停这个插件本笔剩下的采样，笔画继续。
+- 用户关掉 `input.stroke` 后，下一批不再送达。
+- 抬笔或取消之后，仍按原规则派发 `document.changed`。
 
 ### 6.9 文件、网络、图库、任务、偏好
 
@@ -471,6 +501,35 @@ Aseprite 脚本大量直接改 `Image`。HCP 在 v1 把像素放在图层对象�
 | `DocumentClosed` | 文档已关 |
 | `InvalidHandle` | 图层等对象已删 |
 | `BudgetExceeded` | 回调超时 |
+
+### 6.13 `app.audio`
+
+插件自己拿音频，宿主不代为播放固定音效。插件代码只调用 `app.audio`。宿主登记这项能力时用名 `hcp.audio`，插件不直接调用这个名字。
+
+| 端 | 壳接到哪里 |
+|----|------------|
+| 网页 | WebAudio |
+| Windows、macOS、Linux、iOS、Android、鸿蒙 | 该端的系统音频 |
+
+同一插件包七端都走这一套对象。插件拿不到浏览器的 `AudioContext`，也拿不到某一端的系统音频句柄。
+
+```python
+session = app.audio.open(output=True, input=False)
+session.sample_rate
+session.channels
+session.write(pcm)   # 交错的 float32，长度按声道对齐
+session.close()
+```
+
+采集时 `open(output=False, input=True)`，再用 `session.read()` 取当前已到的采样。没有新采样时返回空，不阻塞。
+
+- 播放要有 `audio.output`。采集要有 `audio.input`。两项分开授予。
+- 采集在插件授权之外，还要过该端的系统询问。用户拒绝时返回 `PermissionDenied`。
+- 网页在浏览器还不允许出声时，`open` 返回 `Unsupported`。用户再从第 7 节的入口点一次后可以重试。
+- 采样率由会话给出。插件按这个采样率读写，不按端各写一套。
+- 本端没有扬声器或没有麦克风时，对应的 `open` 返回 `Unsupported`。
+- 插件停用、卸载或文档关闭时，宿主关闭它还开着的会话。
+- 音频回调不进入笔画热路径。插件不能在采样回调里等待 `read` 或 `write`。
 
 ---
 
@@ -664,6 +723,7 @@ HCP 的插件是整个应用一份。不为每张作品建一套插件配置。�
 | 存放 | 应用数据目录 | IndexedDB | 应用沙箱 |
 | 管理页 | 图库设置 → 插件，同一套列表和详情 | 同左 | 同左，详情用整页 |
 | 执行 | 核心内 Pyawa | 同一宿主，放在 Worker | 同原生 |
+| 音频 | `app.audio` 接到系统音频 | `app.audio` 接到 WebAudio | `app.audio` 接到系统音频 |
 
 缺的能力返回 `Unsupported`。七端都能从图库设置打开「插件」。某一端暂时不能安装时，安装按钮不可用并说明原因，插件页本身仍在。
 
@@ -676,6 +736,7 @@ HCP 的插件是整个应用一份。不为每张作品建一套插件配置。�
 - API 版本独立于 HCP 版本。小版本只加字段。改语义就升主版本。
 - 插件清单的 `api` 不合当前宿主时，拒绝启用。
 - 命令回调有时间预算。超时由宿主 `pa_interrupt`，该插件进入出错并关闭，其它插件继续。
+- 笔画采样回调超时只停止该插件本笔后续采样，不打断正在画的一笔。
 - 每实例有内存上限和存储配额。
 - 插件抛错时，当前事务回滚，管理页记下错误摘要。
 - 插件不能关闭自动保存。文档只能经命令和导出 API 改写，保存仍由核心执行。
@@ -688,7 +749,7 @@ HCP 的插件是整个应用一份。不为每张作品建一套插件配置。�
 2. 原生能装包，Hello 命令能注册，未授权调用失败。
 3. 图库设置页新增「插件」。这一页做安装确认和插件列表：安装、开关、搜索、卸载。
 4. 命令、对话框、图层命令、事务、存储。左侧栏按钮随命令一起做。
-5. 工具、格式、图库只读、网络。
+5. 工具、格式、图库只读、网络、音频、笔画采样流。
 6. 网页 Worker 对等，管理页同一套。
 7. 像素、帧、色板、剪贴板放在上面这些稳定之后。
 
@@ -708,8 +769,10 @@ HCP 的插件是整个应用一份。不为每张作品建一套插件配置。�
 - 不做按作品切换的插件配置档。
 - 不让插件在顶栏、右侧栏、画布角或图库里自己加按钮。
 - 不把插件 API 做成一组面向过程的模块函数。
+- 不把 WebAudio 的 `AudioContext` 或系统音频句柄交给插件。
+- 不让笔画采样回调挡住当前笔画。
 
 ---
 
-**文档版本：** 1.0  
-**日期：** 2026-12-20
+**文档版本：** 1.1  
+**日期：** 2026-12-21
