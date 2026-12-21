@@ -24,22 +24,14 @@ import {
   onAnimationChange,
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
+import { pluginRails } from "../plugins/plugin-state";
+import { runPluginCommand } from "../plugins/plugin-bridge";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
 const STORAGE_KEY = "hcp-chrome-layout-v2";
 
-type ChromeItemId =
-  | "library"
-  | "color"
-  | "layers"
-  | "fill"
-  | "eyedropper"
-  | "line"
-  | "shape"
-  | "selection"
-  | "view"
-  | "animation";
+type ChromeItemId = string;
 
 type ChromeKind = "widget" | "tool";
 
@@ -72,9 +64,9 @@ type LayoutState = {
   shelved: ChromeItemId[];
 };
 
-/** True when this id is one of the flexible chrome buttons. */
+/** True when this id is a built-in chrome button or a live plugin rail button. */
 function isChromeId(value: string): value is ChromeItemId {
-  return ITEMS.some((item) => item.id === value);
+  return ITEMS.some((item) => item.id === value) || value.includes(".");
 }
 
 /** Drops unknown ids and appends any item the saved layout does not mention. */
@@ -144,7 +136,9 @@ let stopAnimationListen: (() => void) | null = null;
 
 /** The animation button is only useful after the painting has a timeline. */
 function itemAvailable(id: ChromeItemId): boolean {
-  return id !== "animation" || animationOn.value;
+  if (id === "animation") return animationOn.value;
+  if (ITEMS.some((item) => item.id === id)) return true;
+  return pluginRails.value.some((rail) => rail.id === id);
 }
 
 const railItems = computed(() => state.order.filter((id) => itemAvailable(id) && !state.shelved.includes(id)));
@@ -155,9 +149,28 @@ const showShelfBtn = computed(() => shelfItems.value.length > 0 || editing.value
 /** Item record for an id that sanitize already checked. */
 function itemOf(id: ChromeItemId): ChromeItem {
   const item = ITEMS.find((entry) => entry.id === id);
-  if (!item) throw new Error(`unknown chrome item ${id}`);
-  return item;
+  if (item) return item;
+  const rail = pluginRails.value.find((entry) => entry.id === id);
+  if (!rail) throw new Error(`unknown chrome item ${id}`);
+  return { id: rail.id, label: rail.title, icon: rail.icon, kind: "widget" };
 }
+
+/** Adds newly enabled plugin buttons after the shape tool, and drops buttons whose plugin is off. */
+function syncPluginRails(): void {
+  const live = new Set(pluginRails.value.map((rail) => rail.id));
+  state.order = state.order.filter((id) => ITEMS.some((item) => item.id === id) || live.has(id));
+  state.shelved = state.shelved.filter((id) => state.order.includes(id));
+  const shapeAt = state.order.indexOf("shape");
+  let insertAt = shapeAt >= 0 ? shapeAt + 1 : state.order.length;
+  for (const rail of pluginRails.value) {
+    if (state.order.includes(rail.id)) continue;
+    state.order.splice(insertAt, 0, rail.id);
+    insertAt += 1;
+  }
+  saveLayout();
+}
+
+watch(pluginRails, () => syncPluginRails(), { deep: true });
 
 /** The entry a tool button currently stands for (group's remembered entry). */
 function entryIdOf(item: ChromeItem): string | null {
@@ -245,6 +258,13 @@ function activate(item: ChromeItem, event: MouseEvent): void {
   if (editing.value) return;
   const anchor = event.currentTarget as HTMLElement;
   if (item.kind === "widget") {
+    const rail = pluginRails.value.find((entry) => entry.id === item.id);
+    if (rail) {
+      if (!rail.enabled) return;
+      shelfOpen.value = false;
+      void runPluginCommand(rail.pluginId, rail.command);
+      return;
+    }
     // Activating from the shelf always folds the shelf back up.
     shelfOpen.value = false;
     if (item.id === "library") props.bridge.apis.library?.toggle();

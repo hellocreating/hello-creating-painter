@@ -14,13 +14,15 @@ import { nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { iconHtml } from "../icons";
 import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "./board-ui";
+import { pluginCommandAvailable, pluginCommandId, pluginCommands } from "../plugins/plugin-state";
+import { runPluginCommand } from "../plugins/plugin-bridge";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
 const STORAGE_KEY = "hcp-canvas-corners-v1";
 
 type CornerId = "topLeft" | "bottomLeft" | "bottomRight";
-type CornerAction = "undo" | "redo" | "toggleEraser";
+type CornerAction = string;
 
 const CORNERS: { id: CornerId; label: string }[] = [
   { id: "topLeft", label: "左上角" },
@@ -34,9 +36,9 @@ const ACTIONS: { id: CornerAction; label: string; icon: string }[] = [
   { id: "toggleEraser", label: "切换橡皮/笔", icon: "ink_eraser" },
 ];
 
-/** True when a stored string is one of the corner actions. */
+/** True when a stored string is a built-in action or a plugin command slot. */
 function isAction(value: unknown): value is CornerAction {
-  return ACTIONS.some((action) => action.id === value);
+  return typeof value === "string" && (ACTIONS.some((action) => action.id === value) || value.startsWith("plugin:"));
 }
 
 /** First-run arrangement: undo at the top-left, the other corners empty. */
@@ -86,13 +88,28 @@ function saveSlots(): void {
 /** Label and icon for a filled corner. */
 function actionOf(id: CornerAction): { label: string; icon: string } {
   const action = ACTIONS.find((item) => item.id === id);
-  if (!action) return { label: "功能", icon: "add" };
-  return action;
+  if (action) return action;
+  const commandId = pluginCommandId(id);
+  const command = pluginCommands.value.find((item) => item.id === commandId);
+  if (command) return { label: `${command.pluginName} · ${command.title}`, icon: "extension" };
+  return { label: "功能", icon: "add" };
 }
 
-/** True when this corner should be on screen. */
+/** True when this corner should be on screen. A disabled plugin hides its bound corner while painting. */
 function visible(id: CornerId): boolean {
-  return props.bridge.ui.layoutEdit || slots[id] != null;
+  if (props.bridge.ui.layoutEdit) return true;
+  const slot = slots[id];
+  if (slot == null) return false;
+  const commandId = pluginCommandId(slot);
+  if (!commandId) return true;
+  return pluginCommandAvailable(commandId);
+}
+
+/** True when the bound plugin command is currently enabled. */
+function cornerEnabled(id: CornerId): boolean {
+  const commandId = pluginCommandId(slots[id]);
+  if (!commandId) return true;
+  return pluginCommands.value.find((item) => item.id === commandId)?.enabled !== false;
 }
 
 /** Runs the filled action. Layout edit opens the picker instead. */
@@ -104,6 +121,11 @@ function onPointerDown(id: CornerId, event: PointerEvent): void {
   if (action === "undo") props.bridge.actions.undo?.();
   else if (action === "redo") props.bridge.actions.redo?.();
   else if (action === "toggleEraser") props.bridge.actions.toggleBrushEraser?.();
+  else {
+    const commandId = pluginCommandId(action);
+    const command = pluginCommands.value.find((item) => item.id === commandId);
+    if (command?.enabled) void runPluginCommand(command.pluginId, command.id);
+  }
 }
 
 /** Opens the function picker for one corner while layout edit is on. */
@@ -200,8 +222,9 @@ onBeforeUnmount(() => {
     class="canvas-corner"
     :class="[
       `is-${corner.id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
-      { 'is-empty': slots[corner.id] == null },
+      { 'is-empty': slots[corner.id] == null, 'is-disabled': !cornerEnabled(corner.id) },
     ]"
+    :disabled="!props.bridge.ui.layoutEdit && !cornerEnabled(corner.id)"
     :aria-label="slots[corner.id] ? actionOf(slots[corner.id]!).label : `为${corner.label}选择功能`"
     :data-tooltip="slots[corner.id] ? actionOf(slots[corner.id]!).label : corner.label"
     @pointerdown="onPointerDown(corner.id, $event)"
@@ -234,6 +257,16 @@ onBeforeUnmount(() => {
           @click="assign(action.id)"
         >
           <span v-html="iconHtml(action.icon)"></span><span>{{ action.label }}</span>
+        </button>
+        <button
+          v-for="command in pluginCommands"
+          :key="command.id"
+          type="button"
+          class="corner-picker-option"
+          :class="{ 'is-current': slots[pickerSlot] === `plugin:${command.id}` }"
+          @click="assign(`plugin:${command.id}`)"
+        >
+          <span v-html="iconHtml('extension')"></span><span>{{ command.pluginName }} · {{ command.title }}</span>
         </button>
         <button type="button" class="corner-picker-option" @click="assign(null)">
           <span v-html="iconHtml('close')"></span><span>不使用</span>

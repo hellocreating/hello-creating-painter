@@ -62,7 +62,7 @@ pub struct Contributes {
     pub commands: Vec<Contribution>,
     #[serde(default)]
     pub panels: Vec<Contribution>,
-    #[serde(default)]
+    #[serde(default, rename = "railButtons", alias = "rail_buttons")]
     pub rail_buttons: Vec<Contribution>,
     #[serde(default)]
     pub tools: Vec<Contribution>,
@@ -78,6 +78,9 @@ pub struct Contribution {
     pub id: String,
     #[serde(default)]
     pub title: String,
+    /// Command a rail button runs. Other contribution kinds leave this empty.
+    #[serde(default)]
+    pub command: String,
 }
 
 /// Parses and checks one manifest. Does not touch plugin source.
@@ -113,6 +116,20 @@ pub fn inspect_manifest(raw: &str) -> Result<Manifest, HostError> {
     for permission in &manifest.permissions {
         if !known_permission(permission) {
             return Err(HostError::new(format!("未知权限：{permission}")));
+        }
+    }
+    let command_ids: std::collections::BTreeSet<&str> = manifest
+        .contributes
+        .commands
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    for button in &manifest.contributes.rail_buttons {
+        if button.id.trim().is_empty() {
+            return Err(HostError::new("左侧栏按钮缺少 id"));
+        }
+        if !button.command.is_empty() && !command_ids.contains(button.command.as_str()) {
+            return Err(HostError::new("左侧栏按钮必须指向本插件的命令"));
         }
     }
     if let Some(icon) = &manifest.icon {

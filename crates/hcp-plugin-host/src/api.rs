@@ -67,3 +67,23 @@ pub fn commands_json(id: &str) -> String {
     let commands = HOST.with(|host| host.borrow().commands(id));
     serde_json::json!({ "ok": true, "commands": commands }).to_string()
 }
+
+/// Lists left-rail buttons registered by one active plugin.
+pub fn rails_json(id: &str) -> String {
+    let rails = HOST.with(|host| host.borrow().rails(id));
+    serde_json::json!({ "ok": true, "rails": rails }).to_string()
+}
+
+/// Runs one registered command and returns whether it succeeded.
+pub fn run_json(plugin_id: &str, command_id: &str) -> String {
+    HOST.with(|host| match host.borrow_mut().run_command(plugin_id, command_id) {
+        Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    })
+}
+
+/// Reports whether one command's `enabled` callback currently allows it.
+pub fn enabled_json(plugin_id: &str, command_id: &str) -> String {
+    let enabled = HOST.with(|host| host.borrow().command_enabled(plugin_id, command_id));
+    serde_json::json!({ "ok": true, "enabled": enabled }).to_string()
+}

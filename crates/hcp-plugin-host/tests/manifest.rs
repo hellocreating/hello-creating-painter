@@ -46,7 +46,10 @@ fn rejects_missing_manifest() {
 
 #[test]
 fn rejects_unknown_permission() {
-    let manifest = hello_manifest().replace("\"permissions\": []", "\"permissions\": [\"disk.admin\"]");
+    let manifest = hello_manifest().replace(
+        "\"permissions\": [\"document.read\", \"document.write\"]",
+        "\"permissions\": [\"disk.admin\"]",
+    );
     let bytes = zip_with(&[("plugin.json", &manifest), ("main.py", "pass\n")]);
     let result = inspect_package_json(&bytes);
     assert!(result.contains("未知权限"), "{result}");

@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
+/**
+ * Enabled plugin commands and rail buttons, shared by the board entries.
+ * The gallery plugin page refreshes this after install changes. It does not run commands.
+ */
+
+import { ref } from "vue";
+import { listPlugins } from "@hcp/gallery";
+import { findShortcut, type ShortcutChord } from "../input/shortcut-map";
+import { pluginCall } from "./plugin-bridge";
+
+export type PluginCommandEntry = {
+  pluginId: string;
+  pluginName: string;
+  id: string;
+  title: string;
+  group: string;
+  shortcut: string | null;
+  enabled: boolean;
+};
+
+export type PluginRailEntry = {
+  pluginId: string;
+  id: string;
+  title: string;
+  icon: string;
+  command: string;
+  enabled: boolean;
+};
+
+/** Commands currently contributed by enabled plugins. */
+export const pluginCommands = ref<PluginCommandEntry[]>([]);
+/** Left-rail buttons currently contributed by enabled plugins. */
+export const pluginRails = ref<PluginRailEntry[]>([]);
+
+/** Reloads commands and rail buttons from plugins that are enabled. */
+export async function refreshPluginEntries(): Promise<void> {
+  const plugins = await listPlugins();
+  const commands: PluginCommandEntry[] = [];
+  const rails: PluginRailEntry[] = [];
+  for (const plugin of plugins) {
+    if (!plugin.enabled) continue;
+    try {
+      const activated = JSON.parse(
+        await pluginCall({
+          op: "activate",
+          bytes: new Uint8Array(plugin.bytes),
+          granted: plugin.permissions,
+        }),
+      ) as { ok?: boolean };
+      if (!activated.ok) continue;
+      const listed = JSON.parse(await pluginCall({ op: "commands", pluginId: plugin.id })) as {
+        commands?: { id: string; title: string; group?: string; shortcut?: string | null }[];
+      };
+      for (const command of listed.commands ?? []) {
+        const enabledJson = JSON.parse(
+          await pluginCall({ op: "enabled", pluginId: plugin.id, commandId: command.id }),
+        ) as { enabled?: boolean };
+        commands.push({
+          pluginId: plugin.id,
+          pluginName: plugin.name,
+          id: command.id,
+          title: command.title,
+          group: command.group || "plugin",
+          shortcut: command.shortcut ?? null,
+          enabled: enabledJson.enabled !== false,
+        });
+      }
+      const railJson = JSON.parse(await pluginCall({ op: "rails", pluginId: plugin.id })) as {
+        rails?: { id: string; title: string; icon: string; command: string }[];
+      };
+      for (const rail of railJson.rails ?? []) {
+        const command = commands.find((item) => item.id === rail.command);
+        rails.push({
+          pluginId: plugin.id,
+          id: rail.id,
+          title: rail.title,
+          icon: rail.icon || "extension",
+          command: rail.command,
+          enabled: command?.enabled !== false,
+        });
+      }
+    } catch {
+      // A plugin that fails to start stays off the board entries.
+    }
+  }
+  pluginCommands.value = commands;
+  pluginRails.value = rails;
+}
+
+/** Command id stored on a canvas corner, or null when the slot is not a plugin command. */
+export function pluginCommandId(slot: string | null): string | null {
+  if (!slot || !slot.startsWith("plugin:")) return null;
+  return slot.slice("plugin:".length);
+}
+
+/** True when an enabled plugin still contributes this command. */
+export function pluginCommandAvailable(commandId: string): boolean {
+  return pluginCommands.value.some((command) => command.id === commandId);
+}
+
+/**
+ * Default plugin shortcut, only when no system or user binding already owns the chord.
+ * Occupied keys are left alone.
+ */
+export function pluginShortcutFor(chord: ShortcutChord): PluginCommandEntry | null {
+  if (findShortcut(chord)) return null;
+  for (const command of pluginCommands.value) {
+    if (!command.shortcut || !command.enabled) continue;
+    const parsed = parsePluginShortcut(command.shortcut);
+    if (parsed && sameChord(parsed, chord)) return command;
+  }
+  return null;
+}
+
+/** Parses a plugin shortcut such as `Ctrl+Alt+H`. Unknown text is ignored. */
+function parsePluginShortcut(text: string): ShortcutChord | null {
+  const parts = text.split("+").map((part) => part.trim()).filter(Boolean);
+  if (parts.length === 0) return null;
+  const key = parts[parts.length - 1];
+  const mods = new Set(parts.slice(0, -1).map((part) => part.toLowerCase()));
+  return {
+    kind: "key",
+    key: key.length === 1 ? key.toLowerCase() : key,
+    mod: mods.has("ctrl") || mods.has("cmd") || mods.has("meta"),
+    shift: mods.has("shift"),
+    alt: mods.has("alt"),
+  };
+}
+
+/** True when two key chords name the same key and modifiers. */
+function sameChord(a: ShortcutChord, b: ShortcutChord): boolean {
+  return a.kind === "key" && b.kind === "key" && a.key === b.key && a.mod === b.mod && a.shift === b.shift && a.alt === b.alt;
+}

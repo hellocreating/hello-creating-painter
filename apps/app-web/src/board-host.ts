@@ -102,6 +102,9 @@ import {
   chordFromWheelEvent,
   findShortcut,
 } from "./input/shortcut-map";
+import { bindPluginPaint } from "./plugins/plugin-bridge";
+import { pluginShortcutFor } from "./plugins/plugin-state";
+import { runPluginCommand } from "./plugins/plugin-bridge";
 
 /** Tool shortcuts open one rail entry. Other tools stay unbound until the user sets a key. */
 const TOOL_BY_SHORTCUT: Record<string, string> = {
@@ -2874,7 +2877,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const chord = chordFromKeyboardEvent(event);
     if (!chord) return;
     const action = findShortcut(chord);
-    if (!action || action.kind === "wheel") return;
+    if (!action) {
+      const pluginCommand = pluginShortcutFor(chord);
+      if (!pluginCommand || isTextTarget(event.target)) return;
+      event.preventDefault();
+      void runPluginCommand(pluginCommand.pluginId, pluginCommand.id);
+      return;
+    }
+    if (action.kind === "wheel") return;
     if (isTextTarget(event.target) && action.id !== "edit.undo" && action.id !== "edit.redo") return;
     if (action.id === "animation.prev" || action.id === "animation.next") {
       if (document.documentElement.dataset.chrome !== "dock" || !animationSnapshot()?.animation) return;
@@ -2935,6 +2945,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     bridge.apis.popup?.close();
     runShortcut(action.id, event.clientX, event.clientY);
   };
+
+  /** Redraws after a plugin command changed the painting worker document. */
+  const onPluginDocument = () => {
+    const refresh = (engine as { refreshAfterPlugin?: () => Promise<void> }).refreshAfterPlugin;
+    void refresh?.call(engine).then(() => {
+      renderLayers({ thumbs: true });
+      noteEdit();
+    });
+  };
+  window.addEventListener("hcp-plugin-document", onPluginDocument);
 
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKeyUp);
@@ -3050,6 +3070,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     autosave.destroy();
     dropPersistBridge();
     for (const preview of sizePreviews) preview.destroy();
+    window.removeEventListener("hcp-plugin-document", onPluginDocument);
+    bindPluginPaint(null);
     engine.destroy();
   };
 }

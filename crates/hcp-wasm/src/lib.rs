@@ -11,6 +11,12 @@
 mod bind {
     use wasm_bindgen::prelude::*;
 
+    #[wasm_bindgen(inline_js = "export function hcp_plugin_shell(request) { const hook = globalThis.__hcpPluginShell; return hook ? hook(request) : '{\"ok\":false,\"error\":\"宿主未连接\"}'; }")]
+    extern "C" {
+        /// Shell hook installed by the plugin worker. Missing hook fails the request.
+        fn hcp_plugin_shell(request: &str) -> String;
+    }
+
     /// Applies one gallery command. `allow_cross` is the shell feature flag.
     #[wasm_bindgen]
     pub fn gallery_apply(index_json: &str, command_json: &str, allow_cross: bool) -> String {
@@ -1013,6 +1019,42 @@ mod bind {
     #[wasm_bindgen]
     pub fn plugin_commands(id: &str) -> String {
         hcp_plugin_host::commands_json(id)
+    }
+
+    /// Lists left-rail buttons registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_rails(id: &str) -> String {
+        hcp_plugin_host::rails_json(id)
+    }
+
+    /// Runs one plugin command. Document and dialog requests go back to the shell.
+    #[wasm_bindgen]
+    pub fn plugin_run(plugin_id: &str, command_id: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::run_json(plugin_id, command_id)
+    }
+
+    /// True when the command's enabled callback allows it to run.
+    #[wasm_bindgen]
+    pub fn plugin_command_enabled(plugin_id: &str, command_id: &str) -> String {
+        hcp_plugin_host::enabled_json(plugin_id, command_id)
+    }
+
+    /// Forwards one shell request to the worker script that installed `__hcpPluginShell`.
+    fn wasm_plugin_shell(request: &str) -> String {
+        hcp_plugin_shell(request)
+    }
+
+    /// Runs one plugin document request against the painting session.
+    #[wasm_bindgen]
+    pub fn core_plugin_doc(command_json: &str) -> String {
+        let Ok(mut guard) = CORE.lock() else {
+            return "{\"ok\":false,\"error\":\"bad_command\"}".to_string();
+        };
+        let Some(session) = guard.as_mut() else {
+            return "{\"ok\":false,\"error\":\"bad_command\"}".to_string();
+        };
+        session.plugin_doc(command_json)
     }
 
     /// Clears the document selection.

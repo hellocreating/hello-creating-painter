@@ -6,7 +6,7 @@
 
 use std::io::{Cursor, Write};
 
-use hcp_plugin_host::{ActivateRequest, PluginHost};
+use hcp_plugin_host::{memory_layer_count, memory_undo_depth, reset_memory_shell, ActivateRequest, PluginHost};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
@@ -28,11 +28,12 @@ fn zip_dir(dir: &str) -> Vec<u8> {
 
 #[test]
 fn hello_class_registers_command_and_keeps_instance_state() {
+    reset_memory_shell();
     let bytes = zip_dir("tests/fixtures/hello");
     let mut host = PluginHost::new();
     host.activate(ActivateRequest {
         bytes: &bytes,
-        granted: &[],
+        granted: &["document.read".into(), "document.write".into()],
     })
     .expect("hello class activates");
     let commands = host.commands("org.example.hello");
@@ -47,6 +48,109 @@ fn hello_class_registers_command_and_keeps_instance_state() {
         "assert plugin.preferences['count'] == 2\n",
     )
     .expect("command methods share the main instance");
+    assert_eq!(memory_layer_count(), 3);
+    assert_eq!(memory_undo_depth(), 2);
+    assert_eq!(host.rails("org.example.hello").len(), 1);
+}
+
+#[test]
+fn hello_command_rolls_back_when_it_fails() {
+    reset_memory_shell();
+    let manifest = r#"{
+      "schemaVersion": 1,
+      "id": "org.example.roll",
+      "name": "Roll",
+      "version": "1.0.0",
+      "api": ">=1.0 <2",
+      "runtime": "pyawa",
+      "entry": "main.py",
+      "permissions": ["document.read", "document.write"],
+      "contributes": { "commands": [{ "id": "org.example.roll.run", "title": "Roll" }] }
+    }"#;
+    let main = r#"
+def activate(plugin):
+    plugin.commands.add(Command(id="org.example.roll.run", title="Roll", run=run))
+
+def run():
+    app.document.layers.add("Temp")
+    raise RuntimeError("stop")
+
+def deactivate(plugin):
+    pass
+"#;
+    let bytes = zip_sources(manifest, main);
+    let mut host = PluginHost::new();
+    host.activate(ActivateRequest {
+        bytes: &bytes,
+        granted: &["document.read".into(), "document.write".into()],
+    })
+    .expect("roll plugin activates");
+    let error = host
+        .run_command("org.example.roll", "org.example.roll.run")
+        .expect_err("failed command must roll back");
+    assert!(error.message.contains("stop"), "{}", error.message);
+    assert_eq!(memory_layer_count(), 1);
+    assert_eq!(memory_undo_depth(), 0);
+}
+
+#[test]
+fn layer_write_without_permission_fails() {
+    reset_memory_shell();
+    let manifest = r#"{
+      "schemaVersion": 1,
+      "id": "org.example.nowrite",
+      "name": "NoWrite",
+      "version": "1.0.0",
+      "api": ">=1.0 <2",
+      "runtime": "pyawa",
+      "entry": "main.py",
+      "permissions": ["document.read"],
+      "contributes": { "commands": [{ "id": "org.example.nowrite.run", "title": "NoWrite" }] }
+    }"#;
+    let main = r#"
+def activate(plugin):
+    plugin.commands.add(Command(id="org.example.nowrite.run", title="NoWrite", run=run))
+
+def run():
+    app.document.layers.add("Nope")
+
+def deactivate(plugin):
+    pass
+"#;
+    let bytes = zip_sources(manifest, main);
+    let mut host = PluginHost::new();
+    host.activate(ActivateRequest {
+        bytes: &bytes,
+        granted: &["document.read".into()],
+    })
+    .expect("read-only plugin activates");
+    let error = host
+        .run_command("org.example.nowrite", "org.example.nowrite.run")
+        .expect_err("write without permission must fail");
+    assert!(error.message.contains("PermissionDenied"), "{}", error.message);
+    assert_eq!(memory_layer_count(), 1);
+}
+
+#[test]
+fn preferences_survive_reactivation() {
+    reset_memory_shell();
+    let bytes = zip_dir("tests/fixtures/hello");
+    let granted = ["document.read".to_string(), "document.write".to_string()];
+    let mut host = PluginHost::new();
+    host.activate(ActivateRequest {
+        bytes: &bytes,
+        granted: &granted,
+    })
+    .unwrap();
+    host.run_command("org.example.hello", "org.example.hello.run").unwrap();
+    host.deactivate("org.example.hello");
+    host.activate(ActivateRequest {
+        bytes: &bytes,
+        granted: &granted,
+    })
+    .unwrap();
+    host.check_script("org.example.hello", "assert plugin.preferences['count'] == 1\n")
+        .expect("preferences reload");
 }
 
 #[test]
@@ -60,6 +164,20 @@ fn hello_functions_still_activate() {
     .expect("function plugin activates");
     let commands = host.commands("org.example.hellofn");
     assert_eq!(commands[0].id, "org.example.hellofn.run");
+}
+
+fn zip_sources(manifest: &str, main: &str) -> Vec<u8> {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let options = SimpleFileOptions::default();
+        writer.start_file("plugin.json", options).unwrap();
+        writer.write_all(manifest.as_bytes()).unwrap();
+        writer.start_file("main.py", options).unwrap();
+        writer.write_all(main.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+    cursor.into_inner()
 }
 
 #[test]

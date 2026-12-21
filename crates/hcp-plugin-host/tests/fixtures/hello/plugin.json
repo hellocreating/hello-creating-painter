@@ -7,10 +7,11 @@
   "runtime": "pyawa",
   "entry": "main.py",
   "mainClass": "HelloPlugin",
-  "permissions": [],
+  "permissions": ["document.read", "document.write"],
   "author": "HCP",
   "description": "Registers one command.",
   "contributes": {
-    "commands": [{ "id": "org.example.hello.run", "title": "Hello" }]
+    "commands": [{ "id": "org.example.hello.run", "title": "Hello" }],
+    "railButtons": [{ "id": "org.example.hello.rail", "title": "Hello", "command": "org.example.hello.run" }]
   }
 }

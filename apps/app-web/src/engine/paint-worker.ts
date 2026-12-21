@@ -26,6 +26,7 @@ import init, {
   core_set_sample_all_layers,
   core_set_selection_mode,
   core_layer,
+  core_plugin_doc,
   core_layer_rgba,
   core_layer_thumb,
   core_load_rgba,
@@ -101,6 +102,7 @@ export type WorkerRequest =
   | { id: number; op: "frameThumb"; maxSize: number }
   | { id: number; op: "frameTiles"; rects: number[] }
   | { id: number; op: "layer"; command: string }
+  | { id: number; op: "pluginDoc"; command: string }
   | { id: number; op: "animation"; command: string }
   | { id: number; op: "frameThumbAt"; frame: number; maxSize: number }
   | { id: number; op: "celThumbAt"; idKey: string; frame: number; maxSize: number }
@@ -379,6 +381,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "layer":
         return { id: msg.id, ok: true, result: core_layer(msg.command) };
+      case "pluginDoc":
+        return { id: msg.id, ok: true, result: core_plugin_doc(msg.command) };
       case "animation":
         return { id: msg.id, ok: true, result: core_animation(msg.command) };
       case "frameThumbAt": {

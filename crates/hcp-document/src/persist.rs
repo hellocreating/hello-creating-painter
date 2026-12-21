@@ -4,7 +4,7 @@
 
 //! Compact binary snapshot of a [`Document`](super::Document), including full undo/redo.
 //!
-//! Format `HCPD` v8:
+//! Format `HCPD` v9:
 //! - Dimensions, paper, active layer, `next_id`, `mask_editing`, `current_rev`, `next_rev`.
 //! - Pointer-deduplicated 64×64 sparse-tile RGBA & A8 buffers (tag `4` back-references
 //!   shared `Arc<Vec<u8>>` instances across `layers` and `UndoStep::Structure`, so
@@ -34,8 +34,9 @@ const MAGIC: &[u8; 4] = b"HCPD";
 /// - 6: `current_rev`/`next_rev` cursor + deduplicated CoW buffer pool + sparse 64x64 tile undo steps.
 /// - 7: optional animation block after undo/redo (frames, cels, holds, static layers).
 /// - 8: animation play mode, onion opacity, and onion blend.
-/// All earlier versions (1..=7) still decode cleanly.
-const VERSION: u8 = 8;
+/// - 9: plugin document data, and the same data on each structure undo step.
+/// All earlier versions (1..=8) still decode cleanly.
+const VERSION: u8 = 9;
 /// Edge length (in pixels) of one sparse tile in `HCPD` v4+.
 const SPARSE_TILE: u32 = 64;
 /// Maximum persisted undo/redo depth (matches in-memory safety ceiling so normal works keep all steps).
@@ -98,10 +99,18 @@ fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
         write_u32(&mut out, 0);
     }
     write_animation(&mut out, doc);
+    write_bytes(&mut out, doc.plugin_data.as_bytes());
     out
 }
 
-/// Replaces `doc` with the contents of an `HCPD` v1–v8 blob.
+/// Reads plugin data from a snapshot without keeping the decoded document.
+pub fn plugin_data_json_from_snapshot(bytes: &[u8]) -> Option<String> {
+    let mut doc = Document::new(1, 1, [0, 0, 0, 0]).ok()?;
+    decode(&mut doc, bytes).ok()?;
+    Some(doc.plugin_data)
+}
+
+/// Replaces `doc` with the contents of an `HCPD` v1–v9 blob.
 pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if doc.live.is_some() {
         return Err("stroke open");
@@ -113,7 +122,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if !(1..=8).contains(&version) {
+    if !(1..=9).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -157,6 +166,12 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     } else {
         None
     };
+    let plugin_data = if version >= 9 {
+        let bytes = read_bytes(&mut cur)?;
+        String::from_utf8(bytes).map_err(|_| "bad plugin data")?
+    } else {
+        "{}".to_string()
+    };
     if cur.remaining() != 0 {
         return Err("trailing bytes");
     }
@@ -183,6 +198,10 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     doc.live = None;
     doc.animation = animation;
     doc.onion_on = false;
+    doc.plugin_data = plugin_data;
+    doc.plugin_txn_depth = 0;
+    doc.plugin_txn_before = None;
+    doc.plugin_txn_suppress = false;
     doc.load_frame_display();
     Ok(())
 }
@@ -321,6 +340,7 @@ fn write_step(
             before_rev,
             label,
             animation,
+            plugin_data,
         } => {
             out.push(1);
             write_u64(out, *before_rev);
@@ -331,6 +351,7 @@ fn write_step(
                 write_layer(out, layer, width, height, pool);
             }
             write_animation_parts(out, animation.as_ref(), layers);
+            write_bytes(out, plugin_data.as_bytes());
         }
         UndoStep::Selection {
             before,
@@ -570,12 +591,19 @@ fn read_step(
             } else {
                 None
             };
+            let plugin_data = if version >= 9 {
+                let bytes = read_bytes(cur)?;
+                String::from_utf8(bytes).map_err(|_| "bad plugin data")?
+            } else {
+                "{}".to_string()
+            };
             Ok(UndoStep::Structure {
                 layers,
                 active,
                 before_rev,
                 label,
                 animation,
+                plugin_data,
             })
         }
         2 => {
@@ -1520,6 +1548,20 @@ mod tests {
         restored.import_state(&blob).expect("v3 dense must decode");
         assert_eq!(restored.layer_pixel("layer-1", 69, 69), Some([7, 8, 9, 255]));
         assert_eq!(restored.layer_pixel("layer-1", 0, 0), Some([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn plugin_data_round_trip_and_legacy_files_open() {
+        let mut doc = Document::new(4, 4, [255, 255, 255, 255]).unwrap();
+        assert!(doc.set_plugin_data_json(r#"{"org.example.hello":{"note":"kept"}}"#));
+        let blob = doc.export_state();
+        let mut restored = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        restored.import_state(&blob).unwrap();
+        assert!(restored.plugin_data_json().contains("kept"));
+
+        let mut fresh = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        fresh.import_state(&Document::new(4, 4, [255, 255, 255, 255]).unwrap().export_state()).unwrap();
+        assert_eq!(fresh.plugin_data_json(), "{}");
     }
 
     #[test]

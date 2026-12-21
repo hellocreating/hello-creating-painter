@@ -113,7 +113,7 @@ Workspace 成员（`Cargo.toml`）：
 | `hcp-wasm` | **仅** `wasm32`：bindgen 转发；其它 target 空库 | `lib.rs` |
 | `hcp-ffi` | C ABI（`cdylib`+`staticlib`）；调用方缓冲区 | `lib.rs` `core.rs` |
 | `hcp-collab-api` | 协作**接口占位**，无联网实现（现状仍在 workspace） | `lib.rs` |
-| `hcp-plugin-host` | 插件包校验与 Pyawa 宿主。网页经 `hcp-wasm` 调用 | `manifest.rs` `host.rs` |
+| `hcp-plugin-host` | 插件包校验、命令执行、事务和存储回调。网页经 `hcp-wasm` 调用 | `manifest.rs` `host.rs` `shell.rs` |
 
 依赖方向（简化）：
 
@@ -195,7 +195,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 | [`开发方针.md`](../开发方针.md) | 产品冻结项、阶段、插件原则 |
 | [`mvp-board.md`](../mvp-board.md) | Web 画板验收 |
 | [`portable-core.md`](portable-core.md) | 七端复用与切片 |
-| [`plugin-api.md`](plugin-api.md) | 插件 API。宿主与插件页已接，命令入口未接 |
+| [`plugin-api.md`](plugin-api.md) | 插件 API。命令入口已接，工具和格式未接 |
 | [`brush-engine-improve.md`](brush-engine-improve.md) / [`brush-feel.md`](brush-feel.md) 等 | 笔刷改进 / 手感调研 / 检查 |
 | [`web-ui-design-language.md`](../web-ui-design-language.md) / [`ui-roadmap.md`](../ui-roadmap.md) | UI |
 | **本文** | 目录与落点速查 |
@@ -217,7 +217,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 对照树，**当前仓库没有：**
 
 - `apps/app-desktop` / `app-mobile` 等六端壳
-- 插件命令菜单、对话框、左侧栏和画布角入口
+- 插件工具、格式、图库只读、网络、音频和笔画采样
 - 动图导出 GIF / 视频（第一期只做时间轴、播放、洋葱皮和保存）
 - 云账号 / 联机业务实现（`hcp-collab-api` 仅为占位）
 

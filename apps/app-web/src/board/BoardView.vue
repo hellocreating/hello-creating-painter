@@ -35,6 +35,8 @@ import {
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
 import SelectionBar from "./SelectionBar.vue";
+import { pluginCommands, refreshPluginEntries } from "../plugins/plugin-state";
+import { runPluginCommand } from "../plugins/plugin-bridge";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -173,6 +175,7 @@ onMounted(() => {
     animationOn.value = Boolean(animationSnapshot()?.animation);
     frameStripOn.value = animationFrameStripVisible();
   });
+  void refreshPluginEntries();
 });
 
 /** Turns the open still painting into an animation from the corner wrench. */
@@ -371,6 +374,18 @@ defineExpose({ rootEl });
                 </button>
                 <button type="button" id="backGalleryBtn" class="ws-btn studio-more-item" data-tooltip="返回图库" aria-label="返回图库">
                   <span v-html="iconHtml('arrow_back')"></span><span>返回图库</span>
+                </button>
+                <button
+                  v-for="command in pluginCommands"
+                  :key="command.id"
+                  type="button"
+                  class="ws-btn studio-more-item plugin-command"
+                  :disabled="!command.enabled"
+                  :data-tooltip="command.title"
+                  :aria-label="command.title"
+                  @click="runPluginCommand(command.pluginId, command.id)"
+                >
+                  <span>{{ command.title }}</span>
                 </button>
               </div>
             </div>

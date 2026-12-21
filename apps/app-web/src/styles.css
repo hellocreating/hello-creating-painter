@@ -6538,3 +6538,9 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   .anim-timeline-fold-enter-active,
   .anim-timeline-fold-leave-active { transition: none; }
 }
+.plugin-dialog-body,
+.plugin-dialog-column { display: flex; flex-direction: column; gap: 8px; }
+.plugin-dialog-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.plugin-dialog-field { min-width: 0; }
+.plugin-command:disabled,
+.canvas-corner.is-disabled { opacity: 0.45; }

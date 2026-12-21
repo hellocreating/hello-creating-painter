@@ -1992,6 +1992,47 @@ impl Session {
         .to_string()
     }
 
+    /// Runs one plugin document request: transaction, plugin data, or a size snapshot.
+    pub fn plugin_doc(&mut self, command_json: &str) -> String {
+        let command = match serde_json::from_str::<Value>(command_json) {
+            Ok(command) => command,
+            Err(_) => return fail("bad_command"),
+        };
+        let op = command.get("op").and_then(Value::as_str).unwrap_or("");
+        match op {
+            "begin" => {
+                let title = command.get("title").and_then(Value::as_str).unwrap_or("插件");
+                self.document.begin_plugin_transaction(title);
+                json!({ "ok": true }).to_string()
+            }
+            "commit" => {
+                self.document.commit_plugin_transaction();
+                json!({ "ok": true }).to_string()
+            }
+            "rollback" => {
+                self.document.rollback_plugin_transaction();
+                json!({ "ok": true }).to_string()
+            }
+            "dataGet" => json!({ "ok": true, "data": self.document.plugin_data_json() }).to_string(),
+            "dataSet" => {
+                let raw = command.get("data").and_then(Value::as_str).unwrap_or("");
+                if self.document.set_plugin_data_json(raw) {
+                    json!({ "ok": true }).to_string()
+                } else {
+                    fail("bad_plugin_data")
+                }
+            }
+            "snapshot" => json!({
+                "ok": true,
+                "width": self.document.width(),
+                "height": self.document.height(),
+                "active": self.document.active_id(),
+            })
+            .to_string(),
+            _ => fail("bad_command"),
+        }
+    }
+
     /// Replaces the picture with a flattened RGBA buffer and drops the undo log.
     pub fn load_rgba(&mut self, bytes: &[u8]) -> bool {
         self.last = None;

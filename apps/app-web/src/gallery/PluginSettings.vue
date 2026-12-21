@@ -14,6 +14,7 @@ import { deletePlugin, listPlugins, savePlugin, type StoredPlugin } from "@hcp/g
 import { confirmAction } from "../ui/confirm";
 import { notify } from "../ui/feedback";
 import { pluginCall } from "../plugins/plugin-bridge";
+import { refreshPluginEntries } from "../plugins/plugin-state";
 
 type InspectOk = {
   ok: true;
@@ -139,6 +140,7 @@ async function toggle(plugin: StoredPlugin, enabled: boolean): Promise<void> {
   if (enabled) await enableStored(plugin, true);
   else {
     await pluginCall({ op: "deactivate", pluginId: plugin.id });
+    await refreshPluginEntries();
     plugin.enabled = false;
     plugin.error = "";
     await savePlugin(plugin);
@@ -163,7 +165,15 @@ async function enableStored(plugin: StoredPlugin, announce: boolean): Promise<vo
   }
   await savePlugin(plugin);
   plugins.value = await listPlugins();
-  if (announce) notify(plugin.enabled ? "已启用" : plugin.error);
+  await refreshPluginEntries();
+  if (announce && plugin.enabled) {
+    const json = await pluginCall({ op: "commands", pluginId: plugin.id });
+    const parsed = JSON.parse(json) as { commands?: { title: string; group?: string }[] };
+    const groups = [...new Set((parsed.commands ?? []).map((command) => command.group || "plugin"))];
+    const rails = JSON.parse(await pluginCall({ op: "rails", pluginId: plugin.id })) as { rails?: unknown[] };
+    const railNote = (rails.rails?.length ?? 0) > 0 ? "，左侧栏有新按钮" : "";
+    notify(`已启用。命令在「更多」菜单的 ${groups.join("、") || "plugin"} 组${railNote}`);
+  } else if (announce) notify(plugin.error);
 }
 
 /** Removes one plugin after confirmation. */
@@ -175,6 +185,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
   });
   if (!ok) return;
   await pluginCall({ op: "deactivate", pluginId: plugin.id });
+  await refreshPluginEntries();
   await deletePlugin(plugin.id);
   plugins.value = await listPlugins();
 }

@@ -24,6 +24,7 @@ import type {
 } from "@hcp/brush-api";
 import { DEFAULT_BRUSH_PARAMS, isLayerBlendMode } from "@hcp/brush-api";
 import { initGalleryCore } from "@hcp/gallery";
+import { bindPluginPaint } from "../plugins/plugin-bridge";
 import { PRESSURE_GAIN_MAX, clampMappedPressure } from "../canvas/pressure-settings";
 import type { EngineFeelConfig } from "../canvas/feel-settings";
 import { enginePresetId } from "../tools/tool-set";
@@ -164,6 +165,10 @@ export async function createCoreBrushEngine(options: WebBrushEngineOptions): Pro
     bridge = await PaintBridge.create();
   } catch {
     bridge = null;
+  }
+  if (bridge) {
+    const paint = bridge;
+    bindPluginPaint((body) => paint.request(body as never));
   }
   // Class body is hoisted for `new`; ESLint still flags the factory line — not a let TDZ risk.
   // eslint-disable-next-line @typescript-eslint/no-use-before-define -- see above
@@ -1318,6 +1323,14 @@ class CoreBrushEngine implements WebBrushEngine {
     const ok = core_redo();
     if (ok && this.presentHistory) this.present();
     return ok;
+  }
+
+  /** Reloads the layer list and canvas after a plugin command changed the document. */
+  async refreshAfterPlugin(): Promise<void> {
+    if (!this.remote) return;
+    await this.refreshLayerCache();
+    await this.pullFrame(true);
+    await this.refreshUndoLabel();
   }
 
   /**

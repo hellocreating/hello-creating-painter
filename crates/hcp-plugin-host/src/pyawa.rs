@@ -191,6 +191,16 @@ pub fn string_arg(state: *mut pa_state, index: i32) -> Option<String> {
     String::from_utf8(bytes.to_vec()).ok()
 }
 
+/// Leaves one string on the callback stack as the host function result.
+pub fn push_string(state: *mut pa_state, text: &str) -> i32 {
+    let code = unsafe { pyawa_abi::pa_pushstring(state, text.as_ptr().cast(), text.len() as isize) };
+    if code == pyawa_abi::status::PA_OK {
+        code
+    } else {
+        raise(state, "宿主无法返回结果")
+    }
+}
+
 /// Raises a script error from a host callback.
 pub fn raise(state: *mut pa_state, message: &str) -> i32 {
     let text = CString::new(message).unwrap_or_else(|_| CString::new("PermissionDenied").unwrap());

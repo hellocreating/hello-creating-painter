@@ -39,6 +39,12 @@ export default defineConfig({
       "Cross-Origin-Embedder-Policy": "require-corp",
     },
   },
+  preview: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
+  },
   resolve: {
     alias: {
       "@hcp/brush-api": path.resolve(__dirname, "../../packages/brush-api/src/index.ts"),
