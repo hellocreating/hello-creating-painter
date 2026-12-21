@@ -292,7 +292,6 @@ defineExpose({ rootEl });
         </div>
 
         <div id="dockCenter" data-dock-slot="center">
-          <CanvasCorners :bridge="bridge" />
           <div class="studio-cluster" id="studioCluster">
             <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
             <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
@@ -416,6 +415,8 @@ defineExpose({ rootEl });
           </div>
           <div class="canvas-column">
             <div class="canvas-stage-wrap">
+              <!-- Corners sit on the canvas, so a desktop timeline below the stage lifts the bottom shortcuts. -->
+              <CanvasCorners :bridge="bridge" />
               <div id="canvasStage" class="canvas-stage">
                 <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
                 <button type="button" class="canvas-mask-badge" data-mask-badge title="点击退出蒙版编辑" hidden>
