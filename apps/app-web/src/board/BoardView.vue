@@ -41,6 +41,7 @@ import {
   type ColorPickerMode,
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
+import { notify } from "../ui/feedback";
 import { findEntry } from "../tools/tool-set";
 import type { BoardBridge } from "./board-ui";
 
@@ -174,10 +175,12 @@ onMounted(() => {
   });
 });
 
-/** Turns the open still painting into an animation from the mobile wrench. */
+/** Turns the open still painting into an animation from the corner wrench. */
 function onEnableAnimation(): void {
   wrenchOpen.value = false;
-  void enableAnimation();
+  void enableAnimation().then((ok) => {
+    if (!ok) notify("不能转为动画", "info");
+  });
 }
 
 /** Shows or hides the frame sequence. Desktop also refits the canvas after the timeline leaves. */
@@ -195,12 +198,24 @@ watch(frameStripOn, () => {
   refitDockStage();
 });
 
+/** Closes the wrench menu when the pointer lands outside it. */
+function onWrenchPointerDown(event: PointerEvent): void {
+  if (!wrenchOpen.value) return;
+  const target = event.target;
+  if (!(target instanceof Node)) return;
+  if (rootEl.value?.querySelector(".studio-wrench")?.contains(target)) return;
+  wrenchOpen.value = false;
+}
+
 /** Lets the wrench menu escape the clipped corner cluster. */
 watch(wrenchOpen, (open) => {
   rootEl.value?.querySelector("#studioCluster")?.classList.toggle("is-wrench-open", open);
+  if (open) document.addEventListener("pointerdown", onWrenchPointerDown);
+  else document.removeEventListener("pointerdown", onWrenchPointerDown);
 });
 onUnmounted(() => {
   stopAnimationListen?.();
+  document.removeEventListener("pointerdown", onWrenchPointerDown);
 });
 
 defineExpose({ rootEl });
@@ -304,7 +319,7 @@ defineExpose({ rootEl });
             <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>
             </button>
-            <div v-if="chrome === 'float'" class="studio-wrench">
+            <div class="studio-wrench">
               <button
                 type="button"
                 id="studioWrenchBtn"
