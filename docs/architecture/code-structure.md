@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-21 23:10 +0800  
+> **更新时间：** 2026-12-22 02:50 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -196,6 +196,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 | [`mvp-board.md`](../mvp-board.md) | Web 画板验收 |
 | [`portable-core.md`](portable-core.md) | 七端复用与切片 |
 | [`plugin-api.md`](plugin-api.md) | 插件 API。v0 已接，像素、帧、色板、剪贴板和图库写入未接。后续接口按该文第 12 节加小版本 |
+| [`writing-plugins.md`](../plugins/writing-plugins.md) | 给社区看的插件介绍和编写步骤 |
 | [`brush-engine-improve.md`](brush-engine-improve.md) / [`brush-feel.md`](brush-feel.md) 等 | 笔刷改进 / 手感调研 / 检查 |
 | [`web-ui-design-language.md`](../web-ui-design-language.md) / [`ui-roadmap.md`](../ui-roadmap.md) | UI |
 | **本文** | 目录与落点速查 |
