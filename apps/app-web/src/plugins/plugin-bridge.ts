@@ -189,10 +189,27 @@ export function pluginEventSoon(pluginIds: string[], name: string, payload: obje
 }
 
 let commandGate: ((commandId: string) => Promise<boolean>) | null = null;
+/** Enabled plugin ids used when a command finishes. Gallery pages leave this empty. */
+let pluginEventIds: () => string[] = () => [];
 
 /** Board installs the `command.before` check. Gallery pages leave it empty. */
 export function bindPluginCommandGate(gate: ((commandId: string) => Promise<boolean>) | null): void {
   commandGate = gate;
+}
+
+/** Board supplies the plugins that should hear `command.after`. */
+export function bindPluginEventIds(read: (() => string[]) | null): void {
+  pluginEventIds = read ?? (() => []);
+}
+
+/** Tells plugins a command finished. Delivery does not wait, so painting stays free. */
+export function pluginCommandAfter(commandId: string): void {
+  pluginEventSoon(pluginEventIds(), "command.after", { id: commandId });
+}
+
+/** Tells the board a plugin changed the document. `undo` marks a plugin undo. */
+function notePluginDocument(undo = false): void {
+  window.dispatchEvent(new CustomEvent("hcp-plugin-document", { detail: { undo } }));
 }
 
 /** Runs one enabled plugin command and tells the board to redraw. */
@@ -200,8 +217,9 @@ export async function runPluginCommand(pluginId: string, commandId: string): Pro
   if (commandGate && (await commandGate(commandId))) return;
   const json = await pluginCall({ op: "run", pluginId, commandId, sab: new SharedArrayBuffer(8) });
   const parsed = JSON.parse(json) as { ok?: boolean; error?: string };
-  window.dispatchEvent(new Event("hcp-plugin-document"));
+  notePluginDocument();
   if (!parsed.ok) throw new Error(parsed.error || "命令失败");
+  pluginCommandAfter(commandId);
 }
 
 bindPanelEventSender(async (pluginId, panelId, event) => {
@@ -519,26 +537,32 @@ async function serveDocument(
       active?: string;
     };
     if (!result.ok) return JSON.stringify({ ok: false, error: "图层命令失败" });
+    notePluginDocument();
     return JSON.stringify({ ok: true, id: result.active });
   }
   if (op === "document.undo") {
     await pluginPaint({ op: "undo" });
+    notePluginDocument(true);
     return JSON.stringify({ ok: true });
   }
   if (op === "document.redo") {
     await pluginPaint({ op: "redo" });
+    notePluginDocument();
     return JSON.stringify({ ok: true });
   }
   if (op === "selection.all") {
     await pluginPaint({ op: "selectionAll" });
+    notePluginDocument();
     return JSON.stringify({ ok: true });
   }
   if (op === "selection.none") {
     await pluginPaint({ op: "selectionClear" });
+    notePluginDocument();
     return JSON.stringify({ ok: true });
   }
   if (op === "selection.invert") {
     await pluginPaint({ op: "selectionInvert" });
+    notePluginDocument();
     return JSON.stringify({ ok: true });
   }
   if (op === "selection.bounds") {
@@ -552,14 +576,14 @@ async function serveDocument(
       op: "pluginDoc",
       command: JSON.stringify({ op: "selectionRect", x: request.x ?? 0, y: request.y ?? 0, width: request.width ?? 0, height: request.height ?? 0 }),
     });
-    window.dispatchEvent(new Event("hcp-plugin-document"));
+    notePluginDocument();
     return JSON.stringify({ ok: true });
   }
   const layerWrite = layerWriteCommand(op, request);
   if (layerWrite) {
     const result = JSON.parse(String(await pluginPaint({ op: "pluginDoc", command: JSON.stringify(layerWrite) }))) as { ok?: boolean };
     if (!result.ok) return JSON.stringify({ ok: false, error: "图层命令失败" });
-    window.dispatchEvent(new Event("hcp-plugin-document"));
+    notePluginDocument();
     return JSON.stringify({ ok: true });
   }
   if (op === "stroke.begin" || op === "stroke.add" || op === "stroke.end" || op === "stroke.cancel") {
@@ -582,7 +606,7 @@ async function serveDocument(
     } else if (op === "stroke.cancel") {
       await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "strokeCancel" }) });
     }
-    window.dispatchEvent(new Event("hcp-plugin-document"));
+    notePluginDocument();
     return JSON.stringify({ ok: true });
   }
   return JSON.stringify({ ok: false, error: "宿主不支持这项操作" });

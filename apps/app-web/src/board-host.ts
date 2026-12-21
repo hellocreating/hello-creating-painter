@@ -124,7 +124,7 @@ import {
   pluginShortcutFor,
   selectPluginTool,
 } from "./plugins/plugin-state";
-import { bindPluginCommandGate, pluginCommandBefore, pluginEventSoon, runPluginCommand } from "./plugins/plugin-bridge";
+import { bindPluginCommandGate, bindPluginEventIds, pluginCommandAfter, pluginCommandBefore, pluginEventSoon, runPluginCommand } from "./plugins/plugin-bridge";
 
 /** Tool shortcuts open one rail entry. Other tools stay unbound until the user sets a key. */
 const TOOL_BY_SHORTCUT: Record<string, string> = {
@@ -176,6 +176,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let packageDirty = false;
   /** Prevents double-tap on back / save while a blocking dialog is up. */
   let leaveOrSaveBusy = false;
+  /** Last layer and selection already announced to plugins. */
+  let pluginNotedLayer = "";
+  let pluginNotedSelection = "";
 
   const statusDebug = isStatusDebugEnabled();
 
@@ -543,7 +546,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * History zip rewrite and selection overlay sync run on idle so pen-up
    * does not stall the next stroke on low-end phones.
    */
-  function noteEdit(): void {
+  function noteEdit(undo = false): void {
     packageDirty = true;
     layerPixelsDirty = true;
     historyNote = historyNote.then(() => recordCommittedEdit()).catch((err) => {
@@ -552,11 +555,24 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     autosave.schedule();
     syncHistoryButtons();
     // Events go to plugins after the edit. Delivery does not wait on the plugin.
-    pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo: false });
-    pluginEventSoon(pluginActiveIds.value, "selection.changed", { id: documentId });
-    pluginEventSoon(pluginActiveIds.value, "layer.activated", { id: engine.activeLayerId() });
+    pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo });
+    notePluginSite();
     // A stroke does not change the mask. Only the buttons need the new view.
     requestAnimationFrame(() => selectionOverlay?.followView());
+  }
+
+  /** Announces a layer or selection change only when that site actually changed. */
+  function notePluginSite(): void {
+    const layerId = engine.activeLayerId();
+    if (layerId !== pluginNotedLayer) {
+      pluginNotedLayer = layerId;
+      pluginEventSoon(pluginActiveIds.value, "layer.activated", { id: layerId });
+    }
+    const selectionKey = JSON.stringify(engine.selectionBounds?.() ?? null);
+    if (selectionKey !== pluginNotedSelection) {
+      pluginNotedSelection = selectionKey;
+      pluginEventSoon(pluginActiveIds.value, "selection.changed", { id: documentId });
+    }
   }
 
   onAnimationEdit(() => {
@@ -1637,6 +1653,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   let historyBurst = 0;
   let historyBurstQueued = false;
+  /** Command ids waiting for the undo/redo burst to finish. */
+  const pendingCommandAfter: string[] = [];
   /** Accumulated `.hcpcan` head moves to apply after the canvas catches up. */
   let historyLogDelta = 0;
   let historyChromeRaf = 0;
@@ -1658,7 +1676,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     historyBurstQueued = false;
     const delta = historyBurst;
     historyBurst = 0;
-    if (!delta) return;
+    const afterIds = pendingCommandAfter.splice(0);
+    if (!delta) {
+      for (const commandId of afterIds) pluginCommandAfter(commandId);
+      return;
+    }
 
     const runner = engine as { runHistory?: (steps: number) => number | Promise<number> };
     let moved = 0;
@@ -1670,14 +1692,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     } else {
       while (moved < delta && engine.redo()) moved += 1;
     }
-    if (!moved) return;
-
-    void refreshAnimation();
-    syncHistoryButtons();
-    historyLogDelta += moved;
-    if (!historyChromeRaf) {
-      historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
+    if (moved) {
+      void refreshAnimation();
+      syncHistoryButtons();
+      historyLogDelta += moved;
+      // Undo and redo change the saved picture. Plugins hear that without waiting.
+      pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo: moved < 0 });
+      notePluginSite();
+      if (!historyChromeRaf) {
+        historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
+      }
     }
+    for (const commandId of afterIds) pluginCommandAfter(commandId);
   }
 
   /**
@@ -1725,19 +1751,24 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     selectionOverlay?.sync();
   }
 
-  /** Undo one step (coalesced with same-frame repeats). */
-  function performUndo(): void {
+  /** Undo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
+  function performUndo(alsoAfter?: string): void {
     void pluginCommandBefore("document.undo", pluginActiveIds.value).then((cancelled) => {
       if (cancelled) return;
       quickShapeEdit?.commit();
+      if (alsoAfter) pendingCommandAfter.push(alsoAfter);
+      pendingCommandAfter.push("document.undo");
       queueHistoryStep(-1);
     });
   }
 
-  /** Redo one step (coalesced with same-frame repeats). */
-  function performRedo(): void {
+  /** Redo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
+  function performRedo(alsoAfter?: string): void {
     void pluginCommandBefore("document.redo", pluginActiveIds.value).then((cancelled) => {
-      if (!cancelled) queueHistoryStep(1);
+      if (cancelled) return;
+      if (alsoAfter) pendingCommandAfter.push(alsoAfter);
+      pendingCommandAfter.push("document.redo");
+      queueHistoryStep(1);
     });
   }
 
@@ -2879,6 +2910,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Runs one shortcut after `command.before` subscribers have answered. */
   function runShortcutNow(id: string, clientX: number, clientY: number): void {
+    applyShortcutNow(id, clientX, clientY);
+    // Undo, redo, and save finish later and announce `command.after` themselves.
+    if (id !== "edit.undo" && id !== "edit.redo" && id !== "file.save") pluginCommandAfter(id);
+  }
+
+  /** Applies one shortcut. The caller announces `command.after` when the command is done. */
+  function applyShortcutNow(id: string, clientX: number, clientY: number): void {
     const toolEntry = TOOL_BY_SHORTCUT[id];
     if (toolEntry) {
       applyEntry(toolEntry);
@@ -2893,15 +2931,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         })
         .finally(() => {
           leaveOrSaveBusy = false;
+          pluginCommandAfter(id);
         });
       return;
     }
     if (id === "edit.undo") {
-      performUndo();
+      performUndo(id);
       return;
     }
     if (id === "edit.redo") {
-      performRedo();
+      performRedo(id);
       return;
     }
     if (id === "brush.smaller" || id === "brush.larger") {
@@ -3000,9 +3039,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const pluginCommand = pluginShortcutFor(chord);
       if (!pluginCommand || isTextTarget(event.target)) return;
       event.preventDefault();
-      void pluginCommandBefore(pluginCommand.id, pluginActiveIds.value).then((cancelled) => {
-        if (!cancelled) void runPluginCommand(pluginCommand.pluginId, pluginCommand.id);
-      });
+      // `runPluginCommand` already asks `command.before`. Asking here would deliver it twice.
+      void runPluginCommand(pluginCommand.pluginId, pluginCommand.id);
       return;
     }
     if (action.kind === "wheel") return;
@@ -3068,11 +3106,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   };
 
   /** Redraws after a plugin command changed the painting worker document. */
-  const onPluginDocument = () => {
+  const onPluginDocument = (event: Event) => {
+    const undo = Boolean((event as CustomEvent<{ undo?: boolean }>).detail?.undo);
     const refresh = (engine as { refreshAfterPlugin?: () => Promise<void> }).refreshAfterPlugin;
     void refresh?.call(engine).then(() => {
       renderLayers({ thumbs: true });
-      noteEdit();
+      noteEdit(undo);
     });
   };
   window.addEventListener("hcp-plugin-document", onPluginDocument);
@@ -3087,6 +3126,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }),
   });
   bindPluginCommandGate((commandId) => pluginCommandBefore(commandId, pluginActiveIds.value));
+  bindPluginEventIds(() => pluginActiveIds.value);
+  pluginNotedLayer = engine.activeLayerId();
+  pluginNotedSelection = JSON.stringify(engine.selectionBounds?.() ?? null);
   pluginEventSoon(pluginActiveIds.value, "document.activated", { id: documentId });
   bindPluginInput({
     width,
@@ -3214,6 +3256,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     bindPluginPaint(null);
     bindPluginBoard(null);
     bindPluginCommandGate(null);
+    bindPluginEventIds(null);
     bindPluginGallery(null);
     bindPluginInput(null);
     cancelPluginPointer();
