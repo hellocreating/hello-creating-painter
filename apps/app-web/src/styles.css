@@ -6102,8 +6102,20 @@ html[data-layout-edit="1"] .so-float {
 }
 
 .layout-edit-bar p {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: var(--ui-font-xs);
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+/* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` so this stays rounded. */
+.room-screen #layoutEditDone {
+  flex: 0 0 auto;
+  padding: 4px 12px;
+  white-space: nowrap;
+  border-radius: var(--ui-radius-card);
 }
 
 html[data-layout-edit="1"] #canvasStage,
