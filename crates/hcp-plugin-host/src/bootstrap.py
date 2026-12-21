@@ -29,6 +29,76 @@ class RailButton:
         self.command = command
 
 
+class Tool:
+    """One plugin tool. `on_pointer` receives PointerSample dictionaries."""
+
+    def __init__(self, id, title, icon, on_pointer):
+        self.id = id
+        self.title = title
+        self.icon = icon
+        self.on_pointer = on_pointer
+
+
+class Importer:
+    """One plugin importer. `probe` scores a header. `load` receives a stream."""
+
+    def __init__(self, id, extensions, probe, load):
+        self.id = id
+        self.extensions = extensions
+        self.probe = probe
+        self.load = load
+
+
+class Exporter:
+    """One plugin exporter. `save` writes the current document to a stream."""
+
+    def __init__(self, id, extensions, save):
+        self.id = id
+        self.extensions = extensions
+        self.save = save
+
+
+class PointerSample:
+    """One pointer sample in document pixels."""
+
+    def __init__(self, data):
+        data = data or {}
+        self.phase = data.get("phase") or "move"
+        self.x = data.get("x") or 0
+        self.y = data.get("y") or 0
+        self.pressure = data.get("pressure")
+        if self.pressure is None:
+            self.pressure = 0.5
+        self.speed = data.get("speed") or 0
+        self.tilt_x = data.get("tilt_x") or 0
+        self.tilt_y = data.get("tilt_y") or 0
+        self.time = data.get("time") or 0
+        self.pointer_type = data.get("pointer_type") or "mouse"
+        self.eraser = bool(data.get("eraser"))
+
+    def as_dict(self):
+        """Returns the sample as a plain dictionary for the shell."""
+        return {
+            "phase": self.phase,
+            "x": self.x,
+            "y": self.y,
+            "pressure": self.pressure,
+            "speed": self.speed,
+            "tilt_x": self.tilt_x,
+            "tilt_y": self.tilt_y,
+            "time": self.time,
+            "pointer_type": self.pointer_type,
+            "eraser": self.eraser,
+        }
+
+
+class _SampleBatch:
+    """One batch of stroke samples. The handler reads `batch.samples`."""
+
+    def __init__(self, samples):
+        self.samples = samples
+
+
 def _shell(payload):
     """Calls the host shell and raises when the shell reports a failure."""
     raw = _hcp_shell(_json_dumps(payload))
@@ -125,6 +195,115 @@ class _PluginData(dict):
         _shell({"op": "plugin_data.set", "plugin": self._plugin_id, "data": dict(self)})
 
 
+class _Tools:
+    """Tools registered by one plugin."""
+
+    def __init__(self):
+        self._items = {}
+
+    def add(self, tool):
+        """Records one tool and tells the host its id and title."""
+        self._items[tool.id] = tool
+        _hcp_tool_add(_json_dumps({"id": tool.id, "title": tool.title, "icon": tool.icon}))
+
+    def get(self, id):
+        """Returns a tool this plugin already added."""
+        return self._items.get(id)
+
+    def select(self, tool):
+        """Makes this plugin tool the current canvas tool."""
+        tool_id = tool.id if isinstance(tool, Tool) else str(tool)
+        if tool_id not in self._items:
+            raise RuntimeError("只能选中本插件的工具")
+        _shell({"op": "tool.select", "id": tool_id, "plugin": plugin.id})
+
+
+class _Formats:
+    """Importers and exporters registered by one plugin."""
+
+    def __init__(self):
+        self._importers = {}
+        self._exporters = {}
+
+    def add_importer(self, importer):
+        """Records one importer."""
+        self._importers[importer.id] = importer
+        _hcp_format_add(_json_dumps({
+            "id": importer.id,
+            "kind": "importer",
+            "extensions": importer.extensions,
+        }))
+
+    def add_exporter(self, exporter):
+        """Records one exporter."""
+        self._exporters[exporter.id] = exporter
+        _hcp_format_add(_json_dumps({
+            "id": exporter.id,
+            "kind": "exporter",
+            "extensions": exporter.extensions,
+        }))
+
+
+class _Stream:
+    """Byte stream owned by the host. Plugins read and write lists of bytes."""
+
+    def __init__(self, data):
+        self._data = list(data or [])
+        self._pos = 0
+
+    def read(self, n=None):
+        """Reads up to `n` bytes. `None` reads the rest."""
+        if n is None:
+            n = len(self._data) - self._pos
+        end = self._pos + n
+        chunk = self._data[self._pos:end]
+        self._pos = self._pos + len(chunk)
+        return chunk
+
+    def write(self, data):
+        """Appends bytes written by an exporter."""
+        for item in data:
+            self._data.append(int(item) & 255)
+        return len(data)
+
+    def bytes(self):
+        """Returns the bytes currently in the stream."""
+        return list(self._data)
+
+
+class _Events:
+    """Document events. This stage only delivers stroke samples."""
+
+    def __init__(self):
+        self._stroke = None
+
+    def on(self, name, handler):
+        """Subscribes to stroke samples. Other event names are not in this stage."""
+        if name != "stroke.samples":
+            raise RuntimeError("本阶段不支持这个事件")
+        _hcp_require("input.stroke")
+        self._stroke = handler
+
+
+class _Stroke:
+    """One host stroke started by a plugin tool."""
+
+    def add(self, sample):
+        """Adds one sample. Missing pressure uses the host mouse default."""
+        _hcp_require("document.write")
+        if isinstance(sample, dict):
+            payload = sample
+        elif isinstance(sample, PointerSample):
+            payload = sample.as_dict()
+        else:
+            payload = {"x": sample.x, "y": sample.y}
+        _shell({"op": "stroke.add", "sample": payload})
+
+    def end(self):
+        """Finishes the stroke and keeps it as one undo step."""
+        _shell({"op": "stroke.end"})
+
+
 class _Layers:
     """Layer list of the current document."""
 
@@ -157,6 +336,12 @@ class _Layers:
         """Merges one layer into the layer below."""
         _hcp_require("document.write")
         _shell({"op": "layer.merge_down", "id": layer})
+
+    def stroke(self):
+        """Opens one plugin stroke on the active layer."""
+        _hcp_require("document.write")
+        _shell({"op": "stroke.begin"})
+        return _Stroke()
 
 
 class _Selection:
@@ -219,6 +404,16 @@ class _Document:
         _shell({"op": "document.redo"})
 
 
+class _LayerStroke:
+    """Starts a stroke on the active layer."""
+
+    def stroke(self):
+        """Opens one plugin stroke. The tool finishes it with `end`."""
+        _hcp_require("document.write")
+        _shell({"op": "stroke.begin"})
+        return _Stroke()
+
+
 class _Ui:
     """Declarative dialogs drawn by the shell."""
 
@@ -279,8 +474,9 @@ class _Plugin:
         self.commands = _Commands()
         self.rail = _Rail()
         self.panels = None
-        self.tools = None
-        self.formats = None
+        self.tools = _Tools()
+        self.formats = _Formats()
+        self.events = None
 
 
 class _App:
@@ -289,16 +485,156 @@ class _App:
     def __init__(self):
         self.ui = _Ui()
         self.commands = _CommandsRun()
+        self.documents = _Documents()
+        self.gallery = _Gallery()
+        self.net = _Net()
+        self.audio = _Audio()
+        self.color = _Color()
+        self.brush = _Brush()
+        self._events = _Events()
 
     @property
     def document(self):
         """Current document. Requires document.read."""
         _hcp_require("document.read")
-        return _Document()
+        doc = _Document()
+        doc.events = self._events
+        return doc
 
     def log(self, text):
         """Writes one host log line."""
         _hcp_log(str(text))
+
+
+class _Documents:
+    """Document creation used by format importers."""
+
+    def create(self, width, height, title=None):
+        """Creates a document. The shell owns where it is stored."""
+        _hcp_require("document.write")
+        return _shell({
+            "op": "documents.create",
+            "width": width,
+            "height": height,
+            "title": title or "",
+        })
+
+
+class _Color:
+    """Read-only foreground and background colors."""
+
+    @property
+    def foreground(self):
+        """Foreground channels from 0 to 255."""
+        return _shell({"op": "color.get"}).get("foreground")
+
+    @property
+    def background(self):
+        """Background channels from 0 to 255."""
+        return _shell({"op": "color.get"}).get("background")
+
+
+class _Brush:
+    """Read-only current brush."""
+
+    def _read(self):
+        return _shell({"op": "brush.get"})
+
+    @property
+    def name(self):
+        return self._read().get("name")
+
+    @property
+    def size(self):
+        return self._read().get("size")
+
+    @property
+    def opacity(self):
+        return self._read().get("opacity")
+
+    @property
+    def tool(self):
+        return self._read().get("tool")
+
+
+class _Gallery:
+    """Read-only gallery."""
+
+    @property
+    def folders(self):
+        """Folder records."""
+        _hcp_require("gallery.read")
+        return _shell({"op": "gallery.folders"}).get("folders") or []
+
+    def documents(self, folder=None):
+        """Documents in one folder, or in the default folder."""
+        _hcp_require("gallery.read")
+        return _shell({"op": "gallery.documents", "folder": folder}).get("documents") or []
+
+    def thumbnail(self, document_id, max_size=96):
+        """Thumbnail PNG bytes."""
+        _hcp_require("gallery.read")
+        return _shell({"op": "gallery.thumbnail", "id": document_id, "maxSize": max_size}).get("bytes") or []
+
+
+class _Net:
+    """HTTPS fetch limited to granted hosts."""
+
+    def fetch(self, url):
+        """Fetches one HTTPS URL whose host was granted."""
+        if not str(url).startswith("https://"):
+            raise RuntimeError("Unsupported")
+        host = str(url)[8:].split("/")[0].split(":")[0]
+        _hcp_require("network:" + host)
+        fetched = _shell({"op": "net.fetch", "url": url})
+        if fetched.get("unsupported"):
+            raise RuntimeError("Unsupported")
+        return _FetchResult(fetched)
+
+
+class _FetchResult:
+    """One HTTPS response. `body` is a list of bytes."""
+
+    def __init__(self, data):
+        self.status = data.get("status") or 0
+        self.body = data.get("body") or []
+        self.text = data.get("text") or ""
+
+
+class _AudioSession:
+    """One audio session. The plugin never sees the platform audio object."""
+
+    def __init__(self, session_id, sample_rate, channels):
+        self.id = session_id
+        self.sample_rate = sample_rate
+        self.channels = channels
+
+    def write(self, pcm):
+        """Writes interleaved float samples."""
+        _shell({"op": "audio.write", "id": self.id, "pcm": pcm})
+
+    def read(self):
+        """Returns samples already captured. Does not block."""
+        return _shell({"op": "audio.read", "id": self.id}).get("pcm") or []
+
+    def close(self):
+        """Closes the session."""
+        _shell({"op": "audio.close", "id": self.id})
+
+
+class _Audio:
+    """Plugin audio sessions."""
+
+    def open(self, output=True, input=False):
+        """Opens playback, capture, or both."""
+        if output:
+            _hcp_require("audio.output")
+        if input:
+            _hcp_require("audio.input")
+        opened = _shell({"op": "audio.open", "output": output, "input": input})
+        if opened.get("unsupported"):
+            raise RuntimeError("Unsupported")
+        return _AudioSession(opened.get("id"), opened.get("sampleRate") or 48000, opened.get("channels") or 1)
 
 
 def _hcp_enabled(command_id):
@@ -311,6 +647,54 @@ def _hcp_enabled(command_id):
     if callable(command.enabled):
         return bool(command.enabled())
     return bool(command.enabled)
+
+
+def _hcp_pointer(tool_id, sample_json):
+    """Delivers one pointer sample to a plugin tool."""
+    tool = plugin.tools.get(tool_id)
+    if tool is None or tool.on_pointer is None:
+        raise RuntimeError("工具不存在")
+    tool.on_pointer(PointerSample(_json_loads(sample_json)))
+
+
+def _hcp_probe(importer_id, header_json):
+    """Scores one importer against a file header."""
+    importer = plugin.formats._importers.get(importer_id)
+    if importer is None or importer.probe is None:
+        _hcp_store("0")
+        return
+    _hcp_store(str(int(importer.probe(_json_loads(header_json)))))
+
+
+def _hcp_import(importer_id):
+    """Runs one importer on the host-owned byte stream."""
+    importer = plugin.formats._importers.get(importer_id)
+    if importer is None or importer.load is None:
+        raise RuntimeError("导入器不存在")
+    data = _shell({"op": "format.bytes"}).get("bytes") or []
+    importer.load(_Stream(data))
+
+
+def _hcp_export(exporter_id):
+    """Runs one exporter and stores the written bytes."""
+    exporter = plugin.formats._exporters.get(exporter_id)
+    if exporter is None or exporter.save is None:
+        raise RuntimeError("导出器不存在")
+    stream = _Stream([])
+    exporter.save(app.document, stream)
+    _hcp_store(_json_dumps(stream.bytes()))
+
+
+def _hcp_samples(batch_json):
+    """Delivers one stroke-sample batch when the plugin subscribed."""
+    handler = app._events._stroke
+    if handler is None:
+        return
+    raw = _json_loads(batch_json)
+    items = []
+    for item in raw.get("samples") or []:
+        items.append(PointerSample(item))
+    handler(_SampleBatch(items))
 
 
 def _hcp_run(command_id):

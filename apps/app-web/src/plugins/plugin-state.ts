@@ -36,11 +36,47 @@ export const pluginCommands = ref<PluginCommandEntry[]>([]);
 /** Left-rail buttons currently contributed by enabled plugins. */
 export const pluginRails = ref<PluginRailEntry[]>([]);
 
+export type PluginToolEntry = {
+  pluginId: string;
+  id: string;
+  title: string;
+  icon: string;
+};
+
+export type PluginFormatEntry = {
+  pluginId: string;
+  id: string;
+  kind: "importer" | "exporter";
+  extensions: string[];
+};
+
+/** Tools currently contributed by enabled plugins. */
+export const pluginTools = ref<PluginToolEntry[]>([]);
+/** Formats currently contributed by enabled plugins. */
+export const pluginFormats = ref<PluginFormatEntry[]>([]);
+/** Enabled plugins granted `input.stroke`, including ones with no commands. */
+export const pluginSampleIds = ref<string[]>([]);
+/** Plugin tool the canvas is currently sending pointers to. */
+export const activePluginTool = ref<{ pluginId: string; toolId: string } | null>(null);
+
+/** Selects one plugin tool. Built-in tools clear this through `clearPluginTool`. */
+export function selectPluginTool(pluginId: string, toolId: string): void {
+  activePluginTool.value = { pluginId, toolId };
+}
+
+/** Drops the plugin tool so the canvas returns to the built-in brush. */
+export function clearPluginTool(): void {
+  activePluginTool.value = null;
+}
+
 /** Reloads commands and rail buttons from plugins that are enabled. */
 export async function refreshPluginEntries(): Promise<void> {
   const plugins = await listPlugins();
   const commands: PluginCommandEntry[] = [];
   const rails: PluginRailEntry[] = [];
+  const tools: PluginToolEntry[] = [];
+  const formats: PluginFormatEntry[] = [];
+  const sampleIds: string[] = [];
   for (const plugin of plugins) {
     if (!plugin.enabled) continue;
     try {
@@ -52,6 +88,7 @@ export async function refreshPluginEntries(): Promise<void> {
         }),
       ) as { ok?: boolean };
       if (!activated.ok) continue;
+      if (plugin.permissions.includes("input.stroke")) sampleIds.push(plugin.id);
       const listed = JSON.parse(await pluginCall({ op: "commands", pluginId: plugin.id })) as {
         commands?: { id: string; title: string; group?: string; shortcut?: string | null }[];
       };
@@ -83,12 +120,54 @@ export async function refreshPluginEntries(): Promise<void> {
           enabled: command?.enabled !== false,
         });
       }
+      const toolJson = JSON.parse(await pluginCall({ op: "tools", pluginId: plugin.id })) as {
+        tools?: { id: string; title: string; icon: string }[];
+      };
+      for (const tool of toolJson.tools ?? []) {
+        tools.push({ pluginId: plugin.id, id: tool.id, title: tool.title, icon: tool.icon || "star" });
+      }
+      const formatJson = JSON.parse(await pluginCall({ op: "formats", pluginId: plugin.id })) as {
+        formats?: { id: string; kind: string; extensions: string[] }[];
+      };
+      for (const format of formatJson.formats ?? []) {
+        formats.push({
+          pluginId: plugin.id,
+          id: format.id,
+          kind: format.kind === "exporter" ? "exporter" : "importer",
+          extensions: format.extensions ?? [],
+        });
+      }
     } catch {
       // A plugin that fails to start stays off the board entries.
     }
   }
   pluginCommands.value = commands;
   pluginRails.value = rails;
+  pluginTools.value = tools;
+  pluginFormats.value = formats;
+  pluginSampleIds.value = sampleIds;
+  const active = activePluginTool.value;
+  if (active && !tools.some((tool) => tool.pluginId === active.pluginId && tool.id === active.toolId)) {
+    activePluginTool.value = null;
+  }
+}
+
+/** Import extensions from enabled plugins, excluding built-in formats. */
+export function pluginImportExtensions(): string[] {
+  const reserved = new Set(["hcpcan", "psd", "png", "jpeg", "jpg", "webp"]);
+  const found = new Set<string>();
+  for (const format of pluginFormats.value) {
+    if (format.kind !== "importer") continue;
+    for (const extension of format.extensions) {
+      if (!reserved.has(extension)) found.add(extension);
+    }
+  }
+  return [...found];
+}
+
+/** Exporters the export dialog can offer. */
+export function pluginExporters(): PluginFormatEntry[] {
+  return pluginFormats.value.filter((format) => format.kind === "exporter");
 }
 
 /** Command id stored on a canvas corner, or null when the slot is not a plugin command. */

@@ -18,14 +18,22 @@ use crate::shell::call_shell;
 
 const BOOTSTRAP: &str = include_str!("bootstrap.py");
 
+/// Command callbacks may run this long before the plugin is closed.
+const COMMAND_BUDGET_MS: u128 = 2000;
+/// Sample callbacks may run this long before the rest of the stroke is dropped.
+const SAMPLE_BUDGET_MS: u128 = 50;
+
 thread_local! {
     static ACTIVE: RefCell<Option<ActiveCall>> = const { RefCell::new(None) };
+    static RESULT: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 struct ActiveCall {
     granted: BTreeSet<String>,
     commands: Vec<RegisteredCommand>,
     rails: Vec<RegisteredRail>,
+    tools: Vec<RegisteredTool>,
+    formats: Vec<RegisteredFormat>,
 }
 
 /// One command the plugin registered during `activate`.
@@ -48,6 +56,22 @@ pub struct RegisteredRail {
     pub command: String,
 }
 
+/// One tool registered during `activate`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RegisteredTool {
+    pub id: String,
+    pub title: String,
+    pub icon: String,
+}
+
+/// One importer or exporter registered during `activate`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RegisteredFormat {
+    pub id: String,
+    pub kind: String,
+    pub extensions: Vec<String>,
+}
+
 /// Activation input from the shell. Permissions are the ones the user granted.
 pub struct ActivateRequest<'a> {
     pub bytes: &'a [u8],
@@ -60,6 +84,10 @@ struct LivePlugin {
     granted: BTreeSet<String>,
     commands: Vec<RegisteredCommand>,
     rails: Vec<RegisteredRail>,
+    tools: Vec<RegisteredTool>,
+    formats: Vec<RegisteredFormat>,
+    /// Remaining samples of the current stroke are dropped after a slow callback.
+    sample_muted: bool,
 }
 
 /// In-memory host. Disabled plugins are not kept here.
@@ -92,6 +120,8 @@ impl PluginHost {
                 granted: request.granted.iter().cloned().collect(),
                 commands: Vec::new(),
                 rails: Vec::new(),
+                tools: Vec::new(),
+                formats: Vec::new(),
             });
         });
         let outcome = activate_vm(&vm, &manifest, &source);
@@ -106,10 +136,20 @@ impl PluginHost {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let rails = registered.map(|call| call.rails).unwrap_or_default();
+        let rails = registered
+            .as_ref()
+            .map(|call| call.rails.clone())
+            .unwrap_or_default();
+        let tools = registered
+            .as_ref()
+            .map(|call| call.tools.clone())
+            .unwrap_or_default();
+        let formats = registered.map(|call| call.formats).unwrap_or_default();
         outcome?;
         check_commands(&manifest, &commands)?;
         check_rails(&manifest, &commands, &rails)?;
+        check_tools(&manifest, &tools)?;
+        check_formats(&manifest, &formats)?;
         self.live.insert(
             manifest.id.clone(),
             LivePlugin {
@@ -118,6 +158,9 @@ impl PluginHost {
                 granted: request.granted.iter().cloned().collect(),
                 commands,
                 rails,
+                tools,
+                formats,
+                sample_muted: false,
             },
         );
         Ok(manifest)
@@ -150,6 +193,22 @@ impl PluginHost {
             .unwrap_or_default()
     }
 
+    /// Tools registered by one running plugin.
+    pub fn tools(&self, id: &str) -> Vec<RegisteredTool> {
+        self.live
+            .get(id)
+            .map(|live| live.tools.clone())
+            .unwrap_or_default()
+    }
+
+    /// Importers and exporters registered by one running plugin.
+    pub fn formats(&self, id: &str) -> Vec<RegisteredFormat> {
+        self.live
+            .get(id)
+            .map(|live| live.formats.clone())
+            .unwrap_or_default()
+    }
+
     /// True when the command's `enabled` callback allows it to run.
     pub fn command_enabled(&self, plugin_id: &str, command_id: &str) -> bool {
         let Some(live) = self.live.get(plugin_id) else {
@@ -162,15 +221,115 @@ impl PluginHost {
     }
 
     /// Runs one registered command inside an implicit transaction.
+    /// A call that returns after the budget closes the plugin. Pyawa cannot be interrupted mid-call.
     pub fn run_command(&mut self, plugin_id: &str, command_id: &str) -> Result<(), HostError> {
+        let started = now_ms();
+        let result = {
+            let live = self
+                .live
+                .get(plugin_id)
+                .ok_or_else(|| HostError::new("插件未启用"))?;
+            with_grant(&live.granted, || {
+                let source = format!("_hcp_run({command_id:?})");
+                live.vm.exec(&source, "run-command")
+            })
+        };
+        if elapsed_ms(started) > COMMAND_BUDGET_MS {
+            self.deactivate(plugin_id);
+            return Err(HostError::new("BudgetExceeded"));
+        }
+        result
+    }
+
+    /// Delivers one pointer sample to a plugin tool.
+    pub fn pointer(&mut self, plugin_id: &str, tool_id: &str, sample_json: &str) -> Result<(), HostError> {
+        let phase = sample_phase(sample_json);
+        let live = self
+            .live
+            .get_mut(plugin_id)
+            .ok_or_else(|| HostError::new("插件未启用"))?;
+        if phase == "down" {
+            live.sample_muted = false;
+        }
+        let granted = live.granted.clone();
+        let result = with_grant(&granted, || {
+            let source = format!("_hcp_pointer({tool_id:?}, {sample_json:?})");
+            live.vm.exec(&source, "pointer")
+        });
+        if phase == "cancel" || phase == "up" {
+            live.sample_muted = false;
+        }
+        result
+    }
+
+    /// Scores one importer against a file header. Returns 0 when the importer is missing.
+    pub fn probe(&self, plugin_id: &str, importer_id: &str, header_json: &str) -> Result<i32, HostError> {
+        let live = self
+            .live
+            .get(plugin_id)
+            .ok_or_else(|| HostError::new("插件未启用"))?;
+        RESULT.with(|slot| slot.borrow_mut().clear());
+        with_grant(&live.granted, || {
+            let source = format!("_hcp_probe({importer_id:?}, {header_json:?})");
+            live.vm.exec(&source, "probe")
+        })?;
+        let raw = RESULT.with(|slot| slot.borrow().clone());
+        Ok(raw.parse().unwrap_or(0))
+    }
+
+    /// Runs one importer on the file bytes.
+    pub fn import_format(&mut self, plugin_id: &str, importer_id: &str, data_json: &str) -> Result<(), HostError> {
         let live = self
             .live
             .get(plugin_id)
             .ok_or_else(|| HostError::new("插件未启用"))?;
         with_grant(&live.granted, || {
-            let source = format!("_hcp_run({command_id:?})");
-            live.vm.exec(&source, "run-command")
+            crate::shell::set_format_bytes_json(data_json);
+            let source = format!("_hcp_import({importer_id:?})");
+            live.vm.exec(&source, "import")
         })
+    }
+
+    /// Runs one exporter and returns the written bytes as a JSON array.
+    pub fn export_format(&mut self, plugin_id: &str, exporter_id: &str) -> Result<String, HostError> {
+        let live = self
+            .live
+            .get(plugin_id)
+            .ok_or_else(|| HostError::new("插件未启用"))?;
+        RESULT.with(|slot| slot.borrow_mut().clear());
+        with_grant(&live.granted, || {
+            let source = format!("_hcp_export({exporter_id:?})");
+            live.vm.exec(&source, "export")
+        })?;
+        Ok(RESULT.with(|slot| slot.borrow().clone()))
+    }
+
+    /// Delivers one stroke-sample batch. A slow callback mutes the rest of this stroke.
+    pub fn deliver_samples(&mut self, plugin_id: &str, batch_json: &str) -> Result<(), HostError> {
+        let phase = batch_phase(batch_json);
+        let live = self
+            .live
+            .get_mut(plugin_id)
+            .ok_or_else(|| HostError::new("插件未启用"))?;
+        if phase == "down" {
+            live.sample_muted = false;
+        }
+        if live.sample_muted && phase != "up" && phase != "cancel" && phase != "down" {
+            return Ok(());
+        }
+        let started = now_ms();
+        let granted = live.granted.clone();
+        let result = with_grant(&granted, || {
+            let source = format!("_hcp_samples({batch_json:?})");
+            live.vm.exec(&source, "samples")
+        });
+        if elapsed_ms(started) > SAMPLE_BUDGET_MS {
+            live.sample_muted = true;
+        }
+        if phase == "up" || phase == "cancel" {
+            live.sample_muted = false;
+        }
+        result
     }
 
     /// Runs a check script inside one live plugin. A raise fails the check.
@@ -218,6 +377,51 @@ fn check_commands(manifest: &Manifest, registered: &[RegisteredCommand]) -> Resu
     Ok(())
 }
 
+fn check_tools(manifest: &Manifest, tools: &[RegisteredTool]) -> Result<(), HostError> {
+    let declared: BTreeSet<&str> = manifest
+        .contributes
+        .tools
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    let actual: BTreeSet<&str> = tools.iter().map(|item| item.id.as_str()).collect();
+    if declared != actual {
+        return Err(HostError::new("激活注册的工具和清单不一致"));
+    }
+    Ok(())
+}
+
+fn check_formats(manifest: &Manifest, formats: &[RegisteredFormat]) -> Result<(), HostError> {
+    let declared: BTreeSet<&str> = manifest
+        .contributes
+        .formats
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    let actual: BTreeSet<&str> = formats.iter().map(|item| item.id.as_str()).collect();
+    if declared != actual {
+        return Err(HostError::new("激活注册的格式和清单不一致"));
+    }
+    for format in formats {
+        let Some(declared) = manifest
+            .contributes
+            .formats
+            .iter()
+            .find(|item| item.id == format.id)
+        else {
+            return Err(HostError::new("激活注册的格式和清单不一致"));
+        };
+        let mut wanted = declared.extensions.clone();
+        let mut got = format.extensions.clone();
+        wanted.sort();
+        got.sort();
+        if wanted != got {
+            return Err(HostError::new("格式扩展名和清单不一致"));
+        }
+    }
+    Ok(())
+}
+
 fn check_rails(manifest: &Manifest, commands: &[RegisteredCommand], rails: &[RegisteredRail]) -> Result<(), HostError> {
     let declared: BTreeSet<&str> = manifest
         .contributes
@@ -243,6 +447,8 @@ fn with_grant<T>(granted: &BTreeSet<String>, body: impl FnOnce() -> T) -> T {
             granted: granted.clone(),
             commands: Vec::new(),
             rails: Vec::new(),
+            tools: Vec::new(),
+            formats: Vec::new(),
         });
     });
     let result = body();
@@ -255,10 +461,70 @@ fn with_grant<T>(granted: &BTreeSet<String>, body: impl FnOnce() -> T) -> T {
 fn register_host_functions(vm: &Vm) -> Result<(), HostError> {
     vm.register("_hcp_command_add", host_command_add as PaHostFn, 1)?;
     vm.register("_hcp_rail_add", host_rail_add as PaHostFn, 1)?;
+    vm.register("_hcp_tool_add", host_tool_add as PaHostFn, 1)?;
+    vm.register("_hcp_format_add", host_format_add as PaHostFn, 1)?;
+    vm.register("_hcp_store", host_store as PaHostFn, 1)?;
     vm.register("_hcp_shell", host_shell as PaHostFn, 1)?;
     vm.register("_hcp_require", host_require as PaHostFn, 1)?;
     vm.register("_hcp_log", host_log as PaHostFn, 1)?;
     Ok(())
+}
+
+unsafe extern "C-unwind" fn host_tool_add(state: *mut pa_state) -> i32 {
+    let Some(raw) = string_arg(state, -1) else {
+        return raise(state, "工具不合法");
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return raise(state, "工具不合法");
+    };
+    ACTIVE.with(|slot| {
+        if let Some(call) = slot.borrow_mut().as_mut() {
+            call.tools.push(RegisteredTool {
+                id: value.get("id").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+                title: value.get("title").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+                icon: value.get("icon").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+            });
+        }
+    });
+    PA_OK
+}
+
+unsafe extern "C-unwind" fn host_format_add(state: *mut pa_state) -> i32 {
+    let Some(raw) = string_arg(state, -1) else {
+        return raise(state, "格式不合法");
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return raise(state, "格式不合法");
+    };
+    let extensions = value
+        .get("extensions")
+        .and_then(|item| item.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str())
+                .map(|item| item.trim_start_matches('.').to_ascii_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+    ACTIVE.with(|slot| {
+        if let Some(call) = slot.borrow_mut().as_mut() {
+            call.formats.push(RegisteredFormat {
+                id: value.get("id").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+                kind: value.get("kind").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+                extensions,
+            });
+        }
+    });
+    PA_OK
+}
+
+unsafe extern "C-unwind" fn host_store(state: *mut pa_state) -> i32 {
+    let Some(raw) = string_arg(state, -1) else {
+        return raise(state, "宿主结果不合法");
+    };
+    RESULT.with(|slot| *slot.borrow_mut() = raw);
+    PA_OK
 }
 
 unsafe extern "C-unwind" fn host_command_add(state: *mut pa_state) -> i32 {
@@ -346,4 +612,48 @@ unsafe extern "C-unwind" fn host_require(state: *mut pa_state) -> i32 {
 
 unsafe extern "C-unwind" fn host_log(_state: *mut pa_state) -> i32 {
     PA_OK
+}
+
+/// Milliseconds since an arbitrary start. Wasm has no clock, so budgets stay off there.
+fn now_ms() -> u128 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        0
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0)
+    }
+}
+
+/// Elapsed milliseconds. Zero on wasm, so a budget never fires there.
+fn elapsed_ms(started: u128) -> u128 {
+    now_ms().saturating_sub(started)
+}
+
+/// Reads `phase` from one sample JSON object.
+fn sample_phase(sample_json: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(sample_json)
+        .ok()
+        .and_then(|value| value.get("phase").and_then(|item| item.as_str()).map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// Reads the phase of the last sample in a batch.
+fn batch_phase(batch_json: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(batch_json) else {
+        return String::new();
+    };
+    value
+        .get("samples")
+        .and_then(|item| item.as_array())
+        .and_then(|items| items.last())
+        .and_then(|item| item.get("phase"))
+        .and_then(|item| item.as_str())
+        .unwrap_or("")
+        .to_string()
 }

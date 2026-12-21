@@ -35,7 +35,8 @@ import {
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
 import SelectionBar from "./SelectionBar.vue";
-import { pluginCommands, refreshPluginEntries } from "../plugins/plugin-state";
+import { pluginCommands, pluginSampleIds, refreshPluginEntries } from "../plugins/plugin-state";
+import { setSamplePlugins } from "../plugins/plugin-input";
 import { runPluginCommand } from "../plugins/plugin-bridge";
 import {
   COLOR_PICKER_MODES,
@@ -175,7 +176,9 @@ onMounted(() => {
     animationOn.value = Boolean(animationSnapshot()?.animation);
     frameStripOn.value = animationFrameStripVisible();
   });
-  void refreshPluginEntries();
+  void refreshPluginEntries().then(() => {
+    setSamplePlugins([...pluginSampleIds.value]);
+  });
 });
 
 /** Turns the open still painting into an animation from the corner wrench. */

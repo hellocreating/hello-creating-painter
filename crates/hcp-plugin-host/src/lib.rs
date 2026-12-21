@@ -12,9 +12,15 @@ mod package;
 mod pyawa;
 mod shell;
 
-pub use api::{activate_json, commands_json, deactivate_json, enabled_json, inspect_json, rails_json, run_json};
-pub use host::{ActivateRequest, PluginHost, RegisteredCommand, RegisteredRail};
-pub use shell::{memory_layer_count, memory_undo_depth, reset_memory_shell, set_shell};
+pub use api::{
+    activate_json, commands_json, deactivate_json, enabled_json, export_json, formats_json, import_json,
+    inspect_json, pointer_json, probe_json, rails_json, run_json, samples_json, tools_json,
+};
+pub use host::{ActivateRequest, PluginHost, RegisteredCommand, RegisteredFormat, RegisteredRail, RegisteredTool};
+pub use shell::{
+    memory_created_docs, memory_layer_count, memory_selected_tool, memory_stroke_samples, memory_undo_depth,
+    reset_memory_shell, set_shell,
+};
 pub use manifest::{inspect_manifest, permission_label, HostError, Manifest, HOST_API};
 
 /// Reads one `.hcp-plugin` or `.zip` and returns the checked manifest as JSON.

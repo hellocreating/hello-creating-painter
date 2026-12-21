@@ -15,6 +15,7 @@ import { confirmAction } from "../ui/confirm";
 import { notify } from "../ui/feedback";
 import { pluginCall } from "../plugins/plugin-bridge";
 import { refreshPluginEntries } from "../plugins/plugin-state";
+import { closeAllPluginAudio } from "../plugins/plugin-audio";
 
 type InspectOk = {
   ok: true;
@@ -140,11 +141,12 @@ async function toggle(plugin: StoredPlugin, enabled: boolean): Promise<void> {
   if (enabled) await enableStored(plugin, true);
   else {
     await pluginCall({ op: "deactivate", pluginId: plugin.id });
-    await refreshPluginEntries();
+    closeAllPluginAudio();
     plugin.enabled = false;
     plugin.error = "";
     await savePlugin(plugin);
     plugins.value = await listPlugins();
+    await refreshPluginEntries();
   }
 }
 
@@ -172,7 +174,14 @@ async function enableStored(plugin: StoredPlugin, announce: boolean): Promise<vo
     const groups = [...new Set((parsed.commands ?? []).map((command) => command.group || "plugin"))];
     const rails = JSON.parse(await pluginCall({ op: "rails", pluginId: plugin.id })) as { rails?: unknown[] };
     const railNote = (rails.rails?.length ?? 0) > 0 ? "，左侧栏有新按钮" : "";
-    notify(`已启用。命令在「更多」菜单的 ${groups.join("、") || "plugin"} 组${railNote}`);
+    const tools = JSON.parse(await pluginCall({ op: "tools", pluginId: plugin.id })) as { tools?: unknown[] };
+    const formats = JSON.parse(await pluginCall({ op: "formats", pluginId: plugin.id })) as {
+      formats?: { extensions?: string[] }[];
+    };
+    const toolNote = (tools.tools?.length ?? 0) > 0 ? "。执行它的命令后可在画布上使用工具" : "";
+    const extensions = [...new Set((formats.formats ?? []).flatMap((item) => item.extensions ?? []))];
+    const formatNote = extensions.length > 0 ? `。打开和导出可使用 ${extensions.map((item) => `.${item}`).join("、")}` : "";
+    notify(`已启用。命令在「更多」菜单的 ${groups.join("、") || "plugin"} 组${railNote}${toolNote}${formatNote}`);
   } else if (announce) notify(plugin.error);
 }
 
@@ -185,9 +194,9 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
   });
   if (!ok) return;
   await pluginCall({ op: "deactivate", pluginId: plugin.id });
-  await refreshPluginEntries();
   await deletePlugin(plugin.id);
   plugins.value = await listPlugins();
+  await refreshPluginEntries();
 }
 </script>
 

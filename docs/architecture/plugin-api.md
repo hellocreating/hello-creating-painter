@@ -7,7 +7,7 @@ SPDX-License-Identifier: MPL-2.0
 # HCP 插件接口
 
 > **更新时间：** 2026-12-21 17:05 +0800  
-> **状态：** 命令入口已接，工具和格式未接。  
+> **状态：** 工具、格式、图库只读、网络、音频和笔画采样已接，像素未接。  
 > **上位：** [`docs/开发方针.md`](../开发方针.md) §8。嵌入与网页 JIT 见文档仓 `docs/plugins/pyawa-host.md`。  
 > **读者：** 宿主、壳、插件作者。先看目录，只读需要的小节。  
 > **对照：** [Aseprite API](https://www.aseprite.org/api/) 与 [Extensions](https://www.aseprite.org/docs/extensions/)。学它的包、贡献点和对象，不抄 Lua 名字，不抄无权限磁盘路径，不抄无预算的逐像素脚本。

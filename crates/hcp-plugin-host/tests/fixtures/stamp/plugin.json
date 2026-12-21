@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "org.example.stamp",
+  "name": "Stamp",
+  "version": "1.0.0",
+  "api": ">=1.0 <2",
+  "runtime": "pyawa",
+  "entry": "main.py",
+  "mainClass": "StampPlugin",
+  "permissions": ["document.read", "document.write"],
+  "contributes": {
+    "commands": [{ "id": "org.example.stamp.run", "title": "Stamp" }],
+    "tools": [{ "id": "org.example.stamp", "title": "Stamp" }]
+  }
+}

@@ -96,14 +96,32 @@ import {
 } from "./timelapse";
 import { isStatusDebugEnabled } from "./util/debug";
 import { saveBlobAs, type SaveFileKind } from "./util/download";
+
+/** Parses #rgb or #rrggbb into plugin colour channels. */
+function hexRgba(hex: string, opacity: number): [number, number, number, number] {
+  const text = hex.trim().replace("#", "");
+  const full = text.length === 3 ? text.split("").map((ch) => ch + ch).join("") : text;
+  const alpha = Math.max(0, Math.min(255, Math.round(opacity * 255)));
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [0, 0, 0, alpha];
+  return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16), alpha];
+}
 import {
   chordFromKeyboardEvent,
   chordFromMouseEvent,
   chordFromWheelEvent,
   findShortcut,
 } from "./input/shortcut-map";
-import { bindPluginPaint } from "./plugins/plugin-bridge";
-import { pluginShortcutFor } from "./plugins/plugin-state";
+import { bindPluginBoard, bindPluginGallery, bindPluginPaint, pluginCall } from "./plugins/plugin-bridge";
+import { bindPluginInput, cancelPluginPointer, setSamplePlugins } from "./plugins/plugin-input";
+import {
+  activePluginTool,
+  clearPluginTool,
+  pluginCommands,
+  pluginSampleIds,
+  pluginExporters,
+  pluginShortcutFor,
+  selectPluginTool,
+} from "./plugins/plugin-state";
 import { runPluginCommand } from "./plugins/plugin-bridge";
 
 /** Tool shortcuts open one rail entry. Other tools stay unbound until the user sets a key. */
@@ -1357,9 +1375,64 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Applies a rail / flyout / library entry: engine params + immediate chrome.
    * Skips colour-pair object recreation, edge-slider reflow, and layer thumbnail work.
    */
+  /** True when a plugin tool currently owns the canvas. */
+  function activePluginToolSelected(): boolean {
+    return activePluginTool.value != null;
+  }
+
+  /** Current board colour and brush, in the plugin sample units. */
+  function boardPluginStyle() {
+    const params = engine.getParams();
+    return {
+      size: params.size,
+      color: hexRgba(params.color, params.opacity ?? 1),
+      color2: hexRgba(params.color2, params.opacity ?? 1),
+      erase: params.tool === "eraser",
+      width,
+      height,
+      name: params.presetId ?? params.tool,
+      opacity: params.opacity ?? 1,
+      tool: params.tool,
+    };
+  }
+
+  /** Gallery reads used while the board is open. */
+  function boardGalleryHooks() {
+    return {
+      folders: () => library.listFolders().map((folder) => ({ id: folder.id, name: folder.name })),
+      documents: (folder?: string | null) => {
+        const folderId = folder || library.getDocument(documentId)?.folderId || "";
+        return library.listDocuments(folderId).map((doc) => ({
+          id: doc.id,
+          title: doc.title,
+          folder: doc.folderId,
+        }));
+      },
+      thumbnail: async (id: string) => {
+        const doc = library.getDocument(id);
+        if (!doc) return [];
+        const url = await library.thumbObjectUrl(doc);
+        if (!url) return [];
+        const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+        URL.revokeObjectURL(url);
+        return Array.from(bytes);
+      },
+      create: async (docWidth: number, docHeight: number, title: string) => {
+        const folderId = library.getDocument(documentId)?.folderId || "";
+        const doc = await library.createDocument({ folderId, title, width: docWidth, height: docHeight });
+        return { id: doc.id, width: doc.width, height: doc.height, title: doc.title };
+      },
+    };
+  }
+
   function applyEntry(entryId: string): void {
     if (document.documentElement.dataset.layoutEdit === "1") return;
     quickShapeEdit?.commit();
+    if (activePluginToolSelected()) {
+      cancelPluginPointer();
+      clearPluginTool();
+      void (engine as { pluginDoc?: (command: object) => Promise<string> }).pluginDoc?.({ op: "strokeCancel" });
+    }
     const entry = findEntry(entryId);
     if (!entry) return;
     activeEntryId = entry.id;
@@ -2213,7 +2286,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   async function exportDocumentFile(format: ExportFormat, currentFrameOnly = false, frame = 1): Promise<void> {
     const stem = currentFrameOnly ? `${exportStem()}-frame-${frame}` : exportStem();
-    const kinds: Record<ExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
+    const kinds: Record<"png" | "jpg" | "hcpcan" | "psd", { fileName: string; kind: SaveFileKind; label: string }> = {
       png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
       jpg: { fileName: `${stem}.jpg`, kind: { description: "JPEG", mime: "image/jpeg", extension: ".jpg" }, label: "JPG" },
       hcpcan: {
@@ -2227,7 +2300,28 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         label: "PSD",
       },
     };
-    const spec = kinds[format];
+    if (format.startsWith("plugin:")) {
+      const [, pluginId, exporterId] = format.split(":");
+      const exported = JSON.parse(
+        await pluginCall({
+          op: "export",
+          pluginId: pluginId ?? "",
+          exporterId: exporterId ?? "",
+          sab: new SharedArrayBuffer(8),
+        }),
+      ) as { ok?: boolean; bytes?: number[]; error?: string };
+      if (!exported.ok) throw new Error(exported.error || "插件导出失败");
+      const extension = pluginExporters().find((item) => item.id === exporterId)?.extensions[0] ?? "bin";
+      const blob = new Blob([new Uint8Array(exported.bytes ?? [])], { type: "application/octet-stream" });
+      const saved = await saveBlobAs(blob, `${stem}.${extension}`, {
+        description: extension.toUpperCase(),
+        mime: "application/octet-stream",
+        extension: `.${extension}`,
+      });
+      if (saved) notify(`已导出 .${extension}`, "success");
+      return;
+    }
+    const spec = kinds[format as "png" | "jpg" | "hcpcan" | "psd"];
     let blob: Blob;
     if (format === "png") {
       blob = await engine.exportComposite();
@@ -2664,7 +2758,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#exportBtn")?.addEventListener("click", () => {
     setStudioMoreOpen(false);
     const snap = animationSnapshot();
-    void openExportFormatDialog(snap?.animation ? { frame: snap.current + 1 } : undefined)
+    const extra = pluginExporters().map((format) => ({
+      id: `plugin:${format.pluginId}:${format.id}` as const,
+      label: format.extensions[0] ? `.${format.extensions[0]}` : format.id,
+      hint: "插件格式",
+    }));
+    void openExportFormatDialog(snap?.animation ? { frame: snap.current + 1 } : undefined, extra)
       .then((choice) => (choice ? exportDocumentFile(choice.format, choice.currentFrameOnly, choice.frame) : undefined))
       .catch((err) => {
         notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
@@ -2955,6 +3054,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   };
   window.addEventListener("hcp-plugin-document", onPluginDocument);
+  bindPluginBoard({
+    style: () => boardPluginStyle(),
+    selectTool: (pluginId, toolId) => selectPluginTool(pluginId, toolId),
+  });
+  bindPluginInput({
+    width,
+    height,
+    pressure: (sample) => sample.pressure ?? 0.5,
+  });
+  bindPluginGallery(boardGalleryHooks());
+  setSamplePlugins([...pluginSampleIds.value]);
 
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKeyUp);
@@ -3072,6 +3182,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     for (const preview of sizePreviews) preview.destroy();
     window.removeEventListener("hcp-plugin-document", onPluginDocument);
     bindPluginPaint(null);
+    bindPluginBoard(null);
+    bindPluginGallery(null);
+    bindPluginInput(null);
+    cancelPluginPointer();
+    clearPluginTool();
     engine.destroy();
   };
 }

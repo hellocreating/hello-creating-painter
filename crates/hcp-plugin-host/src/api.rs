@@ -87,3 +87,55 @@ pub fn enabled_json(plugin_id: &str, command_id: &str) -> String {
     let enabled = HOST.with(|host| host.borrow().command_enabled(plugin_id, command_id));
     serde_json::json!({ "ok": true, "enabled": enabled }).to_string()
 }
+
+/// Lists tools registered by one active plugin.
+pub fn tools_json(id: &str) -> String {
+    let tools = HOST.with(|host| host.borrow().tools(id));
+    serde_json::json!({ "ok": true, "tools": tools }).to_string()
+}
+
+/// Lists importers and exporters registered by one active plugin.
+pub fn formats_json(id: &str) -> String {
+    let formats = HOST.with(|host| host.borrow().formats(id));
+    serde_json::json!({ "ok": true, "formats": formats }).to_string()
+}
+
+/// Delivers one pointer sample to a plugin tool.
+pub fn pointer_json(plugin_id: &str, tool_id: &str, sample_json: &str) -> String {
+    HOST.with(|host| match host.borrow_mut().pointer(plugin_id, tool_id, sample_json) {
+        Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    })
+}
+
+/// Scores one importer. `header_json` is the probe payload.
+pub fn probe_json(plugin_id: &str, importer_id: &str, header_json: &str) -> String {
+    HOST.with(|host| match host.borrow().probe(plugin_id, importer_id, header_json) {
+        Ok(score) => serde_json::json!({ "ok": true, "score": score }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    })
+}
+
+/// Runs one importer. `data_json` is a JSON array of bytes.
+pub fn import_json(plugin_id: &str, importer_id: &str, data_json: &str) -> String {
+    HOST.with(|host| match host.borrow_mut().import_format(plugin_id, importer_id, data_json) {
+        Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    })
+}
+
+/// Runs one exporter and returns the written bytes.
+pub fn export_json(plugin_id: &str, exporter_id: &str) -> String {
+    HOST.with(|host| match host.borrow_mut().export_format(plugin_id, exporter_id) {
+        Ok(bytes) => serde_json::json!({ "ok": true, "bytes": serde_json::from_str::<serde_json::Value>(&bytes).unwrap_or(serde_json::json!([])) }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    })
+}
+
+/// Delivers one stroke-sample batch to a subscribed plugin.
+pub fn samples_json(plugin_id: &str, batch_json: &str) -> String {
+    HOST.with(|host| match host.borrow_mut().deliver_samples(plugin_id, batch_json) {
+        Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    })
+}

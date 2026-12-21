@@ -24,7 +24,7 @@ import {
   onAnimationChange,
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
-import { pluginRails } from "../plugins/plugin-state";
+import { activePluginTool, pluginRails } from "../plugins/plugin-state";
 import { runPluginCommand } from "../plugins/plugin-bridge";
 
 const props = defineProps<{ bridge: BoardBridge }>();
@@ -204,6 +204,11 @@ function shelvedButtonHtml(item: ChromeItem): string {
 /** Highlights the tool button that owns the active entry. */
 function isItemActive(item: ChromeItem): boolean {
   if (item.id === "animation") return frameStripOn.value;
+  const activeTool = activePluginTool.value;
+  if (activeTool) {
+    const rail = pluginRails.value.find((entry) => entry.id === item.id);
+    if (rail?.pluginId === activeTool.pluginId) return true;
+  }
   if (item.kind !== "tool") return false;
   const group = findGroup(item.id);
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));

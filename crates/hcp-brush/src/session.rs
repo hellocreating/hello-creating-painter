@@ -373,6 +373,18 @@ pub struct Session {
     willow_sample: Option<Sample>,
     /// True while `stroke_many` is collecting willow samples for one redraw.
     willow_batch: bool,
+    /// True while a plugin tool has an open host stroke.
+    plugin_stroke_open: bool,
+    /// Diameter used by the open plugin stroke.
+    plugin_diameter: f32,
+    /// Foreground RGBA used by the open plugin stroke.
+    plugin_color: [u8; 4],
+    /// Background RGBA kept for gradient-capable samples.
+    plugin_color2: [u8; 4],
+    /// True when the open plugin stroke erases.
+    plugin_erase: bool,
+    /// Last plugin sample time in milliseconds.
+    plugin_last_ms: f64,
 }
 
 impl Session {
@@ -483,6 +495,12 @@ impl Session {
             willow_path: Vec::new(),
             willow_sample: None,
             willow_batch: false,
+            plugin_stroke_open: false,
+            plugin_diameter: 4.0,
+            plugin_color: [20, 20, 20, 255],
+            plugin_color2: [255, 255, 255, 255],
+            plugin_erase: false,
+            plugin_last_ms: 0.0,
         })
     }
 
@@ -2029,7 +2047,156 @@ impl Session {
                 "active": self.document.active_id(),
             })
             .to_string(),
+            "strokeBegin" => self.plugin_stroke_begin(&command),
+            "strokeAdd" => self.plugin_stroke_add(&command),
+            "strokeEnd" => self.plugin_stroke_end(),
+            "strokeCancel" => self.plugin_stroke_cancel(),
+            "styleSet" => self.plugin_style_set(&command),
+            "color" => json!({
+                "ok": true,
+                "foreground": self.plugin_color,
+                "background": self.plugin_color2,
+            })
+            .to_string(),
+            "brush" => json!({
+                "ok": true,
+                "name": self.stroke.active_preset_id,
+                "size": self.plugin_diameter,
+                "opacity": f32::from(self.plugin_color[3]) / 255.0,
+                "tool": if self.plugin_erase { "eraser" } else { "brush" },
+            })
+            .to_string(),
             _ => fail("bad_command"),
+        }
+    }
+
+    /// Opens one plugin stroke and starts a single undo transaction.
+    fn plugin_stroke_begin(&mut self, command: &Value) -> String {
+        if self.plugin_stroke_open {
+            let _ = self.plugin_stroke_cancel();
+        }
+        self.plugin_style_set(command);
+        self.document.begin_plugin_transaction("插件笔画");
+        self.plugin_stroke_open = true;
+        self.plugin_last_ms = 0.0;
+        json!({ "ok": true }).to_string()
+    }
+
+    /// Adds one plugin sample. Coordinates are document pixels.
+    fn plugin_stroke_add(&mut self, command: &Value) -> String {
+        if !self.plugin_stroke_open {
+            return fail("no_stroke");
+        }
+        let sample = command.get("sample").cloned().unwrap_or(json!({}));
+        let phase = if self.plugin_last_ms == 0.0 { Phase::Begin } else { Phase::Move };
+        let built = self.plugin_sample(phase, &sample);
+        let ok = self.stroke(built);
+        if ok {
+            json!({ "ok": true }).to_string()
+        } else {
+            fail("stroke_failed")
+        }
+    }
+
+    /// Finishes the plugin stroke and keeps it as one undo step.
+    fn plugin_stroke_end(&mut self) -> String {
+        if self.plugin_stroke_open {
+            let sample = Sample {
+                phase: Phase::End,
+                x: self.last.map(|point| point.0).unwrap_or(0.0),
+                y: self.last.map(|point| point.1).unwrap_or(0.0),
+                pressure: 0.0,
+                diameter: self.plugin_diameter,
+                color: self.plugin_color,
+                color2: self.plugin_color2,
+                erase: self.plugin_erase,
+                tool: if self.plugin_erase { Tool::Eraser } else { Tool::Brush },
+                filled: false,
+                dtime: 0.016,
+                xtilt: 0.0,
+                ytilt: 0.0,
+            };
+            let _ = self.stroke(sample);
+            self.document.commit_plugin_transaction();
+            self.plugin_stroke_open = false;
+        }
+        json!({ "ok": true }).to_string()
+    }
+
+    /// Rolls the open plugin stroke back.
+    fn plugin_stroke_cancel(&mut self) -> String {
+        if self.plugin_stroke_open {
+            let sample = Sample {
+                phase: Phase::Cancel,
+                x: 0.0,
+                y: 0.0,
+                pressure: 0.0,
+                diameter: self.plugin_diameter,
+                color: self.plugin_color,
+                color2: self.plugin_color2,
+                erase: self.plugin_erase,
+                tool: Tool::Brush,
+                filled: false,
+                dtime: 0.0,
+                xtilt: 0.0,
+                ytilt: 0.0,
+            };
+            let _ = self.stroke(sample);
+            self.document.rollback_plugin_transaction();
+            self.plugin_stroke_open = false;
+        }
+        json!({ "ok": true }).to_string()
+    }
+
+    /// Remembers the brush the plugin stroke should use.
+    fn plugin_style_set(&mut self, command: &Value) -> String {
+        if let Some(size) = command.get("size").and_then(Value::as_f64) {
+            self.plugin_diameter = size as f32;
+        }
+        if command.get("color").is_some() {
+            self.plugin_color = parse_rgba_field(command.get("color"));
+        }
+        if command.get("color2").is_some() {
+            self.plugin_color2 = parse_rgba_field(command.get("color2"));
+        }
+        if let Some(erase) = command.get("erase").and_then(Value::as_bool) {
+            self.plugin_erase = erase;
+        }
+        json!({ "ok": true }).to_string()
+    }
+
+    /// Builds one engine sample from a plugin pointer sample in document pixels.
+    fn plugin_sample(&mut self, phase: Phase, sample: &Value) -> Sample {
+        let width = self.document.width().max(1) as f32;
+        let height = self.document.height().max(1) as f32;
+        let x = sample.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32 / width;
+        let y = sample.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32 / height;
+        let pressure = sample
+            .get("pressure")
+            .and_then(Value::as_f64)
+            .map(|value| value as f32)
+            .unwrap_or(0.5);
+        let time = sample.get("time").and_then(Value::as_f64).unwrap_or(self.plugin_last_ms + 16.0);
+        let dtime = if self.plugin_last_ms <= 0.0 {
+            5.001
+        } else {
+            ((time - self.plugin_last_ms) / 1000.0).max(0.0001)
+        };
+        self.plugin_last_ms = time;
+        Sample {
+            phase,
+            x,
+            y,
+            pressure,
+            diameter: self.plugin_diameter,
+            color: self.plugin_color,
+            color2: self.plugin_color2,
+            erase: self.plugin_erase || sample.get("eraser").and_then(Value::as_bool).unwrap_or(false),
+            tool: if self.plugin_erase { Tool::Eraser } else { Tool::Brush },
+            filled: false,
+            dtime,
+            xtilt: sample.get("tilt_x").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            ytilt: sample.get("tilt_y").and_then(Value::as_f64).unwrap_or(0.0) as f32,
         }
     }
 

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Runs plugin inspect, activation, and commands off the painting thread.
- * A command waits on the main thread for document edits and dialogs.
+ * Runs plugin inspect, activation, commands, tools, formats, and samples off the painting thread.
+ * Calls that touch the document wait on the main thread for document edits and dialogs.
  */
 
 import init, {
@@ -12,9 +12,16 @@ import init, {
   plugin_command_enabled,
   plugin_commands,
   plugin_deactivate,
+  plugin_export,
+  plugin_formats,
+  plugin_import,
   plugin_inspect,
+  plugin_pointer,
+  plugin_probe,
   plugin_rails,
   plugin_run,
+  plugin_samples,
+  plugin_tools,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 
 export type PluginWorkerRequest =
@@ -24,8 +31,15 @@ export type PluginWorkerRequest =
   | { id: number; op: "deactivate"; pluginId: string }
   | { id: number; op: "commands"; pluginId: string }
   | { id: number; op: "rails"; pluginId: string }
+  | { id: number; op: "tools"; pluginId: string }
+  | { id: number; op: "formats"; pluginId: string }
   | { id: number; op: "enabled"; pluginId: string; commandId: string }
-  | { id: number; op: "run"; pluginId: string; commandId: string; sab: SharedArrayBuffer };
+  | { id: number; op: "run"; pluginId: string; commandId: string; sab: SharedArrayBuffer }
+  | { id: number; op: "pointer"; pluginId: string; toolId: string; sample: string; sab: SharedArrayBuffer }
+  | { id: number; op: "probe"; pluginId: string; importerId: string; header: string; sab: SharedArrayBuffer }
+  | { id: number; op: "import"; pluginId: string; importerId: string; data: string; sab: SharedArrayBuffer }
+  | { id: number; op: "export"; pluginId: string; exporterId: string; sab: SharedArrayBuffer }
+  | { id: number; op: "samples"; pluginId: string; batch: string; sab: SharedArrayBuffer };
 
 export type PluginWorkerResponse = { id: number; ok: true; json: string } | { id: number; ok: false; error: string };
 
@@ -86,13 +100,24 @@ async function handle(msg: PluginWorkerRequest): Promise<PluginWorkerResponse> {
     if (msg.op === "deactivate") return { id: msg.id, ok: true, json: plugin_deactivate(msg.pluginId) };
     if (msg.op === "commands") return { id: msg.id, ok: true, json: plugin_commands(msg.pluginId) };
     if (msg.op === "rails") return { id: msg.id, ok: true, json: plugin_rails(msg.pluginId) };
+    if (msg.op === "tools") return { id: msg.id, ok: true, json: plugin_tools(msg.pluginId) };
+    if (msg.op === "formats") return { id: msg.id, ok: true, json: plugin_formats(msg.pluginId) };
     if (msg.op === "enabled") {
       return { id: msg.id, ok: true, json: plugin_command_enabled(msg.pluginId, msg.commandId) };
     }
-    activeSab = msg.sab;
-    const json = plugin_run(msg.pluginId, msg.commandId);
-    activeSab = null;
-    return { id: msg.id, ok: true, json };
+    if (msg.op === "run" || msg.op === "pointer" || msg.op === "probe" || msg.op === "import" || msg.op === "export" || msg.op === "samples") {
+      activeSab = msg.sab;
+      let json = "{\"ok\":false}";
+      if (msg.op === "run") json = plugin_run(msg.pluginId, msg.commandId);
+      else if (msg.op === "pointer") json = plugin_pointer(msg.pluginId, msg.toolId, msg.sample);
+      else if (msg.op === "probe") json = plugin_probe(msg.pluginId, msg.importerId, msg.header);
+      else if (msg.op === "import") json = plugin_import(msg.pluginId, msg.importerId, msg.data);
+      else if (msg.op === "export") json = plugin_export(msg.pluginId, msg.exporterId);
+      else json = plugin_samples(msg.pluginId, msg.batch);
+      activeSab = null;
+      return { id: msg.id, ok: true, json };
+    }
+    return { id: 0, ok: false, error: "未知的插件请求" };
   } catch (error) {
     activeSab = null;
     return { id: msg.id, ok: false, error: error instanceof Error ? error.message : String(error) };

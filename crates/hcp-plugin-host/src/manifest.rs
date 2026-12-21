@@ -81,11 +81,14 @@ pub struct Contribution {
     /// Command a rail button runs. Other contribution kinds leave this empty.
     #[serde(default)]
     pub command: String,
+    /// File extensions claimed by a format. Other contribution kinds leave this empty.
+    #[serde(default)]
+    pub extensions: Vec<String>,
 }
 
 /// Parses and checks one manifest. Does not touch plugin source.
 pub fn inspect_manifest(raw: &str) -> Result<Manifest, HostError> {
-    let manifest: Manifest = serde_json::from_str(raw).map_err(|_| HostError::new("plugin.json 无法解析"))?;
+    let mut manifest: Manifest = serde_json::from_str(raw).map_err(|_| HostError::new("plugin.json 无法解析"))?;
     if manifest.schema_version != 1 {
         return Err(HostError::new("不支持的清单版本"));
     }
@@ -117,6 +120,19 @@ pub fn inspect_manifest(raw: &str) -> Result<Manifest, HostError> {
         if !known_permission(permission) {
             return Err(HostError::new(format!("未知权限：{permission}")));
         }
+        if let Some(host) = permission.strip_prefix("network:") {
+            if !valid_network_host(host) {
+                return Err(HostError::new("network 权限必须是主机名"));
+            }
+        }
+    }
+    check_contributions(&manifest)?;
+    for format in &mut manifest.contributes.formats {
+        format.extensions = format
+            .extensions
+            .iter()
+            .map(|extension| normalize_extension(extension))
+            .collect();
     }
     let command_ids: std::collections::BTreeSet<&str> = manifest
         .contributes
@@ -204,6 +220,52 @@ fn valid_class_name(name: &str) -> bool {
         return false;
     };
     (first.is_ascii_alphabetic() || first == '_') && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Tools and formats must have ids. Format extensions cannot steal built-in types.
+fn check_contributions(manifest: &Manifest) -> Result<(), HostError> {
+    for tool in &manifest.contributes.tools {
+        if tool.id.trim().is_empty() || tool.title.trim().is_empty() {
+            return Err(HostError::new("工具缺少 id 或标题"));
+        }
+    }
+    for format in &manifest.contributes.formats {
+        if format.id.trim().is_empty() || format.title.trim().is_empty() {
+            return Err(HostError::new("格式缺少 id 或标题"));
+        }
+        if format.extensions.is_empty() {
+            return Err(HostError::new("格式缺少扩展名"));
+        }
+        for extension in &format.extensions {
+            let ext = normalize_extension(extension);
+            if ext.is_empty() || reserved_extension(&ext) {
+                return Err(HostError::new("格式扩展名不能覆盖已有格式"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Lowercases an extension and drops a leading dot.
+pub fn normalize_extension(extension: &str) -> String {
+    extension.trim().trim_start_matches('.').to_ascii_lowercase()
+}
+
+/// Built-in open and export suffixes plugins may not claim.
+fn reserved_extension(extension: &str) -> bool {
+    matches!(extension, "hcpcan" | "psd" | "png" | "jpeg" | "jpg" | "webp")
+}
+
+/// `network:` may name one host. Paths and wildcards are rejected.
+fn valid_network_host(host: &str) -> bool {
+    if host.is_empty() || host.contains('/') || host.contains('*') || host.contains(':') || host.contains(' ') {
+        return false;
+    }
+    host.chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-')
+        && host.contains('.')
+        && !host.starts_with('.')
+        && !host.ends_with('.')
 }
 
 fn known_permission(permission: &str) -> bool {

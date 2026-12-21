@@ -38,6 +38,7 @@ import {
   core_frame_rect,
   core_frame_thumb,
   core_layer,
+  core_plugin_doc,
   core_layer_rgba,
   core_layer_thumb,
   core_load_rgba,
@@ -1327,10 +1328,56 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Reloads the layer list and canvas after a plugin command changed the document. */
   async refreshAfterPlugin(): Promise<void> {
-    if (!this.remote) return;
+    if (!this.remote) {
+      this.present();
+      return;
+    }
     await this.refreshLayerCache();
     await this.pullFrame(true);
     await this.refreshUndoLabel();
+  }
+
+  /**
+   * Runs one plugin document command, including plugin stroke begin, add, end, and cancel.
+   * Returns the session JSON.
+   */
+  async pluginDoc(command: object): Promise<string> {
+    const payload = JSON.stringify(command);
+    if (this.remote) {
+      return String(await this.post({ op: "pluginDoc", command: payload }));
+    }
+    return core_plugin_doc(payload);
+  }
+
+  /** Starts a plugin stroke with the current brush colour, size, and eraser flag. */
+  async beginPluginStroke(): Promise<void> {
+    const [red, green, blue, alpha] = this.rgba();
+    const [red2, green2, blue2, alpha2] = this.rgba2();
+    await this.pluginDoc({
+      op: "strokeBegin",
+      size: this.params.size,
+      color: [red, green, blue, alpha],
+      color2: [red2, green2, blue2, alpha2],
+      erase: this.params.tool === "eraser",
+    });
+  }
+
+  /** Adds one plugin sample in document pixels. */
+  async addPluginStroke(sample: Record<string, unknown>): Promise<void> {
+    await this.pluginDoc({ op: "strokeAdd", sample });
+    await this.refreshAfterPlugin();
+  }
+
+  /** Finishes the open plugin stroke as one undo step. */
+  async endPluginStroke(): Promise<void> {
+    await this.pluginDoc({ op: "strokeEnd" });
+    await this.refreshAfterPlugin();
+  }
+
+  /** Rolls back the open plugin stroke. */
+  async cancelPluginStroke(): Promise<void> {
+    await this.pluginDoc({ op: "strokeCancel" });
+    await this.refreshAfterPlugin();
   }
 
   /**

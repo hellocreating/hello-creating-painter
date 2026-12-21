@@ -1040,6 +1040,53 @@ mod bind {
         hcp_plugin_host::enabled_json(plugin_id, command_id)
     }
 
+    /// Lists tools registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_tools(id: &str) -> String {
+        hcp_plugin_host::tools_json(id)
+    }
+
+    /// Lists importers and exporters registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_formats(id: &str) -> String {
+        hcp_plugin_host::formats_json(id)
+    }
+
+    /// Delivers one pointer sample to a plugin tool.
+    #[wasm_bindgen]
+    pub fn plugin_pointer(plugin_id: &str, tool_id: &str, sample_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::pointer_json(plugin_id, tool_id, sample_json)
+    }
+
+    /// Scores one importer against a file header.
+    #[wasm_bindgen]
+    pub fn plugin_probe(plugin_id: &str, importer_id: &str, header_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::probe_json(plugin_id, importer_id, header_json)
+    }
+
+    /// Runs one importer. `data_json` is a JSON array of bytes.
+    #[wasm_bindgen]
+    pub fn plugin_import(plugin_id: &str, importer_id: &str, data_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::import_json(plugin_id, importer_id, data_json)
+    }
+
+    /// Runs one exporter and returns the written bytes.
+    #[wasm_bindgen]
+    pub fn plugin_export(plugin_id: &str, exporter_id: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::export_json(plugin_id, exporter_id)
+    }
+
+    /// Delivers one stroke-sample batch. The caller does not wait on the painting thread.
+    #[wasm_bindgen]
+    pub fn plugin_samples(plugin_id: &str, batch_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::samples_json(plugin_id, batch_json)
+    }
+
     /// Forwards one shell request to the worker script that installed `__hcpPluginShell`.
     fn wasm_plugin_shell(request: &str) -> String {
         hcp_plugin_shell(request)

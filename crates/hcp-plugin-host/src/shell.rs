@@ -16,15 +16,29 @@ pub type ShellFn = fn(&str) -> String;
 thread_local! {
     static SHELL: RefCell<Option<ShellFn>> = const { RefCell::new(None) };
     static MEMORY: RefCell<MemoryShell> = RefCell::new(MemoryShell::new());
+    static FORMAT_BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Sends one shell request. Without an installed shell, the memory shell answers.
+/// `format.bytes` is answered here so both the memory shell and the web shell see the same stream.
 pub fn call_shell(request: &str) -> String {
+    if let Ok(value) = serde_json::from_str::<Value>(request) {
+        if value.get("op").and_then(Value::as_str) == Some("format.bytes") {
+            let bytes = FORMAT_BYTES.with(|slot| slot.borrow().clone());
+            return ok(json!({ "bytes": bytes }));
+        }
+    }
     let installed = SHELL.with(|slot| *slot.borrow());
     if let Some(shell) = installed {
         return shell(request);
     }
     MEMORY.with(|shell| shell.borrow_mut().handle(request))
+}
+
+/// Stores the bytes the next importer will read.
+pub fn set_format_bytes_json(data_json: &str) {
+    let bytes: Vec<u8> = serde_json::from_str(data_json).unwrap_or_default();
+    FORMAT_BYTES.with(|slot| *slot.borrow_mut() = bytes);
 }
 
 /// Installs the shell used by the current thread. `None` restores the memory shell.
@@ -35,6 +49,7 @@ pub fn set_shell(shell: Option<ShellFn>) {
 /// Clears the memory document. Tests call this before activating a plugin.
 pub fn reset_memory_shell() {
     MEMORY.with(|shell| *shell.borrow_mut() = MemoryShell::new());
+    FORMAT_BYTES.with(|slot| slot.borrow_mut().clear());
 }
 
 /// Layer count currently held by the memory shell.
@@ -47,6 +62,21 @@ pub fn memory_undo_depth() -> usize {
     MEMORY.with(|shell| shell.borrow().undo.len())
 }
 
+/// Tool id selected by the memory shell, if any.
+pub fn memory_selected_tool() -> String {
+    MEMORY.with(|shell| shell.borrow().selected_tool.clone())
+}
+
+/// Samples accepted by the open or last plugin stroke.
+pub fn memory_stroke_samples() -> usize {
+    MEMORY.with(|shell| shell.borrow().stroke_samples)
+}
+
+/// Documents created by importers in the memory shell.
+pub fn memory_created_docs() -> usize {
+    MEMORY.with(|shell| shell.borrow().created_docs)
+}
+
 struct MemoryShell {
     layers: Vec<String>,
     undo: Vec<Vec<String>>,
@@ -57,6 +87,11 @@ struct MemoryShell {
     plugin_data: BTreeMap<String, Value>,
     next_id: u32,
     dialog_ok: bool,
+    selected_tool: String,
+    stroke_open: bool,
+    stroke_samples: usize,
+    created_docs: usize,
+    audio_next: u32,
 }
 
 impl MemoryShell {
@@ -71,6 +106,11 @@ impl MemoryShell {
             plugin_data: BTreeMap::new(),
             next_id: 2,
             dialog_ok: true,
+            selected_tool: String::new(),
+            stroke_open: false,
+            stroke_samples: 0,
+            created_docs: 0,
+            audio_next: 1,
         }
     }
 
@@ -177,6 +217,88 @@ impl MemoryShell {
                 self.plugin_data.insert(plugin, data);
                 ok(json!({}))
             }
+            "tool.select" => {
+                self.selected_tool = value.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                ok(json!({}))
+            }
+            "stroke.begin" => {
+                self.stroke_open = true;
+                self.stroke_samples = 0;
+                if self.txn_depth == 0 {
+                    self.txn = Some(self.layers.clone());
+                    self.txn_depth = 1;
+                }
+                ok(json!({}))
+            }
+            "stroke.add" => {
+                if !self.stroke_open {
+                    return err("没有打开的笔画");
+                }
+                self.stroke_samples += 1;
+                ok(json!({}))
+            }
+            "stroke.end" => {
+                if self.stroke_open {
+                    self.stroke_open = false;
+                    if self.txn_depth > 0 {
+                        self.txn_depth = 0;
+                        if let Some(before) = self.txn.take() {
+                            self.undo.push(before);
+                            self.redo.clear();
+                        }
+                    }
+                }
+                ok(json!({}))
+            }
+            "stroke.cancel" => {
+                self.stroke_open = false;
+                self.stroke_samples = 0;
+                if let Some(before) = self.txn.take() {
+                    self.layers = before;
+                }
+                self.txn_depth = 0;
+                ok(json!({}))
+            }
+            "color.get" => ok(json!({
+                "foreground": [0, 0, 0, 255],
+                "background": [255, 255, 255, 255],
+            })),
+            "brush.get" => ok(json!({
+                "name": "pencil",
+                "size": 4,
+                "opacity": 1,
+                "tool": "brush",
+            })),
+            "documents.create" => {
+                self.created_docs += 1;
+                ok(json!({
+                    "id": format!("doc-{}", self.created_docs),
+                    "width": value.get("width").cloned().unwrap_or(json!(8)),
+                    "height": value.get("height").cloned().unwrap_or(json!(8)),
+                    "title": value.get("title").cloned().unwrap_or(json!("")),
+                }))
+            }
+            "gallery.folders" => ok(json!({
+                "folders": [{ "id": "folder-1", "name": "Works" }],
+            })),
+            "gallery.documents" => ok(json!({
+                "documents": [{ "id": "doc-1", "title": "Sketch", "folder": "folder-1" }],
+            })),
+            "gallery.thumbnail" => ok(json!({ "bytes": [137, 80, 78, 71] })),
+            "net.fetch" => {
+                let url = value.get("url").and_then(Value::as_str).unwrap_or("");
+                if !url.starts_with("https://") {
+                    return ok(json!({ "unsupported": true }));
+                }
+                ok(json!({ "status": 200, "body": [111, 107], "text": "ok" }))
+            }
+            "audio.open" => {
+                let id = format!("audio-{}", self.audio_next);
+                self.audio_next += 1;
+                ok(json!({ "id": id, "sampleRate": 48000, "channels": 1 }))
+            }
+            "audio.write" | "audio.close" => ok(json!({})),
+            "audio.read" => ok(json!({ "pcm": [] })),
             _ => err("宿主不支持这项操作"),
         }
     }

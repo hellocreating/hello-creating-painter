@@ -8,7 +8,7 @@
 
 import { openDialog } from "../ui/dialog";
 
-export type ExportFormat = "png" | "jpg" | "hcpcan" | "psd";
+export type ExportFormat = "png" | "jpg" | "hcpcan" | "psd" | `plugin:${string}`;
 
 export type ExportChoice = {
   format: ExportFormat;
@@ -29,8 +29,12 @@ const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
  * Animation documents can limit PNG and JPG to the selected frame.
  * Resolves with the choice, or null when the dialog is cancelled.
  */
-export function openExportFormatDialog(animation?: { frame: number }): Promise<ExportChoice | null> {
+export function openExportFormatDialog(
+  animation?: { frame: number },
+  extraFormats: { id: ExportFormat; label: string; hint: string }[] = [],
+): Promise<ExportChoice | null> {
   let format: ExportFormat = "png";
+  const formats = [...FORMATS, ...extraFormats];
   let currentFrameOnly = Boolean(animation);
   const body = document.createElement("div");
   body.className = "ui-dialog-field";
@@ -42,7 +46,7 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
 
   const hint = document.createElement("p");
   hint.className = "timelapse-preview";
-  hint.textContent = FORMATS[0]!.hint;
+  hint.textContent = formats[0]!.hint;
 
   const frameRow = document.createElement("label");
   frameRow.className = "timelapse-radio";
@@ -61,7 +65,7 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
     currentFrameOnly = Boolean(animation) && still && frameInput.checked;
   }
 
-  for (const info of FORMATS) {
+  for (const info of formats) {
     const label = document.createElement("label");
     label.className = "timelapse-radio";
     const input = document.createElement("input");

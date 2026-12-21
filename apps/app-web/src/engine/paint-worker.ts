@@ -382,6 +382,7 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       case "layer":
         return { id: msg.id, ok: true, result: core_layer(msg.command) };
       case "pluginDoc":
+        // Plugin transactions, plugin data, and plugin stroke begin/add/end/cancel.
         return { id: msg.id, ok: true, result: core_plugin_doc(msg.command) };
       case "animation":
         return { id: msg.id, ok: true, result: core_animation(msg.command) };

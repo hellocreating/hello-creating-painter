@@ -9,15 +9,55 @@
 
 import wasmUrl from "../../../../packages/gallery/src/wasm/hcp_wasm_bg.wasm?url";
 import { notify } from "../ui/feedback";
+import { closeAllPluginAudio, closePluginAudio, openPluginAudio, readPluginAudio, writePluginAudio } from "./plugin-audio";
 import { showPluginDialog } from "./plugin-ui";
 import type { PluginWorkerRequest, PluginWorkerResponse } from "./plugin-worker";
 
 type PaintRequest = (body: object) => Promise<unknown>;
 let paintRequest: PaintRequest | null = null;
 
+/** Brush and colour the open board is using. */
+export type PluginBoardStyle = {
+  size: number;
+  color: [number, number, number, number];
+  color2: [number, number, number, number];
+  erase: boolean;
+  width: number;
+  height: number;
+  name: string;
+  opacity: number;
+  tool: string;
+};
+
+type PluginBoardHooks = {
+  style: () => PluginBoardStyle;
+  selectTool: (pluginId: string, toolId: string) => void;
+};
+
+type PluginGalleryHooks = {
+  folders: () => { id: string; name: string }[];
+  documents: (folder?: string | null) => { id: string; title: string; folder: string }[];
+  thumbnail: (documentId: string) => Promise<number[]>;
+  create: (width: number, height: number, title: string) => Promise<{ id: string; width: number; height: number; title: string }>;
+};
+
+let boardHooks: PluginBoardHooks | null = null;
+let galleryHooks: PluginGalleryHooks | null = null;
+
 /** Lets the plugin shell reach the painting worker. */
 export function bindPluginPaint(request: PaintRequest | null): void {
   paintRequest = request;
+}
+
+/** Lets the plugin shell read the open board and select a plugin tool. */
+export function bindPluginBoard(hooks: PluginBoardHooks | null): void {
+  boardHooks = hooks;
+  if (!hooks) closeAllPluginAudio();
+}
+
+/** Lets the plugin shell read the gallery and create imported documents. */
+export function bindPluginGallery(hooks: PluginGalleryHooks | null): void {
+  galleryHooks = hooks;
 }
 
 /** Sends one painting-worker request for a plugin document operation. */
@@ -32,13 +72,17 @@ type Pending = {
 };
 
 const SAB_HEADER = 16;
-const SAB_BYTES = 1_000_000;
+const SAB_BYTES = 8_000_000;
+
+const SHELL_OPS = new Set(["run", "pointer", "probe", "import", "export", "samples"]);
 
 let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Map<number, Pending>();
 let starting: Promise<void> | null = null;
 let commandSab: SharedArrayBuffer | null = null;
+/** One shell call at a time so a later call cannot replace the waiting buffer. */
+let shellChain: Promise<void> = Promise.resolve();
 
 /** Starts the plugin worker once. */
 export function startPluginWorker(): Promise<void> {
@@ -64,17 +108,29 @@ export function startPluginWorker(): Promise<void> {
   return starting;
 }
 
-/** Sends one request and waits for the worker JSON. */
+/** Sends one request and waits for the worker JSON. Shell calls stay ordered. */
 export async function pluginCall(
   request: PluginWorkerRequest extends infer Req ? (Req extends { id: number } ? Omit<Req, "id"> : never) : never,
 ): Promise<string> {
   await startPluginWorker();
   const id = nextId++;
-  if (request.op === "run") {
+  if (!SHELL_OPS.has(request.op)) {
+    return call({ ...request, id } as PluginWorkerRequest);
+  }
+  const run = shellChain.then(() => {
     commandSab = new SharedArrayBuffer(SAB_HEADER + SAB_BYTES);
     return call({ ...request, id, sab: commandSab } as PluginWorkerRequest);
-  }
-  return call({ ...request, id } as PluginWorkerRequest);
+  });
+  shellChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/** Sends stroke samples and returns without waiting for the plugin. */
+export function pluginSamplesSoon(pluginId: string, batch: string): void {
+  void pluginCall({ op: "samples", pluginId, batch, sab: new SharedArrayBuffer(8) }).catch(() => undefined);
 }
 
 /** Runs one enabled plugin command and tells the board to redraw. */
@@ -128,6 +184,15 @@ async function serveShell(raw: string): Promise<string> {
     id?: string;
     tree?: unknown;
     text?: string;
+    sample?: Record<string, unknown>;
+    width?: number;
+    height?: number;
+    folder?: string | null;
+    maxSize?: number;
+    url?: string;
+    output?: boolean;
+    input?: boolean;
+    pcm?: number[];
   };
   const op = request.op ?? "";
   if (op === "preferences.get") {
@@ -163,13 +228,85 @@ async function serveShell(raw: string): Promise<string> {
   if (op === "edit.cut" || op === "edit.copy" || op === "edit.paste") {
     return JSON.stringify({ ok: true });
   }
+  if (op === "tool.select") {
+    boardHooks?.selectTool(request.plugin ?? "", request.id ?? "");
+    return JSON.stringify({ ok: true });
+  }
+  if (op === "color.get") {
+    const style = boardHooks?.style();
+    return JSON.stringify({
+      ok: true,
+      foreground: style?.color ?? [0, 0, 0, 255],
+      background: style?.color2 ?? [255, 255, 255, 255],
+    });
+  }
+  if (op === "brush.get") {
+    const style = boardHooks?.style();
+    return JSON.stringify({
+      ok: true,
+      name: style?.name ?? "",
+      size: style?.size ?? 4,
+      opacity: style?.opacity ?? 1,
+      tool: style?.tool ?? "brush",
+    });
+  }
+  if (op === "gallery.folders") {
+    if (!galleryHooks) return JSON.stringify({ ok: false, error: "图库还没打开" });
+    return JSON.stringify({ ok: true, folders: galleryHooks.folders() });
+  }
+  if (op === "gallery.documents") {
+    if (!galleryHooks) return JSON.stringify({ ok: false, error: "图库还没打开" });
+    return JSON.stringify({ ok: true, documents: galleryHooks.documents(request.folder) });
+  }
+  if (op === "gallery.thumbnail") {
+    if (!galleryHooks) return JSON.stringify({ ok: false, error: "图库还没打开" });
+    const bytes = await galleryHooks.thumbnail(request.id ?? "");
+    return JSON.stringify({ ok: true, bytes });
+  }
+  if (op === "documents.create") {
+    if (!galleryHooks) return JSON.stringify({ ok: false, error: "图库还没打开" });
+    const created = await galleryHooks.create(request.width ?? 8, request.height ?? 8, request.title ?? "");
+    return JSON.stringify({ ok: true, ...created });
+  }
+  if (op === "net.fetch") {
+    return fetchPluginUrl(request.url ?? "");
+  }
+  if (op === "audio.open") {
+    return JSON.stringify(await openPluginAudio(request.output !== false, Boolean(request.input)));
+  }
+  if (op === "audio.write") {
+    return JSON.stringify(writePluginAudio(request.id ?? "", request.pcm ?? []));
+  }
+  if (op === "audio.read") {
+    return JSON.stringify(readPluginAudio(request.id ?? ""));
+  }
+  if (op === "audio.close") {
+    return JSON.stringify(closePluginAudio(request.id ?? ""));
+  }
   return serveDocument(op, request);
+}
+
+/** Fetches one HTTPS URL. A browser block becomes Unsupported. */
+async function fetchPluginUrl(url: string): Promise<string> {
+  if (!url.startsWith("https://")) return JSON.stringify({ ok: true, unsupported: true });
+  try {
+    const response = await fetch(url);
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    return JSON.stringify({
+      ok: true,
+      status: response.status,
+      body: Array.from(buffer),
+      text: new TextDecoder().decode(buffer),
+    });
+  } catch {
+    return JSON.stringify({ ok: true, unsupported: true });
+  }
 }
 
 /** Forwards a document operation to the painting worker. */
 async function serveDocument(
   op: string,
-  request: { plugin?: string; data?: unknown; title?: string; name?: string; id?: string },
+  request: { plugin?: string; data?: unknown; title?: string; name?: string; id?: string; sample?: Record<string, unknown> },
 ): Promise<string> {
   if (op === "transaction.begin") {
     await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "begin", title: request.title ?? "插件" }) });
@@ -248,6 +385,29 @@ async function serveDocument(
   }
   if (op === "selection.invert") {
     await pluginPaint({ op: "selectionInvert" });
+    return JSON.stringify({ ok: true });
+  }
+  if (op === "stroke.begin" || op === "stroke.add" || op === "stroke.end" || op === "stroke.cancel") {
+    const style = boardHooks?.style();
+    if (op === "stroke.begin" && style) {
+      await pluginPaint({
+        op: "pluginDoc",
+        command: JSON.stringify({
+          op: "strokeBegin",
+          size: style.size,
+          color: style.color,
+          color2: style.color2,
+          erase: style.erase,
+        }),
+      });
+    } else if (op === "stroke.add") {
+      await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "strokeAdd", sample: request.sample ?? {} }) });
+    } else if (op === "stroke.end") {
+      await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "strokeEnd" }) });
+    } else if (op === "stroke.cancel") {
+      await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "strokeCancel" }) });
+    }
+    window.dispatchEvent(new Event("hcp-plugin-document"));
     return JSON.stringify({ ok: true });
   }
   return JSON.stringify({ ok: false, error: "宿主不支持这项操作" });
