@@ -15,7 +15,7 @@ SPDX-License-Identifier: MPL-2.0
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
-import { setScaledDragImage } from "../shell-scale";
+import { setScaledDragImage, shellScale } from "../shell-scale";
 import { entryOfGroup, findGroup, railIconEntryOfGroup, resolveGroupEntryId } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
 import {
@@ -277,8 +277,14 @@ const popoverEl = ref<HTMLElement>();
 const popoverStyle = ref({ left: "0px", top: "0px" });
 /** Ignores outside-close for one gesture after opening (ghost pointerdown / double-fire). */
 let ignoreCloseUntil = 0;
+/** Gap between the shelf popover, the tool rail, and the window edge. */
+const SHELF_GAP = 8;
 
-/** Positions the shelf popover right of its button, clamped to the window. */
+/**
+ * Positions the shelf popover beside the tool rail, clamped to the window.
+ * The rail is wider than the shelf button, so the popover clears the rail edge
+ * and leaves a gap instead of covering the rail.
+ */
 async function placePopover(): Promise<void> {
   // Teleport to <body> can lag one frame behind v-if; retry so we never leave
   // the menu stuck at the default (0,0) corner on a narrow phone viewport.
@@ -290,14 +296,23 @@ async function placePopover(): Promise<void> {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       continue;
     }
+    // Fixed coordinates are pre-scale CSS px; rects and inner size are visual.
+    const inv = 1 / shellScale();
     const rect = anchor.getBoundingClientRect();
     const width = el.offsetWidth || 196;
     const height = el.offsetHeight || 120;
-    let left = rect.right + 8;
-    if (left + width > window.innerWidth - 8) {
-      left = Math.max(8, Math.min(rect.left - width - 8, window.innerWidth - width - 8));
+    const viewW = window.innerWidth * inv;
+    const viewH = window.innerHeight * inv;
+    const dock = document.getElementById("dockLeft")?.getBoundingClientRect();
+    const railOnLeft = !dock || dock.left * inv < viewW / 2;
+    let left = rect.right * inv + SHELF_GAP;
+    if (railOnLeft && dock) left = Math.max(left, dock.right * inv + SHELF_GAP);
+    if (left + width > viewW - SHELF_GAP) {
+      let flipped = rect.left * inv - width - SHELF_GAP;
+      if (!railOnLeft && dock) flipped = Math.min(flipped, dock.left * inv - width - SHELF_GAP);
+      left = Math.max(SHELF_GAP, Math.min(flipped, viewW - width - SHELF_GAP));
     }
-    const top = Math.max(8, Math.min(rect.top, window.innerHeight - height - 8));
+    const top = Math.max(SHELF_GAP, Math.min(rect.top * inv, viewH - height - SHELF_GAP));
     popoverStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
     return;
   }
