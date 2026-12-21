@@ -6154,6 +6154,10 @@ button.canvas-corner {
 .canvas-corner.is-top-left { top: 40px; left: 8px; }
 .canvas-corner.is-bottom-left { bottom: 8px; left: 8px; }
 .canvas-corner.is-bottom-right { bottom: 8px; right: 8px; }
+/* Desktop timeline takes the foot of the center dock; keep bottom shortcuts on the canvas. */
+html[data-chrome="dock"] .canvas-stage-wrap .canvas-corner {
+  z-index: 8;
+}
 
 .canvas-corner.is-empty {
   border-style: dashed;
