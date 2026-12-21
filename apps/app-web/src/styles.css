@@ -4144,6 +4144,11 @@ html[data-debug="1"] .engine-switch {
   color: var(--ui-on-accent);
 }
 
+.popup-slot-choice.is-taken,
+.popup-slot-brush-card.is-taken {
+  opacity: 0.45;
+}
+
 .popup-slot-choice-icon {
   width: 16px;
   height: 16px;

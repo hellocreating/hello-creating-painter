@@ -56,20 +56,25 @@ function isKnownSlot(slot: PopupSlot): boolean {
   return Boolean(group?.entries.some((entry) => entry.id === slot.entryId) && findEntry(slot.entryId));
 }
 
-/** Drops unknown slots and rejects a list outside the allowed count. */
+/** Drops unknown slots, later copies of the same function, and lists outside the allowed count. */
 function sanitizeSlots(raw: unknown): PopupSlot[] | null {
   if (!Array.isArray(raw)) return null;
   const slots: PopupSlot[] = [];
+  const seen = new Set<string>();
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const record = item as { kind?: unknown; groupId?: unknown; entryId?: unknown };
+    let slot: PopupSlot | null = null;
     if (record.kind === "group" && typeof record.groupId === "string") {
-      const slot: PopupSlot = { kind: "group", groupId: record.groupId };
-      if (isKnownSlot(slot)) slots.push(slot);
+      slot = { kind: "group", groupId: record.groupId };
     } else if (record.kind === "entry" && typeof record.entryId === "string") {
-      const slot: PopupSlot = { kind: "entry", entryId: record.entryId };
-      if (isKnownSlot(slot)) slots.push(slot);
+      slot = { kind: "entry", entryId: record.entryId };
     }
+    if (!slot || !isKnownSlot(slot)) continue;
+    const key = popupSlotValue(slot);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    slots.push(slot);
   }
   if (slots.length > POPUP_SLOT_MAX) slots.length = POPUP_SLOT_MAX;
   if (slots.length < POPUP_SLOT_MIN) return null;
@@ -83,7 +88,9 @@ function loadPopupSlots(): PopupSlot[] {
     if (!raw) return defaultPopupSlots();
     const parsed = JSON.parse(raw) as { format?: unknown; version?: unknown; slots?: unknown };
     if (parsed.format !== STORAGE_FORMAT || parsed.version !== STORAGE_VERSION) return defaultPopupSlots();
-    return sanitizeSlots(parsed.slots) ?? defaultPopupSlots();
+    const slots = sanitizeSlots(parsed.slots) ?? defaultPopupSlots();
+    if (Array.isArray(parsed.slots) && parsed.slots.length !== slots.length) savePopupSlots(slots);
+    return slots;
   } catch {
     return defaultPopupSlots();
   }
@@ -119,11 +126,19 @@ export function resetPopupSlots(): void {
   savePopupSlots(next);
 }
 
-/** Replaces one slot when the new content is known and the index exists. */
-export function replacePopupSlot(index: number, slot: PopupSlot): void {
-  if (index < 0 || index >= popupSlots.value.length || !isKnownSlot(slot)) return;
+/** True when another slot already uses this tool group or brush. */
+export function popupSlotTaken(slot: PopupSlot, exceptIndex = -1): boolean {
+  const value = popupSlotValue(slot);
+  return popupSlots.value.some((item, index) => index !== exceptIndex && popupSlotValue(item) === value);
+}
+
+/** Replaces one slot when the new content is known, the index exists, and no other slot already uses it. */
+export function replacePopupSlot(index: number, slot: PopupSlot): boolean {
+  if (index < 0 || index >= popupSlots.value.length || !isKnownSlot(slot)) return false;
+  if (popupSlotTaken(slot, index)) return false;
   const next = popupSlots.value.map((item, itemIndex) => (itemIndex === index ? slot : item));
   setPopupSlots(next);
+  return true;
 }
 
 /** Moves the slot at `from` to `to`, shifting the slots between them. */
@@ -143,10 +158,27 @@ export function removePopupSlot(index: number): void {
   setPopupSlots(popupSlots.value.filter((_, itemIndex) => itemIndex !== index));
 }
 
-/** Appends a brush-group slot when the list is still under the maximum. */
-export function addPopupSlot(): void {
-  if (popupSlots.value.length >= POPUP_SLOT_MAX) return;
-  setPopupSlots([...popupSlots.value, { kind: "group", groupId: "brush" }]);
+/** First tool group or brush that is not already bound to a slot. */
+function firstFreePopupSlot(): PopupSlot | null {
+  const choices = listPopupSlotChoices();
+  for (const tool of choices.tools) {
+    const slot: PopupSlot = { kind: "group", groupId: tool.groupId };
+    if (!popupSlotTaken(slot)) return slot;
+  }
+  for (const brush of choices.brushes) {
+    const slot: PopupSlot = { kind: "entry", entryId: brush.entryId };
+    if (!popupSlotTaken(slot)) return slot;
+  }
+  return null;
+}
+
+/** Appends one unused function when the list is still under the maximum. */
+export function addPopupSlot(): boolean {
+  if (popupSlots.value.length >= POPUP_SLOT_MAX) return false;
+  const slot = firstFreePopupSlot();
+  if (!slot) return false;
+  setPopupSlots([...popupSlots.value, slot]);
+  return true;
 }
 
 /** Tool groups and every current brush, including brushes imported later. */

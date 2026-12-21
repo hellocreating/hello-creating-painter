@@ -17,11 +17,13 @@ import { shellScale } from "../shell-scale";
 import { entryOfGroup, findEntry, findGroup } from "../tools/tool-set";
 import BrushStrokePreview from "../tools/BrushStrokePreview.vue";
 import BrushArcStroke from "../tools/BrushArcStroke.vue";
+import { notify } from "../ui/feedback";
 import {
   POPUP_SLOT_MAX,
   POPUP_SLOT_MIN,
   addPopupSlot,
   listPopupSlotChoices,
+  popupSlotTaken,
   popupSlotValue,
   popupSlots,
   removePopupSlot,
@@ -269,16 +271,27 @@ function onSectorUp(event: PointerEvent): void {
   void openPicker(from);
 }
 
-/** Assigns the chosen tool or brush to the selected sector and closes the picker. */
+/** True when another sector already uses this tool group or brush. */
+function takenByOther(slot: PopupSlot): boolean {
+  return popupSlotTaken(slot, selected.value);
+}
+
+/** Assigns the chosen tool or brush to the selected sector, and refuses a function already on the wheel. */
 function assign(slot: PopupSlot): void {
-  replacePopupSlot(selected.value, slot);
+  if (!replacePopupSlot(selected.value, slot)) {
+    notify("这个功能已经在轮盘上", "info");
+    return;
+  }
   closePicker();
 }
 
-/** Adds a sector and opens its picker so the new slot can be filled. */
+/** Adds a sector bound to an unused function and opens its picker. */
 function onAdd(): void {
   if (popupSlots.value.length >= POPUP_SLOT_MAX) return;
-  addPopupSlot();
+  if (!addPopupSlot()) {
+    notify("没有还能放上轮盘的功能", "info");
+    return;
+  }
   void openPicker(popupSlots.value.length - 1);
 }
 
@@ -343,7 +356,7 @@ onBeforeUnmount(() => {
   <section class="popup-slot-settings">
     <h4 class="shortcut-category">轮盘槽位</h4>
     <p class="settings-section-text">
-      直接在轮盘上改。左键一格，在旁边选择工具或笔刷。把一格拖到另一格上可以换顺序。最多 10 格，从正上方顺时针排列。
+      直接在轮盘上改。左键一格，在旁边选择工具或笔刷。同一工具或同一支笔刷只能占一格。把一格拖到另一格上可以换顺序。最多 10 格，从正上方顺时针排列。
     </p>
     <div class="popup-slot-editor">
       <div
@@ -442,6 +455,7 @@ onBeforeUnmount(() => {
                 'is-on': tool.groupId === 'brush'
                   ? brushSlotSelected()
                   : popupSlotValue(popupSlots[selected]) === `group:${tool.groupId}`,
+                'is-taken': tool.groupId !== 'brush' && takenByOther({ kind: 'group', groupId: tool.groupId }),
               }"
               :aria-haspopup="tool.groupId === 'brush' ? 'menu' : undefined"
               :aria-expanded="tool.groupId === 'brush' ? brushMenuOpen : undefined"
@@ -467,7 +481,10 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="popup-slot-choice"
-            :class="{ 'is-on': popupSlotValue(popupSlots[selected]) === 'group:brush' }"
+            :class="{
+              'is-on': popupSlotValue(popupSlots[selected]) === 'group:brush',
+              'is-taken': takenByOther({ kind: 'group', groupId: 'brush' }),
+            }"
             @click="assign({ kind: 'group', groupId: 'brush' })"
           >
             <span v-html="choiceIcon({ kind: 'group', groupId: 'brush' })"></span>
@@ -478,7 +495,10 @@ onBeforeUnmount(() => {
             :key="brush.entryId"
             type="button"
             class="popup-slot-brush-card"
-            :class="{ 'is-on': popupSlotValue(popupSlots[selected]) === `entry:${brush.entryId}` }"
+            :class="{
+              'is-on': popupSlotValue(popupSlots[selected]) === `entry:${brush.entryId}`,
+              'is-taken': takenByOther({ kind: 'entry', entryId: brush.entryId }),
+            }"
             :aria-label="brush.label"
             @click="assign({ kind: 'entry', entryId: brush.entryId })"
           >
