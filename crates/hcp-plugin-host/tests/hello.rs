@@ -1,0 +1,110 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! Hello activation registers the declared command. Denied calls fail closed.
+
+use std::io::{Cursor, Write};
+
+use hcp_plugin_host::{ActivateRequest, PluginHost};
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
+
+fn zip_dir(dir: &str) -> Vec<u8> {
+    let manifest = std::fs::read_to_string(format!("{dir}/plugin.json")).unwrap();
+    let main = std::fs::read_to_string(format!("{dir}/main.py")).unwrap();
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let options = SimpleFileOptions::default();
+        writer.start_file("plugin.json", options).unwrap();
+        writer.write_all(manifest.as_bytes()).unwrap();
+        writer.start_file("main.py", options).unwrap();
+        writer.write_all(main.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn hello_class_registers_command_and_keeps_instance_state() {
+    let bytes = zip_dir("tests/fixtures/hello");
+    let mut host = PluginHost::new();
+    host.activate(ActivateRequest {
+        bytes: &bytes,
+        granted: &[],
+    })
+    .expect("hello class activates");
+    let commands = host.commands("org.example.hello");
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].id, "org.example.hello.run");
+    host.run_command("org.example.hello", "org.example.hello.run")
+        .unwrap();
+    host.run_command("org.example.hello", "org.example.hello.run")
+        .unwrap();
+    host.check_script(
+        "org.example.hello",
+        "assert plugin.preferences['count'] == 2\n",
+    )
+    .expect("command methods share the main instance");
+}
+
+#[test]
+fn hello_functions_still_activate() {
+    let bytes = zip_dir("tests/fixtures/hello-fn");
+    let mut host = PluginHost::new();
+    host.activate(ActivateRequest {
+        bytes: &bytes,
+        granted: &[],
+    })
+    .expect("function plugin activates");
+    let commands = host.commands("org.example.hellofn");
+    assert_eq!(commands[0].id, "org.example.hellofn.run");
+}
+
+#[test]
+fn denied_call_returns_permission_denied() {
+    let manifest = r#"{
+      "schemaVersion": 1,
+      "id": "org.example.denied",
+      "name": "Denied",
+      "version": "1.0.0",
+      "api": ">=1.0 <2",
+      "runtime": "pyawa",
+      "entry": "main.py",
+      "mainClass": "DeniedPlugin",
+      "permissions": [],
+      "contributes": { "commands": [] }
+    }"#;
+    let main = r#"
+class DeniedPlugin:
+    def activate(self, plugin):
+        app.document
+
+    def deactivate(self, plugin):
+        pass
+"#;
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let options = SimpleFileOptions::default();
+        writer.start_file("plugin.json", options).unwrap();
+        writer.write_all(manifest.as_bytes()).unwrap();
+        writer.start_file("main.py", options).unwrap();
+        writer.write_all(main.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+    let bytes = cursor.into_inner();
+    let mut host = PluginHost::new();
+    let error = host
+        .activate(ActivateRequest {
+            bytes: &bytes,
+            granted: &[],
+        })
+        .expect_err("denied document read must fail");
+    assert!(
+        error.message.contains("PermissionDenied"),
+        "{}",
+        error.message
+    );
+}

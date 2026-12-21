@@ -14,6 +14,10 @@ SPDX-License-Identifier: MPL-2.0
 
 - **[mypaint-brushes](https://github.com/mypaint/mypaint-brushes)** — `classic/pen.myb`, `classic/brush.myb`, `classic/calligraphy.myb`, `classic/charcoal.myb`, and `classic/marker_fat.myb` (`CC0-1.0`, The MyPaint Team), shipped under `crates/hcp-brush/brushes/classic/` with HCP tracking and pressure/feel calibration.
 
+## Plugin runtime
+
+- **[Pyawa](https://github.com/pyawa-lang/pyawa)** — embeddable Python dialect (`MIT OR Apache-2.0`, hyhpdyr and baitang-bt), pinned at `9f16d1753371802a5ced3dbd23cb361b77a69a81` and linked by `crates/hcp-plugin-host`. The bundled `Lib/` standard library is CPython 3.14 material under `PSF-2.0`. JIT stays off.
+
 ## UI icons
 
 - **[Lucide](https://lucide.dev/)** — inline SVG stroke paths embedded in `apps/app-web/src/icons.ts` (`ISC`, Lucide Contributors; portions derived from **[Feather](https://feathericons.com/)**, `MIT`, `Copyright (c) 2013-2023 Cole Bemis`).

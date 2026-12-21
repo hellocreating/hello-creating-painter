@@ -24,6 +24,7 @@ import { attachDialogShell, type DialogShell } from "./dialog-shell";
 import type { BoardBridge } from "../board/board-ui";
 import type { GalleryLibrary } from "@hcp/gallery";
 import GalleryBackgroundSettings from "../gallery/GalleryBackgroundSettings.vue";
+import PluginSettings from "../gallery/PluginSettings.vue";
 import {
   POPUP_PICKER_SHAPES,
   popupShapeLabel,
@@ -51,6 +52,7 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
   }
   list.push({ id: "appearance", label: "外观", icon: "contrast" });
   if (!props.bridge) list.push({ id: "app", label: "应用", icon: "download" });
+  if (!props.bridge) list.push({ id: "plugins", label: "插件", icon: "apps" });
   return list;
 });
 
@@ -176,6 +178,7 @@ onBeforeUnmount(() => {
               <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
             </section>
             <ShortcutSettings v-else-if="active === 'shortcuts'" :bridge="bridge" />
+            <PluginSettings v-else-if="active === 'plugins'" />
             <section v-else-if="active === 'canvas'" class="settings-section">
               <h3 class="settings-section-title">角度吸附</h3>
               <p class="settings-section-text">

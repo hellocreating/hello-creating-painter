@@ -1,0 +1,25 @@
+// SPDX-FileCopyrightText: 2026 baitang_bt
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! Plugin package inspection and the Pyawa host.
+//! Manifest checks never execute plugin code. Activation is a separate step.
+
+mod api;
+mod host;
+mod manifest;
+mod package;
+mod pyawa;
+
+pub use api::{activate_json, commands_json, deactivate_json, inspect_json};
+pub use host::{ActivateRequest, PluginHost, RegisteredCommand};
+pub use manifest::{inspect_manifest, permission_label, HostError, Manifest, HOST_API};
+
+/// Reads one `.hcp-plugin` or `.zip` and returns the checked manifest as JSON.
+/// Does not run `main.py`.
+pub fn inspect_package_json(bytes: &[u8]) -> String {
+    match package::read_package(bytes).and_then(|pkg| inspect_manifest(&pkg.manifest_json).map(|manifest| (pkg, manifest))) {
+        Ok((_, manifest)) => serde_json::json!({ "ok": true, "manifest": manifest }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    }
+}

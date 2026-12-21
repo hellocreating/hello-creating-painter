@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "org.example.hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "api": ">=1.0 <2",
+  "runtime": "pyawa",
+  "entry": "main.py",
+  "mainClass": "HelloPlugin",
+  "permissions": [],
+  "author": "HCP",
+  "description": "Registers one command.",
+  "contributes": {
+    "commands": [{ "id": "org.example.hello.run", "title": "Hello" }]
+  }
+}
