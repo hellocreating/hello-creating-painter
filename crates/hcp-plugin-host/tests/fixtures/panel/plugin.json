@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "org.example.panel",
+  "name": "Panel",
+  "version": "1.0.0",
+  "api": ">=1.0 <2",
+  "runtime": "pyawa",
+  "entry": "main.py",
+  "mainClass": "PanelPlugin",
+  "permissions": ["document.read", "document.write", "ui.panel", "files.read:user-selected"],
+  "contributes": {
+    "commands": [
+      { "id": "org.example.panel.open", "title": "Open panel" },
+      { "id": "org.example.panel.files", "title": "Files" },
+      { "id": "org.example.panel.task", "title": "Task" },
+      { "id": "org.example.panel.layer", "title": "Layer" }
+    ],
+    "panels": [{ "id": "org.example.panel.main", "title": "Panel" }]
+  }
+}

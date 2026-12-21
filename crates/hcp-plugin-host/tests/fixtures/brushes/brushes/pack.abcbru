@@ -1,0 +1,8 @@
+{
+  "format": "abcbru",
+  "version": 1,
+  "name": "Pack",
+  "presets": [
+    { "id": "org.example.brushes.pen", "label": "Pack Pen", "tool": "brush", "presetId": "classic/pen" }
+  ]
+}

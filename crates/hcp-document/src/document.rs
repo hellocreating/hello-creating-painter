@@ -2064,6 +2064,27 @@ impl Document {
         self.set_selection(next, label)
     }
 
+    /// Replaces the selection with one axis-aligned rectangle in document pixels.
+    pub fn select_rect(&mut self, x: i32, y: i32, width: i32, height: i32) -> bool {
+        if self.live.is_some() || width <= 0 || height <= 0 {
+            return false;
+        }
+        let mut mask = vec![0u8; (self.width * self.height) as usize];
+        let x0 = x.max(0) as u32;
+        let y0 = y.max(0) as u32;
+        let x1 = (x + width).clamp(0, self.width as i32) as u32;
+        let y1 = (y + height).clamp(0, self.height as i32) as u32;
+        if x0 >= x1 || y0 >= y1 {
+            return self.set_selection(None, "矩形选区");
+        }
+        for row in y0..y1 {
+            for col in x0..x1 {
+                mask[(row * self.width + col) as usize] = 255;
+            }
+        }
+        self.set_selection(Some(mask), "矩形选区")
+    }
+
     /// Selects the whole canvas. An existing full selection is already this state.
     pub fn select_all(&mut self) -> bool {
         if self.live.is_some() {

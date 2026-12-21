@@ -33,7 +33,20 @@ type Control = {
   max?: number;
   options?: { value?: string; label?: string }[];
   children?: Control[];
+  tone?: string;
 };
+
+/** Draws a control tree into `parent`. Dialogs and panels share this renderer. */
+export function renderPluginTree(tree: unknown, parent: HTMLElement, values: Record<string, unknown>): void {
+  const root = asControl(tree);
+  if (!root) return;
+  renderControl(root, parent, values);
+}
+
+/** Copies current field values out of a rendered control tree. */
+export function readPluginValues(body: HTMLElement, values: Record<string, unknown>): void {
+  readValues(body, values);
+}
 
 /** Shows a control tree and resolves with confirm state plus field values. */
 export async function showPluginDialog(tree: unknown): Promise<{ confirmed: boolean; values: Record<string, unknown> }> {
@@ -42,7 +55,7 @@ export async function showPluginDialog(tree: unknown): Promise<{ confirmed: bool
   const body = document.createElement("div");
   body.className = "plugin-dialog-body";
   const values: Record<string, unknown> = {};
-  renderControl(root, body, values);
+  renderPluginTree(root, body, values);
   const handle = openDialog({
     title: "插件",
     body,
@@ -52,7 +65,7 @@ export async function showPluginDialog(tree: unknown): Promise<{ confirmed: bool
     ],
   });
   const choice = await handle.result;
-  readValues(body, values);
+  readPluginValues(body, values);
   return { confirmed: choice === "ok", values };
 }
 
@@ -84,6 +97,10 @@ function renderControl(control: Control, parent: HTMLElement, values: Record<str
     node.className = type === "button" ? "ui-btn" : "plugin-dialog-label";
     node.textContent = control.text ?? "";
     if (control.id) node.dataset.pluginField = control.id;
+    if (type === "button" && (control as { tone?: string }).tone) {
+      node.dataset.tone = (control as { tone?: string }).tone;
+      if ((control as { tone?: string }).tone === "danger") node.classList.add("is-danger");
+    }
     parent.append(node);
     return;
   }

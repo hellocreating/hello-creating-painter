@@ -116,13 +116,15 @@ import { bindPluginInput, cancelPluginPointer, setSamplePlugins } from "./plugin
 import {
   activePluginTool,
   clearPluginTool,
+  pluginActiveIds,
   pluginCommands,
+  pluginNames,
   pluginSampleIds,
   pluginExporters,
   pluginShortcutFor,
   selectPluginTool,
 } from "./plugins/plugin-state";
-import { runPluginCommand } from "./plugins/plugin-bridge";
+import { bindPluginCommandGate, pluginCommandBefore, pluginEventSoon, runPluginCommand } from "./plugins/plugin-bridge";
 
 /** Tool shortcuts open one rail entry. Other tools stay unbound until the user sets a key. */
 const TOOL_BY_SHORTCUT: Record<string, string> = {
@@ -549,6 +551,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
     autosave.schedule();
     syncHistoryButtons();
+    // Events go to plugins after the edit. Delivery does not wait on the plugin.
+    pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo: false });
+    pluginEventSoon(pluginActiveIds.value, "selection.changed", { id: documentId });
+    pluginEventSoon(pluginActiveIds.value, "layer.activated", { id: engine.activeLayerId() });
     // A stroke does not change the mask. Only the buttons need the new view.
     requestAnimationFrame(() => selectionOverlay?.followView());
   }
@@ -1270,6 +1276,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       return;
     }
     bridge.ui.colorPair = snap;
+    pluginEventSoon(pluginActiveIds.value, "color.foreground", { color: snap.foreground });
+    pluginEventSoon(pluginActiveIds.value, "color.background", { color: snap.background });
   }
 
   /** Pushes fg/bg into the brush engine and schedules a Vue colour sync. */
@@ -1719,13 +1727,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Undo one step (coalesced with same-frame repeats). */
   function performUndo(): void {
-    quickShapeEdit?.commit();
-    queueHistoryStep(-1);
+    void pluginCommandBefore("document.undo", pluginActiveIds.value).then((cancelled) => {
+      if (cancelled) return;
+      quickShapeEdit?.commit();
+      queueHistoryStep(-1);
+    });
   }
 
   /** Redo one step (coalesced with same-frame repeats). */
   function performRedo(): void {
-    queueHistoryStep(1);
+    void pluginCommandBefore("document.redo", pluginActiveIds.value).then((cancelled) => {
+      if (!cancelled) queueHistoryStep(1);
+    });
   }
 
   /**
@@ -2859,6 +2872,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Tool ids come from `TOOL_BY_SHORTCUT`.
    */
   function runShortcut(id: string, clientX: number, clientY: number): void {
+    void pluginCommandBefore(id, pluginActiveIds.value).then((cancelled) => {
+      if (!cancelled) runShortcutNow(id, clientX, clientY);
+    });
+  }
+
+  /** Runs one shortcut after `command.before` subscribers have answered. */
+  function runShortcutNow(id: string, clientX: number, clientY: number): void {
     const toolEntry = TOOL_BY_SHORTCUT[id];
     if (toolEntry) {
       applyEntry(toolEntry);
@@ -2980,7 +3000,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const pluginCommand = pluginShortcutFor(chord);
       if (!pluginCommand || isTextTarget(event.target)) return;
       event.preventDefault();
-      void runPluginCommand(pluginCommand.pluginId, pluginCommand.id);
+      void pluginCommandBefore(pluginCommand.id, pluginActiveIds.value).then((cancelled) => {
+        if (!cancelled) void runPluginCommand(pluginCommand.pluginId, pluginCommand.id);
+      });
       return;
     }
     if (action.kind === "wheel") return;
@@ -3057,7 +3079,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   bindPluginBoard({
     style: () => boardPluginStyle(),
     selectTool: (pluginId, toolId) => selectPluginTool(pluginId, toolId),
+    documentMeta: () => ({
+      id: documentId,
+      title: docTitle,
+      modified: packageDirty,
+      pluginName: (pluginId) => pluginNames.value[pluginId] ?? pluginId,
+    }),
   });
+  bindPluginCommandGate((commandId) => pluginCommandBefore(commandId, pluginActiveIds.value));
+  pluginEventSoon(pluginActiveIds.value, "document.activated", { id: documentId });
   bindPluginInput({
     width,
     height,
@@ -3183,6 +3213,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     window.removeEventListener("hcp-plugin-document", onPluginDocument);
     bindPluginPaint(null);
     bindPluginBoard(null);
+    bindPluginCommandGate(null);
     bindPluginGallery(null);
     bindPluginInput(null);
     cancelPluginPointer();

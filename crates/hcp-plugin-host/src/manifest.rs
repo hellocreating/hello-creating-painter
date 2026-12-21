@@ -85,6 +85,9 @@ pub struct Contribution {
     /// File extensions claimed by a format. Other contribution kinds leave this empty.
     #[serde(default)]
     pub extensions: Vec<String>,
+    /// Package-relative `.abcbru` path for a brush contribution. Other kinds leave this empty.
+    #[serde(default)]
+    pub path: String,
 }
 
 /// Parses and checks one manifest. Does not touch plugin source.
@@ -124,6 +127,14 @@ pub fn inspect_manifest(raw: &str) -> Result<Manifest, HostError> {
         if let Some(host) = permission.strip_prefix("network:") {
             if !valid_network_host(host) {
                 return Err(HostError::new("network 权限必须是主机名"));
+            }
+        }
+        if let Some(scope) = permission
+            .strip_prefix("files.read:")
+            .or_else(|| permission.strip_prefix("files.write:"))
+        {
+            if !matches!(scope, "package" | "plugin-data" | "user-selected") {
+                return Err(HostError::new("文件权限只能是 package、plugin-data 或 user-selected"));
             }
         }
     }
@@ -242,6 +253,20 @@ fn check_contributions(manifest: &Manifest) -> Result<(), HostError> {
             if ext.is_empty() || reserved_extension(&ext) {
                 return Err(HostError::new("格式扩展名不能覆盖已有格式"));
             }
+        }
+    }
+    for panel in &manifest.contributes.panels {
+        if panel.id.trim().is_empty() {
+            return Err(HostError::new("面板缺少 id"));
+        }
+    }
+    for brush in &manifest.contributes.brushes {
+        if brush.id.trim().is_empty() {
+            return Err(HostError::new("笔刷缺少 id"));
+        }
+        check_package_path(&brush.path)?;
+        if !brush.path.ends_with(".abcbru") {
+            return Err(HostError::new("笔刷路径必须是包内的 .abcbru"));
         }
     }
     Ok(())

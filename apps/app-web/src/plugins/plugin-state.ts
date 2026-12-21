@@ -10,7 +10,11 @@
 import { ref } from "vue";
 import { listPlugins } from "@hcp/gallery";
 import { findShortcut, type ShortcutChord } from "../input/shortcut-map";
+import { parseAbcbru } from "@hcp/gallery";
 import { pluginCall } from "./plugin-bridge";
+import { closePluginPanel } from "./plugin-panel";
+import { clearPluginFiles } from "./plugin-files";
+import { findEntry, registerBrushPresets, removeBrushPresets } from "../tools/tool-set";
 
 export type PluginCommandEntry = {
   pluginId: string;
@@ -58,6 +62,12 @@ export const pluginFormats = ref<PluginFormatEntry[]>([]);
 export const pluginSampleIds = ref<string[]>([]);
 /** Plugin tool the canvas is currently sending pointers to. */
 export const activePluginTool = ref<{ pluginId: string; toolId: string } | null>(null);
+/** Enabled plugin ids, used for event delivery. */
+export const pluginActiveIds = ref<string[]>([]);
+/** Display names for panel titles. */
+export const pluginNames = ref<Record<string, string>>({});
+
+const pluginBrushIds = new Map<string, string[]>();
 
 /** Selects one plugin tool. Built-in tools clear this through `clearPluginTool`. */
 export function selectPluginTool(pluginId: string, toolId: string): void {
@@ -77,18 +87,30 @@ export async function refreshPluginEntries(): Promise<void> {
   const tools: PluginToolEntry[] = [];
   const formats: PluginFormatEntry[] = [];
   const sampleIds: string[] = [];
+  const activeIds: string[] = [];
+  const names: Record<string, string> = {};
+  const stillEnabled = new Set(plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.id));
+  for (const pluginId of [...pluginBrushIds.keys()]) {
+    if (!stillEnabled.has(pluginId)) dropPluginBrushes(pluginId);
+  }
   for (const plugin of plugins) {
-    if (!plugin.enabled) continue;
+    if (!plugin.enabled) {
+      closePluginPanel(plugin.id);
+      continue;
+    }
     try {
       const activated = JSON.parse(
         await pluginCall({
           op: "activate",
-          bytes: new Uint8Array(plugin.bytes),
-          granted: plugin.permissions,
+          bytes: new Uint8Array(plugin.bytes.slice(0)),
+          granted: [...plugin.permissions],
         }),
       ) as { ok?: boolean };
       if (!activated.ok) continue;
+      activeIds.push(plugin.id);
+      names[plugin.id] = plugin.name;
       if (plugin.permissions.includes("input.stroke")) sampleIds.push(plugin.id);
+      await installPluginBrushes(plugin.id);
       const listed = JSON.parse(await pluginCall({ op: "commands", pluginId: plugin.id })) as {
         commands?: { id: string; title: string; group?: string; shortcut?: string | null }[];
       };
@@ -146,10 +168,38 @@ export async function refreshPluginEntries(): Promise<void> {
   pluginTools.value = tools;
   pluginFormats.value = formats;
   pluginSampleIds.value = sampleIds;
+  pluginActiveIds.value = activeIds;
+  pluginNames.value = names;
   const active = activePluginTool.value;
   if (active && !tools.some((tool) => tool.pluginId === active.pluginId && tool.id === active.toolId)) {
     activePluginTool.value = null;
   }
+}
+
+/** Installs brush packs declared by one enabled plugin. Already-present ids stay with their owner. */
+async function installPluginBrushes(pluginId: string): Promise<void> {
+  if (pluginBrushIds.has(pluginId)) return;
+  const listed = JSON.parse(await pluginCall({ op: "brushes", pluginId })) as {
+    brushes?: { bytes?: number[] }[];
+  };
+  const added: string[] = [];
+  for (const pack of listed.brushes ?? []) {
+    const text = new TextDecoder().decode(Uint8Array.from(pack.bytes ?? []));
+    const parsed = parseAbcbru(text);
+    const fresh = parsed.presets.filter((preset) => !findEntry(preset.id));
+    registerBrushPresets(fresh);
+    for (const preset of fresh) added.push(preset.id);
+  }
+  pluginBrushIds.set(pluginId, added);
+}
+
+/** Removes only the preset ids this plugin installed. */
+function dropPluginBrushes(pluginId: string): void {
+  const ids = pluginBrushIds.get(pluginId) ?? [];
+  removeBrushPresets(ids);
+  pluginBrushIds.delete(pluginId);
+  clearPluginFiles(pluginId);
+  closePluginPanel(pluginId);
 }
 
 /** Import extensions from enabled plugins, excluding built-in formats. */

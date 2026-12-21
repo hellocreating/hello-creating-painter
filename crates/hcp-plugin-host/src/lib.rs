@@ -13,13 +13,17 @@ mod pyawa;
 mod shell;
 
 pub use api::{
-    activate_json, commands_json, deactivate_json, enabled_json, export_json, formats_json, import_json,
-    inspect_json, pointer_json, probe_json, rails_json, run_json, samples_json, tools_json,
+    activate_json, brushes_json, commands_json, deactivate_json, enabled_json, event_json, export_json, formats_json,
+    import_json, inspect_json, panel_event_json, panels_json, pointer_json, probe_json, rails_json, run_json,
+    samples_json, task_item_json, tools_json,
 };
-pub use host::{ActivateRequest, PluginHost, RegisteredCommand, RegisteredFormat, RegisteredRail, RegisteredTool};
+pub use host::{
+    ActivateRequest, PluginHost, RegisteredBrush, RegisteredCommand, RegisteredFormat, RegisteredPanel, RegisteredRail,
+    RegisteredTool,
+};
 pub use shell::{
-    memory_created_docs, memory_layer_count, memory_selected_tool, memory_stroke_samples, memory_undo_depth,
-    reset_memory_shell, set_shell,
+    memory_cancel_task, memory_created_docs, memory_fill_quota, memory_layer_count, memory_opened_panel, memory_selected_tool,
+    memory_stroke_samples, memory_undo_depth, reset_memory_shell, set_shell,
 };
 pub use manifest::{inspect_manifest, permission_label, HostError, Manifest, HOST_API};
 

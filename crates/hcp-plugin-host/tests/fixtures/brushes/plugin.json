@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "org.example.brushes",
+  "name": "Brushes",
+  "version": "1.0.0",
+  "api": ">=1.0 <2",
+  "runtime": "pyawa",
+  "entry": "main.py",
+  "permissions": [],
+  "contributes": {
+    "brushes": [{ "id": "org.example.brushes.pack", "title": "Pack", "path": "brushes/pack.abcbru" }]
+  }
+}

@@ -1006,12 +1006,14 @@ mod bind {
     /// Activates one plugin package inside this wasm instance.
     #[wasm_bindgen]
     pub fn plugin_activate(bytes: &[u8], granted_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
         hcp_plugin_host::activate_json(bytes, granted_json)
     }
 
     /// Stops one active plugin.
     #[wasm_bindgen]
     pub fn plugin_deactivate(id: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
         hcp_plugin_host::deactivate_json(id)
     }
 
@@ -1037,6 +1039,7 @@ mod bind {
     /// True when the command's enabled callback allows it to run.
     #[wasm_bindgen]
     pub fn plugin_command_enabled(plugin_id: &str, command_id: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
         hcp_plugin_host::enabled_json(plugin_id, command_id)
     }
 
@@ -1085,6 +1088,39 @@ mod bind {
     pub fn plugin_samples(plugin_id: &str, batch_json: &str) -> String {
         hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
         hcp_plugin_host::samples_json(plugin_id, batch_json)
+    }
+
+    /// Lists panels registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_panels(id: &str) -> String {
+        hcp_plugin_host::panels_json(id)
+    }
+
+    /// Delivers one panel control event.
+    #[wasm_bindgen]
+    pub fn plugin_panel_event(plugin_id: &str, panel_id: &str, event_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::panel_event_json(plugin_id, panel_id, event_json)
+    }
+
+    /// Delivers one subscribed event. The reply says whether `command.before` cancelled.
+    #[wasm_bindgen]
+    pub fn plugin_event(plugin_id: &str, name: &str, payload_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::event_json(plugin_id, name, payload_json)
+    }
+
+    /// Runs one stored task item.
+    #[wasm_bindgen]
+    pub fn plugin_task_item(plugin_id: &str, index: u32) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::task_item_json(plugin_id, index)
+    }
+
+    /// Returns brush packs contributed by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_brushes(id: &str) -> String {
+        hcp_plugin_host::brushes_json(id)
     }
 
     /// Forwards one shell request to the worker script that installed `__hcpPluginShell`.

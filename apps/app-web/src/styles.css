@@ -6542,5 +6542,34 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
 .plugin-dialog-column { display: flex; flex-direction: column; gap: 8px; }
 .plugin-dialog-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .plugin-dialog-field { min-width: 0; }
+.plugin-panel-mount { display: contents; }
+.plugin-panel {
+  background: var(--panel, #fff);
+  border: 1px solid var(--line, #ddd);
+  padding: 8px;
+  z-index: 4;
+}
+.plugin-panel-side { width: min(280px, 40vw); }
+.plugin-panel-bottom {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 40vh;
+  overflow: auto;
+}
+.plugin-panel-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.plugin-task-bar {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  background: var(--panel, #fff);
+  border: 1px solid var(--line, #ddd);
+  z-index: 6;
+}
 .plugin-command:disabled,
 .canvas-corner.is-disabled { opacity: 0.45; }

@@ -447,6 +447,7 @@ defineExpose({ rootEl });
             </button>
           </div>
           <div class="canvas-column">
+            <div id="pluginPanelMount" class="plugin-panel-mount"></div>
             <div class="canvas-stage-wrap">
               <!-- Corners sit on the canvas, so a desktop timeline below the stage lifts the bottom shortcuts. -->
               <CanvasCorners :bridge="bridge" />

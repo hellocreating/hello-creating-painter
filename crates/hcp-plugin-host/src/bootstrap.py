@@ -6,6 +6,10 @@ class PermissionDenied(Exception):
     """Raised when a plugin calls a capability it was not granted."""
 
 
+class Cancelled(Exception):
+    """Raised when the user cancels a task or a file choice."""
+
+
 class Command:
     """One plugin command. `run`, `enabled`, and `checked` may be methods."""
 
@@ -107,6 +111,8 @@ def _shell(payload):
         error = result.get("error") or "宿主调用失败"
         if error == "宿主不支持这项操作":
             raise RuntimeError("Unsupported")
+        if error == "Cancelled":
+            raise Cancelled("Cancelled")
         raise RuntimeError(error)
     return result
 
@@ -274,18 +280,39 @@ class _Stream:
         return list(self._data)
 
 
+_EVENT_NAMES = (
+    "document.changed",
+    "document.activated",
+    "layer.activated",
+    "selection.changed",
+    "color.foreground",
+    "color.background",
+    "command.before",
+    "command.after",
+    "stroke.samples",
+)
+
+
 class _Events:
-    """Document events. This stage only delivers stroke samples."""
+    """Application and document events. Unknown names raise Unsupported."""
 
     def __init__(self):
         self._stroke = None
+        self._handlers = {}
 
     def on(self, name, handler):
-        """Subscribes to stroke samples. Other event names are not in this stage."""
-        if name != "stroke.samples":
-            raise RuntimeError("本阶段不支持这个事件")
-        _hcp_require("input.stroke")
-        self._stroke = handler
+        """Subscribes to one event. `stroke.samples` still needs `input.stroke`."""
+        if name not in _EVENT_NAMES:
+            raise RuntimeError("Unsupported")
+        if name == "stroke.samples":
+            _hcp_require("input.stroke")
+            self._stroke = handler
+            return
+        current = self._handlers.get(name)
+        if current is None:
+            self._handlers[name] = [handler]
+        else:
+            current.append(handler)
 
 
 class _Stroke:
@@ -315,10 +342,10 @@ class _Layers:
 
     @property
     def active(self):
-        """Id of the active layer."""
+        """Active layer. The object also compares equal to its id string."""
         _hcp_require("document.read")
         snap = _shell({"op": "document.snapshot"})
-        return snap.get("active")
+        return _Layer(snap.get("active"))
 
     def add(self, name=""):
         """Adds a layer and returns its id."""
@@ -328,17 +355,22 @@ class _Layers:
     def delete(self, layer):
         """Deletes one layer."""
         _hcp_require("document.write")
-        _shell({"op": "layer.delete", "id": layer})
+        _shell({"op": "layer.delete", "id": _layer_id(layer)})
 
     def duplicate(self, layer):
         """Duplicates one layer and returns the new id."""
         _hcp_require("document.write")
-        return _shell({"op": "layer.duplicate", "id": layer}).get("id")
+        return _shell({"op": "layer.duplicate", "id": _layer_id(layer)}).get("id")
 
     def merge_down(self, layer):
         """Merges one layer into the layer below."""
         _hcp_require("document.write")
-        _shell({"op": "layer.merge_down", "id": layer})
+        _shell({"op": "layer.merge_down", "id": _layer_id(layer)})
+
+    def get(self, layer_id):
+        """Returns one layer by id."""
+        _hcp_require("document.read")
+        return _Layer(layer_id)
 
     def stroke(self):
         """Opens one plugin stroke on the active layer."""
@@ -365,6 +397,22 @@ class _Selection:
         _hcp_require("document.write")
         _shell({"op": "selection.invert"})
 
+    @property
+    def bounds(self):
+        """Selection rectangle, or None when the selection is empty."""
+        _hcp_require("document.read")
+        return _shell({"op": "selection.bounds"}).get("bounds")
+
+    @property
+    def empty(self):
+        """True when nothing is selected."""
+        return self.bounds is None
+
+    def rect(self, x, y, w, h):
+        """Replaces the selection with one rectangle in document pixels."""
+        _hcp_require("document.write")
+        _shell({"op": "selection.rect", "x": x, "y": y, "width": w, "height": h})
+
 
 class _Transaction:
     """Nested transactions join the outermost one."""
@@ -384,6 +432,91 @@ class _Transaction:
         return False
 
 
+def _layer_id(layer):
+    """Accepts a layer object or an id string."""
+    if isinstance(layer, _Layer):
+        return layer.id
+    return layer
+
+
+class _Layer:
+    """One layer. Property writes are document commands."""
+
+    def __init__(self, layer_id):
+        self.id = layer_id
+
+    def _row(self):
+        snap = _shell({"op": "document.snapshot"})
+        for row in snap.get("layerRows") or []:
+            if row.get("id") == self.id:
+                return row
+        return {}
+
+    @property
+    def name(self):
+        """Layer name."""
+        _hcp_require("document.read")
+        return self._row().get("name")
+
+    @name.setter
+    def name(self, value):
+        _hcp_require("document.write")
+        _shell({"op": "layer.rename", "id": self.id, "name": value})
+
+    @property
+    def visible(self):
+        """Whether the layer is shown."""
+        _hcp_require("document.read")
+        return bool(self._row().get("visible"))
+
+    @visible.setter
+    def visible(self, value):
+        _hcp_require("document.write")
+        _shell({"op": "layer.visible", "id": self.id, "value": bool(value)})
+
+    @property
+    def locked(self):
+        """Whether the layer rejects new edits."""
+        _hcp_require("document.read")
+        return bool(self._row().get("locked"))
+
+    @locked.setter
+    def locked(self, value):
+        _hcp_require("document.write")
+        _shell({"op": "layer.lock", "id": self.id, "value": bool(value)})
+
+    @property
+    def opacity(self):
+        """Layer opacity from 0 to 1."""
+        _hcp_require("document.read")
+        value = self._row().get("opacity")
+        if value is None:
+            return 1
+        return value
+
+    @opacity.setter
+    def opacity(self, value):
+        _hcp_require("document.write")
+        _shell({"op": "layer.opacity", "id": self.id, "value": value})
+
+    @property
+    def blend_mode(self):
+        """Blend mode name."""
+        _hcp_require("document.read")
+        return self._row().get("blend") or "normal"
+
+    @blend_mode.setter
+    def blend_mode(self, value):
+        _hcp_require("document.write")
+        _shell({"op": "layer.blend", "id": self.id, "value": value})
+
+    def stroke(self):
+        """Opens one plugin stroke on the active layer."""
+        _hcp_require("document.write")
+        _shell({"op": "stroke.begin"})
+        return _Stroke()
+
+
 class _Document:
     """Current document proxy. Handles are not stored."""
 
@@ -391,6 +524,40 @@ class _Document:
         self.layers = _Layers(self)
         self.selection = _Selection()
         self.plugin_data = _PluginData(plugin.id)
+
+    def _snap(self):
+        _hcp_require("document.read")
+        return _shell({"op": "document.snapshot"})
+
+    @property
+    def id(self):
+        """Document id."""
+        return self._snap().get("id")
+
+    @property
+    def title(self):
+        """Document title."""
+        return self._snap().get("title")
+
+    @property
+    def width(self):
+        """Document width in pixels."""
+        return self._snap().get("width")
+
+    @property
+    def height(self):
+        """Document height in pixels."""
+        return self._snap().get("height")
+
+    @property
+    def revision(self):
+        """History revision."""
+        return self._snap().get("revision")
+
+    @property
+    def modified(self):
+        """True after an edit that has not been treated as saved by the shell."""
+        return bool(self._snap().get("modified"))
 
     def transaction(self, title):
         """Groups several writes into one undo step."""
@@ -406,6 +573,15 @@ class _Document:
         _hcp_require("document.write")
         _shell({"op": "document.redo"})
 
+    def export(self, format, target=None):
+        """Asks the shell to export. The plugin does not receive a path."""
+        _hcp_require("document.export")
+        _shell({"op": "document.export", "format": format, "target": target})
+
+    def close(self):
+        """Asks the shell to close. Unsaved changes are the shell's question."""
+        _shell({"op": "document.close"})
+
 
 class _LayerStroke:
     """Starts a stroke on the active layer."""
@@ -415,6 +591,182 @@ class _LayerStroke:
         _hcp_require("document.write")
         _shell({"op": "stroke.begin"})
         return _Stroke()
+
+
+class Panel:
+    """One plugin panel. `build` returns a control tree. `on_event` receives clicks."""
+
+    def __init__(self, id, title, location="side", build=None, on_event=None):
+        self.id = id
+        self.title = title
+        self.location = location
+        self.build = build
+        self.on_event = on_event
+
+
+class _Panels:
+    """Panels registered by one plugin. Opening one requires `ui.panel`."""
+
+    def __init__(self):
+        self._items = {}
+
+    def add(self, panel):
+        """Registers one panel. The id must match the manifest."""
+        _hcp_require("ui.panel")
+        self._items[panel.id] = panel
+        _hcp_panel_add(_json_dumps({
+            "id": panel.id,
+            "title": panel.title,
+            "location": panel.location,
+        }))
+
+    def get(self, panel_id):
+        """Returns a panel this plugin already added."""
+        return self._items.get(panel_id)
+
+    def open(self, panel_id):
+        """Builds the panel and asks the shell to show it."""
+        _hcp_require("ui.panel")
+        panel = self._items.get(panel_id)
+        if panel is None or panel.build is None:
+            raise RuntimeError("面板不存在")
+        tree = panel.build()
+        _shell({
+            "op": "panel.open",
+            "plugin": plugin.id,
+            "id": panel.id,
+            "title": panel.title,
+            "location": panel.location,
+            "tree": tree,
+        })
+
+
+def _safe_path(path):
+    """Rejects absolute paths and `..` before the shell sees them."""
+    text = str(path or "")
+    if text.startswith("/") or text.startswith("\\") or ":" in text:
+        raise RuntimeError("路径不合法")
+    for part in text.replace("\\", "/").split("/"):
+        if part == "" or part == "." or part == "..":
+            raise RuntimeError("路径不合法")
+    return text.replace("\\", "/")
+
+
+class _File:
+    """One authorized file. The plugin sees a relative name, never a host path."""
+
+    def __init__(self, scope, path, handle=None):
+        self.scope = scope
+        self.path = path
+        self.handle = handle
+        self.name = path
+
+    def read(self):
+        """Reads bytes. A single read cannot exceed the host limit."""
+        _require_file("read", self.scope)
+        return _shell(self._payload("read")).get("bytes") or []
+
+    def read_text(self):
+        """Reads the file as UTF-8 text."""
+        _require_file("read", self.scope)
+        return _shell(self._payload("read")).get("text") or ""
+
+    def write(self, data):
+        """Writes bytes or text into this authorized file."""
+        _require_file("write", self.scope)
+        payload = self._payload("write")
+        if isinstance(data, str):
+            payload["text"] = data
+        else:
+            payload["bytes"] = data
+        _shell(payload)
+
+    def write_text(self, text):
+        """Writes UTF-8 text."""
+        self.write(str(text))
+
+    def _payload(self, action):
+        if self.scope == "package":
+            op = "fs.package.read" if action == "read" else "fs.write"
+        else:
+            op = "fs.read" if action == "read" else "fs.write"
+        return {
+            "op": op,
+            "plugin": plugin.id,
+            "scope": self.scope,
+            "path": self.path,
+            "handle": self.handle,
+        }
+
+
+def _require_file(action, scope):
+    """Checks the file grant. Package reads and plugin-data writes are automatic."""
+    if scope == "package" and action == "read":
+        return
+    if scope == "plugin-data":
+        return
+    permission = "files.read:" + scope if action == "read" else "files.write:" + scope
+    _hcp_require(permission)
+
+
+class _Folder:
+    """One authorized root. `file` only accepts a relative name."""
+
+    def __init__(self, scope):
+        self.scope = scope
+
+    def file(self, path):
+        """Returns a file under this root."""
+        return _File(self.scope, _safe_path(path))
+
+
+class _Fs:
+    """Authorized file roots."""
+
+    def __init__(self):
+        self.package = _Folder("package")
+        self.plugin_data = _Folder("plugin-data")
+
+
+class _Tasks:
+    """Long tasks. The host checks cancellation between items."""
+
+    def map(self, items, fn, title=""):
+        """Calls `fn` once per item. A cancel raises Cancelled on the next item."""
+        _TASK["items"] = list(items or [])
+        _TASK["fn"] = fn
+        _shell({"op": "task.begin", "title": title, "plugin": plugin.id})
+        try:
+            index = 0
+            for item in _TASK["items"]:
+                step = _shell({"op": "task.step", "index": index, "plugin": plugin.id})
+                if step.get("cancelled"):
+                    raise Cancelled("Cancelled")
+                fn(item)
+                index = index + 1
+        finally:
+            _TASK["fn"] = None
+            _shell({"op": "task.end", "plugin": plugin.id})
+
+
+class _I18n:
+    """Plugin strings. A missing key returns the key itself."""
+
+    def t(self, key):
+        """Looks up `key` in the package `i18n` folder for the current locale."""
+        locale = app.locale
+        path = "i18n/" + str(locale) + ".json"
+        try:
+            raw = app.fs.package.file(path).read_text()
+        except Exception:
+            return key
+        table = _json_loads(raw) if raw else {}
+        if isinstance(table, dict) and key in table:
+            return table.get(key)
+        return key
+
+
+_TASK = {"items": [], "fn": None}
 
 
 class _Ui:
@@ -435,6 +787,18 @@ class _Ui:
     def confirm(self, text):
         """Shows a confirm box and returns whether the user accepted."""
         return bool(_shell({"op": "ui.confirm", "text": str(text)}).get("confirmed"))
+
+    def choose_file(self, mode="open", extensions=None):
+        """Asks the shell for one file. The plugin receives a handle, not a path."""
+        picked = _shell({
+            "op": "ui.choose_file",
+            "plugin": plugin.id,
+            "mode": mode,
+            "extensions": extensions or [],
+        })
+        if not picked.get("handle"):
+            raise Cancelled("Cancelled")
+        return _File("user-selected", picked.get("name") or "", picked.get("handle"))
 
 
 class _CommandsRun:
@@ -476,7 +840,7 @@ class _Plugin:
         self.preferences = _Preferences(plugin_id)
         self.commands = _Commands()
         self.rail = _Rail()
-        self.panels = None
+        self.panels = _Panels()
         self.tools = _Tools()
         self.formats = _Formats()
         self.events = None
@@ -494,7 +858,26 @@ class _App:
         self.audio = _Audio()
         self.color = _Color()
         self.brush = _Brush()
+        self.fs = _Fs()
+        self.tasks = _Tasks()
+        self.i18n = _I18n()
         self._events = _Events()
+        self.events = self._events
+
+    @property
+    def platform(self):
+        """Host platform name."""
+        return _shell({"op": "app.info"}).get("platform") or "web"
+
+    @property
+    def locale(self):
+        """Current UI language."""
+        return _shell({"op": "app.info"}).get("locale") or "zh-CN"
+
+    @property
+    def ui_available(self):
+        """False when this host cannot open dialogs."""
+        return bool(_shell({"op": "app.info"}).get("uiAvailable"))
 
     @property
     def version(self):
@@ -536,6 +919,12 @@ class _Documents:
             "height": height,
             "title": title or "",
         })
+
+    def open(self, document_id):
+        """Opens a gallery document id. A file handle is not a path."""
+        _hcp_require("document.read")
+        handle = document_id.handle if isinstance(document_id, _File) else document_id
+        _shell({"op": "documents.open", "id": handle})
 
 
 class _Color:
@@ -713,6 +1102,37 @@ def _hcp_samples(batch_json):
     for item in raw.get("samples") or []:
         items.append(PointerSample(item))
     handler(_SampleBatch(items))
+
+
+def _hcp_panel_event(panel_id, event_json):
+    """Delivers one panel control event to `on_event`."""
+    panel = plugin.panels.get(panel_id)
+    if panel is None or panel.on_event is None:
+        raise RuntimeError("面板不存在")
+    panel.on_event(_json_loads(event_json))
+
+
+def _hcp_event(name, payload_json):
+    """Calls subscribers. `command.before` stores `cancel` when a handler cancels."""
+    payload = _json_loads(payload_json)
+    cancelled = False
+    for handler in app._events._handlers.get(name) or []:
+        result = handler(payload)
+        if name == "command.before" and result == "cancel":
+            cancelled = True
+    _hcp_store("cancel" if cancelled else "")
+
+
+def _hcp_task_item(index):
+    """Runs the stored task callback for one item."""
+    fn = _TASK.get("fn")
+    items = _TASK.get("items") or []
+    if fn is None or index < 0 or index >= len(items):
+        raise RuntimeError("任务不存在")
+    step = _shell({"op": "task.step", "index": index, "plugin": plugin.id})
+    if step.get("cancelled"):
+        raise Cancelled("Cancelled")
+    fn(items[index])
 
 
 def _hcp_run(command_id):

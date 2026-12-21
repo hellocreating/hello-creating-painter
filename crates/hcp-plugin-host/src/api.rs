@@ -139,3 +139,49 @@ pub fn samples_json(plugin_id: &str, batch_json: &str) -> String {
         Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
     })
 }
+
+/// Lists panels registered by one active plugin.
+pub fn panels_json(id: &str) -> String {
+    let panels = HOST.with(|host| host.borrow().panels(id));
+    serde_json::json!({ "ok": true, "panels": panels }).to_string()
+}
+
+/// Delivers one panel control event.
+pub fn panel_event_json(plugin_id: &str, panel_id: &str, event_json: &str) -> String {
+    HOST.with(|host| match host.borrow_mut().panel_event(plugin_id, panel_id, event_json) {
+        Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    })
+}
+
+/// Delivers one subscribed event. `result` is `cancel` when `command.before` cancels.
+pub fn event_json(plugin_id: &str, name: &str, payload_json: &str) -> String {
+    HOST.with(|host| match host.borrow_mut().deliver_event(plugin_id, name, payload_json) {
+        Ok(result) => serde_json::json!({ "ok": true, "result": result }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    })
+}
+
+/// Runs one stored task item.
+pub fn task_item_json(plugin_id: &str, index: u32) -> String {
+    HOST.with(|host| match host.borrow_mut().task_item(plugin_id, index) {
+        Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+        Err(error) => serde_json::json!({ "ok": false, "error": error.message }).to_string(),
+    })
+}
+
+/// Returns brush packs contributed by one active plugin.
+pub fn brushes_json(id: &str) -> String {
+    let brushes = HOST.with(|host| host.borrow().brushes(id));
+    let packs: Vec<serde_json::Value> = brushes
+        .into_iter()
+        .map(|brush| {
+            serde_json::json!({
+                "id": brush.id,
+                "path": brush.path,
+                "bytes": brush.bytes,
+            })
+        })
+        .collect();
+    serde_json::json!({ "ok": true, "brushes": packs }).to_string()
+}

@@ -14,7 +14,7 @@ use pyawa_abi::status::PA_OK;
 use crate::manifest::{inspect_manifest, HostError, Manifest};
 use crate::package::read_package;
 use crate::pyawa::{push_string, raise, string_arg, Vm};
-use crate::shell::call_shell;
+use crate::shell::{call_shell, clear_current_plugin, set_current_plugin};
 
 const BOOTSTRAP: &str = include_str!("bootstrap.py");
 
@@ -34,6 +34,7 @@ struct ActiveCall {
     rails: Vec<RegisteredRail>,
     tools: Vec<RegisteredTool>,
     formats: Vec<RegisteredFormat>,
+    panels: Vec<RegisteredPanel>,
 }
 
 /// One command the plugin registered during `activate`.
@@ -72,6 +73,22 @@ pub struct RegisteredFormat {
     pub extensions: Vec<String>,
 }
 
+/// One panel registered during `activate`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RegisteredPanel {
+    pub id: String,
+    pub title: String,
+    pub location: String,
+}
+
+/// One brush pack declared by the manifest and found in the package.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RegisteredBrush {
+    pub id: String,
+    pub path: String,
+    pub bytes: Vec<u8>,
+}
+
 /// Activation input from the shell. Permissions are the ones the user granted.
 pub struct ActivateRequest<'a> {
     pub bytes: &'a [u8],
@@ -86,6 +103,9 @@ struct LivePlugin {
     rails: Vec<RegisteredRail>,
     tools: Vec<RegisteredTool>,
     formats: Vec<RegisteredFormat>,
+    panels: Vec<RegisteredPanel>,
+    brushes: Vec<RegisteredBrush>,
+    files: BTreeMap<String, Vec<u8>>,
     /// Remaining samples of the current stroke are dropped after a slow callback.
     sample_muted: bool,
 }
@@ -113,19 +133,24 @@ impl PluginHost {
             .ok_or_else(|| HostError::new("找不到插件入口"))?;
         let source = String::from_utf8(source.clone()).map_err(|_| HostError::new("插件入口不是 UTF-8"))?;
         self.deactivate(&manifest.id);
+        let brushes = read_brushes(&manifest, &package.files)?;
+        let granted = with_auto_grants(request.granted);
         let vm = Vm::new()?;
         register_host_functions(&vm)?;
+        set_current_plugin(&manifest.id, package.files.clone());
         ACTIVE.with(|slot| {
             *slot.borrow_mut() = Some(ActiveCall {
-                granted: request.granted.iter().cloned().collect(),
+                granted: granted.clone(),
                 commands: Vec::new(),
                 rails: Vec::new(),
                 tools: Vec::new(),
                 formats: Vec::new(),
+                panels: Vec::new(),
             });
         });
         let outcome = activate_vm(&vm, &manifest, &source);
         let registered = ACTIVE.with(|slot| slot.borrow_mut().take());
+        clear_current_plugin();
         let commands = registered
             .as_ref()
             .map(|call| {
@@ -144,22 +169,30 @@ impl PluginHost {
             .as_ref()
             .map(|call| call.tools.clone())
             .unwrap_or_default();
+        let panels = registered
+            .as_ref()
+            .map(|call| call.panels.clone())
+            .unwrap_or_default();
         let formats = registered.map(|call| call.formats).unwrap_or_default();
         outcome?;
         check_commands(&manifest, &commands)?;
         check_rails(&manifest, &commands, &rails)?;
         check_tools(&manifest, &tools)?;
         check_formats(&manifest, &formats)?;
+        check_panels(&manifest, &panels)?;
         self.live.insert(
             manifest.id.clone(),
             LivePlugin {
                 vm,
                 main_class: manifest.main_class.is_some(),
-                granted: request.granted.iter().cloned().collect(),
+                granted,
                 commands,
                 rails,
                 tools,
                 formats,
+                panels,
+                brushes,
+                files: package.files,
                 sample_muted: false,
             },
         );
@@ -209,15 +242,34 @@ impl PluginHost {
             .unwrap_or_default()
     }
 
+    /// Panels registered by one running plugin.
+    pub fn panels(&self, id: &str) -> Vec<RegisteredPanel> {
+        self.live
+            .get(id)
+            .map(|live| live.panels.clone())
+            .unwrap_or_default()
+    }
+
+    /// Brush packs this plugin contributes. Bytes stay inside the package.
+    pub fn brushes(&self, id: &str) -> Vec<RegisteredBrush> {
+        self.live
+            .get(id)
+            .map(|live| live.brushes.clone())
+            .unwrap_or_default()
+    }
+
     /// True when the command's `enabled` callback allows it to run.
     pub fn command_enabled(&self, plugin_id: &str, command_id: &str) -> bool {
         let Some(live) = self.live.get(plugin_id) else {
             return false;
         };
-        with_grant(&live.granted, || {
+        bind_plugin(plugin_id, live);
+        let enabled = with_grant(&live.granted, || {
             let source = format!("assert _hcp_enabled({command_id:?})\n");
             live.vm.exec(&source, "command-enabled").is_ok()
-        })
+        });
+        clear_current_plugin();
+        enabled
     }
 
     /// Runs one registered command inside an implicit transaction.
@@ -229,10 +281,15 @@ impl PluginHost {
                 .live
                 .get(plugin_id)
                 .ok_or_else(|| HostError::new("插件未启用"))?;
-            with_grant(&live.granted, || {
-                let source = format!("_hcp_run({command_id:?})");
-                live.vm.exec(&source, "run-command")
-            })
+            {
+                bind_plugin(plugin_id, live);
+                let ran = with_grant(&live.granted, || {
+                    let source = format!("_hcp_run({command_id:?})");
+                    live.vm.exec(&source, "run-command")
+                });
+                clear_current_plugin();
+                ran
+            }
         };
         if elapsed_ms(started) > COMMAND_BUDGET_MS {
             self.deactivate(plugin_id);
@@ -252,10 +309,12 @@ impl PluginHost {
             live.sample_muted = false;
         }
         let granted = live.granted.clone();
+        bind_plugin(plugin_id, live);
         let result = with_grant(&granted, || {
             let source = format!("_hcp_pointer({tool_id:?}, {sample_json:?})");
             live.vm.exec(&source, "pointer")
         });
+        clear_current_plugin();
         if phase == "cancel" || phase == "up" {
             live.sample_muted = false;
         }
@@ -269,10 +328,13 @@ impl PluginHost {
             .get(plugin_id)
             .ok_or_else(|| HostError::new("插件未启用"))?;
         RESULT.with(|slot| slot.borrow_mut().clear());
-        with_grant(&live.granted, || {
+        bind_plugin(plugin_id, live);
+        let probed = with_grant(&live.granted, || {
             let source = format!("_hcp_probe({importer_id:?}, {header_json:?})");
             live.vm.exec(&source, "probe")
-        })?;
+        });
+        clear_current_plugin();
+        probed?;
         let raw = RESULT.with(|slot| slot.borrow().clone());
         Ok(raw.parse().unwrap_or(0))
     }
@@ -283,11 +345,14 @@ impl PluginHost {
             .live
             .get(plugin_id)
             .ok_or_else(|| HostError::new("插件未启用"))?;
-        with_grant(&live.granted, || {
+        bind_plugin(plugin_id, live);
+        let imported = with_grant(&live.granted, || {
             crate::shell::set_format_bytes_json(data_json);
             let source = format!("_hcp_import({importer_id:?})");
             live.vm.exec(&source, "import")
-        })
+        });
+        clear_current_plugin();
+        imported
     }
 
     /// Runs one exporter and returns the written bytes as a JSON array.
@@ -297,10 +362,13 @@ impl PluginHost {
             .get(plugin_id)
             .ok_or_else(|| HostError::new("插件未启用"))?;
         RESULT.with(|slot| slot.borrow_mut().clear());
-        with_grant(&live.granted, || {
+        bind_plugin(plugin_id, live);
+        let exported = with_grant(&live.granted, || {
             let source = format!("_hcp_export({exporter_id:?})");
             live.vm.exec(&source, "export")
-        })?;
+        });
+        clear_current_plugin();
+        exported?;
         Ok(RESULT.with(|slot| slot.borrow().clone()))
     }
 
@@ -319,10 +387,12 @@ impl PluginHost {
         }
         let started = now_ms();
         let granted = live.granted.clone();
+        bind_plugin(plugin_id, live);
         let result = with_grant(&granted, || {
             let source = format!("_hcp_samples({batch_json:?})");
             live.vm.exec(&source, "samples")
         });
+        clear_current_plugin();
         if elapsed_ms(started) > SAMPLE_BUDGET_MS {
             live.sample_muted = true;
         }
@@ -338,7 +408,57 @@ impl PluginHost {
             .live
             .get(plugin_id)
             .ok_or_else(|| HostError::new("插件未启用"))?;
-        with_grant(&live.granted, || live.vm.exec(source, "check"))
+        bind_plugin(plugin_id, live);
+        let checked = with_grant(&live.granted, || live.vm.exec(source, "check"));
+        clear_current_plugin();
+        checked
+    }
+
+    /// Delivers one panel control event to the plugin's `on_event`.
+    pub fn panel_event(&mut self, plugin_id: &str, panel_id: &str, event_json: &str) -> Result<(), HostError> {
+        let live = self
+            .live
+            .get(plugin_id)
+            .ok_or_else(|| HostError::new("插件未启用"))?;
+        bind_plugin(plugin_id, live);
+        let result = with_grant(&live.granted, || {
+            let source = format!("_hcp_panel_event({panel_id:?}, {event_json:?})");
+            live.vm.exec(&source, "panel-event")
+        });
+        clear_current_plugin();
+        result
+    }
+
+    /// Delivers one subscribed event. `command.before` returns `cancel` when a handler cancels.
+    pub fn deliver_event(&mut self, plugin_id: &str, name: &str, payload_json: &str) -> Result<String, HostError> {
+        let live = self
+            .live
+            .get(plugin_id)
+            .ok_or_else(|| HostError::new("插件未启用"))?;
+        RESULT.with(|slot| slot.borrow_mut().clear());
+        bind_plugin(plugin_id, live);
+        let result = with_grant(&live.granted, || {
+            let source = format!("_hcp_event({name:?}, {payload_json:?})");
+            live.vm.exec(&source, "event")
+        });
+        clear_current_plugin();
+        result?;
+        Ok(RESULT.with(|slot| slot.borrow().clone()))
+    }
+
+    /// Runs one task item callback. Used when the shell drives `app.tasks.map`.
+    pub fn task_item(&mut self, plugin_id: &str, index: u32) -> Result<(), HostError> {
+        let live = self
+            .live
+            .get(plugin_id)
+            .ok_or_else(|| HostError::new("插件未启用"))?;
+        bind_plugin(plugin_id, live);
+        let result = with_grant(&live.granted, || {
+            let source = format!("_hcp_task_item({index})");
+            live.vm.exec(&source, "task-item")
+        });
+        clear_current_plugin();
+        result
     }
 }
 
@@ -449,6 +569,7 @@ fn with_grant<T>(granted: &BTreeSet<String>, body: impl FnOnce() -> T) -> T {
             rails: Vec::new(),
             tools: Vec::new(),
             formats: Vec::new(),
+            panels: Vec::new(),
         });
     });
     let result = body();
@@ -458,11 +579,60 @@ fn with_grant<T>(granted: &BTreeSet<String>, body: impl FnOnce() -> T) -> T {
     result
 }
 
+/// Shows this plugin's package files to shell calls made during the current VM entry.
+fn bind_plugin(id: &str, live: &LivePlugin) {
+    set_current_plugin(id, live.files.clone());
+}
+
+/// Adds the file grants every installed plugin receives.
+fn with_auto_grants(granted: &[String]) -> BTreeSet<String> {
+    let mut set: BTreeSet<String> = granted.iter().cloned().collect();
+    set.insert("files.read:package".into());
+    set.insert("files.read:plugin-data".into());
+    set.insert("files.write:plugin-data".into());
+    set
+}
+
+/// Loads declared brush packs. A missing or escaped path fails activation.
+fn read_brushes(
+    manifest: &Manifest,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<RegisteredBrush>, HostError> {
+    let mut brushes = Vec::new();
+    for brush in &manifest.contributes.brushes {
+        let bytes = files
+            .get(&brush.path)
+            .ok_or_else(|| HostError::new("找不到笔刷包"))?
+            .clone();
+        brushes.push(RegisteredBrush {
+            id: brush.id.clone(),
+            path: brush.path.clone(),
+            bytes,
+        });
+    }
+    Ok(brushes)
+}
+
+fn check_panels(manifest: &Manifest, panels: &[RegisteredPanel]) -> Result<(), HostError> {
+    let declared: BTreeSet<&str> = manifest
+        .contributes
+        .panels
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    let actual: BTreeSet<&str> = panels.iter().map(|item| item.id.as_str()).collect();
+    if declared != actual {
+        return Err(HostError::new("激活注册的面板和清单不一致"));
+    }
+    Ok(())
+}
+
 fn register_host_functions(vm: &Vm) -> Result<(), HostError> {
     vm.register("_hcp_command_add", host_command_add as PaHostFn, 1)?;
     vm.register("_hcp_rail_add", host_rail_add as PaHostFn, 1)?;
     vm.register("_hcp_tool_add", host_tool_add as PaHostFn, 1)?;
     vm.register("_hcp_format_add", host_format_add as PaHostFn, 1)?;
+    vm.register("_hcp_panel_add", host_panel_add as PaHostFn, 1)?;
     vm.register("_hcp_store", host_store as PaHostFn, 1)?;
     vm.register("_hcp_shell", host_shell as PaHostFn, 1)?;
     vm.register("_hcp_require", host_require as PaHostFn, 1)?;
@@ -483,6 +653,25 @@ unsafe extern "C-unwind" fn host_tool_add(state: *mut pa_state) -> i32 {
                 id: value.get("id").and_then(|item| item.as_str()).unwrap_or("").to_string(),
                 title: value.get("title").and_then(|item| item.as_str()).unwrap_or("").to_string(),
                 icon: value.get("icon").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+            });
+        }
+    });
+    PA_OK
+}
+
+unsafe extern "C-unwind" fn host_panel_add(state: *mut pa_state) -> i32 {
+    let Some(raw) = string_arg(state, -1) else {
+        return raise(state, "面板不合法");
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return raise(state, "面板不合法");
+    };
+    ACTIVE.with(|slot| {
+        if let Some(call) = slot.borrow_mut().as_mut() {
+            call.panels.push(RegisteredPanel {
+                id: value.get("id").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+                title: value.get("title").and_then(|item| item.as_str()).unwrap_or("").to_string(),
+                location: value.get("location").and_then(|item| item.as_str()).unwrap_or("side").to_string(),
             });
         }
     });

@@ -26,7 +26,11 @@ type InspectOk = {
     author?: string;
     description?: string;
     permissions: string[];
-    contributes?: { commands?: { id: string; title: string }[] };
+    contributes?: {
+      commands?: { id: string; title: string }[];
+      panels?: { id: string; title: string }[];
+      brushes?: { id: string; title: string }[];
+    };
   };
   permissionLabels: string[];
 };
@@ -92,6 +96,16 @@ async function onFile(event: Event): Promise<void> {
   }
 }
 
+/** Lists commands, panels, and brush packs for the confirm page. */
+function contributeSummary(contributes: InspectOk["manifest"]["contributes"]): string {
+  const titles = [
+    ...(contributes?.commands ?? []).map((item) => item.title || item.id),
+    ...(contributes?.panels ?? []).map((item) => item.title || item.id),
+    ...(contributes?.brushes ?? []).map((item) => item.title || item.id),
+  ];
+  return titles.join("、") || "没有可显示的功能";
+}
+
 /** Rejects a command id already owned by another installed plugin. */
 function commandClash(pluginId: string, commands: { id: string }[]): string {
   const owned = new Set(
@@ -155,8 +169,8 @@ async function enableStored(plugin: StoredPlugin, announce: boolean): Promise<vo
   try {
     const json = await pluginCall({
       op: "activate",
-      bytes: new Uint8Array(plugin.bytes),
-      granted: plugin.permissions,
+      bytes: new Uint8Array(plugin.bytes.slice(0)),
+      granted: [...plugin.permissions],
     });
     const parsed = JSON.parse(json) as { ok: boolean; error?: string };
     plugin.enabled = parsed.ok;
@@ -220,9 +234,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
         <p class="settings-section-text">{{ confirm.manifest.description || "没有说明" }}</p>
         <p class="settings-section-text">
           将增加：
-          {{
-            (confirm.manifest.contributes?.commands ?? []).map((item) => item.title || item.id).join("、") || "没有可显示的功能"
-          }}
+          {{ contributeSummary(confirm.manifest.contributes) }}
         </p>
         <ul class="plugin-permissions">
           <li v-for="label in confirm.permissionLabels" :key="label">{{ label }}</li>

@@ -2040,13 +2040,60 @@ impl Session {
                     fail("bad_plugin_data")
                 }
             }
-            "snapshot" => json!({
-                "ok": true,
-                "width": self.document.width(),
-                "height": self.document.height(),
-                "active": self.document.active_id(),
-            })
-            .to_string(),
+            "snapshot" => {
+                let bounds = self.selection_bounds();
+                json!({
+                    "ok": true,
+                    "width": self.document.width(),
+                    "height": self.document.height(),
+                    "active": self.document.active_id(),
+                    "revision": self.document.current_rev(),
+                    "modified": self.document.current_rev() > 0,
+                    "layerRows": layer_json(self.document.layers()),
+                    "selection": bounds.map(|(x, y, width, height)| json!({
+                        "x": x, "y": y, "width": width, "height": height
+                    })),
+                })
+                .to_string()
+            }
+            "layerRename" => {
+                let id = command.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let name = command.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let ok = self.document.rename(&id, &name);
+                self.plugin_layer_flag(ok)
+            }
+            "layerVisible" => {
+                let id = command.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let value = command.get("value").and_then(Value::as_bool).unwrap_or(true);
+                let ok = self.document.set_visible(&id, value);
+                self.plugin_layer_flag(ok)
+            }
+            "layerLock" => {
+                let id = command.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let value = command.get("value").and_then(Value::as_bool).unwrap_or(false);
+                let ok = self.document.set_locked(&id, value);
+                self.plugin_layer_flag(ok)
+            }
+            "layerOpacity" => {
+                let id = command.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let value = command.get("value").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+                let ok = self.document.set_opacity(&id, value);
+                self.plugin_layer_flag(ok)
+            }
+            "layerBlend" => {
+                let id = command.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let value = command.get("value").and_then(Value::as_str).unwrap_or("normal").to_string();
+                let ok = self.document.set_blend(&id, &value);
+                self.plugin_layer_flag(ok)
+            }
+            "selectionRect" => {
+                let x = command.get("x").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let y = command.get("y").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let width = command.get("width").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let height = command.get("height").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let ok = self.document.select_rect(x, y, width, height);
+                self.plugin_layer_flag(ok)
+            }
             "strokeBegin" => self.plugin_stroke_begin(&command),
             "strokeAdd" => self.plugin_stroke_add(&command),
             "strokeEnd" => self.plugin_stroke_end(),
@@ -2067,6 +2114,15 @@ impl Session {
             })
             .to_string(),
             _ => fail("bad_command"),
+        }
+    }
+
+    /// Turns a document edit result into the plugin JSON reply.
+    fn plugin_layer_flag(&self, ok: bool) -> String {
+        if ok {
+            json!({ "ok": true }).to_string()
+        } else {
+            fail("rejected")
         }
     }
 

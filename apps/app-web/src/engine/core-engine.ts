@@ -1338,7 +1338,7 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Runs one plugin document command, including plugin stroke begin, add, end, and cancel.
+   * Runs one plugin document command, including snapshot, layer properties, selection, and strokes.
    * Returns the session JSON.
    */
   async pluginDoc(command: object): Promise<string> {

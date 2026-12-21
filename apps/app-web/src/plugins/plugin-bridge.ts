@@ -10,6 +10,8 @@
 import wasmUrl from "../../../../packages/gallery/src/wasm/hcp_wasm_bg.wasm?url";
 import { notify } from "../ui/feedback";
 import { closeAllPluginAudio, closePluginAudio, openPluginAudio, readPluginAudio, writePluginAudio } from "./plugin-audio";
+import { choosePluginFile, pluginStorageFits, readPluginFile, writePluginFile } from "./plugin-files";
+import { bindPanelEventSender, openPluginPanel } from "./plugin-panel";
 import { showPluginDialog } from "./plugin-ui";
 import type { PluginWorkerRequest, PluginWorkerResponse } from "./plugin-worker";
 
@@ -32,6 +34,7 @@ export type PluginBoardStyle = {
 type PluginBoardHooks = {
   style: () => PluginBoardStyle;
   selectTool: (pluginId: string, toolId: string) => void;
+  documentMeta?: () => { id: string; title: string; modified: boolean; pluginName?: (pluginId: string) => string };
 };
 
 type PluginGalleryHooks = {
@@ -74,7 +77,20 @@ type Pending = {
 const SAB_HEADER = 16;
 const SAB_BYTES = 8_000_000;
 
-const SHELL_OPS = new Set(["run", "pointer", "probe", "import", "export", "samples"]);
+const SHELL_OPS = new Set([
+  "activate",
+  "deactivate",
+  "enabled",
+  "run",
+  "pointer",
+  "probe",
+  "import",
+  "export",
+  "samples",
+  "panelEvent",
+  "event",
+  "taskItem",
+]);
 
 let worker: Worker | null = null;
 let nextId = 1;
@@ -133,13 +149,64 @@ export function pluginSamplesSoon(pluginId: string, batch: string): void {
   void pluginCall({ op: "samples", pluginId, batch, sab: new SharedArrayBuffer(8) }).catch(() => undefined);
 }
 
+let taskCancelled = false;
+
+/** Marks the running plugin task cancelled. The next item sees Cancelled. */
+export function cancelPluginTask(): void {
+  taskCancelled = true;
+}
+
+/**
+ * Asks every enabled plugin whether `command.before` cancels this command.
+ * The caller must wait. Later document events must not use this path.
+ */
+export async function pluginCommandBefore(commandId: string, pluginIds: string[]): Promise<boolean> {
+  for (const pluginId of pluginIds) {
+    const json = await pluginCall({
+      op: "event",
+      pluginId,
+      name: "command.before",
+      payload: JSON.stringify({ id: commandId }),
+      sab: new SharedArrayBuffer(8),
+    });
+    const parsed = JSON.parse(json) as { result?: string };
+    if (parsed.result === "cancel") return true;
+  }
+  return false;
+}
+
+/** Delivers one event without waiting, so a stroke is not held up. */
+export function pluginEventSoon(pluginIds: string[], name: string, payload: object): void {
+  for (const pluginId of pluginIds) {
+    void pluginCall({
+      op: "event",
+      pluginId,
+      name,
+      payload: JSON.stringify(payload),
+      sab: new SharedArrayBuffer(8),
+    }).catch(() => undefined);
+  }
+}
+
+let commandGate: ((commandId: string) => Promise<boolean>) | null = null;
+
+/** Board installs the `command.before` check. Gallery pages leave it empty. */
+export function bindPluginCommandGate(gate: ((commandId: string) => Promise<boolean>) | null): void {
+  commandGate = gate;
+}
+
 /** Runs one enabled plugin command and tells the board to redraw. */
 export async function runPluginCommand(pluginId: string, commandId: string): Promise<void> {
+  if (commandGate && (await commandGate(commandId))) return;
   const json = await pluginCall({ op: "run", pluginId, commandId, sab: new SharedArrayBuffer(8) });
   const parsed = JSON.parse(json) as { ok?: boolean; error?: string };
   window.dispatchEvent(new Event("hcp-plugin-document"));
   if (!parsed.ok) throw new Error(parsed.error || "命令失败");
 }
+
+bindPanelEventSender(async (pluginId, panelId, event) => {
+  await pluginCall({ op: "panelEvent", pluginId, panelId, event, sab: new SharedArrayBuffer(8) });
+});
 
 function call(request: PluginWorkerRequest): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -182,6 +249,16 @@ async function serveShell(raw: string): Promise<string> {
     title?: string;
     name?: string;
     id?: string;
+    location?: string;
+    extensions?: string[];
+    scope?: string;
+    path?: string;
+    handle?: string;
+    bytes?: number[];
+    x?: number;
+    y?: number;
+    value?: unknown;
+    format?: string;
     tree?: unknown;
     text?: string;
     sample?: Record<string, unknown>;
@@ -199,6 +276,10 @@ async function serveShell(raw: string): Promise<string> {
     return JSON.stringify({ ok: true, data: readPrefs(request.plugin ?? "") });
   }
   if (op === "preferences.set") {
+    const encoded = JSON.stringify(request.data ?? {});
+    if (!pluginStorageFits(request.plugin ?? "", encoded.length)) {
+      return JSON.stringify({ ok: false, error: "超过存储配额" });
+    }
     writePrefs(request.plugin ?? "", request.data ?? {});
     return JSON.stringify({ ok: true });
   }
@@ -215,6 +296,53 @@ async function serveShell(raw: string): Promise<string> {
   }
   if (op === "ui.notify") {
     notify(request.text ?? "");
+    return JSON.stringify({ ok: true });
+  }
+  if (op === "ui.choose_file") {
+    const picked = await choosePluginFile(request.plugin ?? "", request.extensions ?? []);
+    if (!picked) return JSON.stringify({ ok: false, error: "Cancelled" });
+    return JSON.stringify({ ok: true, handle: picked.handle, name: picked.name });
+  }
+  if (op === "panel.open") {
+    const meta = boardHooks?.documentMeta?.();
+    openPluginPanel({
+      plugin: request.plugin ?? "",
+      pluginName: meta?.pluginName?.(request.plugin ?? "") || request.plugin || "插件",
+      id: request.id ?? "",
+      title: request.title ?? "",
+      location: request.location ?? "side",
+      tree: request.tree,
+    });
+    return JSON.stringify({ ok: true });
+  }
+  if (op === "fs.read" || op === "fs.write") {
+    return servePluginFile(op, request);
+  }
+  if (op === "task.begin") {
+    taskCancelled = false;
+    showTaskBar(request.title ?? "任务");
+    return JSON.stringify({ ok: true, cancelled: false });
+  }
+  if (op === "task.step") {
+    return JSON.stringify({ ok: true, cancelled: taskCancelled });
+  }
+  if (op === "task.end") {
+    hideTaskBar();
+    taskCancelled = false;
+    return JSON.stringify({ ok: true });
+  }
+  if (op === "document.close") {
+    document.querySelector<HTMLButtonElement>("#backGalleryBtn")?.click();
+    return JSON.stringify({ ok: true });
+  }
+  if (op === "documents.open") {
+    const id = request.id ?? "";
+    const current = boardHooks?.documentMeta?.().id ?? "";
+    if (id && id !== current) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("doc", id);
+      window.location.assign(url.toString());
+    }
     return JSON.stringify({ ok: true });
   }
   if (op === "document.save") {
@@ -306,7 +434,19 @@ async function fetchPluginUrl(url: string): Promise<string> {
 /** Forwards a document operation to the painting worker. */
 async function serveDocument(
   op: string,
-  request: { plugin?: string; data?: unknown; title?: string; name?: string; id?: string; sample?: Record<string, unknown> },
+  request: {
+    plugin?: string;
+    data?: unknown;
+    title?: string;
+    name?: string;
+    id?: string;
+    sample?: Record<string, unknown>;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    value?: unknown;
+  },
 ): Promise<string> {
   if (op === "transaction.begin") {
     await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "begin", title: request.title ?? "插件" }) });
@@ -329,13 +469,24 @@ async function serveDocument(
       width?: number;
       height?: number;
       active?: string;
+      revision?: number;
+      modified?: boolean;
+      layerRows?: unknown[];
+      selection?: unknown;
     };
+    const meta = boardHooks?.documentMeta?.();
     return JSON.stringify({
       ok: true,
+      id: meta?.id ?? "",
+      title: meta?.title ?? "",
       layers: (listed.layers ?? []).map((layer) => layer.id),
+      layerRows: snap.layerRows ?? listed.layers ?? [],
       active: snap.active ?? listed.active,
       width: snap.width ?? 0,
       height: snap.height ?? 0,
+      revision: snap.revision ?? 0,
+      modified: meta?.modified ?? snap.modified ?? false,
+      selection: snap.selection ?? null,
     });
   }
   if (op === "plugin_data.get" || op === "plugin_data.set") {
@@ -350,6 +501,9 @@ async function serveDocument(
     ) as Record<string, unknown>;
     if (op === "plugin_data.get") {
       return JSON.stringify({ ok: true, data: current[request.plugin ?? ""] ?? {} });
+    }
+    if (!pluginStorageFits(request.plugin ?? "", JSON.stringify(request.data ?? {}).length)) {
+      return JSON.stringify({ ok: false, error: "超过存储配额" });
     }
     current[request.plugin ?? ""] = request.data ?? {};
     await pluginPaint({
@@ -387,6 +541,27 @@ async function serveDocument(
     await pluginPaint({ op: "selectionInvert" });
     return JSON.stringify({ ok: true });
   }
+  if (op === "selection.bounds") {
+    const snap = JSON.parse(String(await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "snapshot" }) }))) as {
+      selection?: unknown;
+    };
+    return JSON.stringify({ ok: true, bounds: snap.selection ?? null });
+  }
+  if (op === "selection.rect") {
+    await pluginPaint({
+      op: "pluginDoc",
+      command: JSON.stringify({ op: "selectionRect", x: request.x ?? 0, y: request.y ?? 0, width: request.width ?? 0, height: request.height ?? 0 }),
+    });
+    window.dispatchEvent(new Event("hcp-plugin-document"));
+    return JSON.stringify({ ok: true });
+  }
+  const layerWrite = layerWriteCommand(op, request);
+  if (layerWrite) {
+    const result = JSON.parse(String(await pluginPaint({ op: "pluginDoc", command: JSON.stringify(layerWrite) }))) as { ok?: boolean };
+    if (!result.ok) return JSON.stringify({ ok: false, error: "图层命令失败" });
+    window.dispatchEvent(new Event("hcp-plugin-document"));
+    return JSON.stringify({ ok: true });
+  }
   if (op === "stroke.begin" || op === "stroke.add" || op === "stroke.end" || op === "stroke.cancel") {
     const style = boardHooks?.style();
     if (op === "stroke.begin" && style) {
@@ -411,6 +586,60 @@ async function serveDocument(
     return JSON.stringify({ ok: true });
   }
   return JSON.stringify({ ok: false, error: "宿主不支持这项操作" });
+}
+
+/** Maps a plugin layer property write onto the painting session. */
+function layerWriteCommand(
+  op: string,
+  request: { id?: string; name?: string; value?: unknown },
+): { op: string; id?: string; name?: string; value?: unknown } | null {
+  if (op === "layer.rename") return { op: "layerRename", id: request.id ?? "", name: request.name ?? "" };
+  if (op === "layer.visible") return { op: "layerVisible", id: request.id ?? "", value: request.value };
+  if (op === "layer.lock") return { op: "layerLock", id: request.id ?? "", value: request.value };
+  if (op === "layer.opacity") return { op: "layerOpacity", id: request.id ?? "", value: request.value };
+  if (op === "layer.blend") return { op: "layerBlend", id: request.id ?? "", value: request.value };
+  return null;
+}
+
+/** Reads or writes one authorized plugin file. */
+function servePluginFile(
+  op: string,
+  request: { plugin?: string; scope?: string; path?: string; handle?: string; text?: string; bytes?: number[] },
+): string {
+  const plugin = request.plugin ?? "";
+  const scope = request.scope ?? "";
+  const path = request.path ?? "";
+  const handle = request.handle ?? "";
+  if (op === "fs.read") {
+    const file = readPluginFile(plugin, scope, path, handle);
+    if (!file) return JSON.stringify({ ok: false, error: "路径不合法" });
+    return JSON.stringify({ ok: true, bytes: file.bytes, text: file.text });
+  }
+  const bytes = request.text != null ? new TextEncoder().encode(request.text) : Uint8Array.from(request.bytes ?? []);
+  const error = writePluginFile(plugin, scope, path, handle, bytes);
+  if (error) return JSON.stringify({ ok: false, error });
+  return JSON.stringify({ ok: true });
+}
+
+/** Shows a cancel control while a plugin task runs. */
+function showTaskBar(title: string): void {
+  hideTaskBar();
+  const bar = document.createElement("div");
+  bar.id = "pluginTaskBar";
+  bar.className = "plugin-task-bar";
+  bar.textContent = title;
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "ui-btn";
+  cancel.textContent = "取消";
+  cancel.addEventListener("click", () => cancelPluginTask());
+  bar.append(cancel);
+  document.body.append(bar);
+}
+
+/** Removes the task cancel control. */
+function hideTaskBar(): void {
+  document.getElementById("pluginTaskBar")?.remove();
 }
 
 /** Maps a plugin layer operation onto the existing layer command. */
