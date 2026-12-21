@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 插件接口
 
-> **更新时间：** 2026-12-21 08:58 +0800  
+> **更新时间：** 2026-12-21 09:05 +0800  
 > **状态：** 规划。尚未实现。  
 > **上位：** [`docs/开发方针.md`](../开发方针.md) §8。嵌入与网页 JIT 见文档仓 `docs/plugins/pyawa-host.md`。  
 > **读者：** 宿主、壳、插件作者。先看目录，只读需要的小节。  
@@ -238,6 +238,7 @@ def deactivate(plugin):
 | `Layer` | 名称、可见、锁定、透明度、混合 | v0 |
 | `Selection` | 范围、全选、取消、反选、矩形 | v0 |
 | `Stroke` | 一笔宿主笔画 | v0 |
+| `PointerSample` | 一个指针采样：坐标、压感、速度、倾斜等 | v0 |
 | `Command` | 一条可执行的命令 | v0 |
 | `Folder` / `File` | 授权作用域里的文件 | v0 |
 | `Gallery` | 文件夹、作品、缩略图 | v0 只读 |
@@ -360,13 +361,17 @@ app.documents.open(document_id)
 ```python
 app.color.foreground          # Color，分量 0 到 255
 app.color.background
-app.brush                     # 当前笔刷对象：预设和用户可见参数
+app.brush                     # 当前笔刷
 stroke = layer.stroke()
-stroke.add(x, y, pressure=1.0)
+stroke.add(sample)            # sample 是 PointerSample，或至少带 x、y
 stroke.end()
 ```
 
+`app.brush` 只读。插件能读到当前预设、名称、粗细、不透明度、当前是笔还是橡皮，以及这支笔吃不吃压感、速度、倾斜。插件不能改这些值，也不能换笔刷引擎。
+
 这是 Aseprite `useTool` 的收窄版：插件交出点列，笔刷引擎在宿主里画。坐标用文档像素。`begin` 到 `end` 是一条撤销记录。图层锁定或选区外的像素由宿主裁掉。
+
+`stroke.add` 吃的是和指针相同的 `PointerSample`。插件只给 `x`、`y` 时，压感、速度、倾斜用宿主对鼠标的同一套默认值。插件给出的压感和速度会交给当前笔刷，由引擎按这支笔是否吃这些参数来用。
 
 v0 不允许插件在指针回调里逐点改像素。
 
@@ -381,7 +386,22 @@ plugin.tools.add(Tool(
 ))
 ```
 
-指针事件含 `phase`（`down` / `move` / `up` / `cancel`）、文档坐标、压力、指针类型。v0 工具可以：
+`on_pointer` 收到一个 `PointerSample`。当前工具是用户自己启用的，这份采样不另要 `input.stroke`。
+
+| 字段 | 含义 |
+|------|------|
+| `phase` | `down` / `move` / `up` / `cancel` |
+| `x` / `y` | 文档像素坐标 |
+| `pressure` | 压感，0 到 1。已经过用户的压感曲线，和交给笔刷引擎的是同一个值。抬笔时笔的压感可以是 0 |
+| `speed` | 笔刷速度，文档像素/秒。由宿主按相邻采样的位置和时间算出。一笔的第一个点是 0。插件使用宿主给出的这个值 |
+| `tilt_x` / `tilt_y` | 倾斜，-1 到 1。设备没有倾斜时为 0 |
+| `time` | 采样时间，毫秒 |
+| `pointer_type` | `mouse` / `pen` / `touch` |
+| `eraser` | 当前这一笔是不是橡皮 |
+
+没有压感的鼠标和手指，`pressure` 用宿主画这一笔时的同一个值，不另造一套。某一端暂时给不出速度或倾斜时，对应字段仍在，速度按位置和时间计算，倾斜为 0。
+
+v0 工具可以：
 
 - 用 `layer.stroke()` 画一笔
 - 读当前颜色、笔刷、图层元数据
@@ -428,12 +448,12 @@ plugin.formats.add_exporter(Exporter(
 
 | 事件 | 载荷 |
 |------|------|
-| `stroke.samples` | 一批采样。每条含 `phase`（`down` / `move` / `up` / `cancel`）、文档坐标、压力、倾斜、时间、指针类型 |
+| `stroke.samples` | 一批 `PointerSample`。字段与工具回调相同，含压感、速度、倾斜 |
 
 ```python
 def on_samples(batch):
     for sample in batch.samples:
-        sample.x, sample.y, sample.pressure
+        sample.pressure, sample.speed
 
 doc.events.on("stroke.samples", on_samples)
 ```
@@ -796,5 +816,5 @@ HCP 的插件是整个应用一份。不为每张作品建一套插件配置。�
 
 ---
 
-**文档版本：** 1.2  
+**文档版本：** 1.3  
 **日期：** 2026-12-21
