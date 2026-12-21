@@ -104,7 +104,10 @@ def _shell(payload):
     raw = _hcp_shell(_json_dumps(payload))
     result = _json_loads(raw)
     if not result.get("ok"):
-        raise RuntimeError(result.get("error") or "宿主调用失败")
+        error = result.get("error") or "宿主调用失败"
+        if error == "宿主不支持这项操作":
+            raise RuntimeError("Unsupported")
+        raise RuntimeError(error)
     return result
 
 
@@ -492,6 +495,21 @@ class _App:
         self.color = _Color()
         self.brush = _Brush()
         self._events = _Events()
+
+    @property
+    def version(self):
+        """Host build version. This is not the plugin API version."""
+        return _shell({"op": "app.info"}).get("version")
+
+    @property
+    def api_version(self):
+        """Plugin API version implemented by this host."""
+        return _shell({"op": "app.info"}).get("api")
+
+    @property
+    def capabilities(self):
+        """Names of API areas this host implements. A missing name is not callable yet."""
+        return _shell({"op": "app.info"}).get("capabilities") or []
 
     @property
     def document(self):

@@ -45,6 +45,30 @@ fn rejects_missing_manifest() {
 }
 
 #[test]
+fn accepts_unknown_manifest_fields() {
+    let manifest = hello_manifest().replace(
+        "\"schemaVersion\": 1,",
+        "\"schemaVersion\": 1, \"futureField\": true,",
+    ).replace(
+        "\"commands\":",
+        "\"futureKind\": [{ \"id\": \"org.example.hello.future\" }], \"commands\":",
+    );
+    let main = std::fs::read_to_string("tests/fixtures/hello/main.py").unwrap();
+    let bytes = zip_with(&[("plugin.json", &manifest), ("main.py", &main)]);
+    let result = inspect_package_json(&bytes);
+    assert!(result.contains("\"ok\":true"), "{result}");
+}
+
+#[test]
+fn rejects_api_newer_than_host() {
+    let manifest = hello_manifest().replace("\">=1.0 <2\"", "\">=1.1 <2\"");
+    let main = std::fs::read_to_string("tests/fixtures/hello/main.py").unwrap();
+    let bytes = zip_with(&[("plugin.json", &manifest), ("main.py", &main)]);
+    let result = inspect_package_json(&bytes);
+    assert!(result.contains("接口版本"), "{result}");
+}
+
+#[test]
 fn rejects_unknown_permission() {
     let manifest = hello_manifest().replace(
         "\"permissions\": [\"document.read\", \"document.write\"]",

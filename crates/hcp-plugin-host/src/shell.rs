@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use crate::manifest::HOST_API;
+
 /// One request from a running plugin. The shell returns a JSON object.
 pub type ShellFn = fn(&str) -> String;
 
@@ -20,12 +22,15 @@ thread_local! {
 }
 
 /// Sends one shell request. Without an installed shell, the memory shell answers.
-/// `format.bytes` is answered here so both the memory shell and the web shell see the same stream.
+/// `format.bytes` and `app.info` are answered here so both shells report the same host.
 pub fn call_shell(request: &str) -> String {
     if let Ok(value) = serde_json::from_str::<Value>(request) {
         if value.get("op").and_then(Value::as_str) == Some("format.bytes") {
             let bytes = FORMAT_BYTES.with(|slot| slot.borrow().clone());
             return ok(json!({ "bytes": bytes }));
+        }
+        if value.get("op").and_then(Value::as_str) == Some("app.info") {
+            return ok(app_info());
         }
     }
     let installed = SHELL.with(|slot| *slot.borrow());
@@ -302,6 +307,26 @@ impl MemoryShell {
             _ => err("宿主不支持这项操作"),
         }
     }
+}
+
+/// Host and API versions, plus the capability names this host already implements.
+fn app_info() -> Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "api": HOST_API,
+        "capabilities": [
+            "commands",
+            "rail",
+            "tools",
+            "formats",
+            "gallery.read",
+            "net",
+            "audio",
+            "stroke.samples",
+            "dialogs",
+            "plugin_data"
+        ]
+    })
 }
 
 fn ok(mut value: Value) -> String {

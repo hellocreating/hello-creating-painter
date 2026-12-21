@@ -195,7 +195,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 | [`开发方针.md`](../开发方针.md) | 产品冻结项、阶段、插件原则 |
 | [`mvp-board.md`](../mvp-board.md) | Web 画板验收 |
 | [`portable-core.md`](portable-core.md) | 七端复用与切片 |
-| [`plugin-api.md`](plugin-api.md) | 插件 API。工具、格式、图库只读、网络、音频和笔画采样已接，像素未接 |
+| [`plugin-api.md`](plugin-api.md) | 插件 API。工具、格式、图库只读、网络、音频和笔画采样已接，像素未接。后续接口按该文第 12 节加小版本 |
 | [`brush-engine-improve.md`](brush-engine-improve.md) / [`brush-feel.md`](brush-feel.md) 等 | 笔刷改进 / 手感调研 / 检查 |
 | [`web-ui-design-language.md`](../web-ui-design-language.md) / [`ui-roadmap.md`](../ui-roadmap.md) | UI |
 | **本文** | 目录与落点速查 |

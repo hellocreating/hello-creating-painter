@@ -26,7 +26,7 @@ impl HostError {
     }
 }
 
-/// Checked plugin manifest. Unknown fields are ignored.
+/// Checked plugin manifest. Unknown fields are ignored so a newer package can still be read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     #[serde(rename = "schemaVersion")]
@@ -56,6 +56,7 @@ pub struct Manifest {
 }
 
 /// Declared contribution ids. Install reads this and does not run code.
+/// Unknown contribution keys are ignored until this host learns that kind.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Contributes {
     #[serde(default)]

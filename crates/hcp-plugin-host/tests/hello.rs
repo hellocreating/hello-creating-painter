@@ -226,3 +226,53 @@ class DeniedPlugin:
         error.message
     );
 }
+
+#[test]
+fn plugin_reads_api_version_and_capabilities() {
+    reset_memory_shell();
+    let manifest = r#"{
+      "schemaVersion": 1,
+      "id": "org.example.info",
+      "name": "Info",
+      "version": "1.0.0",
+      "api": ">=1.0 <2",
+      "runtime": "pyawa",
+      "entry": "main.py",
+      "permissions": ["document.read", "document.write"],
+      "contributes": { "commands": [{ "id": "org.example.info.run", "title": "Info" }] }
+    }"#;
+    let main = r#"
+def activate(plugin):
+    plugin.commands.add(Command(id="org.example.info.run", title="Info", run=run))
+
+def run():
+    if app.api_version != "1.0.0":
+        raise RuntimeError("api")
+    if "tools" not in app.capabilities or "pixels" in app.capabilities:
+        raise RuntimeError("capabilities")
+    app.document.layers.add(app.api_version)
+
+def deactivate(plugin):
+    pass
+"#;
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let options = SimpleFileOptions::default();
+        writer.start_file("plugin.json", options).unwrap();
+        writer.write_all(manifest.as_bytes()).unwrap();
+        writer.start_file("main.py", options).unwrap();
+        writer.write_all(main.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+    let bytes = cursor.into_inner();
+    let mut host = PluginHost::new();
+    host.activate(ActivateRequest {
+        bytes: &bytes,
+        granted: &["document.read".into(), "document.write".into()],
+    })
+    .expect("info plugin activates");
+    host.run_command("org.example.info", "org.example.info.run")
+        .expect("plugin can read the host API version");
+    assert_eq!(memory_layer_count(), 2);
+}
