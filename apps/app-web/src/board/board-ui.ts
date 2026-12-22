@@ -87,12 +87,18 @@ export type PopupApi = {
   openAt(clientX: number, clientY: number): void;
 };
 
+/** Which edge the mobile colour sheet opens from. */
+export type MobilePaletteSide = "left" | "right";
+
 /** Imperative surface of the mobile colour floater (puck + sheet). */
 export type MobilePaletteApi = {
-  open(): void;
+  /** Shows the sheet. The right puck uses the right edge; the rail button uses the left. */
+  open(side?: MobilePaletteSide): void;
   close(): void;
   toggle(): void;
   isOpen(): boolean;
+  /** Edge the open sheet is using. Closed sheets still report the last edge. */
+  side(): MobilePaletteSide;
 };
 
 /** Imperative surface of the mobile layer drawer. */

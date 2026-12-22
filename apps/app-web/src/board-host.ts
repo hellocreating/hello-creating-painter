@@ -1446,8 +1446,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // intents pick the surface that matches the current chrome (dock vs. sheet).
   bridge.actions.chrome = {
     openColor: () => {
-      if (document.documentElement.dataset.handset === "1") bridge.apis.mobilePalette?.open();
-      else revealRightDock("#colorPickerMount");
+      // Float chrome has no right dock. The rail button opens the same floater
+      // as the puck, but on the left beside the rail. A second tap closes it.
+      if (document.documentElement.dataset.chrome === "float") {
+        const palette = bridge.apis.mobilePalette;
+        if (!palette) return;
+        if (palette.isOpen() && palette.side() === "left") palette.close();
+        else palette.open("left");
+        return;
+      }
+      revealRightDock("#colorPickerMount");
     },
     openLayers: () => openLayersSurface(),
     // Function declaration below; hoisting keeps this reference valid.
