@@ -6265,6 +6265,12 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
   border-radius: var(--ui-radius-card);
 }
 
+/* Confirm actions stay in the settings dialog. 8px matches the appearance controls; do not change --ui-radius-control. */
+.plugin-confirm .plugin-actions .ui-btn,
+.plugin-confirm > .ui-btn {
+  border-radius: 8px;
+}
+
 .plugin-search {
   flex: 1;
   min-width: 0;
