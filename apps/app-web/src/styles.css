@@ -4516,12 +4516,18 @@ html[data-debug="1"] .engine-switch {
   height: 26px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-card);
   background: transparent;
   color: inherit;
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` so these chips stay rounded. */
+.room-screen button.selection-mode-btn,
+.room-screen button.selection-tool-cmd {
+  border-radius: var(--ui-radius-card);
 }
 
 .selection-mode-btn:hover,
