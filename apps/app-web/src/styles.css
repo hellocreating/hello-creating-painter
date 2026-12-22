@@ -3860,6 +3860,43 @@ html[data-chrome="float"] {
   display: none;
 }
 
+.selection-actions-btn.is-open,
+.selection-actions-btn.is-active {
+  background: var(--ui-wash);
+}
+
+/* Mode list sits on the mode button and inherits the bar's upright counter-scale. */
+.selection-mode-pop {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--ui-panel-glass);
+  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
+  box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  z-index: 6;
+}
+
+.selection-mode-pop.is-below {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+
+.selection-mode-pop[hidden] {
+  display: none;
+}
+
+.selection-mode-pop .selection-actions-btn.is-active {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
 .canvas-stage.is-zoom-marquee,
 .canvas-stage.is-zoom-marquee * {
   cursor: crosshair !important;

@@ -1883,8 +1883,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       syncHistoryButtons();
     },
     onLasso: () => applyEntry("core.select.lasso"),
-    onAdd: () => {
-      applySelectionMode("add");
+    selectionMode: () => bridge.ui.selectionMode,
+    /** Applies the popup choice, and switches to lasso when the rail is not already a selection tool. */
+    onMode: (mode) => {
+      applySelectionMode(mode);
       const tool = findEntry(activeEntryId)?.tool;
       if (tool !== "selectRect" && tool !== "selectLasso" && tool !== "selectWand") {
         applyEntry("core.select.lasso");
@@ -2066,10 +2068,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
-  /** Stores the combine mode used by the next selection gesture. */
+  /** Stores the combine mode used by the next selection gesture and refreshes the floating mode button. */
   function applySelectionMode(mode: SelectionMode): void {
     bridge.ui.selectionMode = mode;
     storeSelectionMode(mode);
+    selectionOverlay?.sync();
   }
 
   /**

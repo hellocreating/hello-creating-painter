@@ -11,7 +11,7 @@
  * There is no dimming mask.
  */
 
-import type { SelectionLoop, WebBrushEngine } from "@hcp/brush-api";
+import type { SelectionLoop, SelectionMode, WebBrushEngine } from "@hcp/brush-api";
 import { iconHtml } from "../icons";
 
 export type SelectionOverlayHandle = {
@@ -35,24 +35,39 @@ type SelectionOverlayDeps = {
   onChanged(): void;
   /** Switches the rail to the lasso. The current selection stays. */
   onLasso(): void;
-  /** Sets the next selection gesture to add, switching to lasso when needed. */
-  onAdd(): void;
+  /** Combine mode shown on the mode button and marked in its popup. */
+  selectionMode(): SelectionMode;
+  /** Applies a combine mode chosen from the popup. */
+  onMode(mode: SelectionMode): void;
   /** Called after cut or paste so the host can refresh layer pixels and history. */
   onPixelsChanged(): void;
   /** Kept so paint strokes can still report a busy canvas; the overlay no longer samples it. */
   isBusy?: () => boolean;
 };
 
+/** Combine modes offered by the floating menu popup. Labels match the selection tool bar. */
+const MODE_CHOICES: { id: SelectionMode; icon: string; label: string; hint: string }[] = [
+  { id: "replace", icon: "selection_replace", label: "替换", hint: "替换当前选区" },
+  { id: "add", icon: "selection_add", label: "增加", hint: "加入当前选区" },
+  { id: "subtract", icon: "selection_subtract", label: "减去", hint: "从当前选区减去" },
+  { id: "intersect", icon: "selection_intersect", label: "交集", hint: "只保留重叠部分" },
+];
+
 /** One labeled action on the floating selection menu. */
 function actionButton(action: string, icon: string, label: string): string {
   return `<button type="button" class="selection-actions-btn" data-sel-action="${action}" title="${label}" aria-label="${label}">${iconHtml(icon)}<span>${label}</span></button>`;
+}
+
+/** Looks up the short label and icon for a combine mode. Unknown values fall back to replace. */
+function modeChoice(mode: SelectionMode): (typeof MODE_CHOICES)[number] {
+  return MODE_CHOICES.find((choice) => choice.id === mode) ?? MODE_CHOICES[0]!;
 }
 
 /**
  * Mounts the selection overlay on `surface` and returns sync/destroy handles.
  */
 export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOverlayHandle {
-  const { surface, engine, getSize, onChanged, onLasso, onAdd, onPixelsChanged } = deps;
+  const { surface, engine, getSize, onChanged, onLasso, selectionMode, onMode, onPixelsChanged } = deps;
   const root = document.createElement("div");
   root.className = "selection-overlay";
   root.hidden = true;
@@ -70,7 +85,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   bar.className = "selection-actions-bar";
   bar.innerHTML = [
     actionButton("lasso", "selection_lasso", "套索"),
-    actionButton("add", "selection_add", "增加"),
+    actionButton("mode", "selection_replace", "替换"),
     actionButton("invert", "invert_colors", "反选"),
     actionButton("copy", "selection_copy", "复制"),
     actionButton("cut", "selection_cut", "剪切"),
@@ -79,6 +94,21 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   ].join("");
   const pasteButton = bar.querySelector<HTMLElement>('[data-sel-action="paste"]');
   if (pasteButton) pasteButton.hidden = true;
+  const modeButton = bar.querySelector<HTMLButtonElement>('[data-sel-action="mode"]');
+  if (modeButton) {
+    modeButton.setAttribute("aria-haspopup", "menu");
+    modeButton.setAttribute("aria-expanded", "false");
+  }
+  const modePop = document.createElement("div");
+  modePop.className = "selection-mode-pop";
+  modePop.hidden = true;
+  modePop.setAttribute("role", "menu");
+  modePop.setAttribute("aria-label", "选区模式");
+  modePop.innerHTML = MODE_CHOICES.map(
+    (choice) =>
+      `<button type="button" class="selection-actions-btn" role="menuitemradio" data-sel-mode="${choice.id}" title="${choice.hint}" aria-label="${choice.hint}">${iconHtml(choice.icon)}<span>${choice.label}</span></button>`,
+  ).join("");
+  bar.appendChild(modePop);
   root.appendChild(bar);
   surface.appendChild(root);
 
@@ -88,12 +118,65 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   let docH = 0;
   let cachedSurfaceW = 0;
   let cachedSurfaceH = 0;
+  /** True while the action bar sits below the selection, so the mode popup can open the other way. */
+  let barBelow = true;
 
-  /** Hides the overlay and drops the last bounds. */
+  /** Hides the overlay, closes the mode popup, and drops the last bounds. */
   function clear(): void {
     bounds = null;
     outline = null;
+    closeModePop();
     root.hidden = true;
+  }
+
+  /** Paints the mode button and popup from the combine mode the host currently stores. */
+  function syncMode(): void {
+    const choice = modeChoice(selectionMode());
+    if (modeButton) {
+      modeButton.title = choice.hint;
+      modeButton.setAttribute("aria-label", choice.hint);
+      modeButton.innerHTML = `${iconHtml(choice.icon)}<span>${choice.label}</span>`;
+    }
+    for (const item of modePop.querySelectorAll<HTMLElement>("[data-sel-mode]")) {
+      const active = item.dataset.selMode === choice.id;
+      item.classList.toggle("is-active", active);
+      item.setAttribute("aria-checked", active ? "true" : "false");
+    }
+  }
+
+  /** Closes the mode popup and marks the mode button collapsed. */
+  function closeModePop(): void {
+    modePop.hidden = true;
+    modeButton?.setAttribute("aria-expanded", "false");
+    modeButton?.classList.remove("is-open");
+  }
+
+  /**
+   * Places the mode popup on the mode button.
+   * It opens toward the selection, and flips when that side would leave the stage.
+   */
+  function placeModePop(): void {
+    if (modePop.hidden || !modeButton) return;
+    modePop.classList.toggle("is-below", !barBelow);
+    modePop.style.left = `${modeButton.offsetLeft + modeButton.offsetWidth / 2}px`;
+    const stage = surface.parentElement?.getBoundingClientRect();
+    const box = modePop.getBoundingClientRect();
+    if (!stage) return;
+    const clipped = box.top < stage.top + 4 || box.bottom > stage.bottom - 4;
+    if (clipped) modePop.classList.toggle("is-below");
+  }
+
+  /** Opens the mode popup, or closes it when it is already open. */
+  function toggleModePop(): void {
+    if (!modePop.hidden) {
+      closeModePop();
+      return;
+    }
+    syncMode();
+    modePop.hidden = false;
+    modeButton?.setAttribute("aria-expanded", "true");
+    modeButton?.classList.add("is-open");
+    placeModePop();
   }
 
   /** Reads the surface transform the viewport just wrote. No layout. */
@@ -199,6 +282,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     const barH = (bar.offsetHeight || 52) / ratio;
     const barW = (bar.offsetWidth || 280) / ratio;
     const below = maxY + gap + barH <= height / 2;
+    barBelow = below;
     const screen = {
       x: (minX + maxX) / 2,
       y: below ? maxY : minY,
@@ -210,6 +294,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     bar.style.top = `${(anchor.y / docH) * 100}%`;
     const shift = below ? `${gap}px` : `calc(-100% - ${gap}px)`;
     bar.style.transform = `translate(-50%, ${shift}) rotate(${-rotation}rad) scale(${1 / ratio})`;
+    placeModePop();
   }
 
   /** Shows paste only while the session clipboard can land on this canvas. */
@@ -229,17 +314,30 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   }
 
   bar.addEventListener("click", (event) => {
+    const modeItem = (event.target as HTMLElement).closest<HTMLElement>("[data-sel-mode]");
+    if (modeItem) {
+      event.preventDefault();
+      event.stopPropagation();
+      const mode = modeItem.dataset.selMode;
+      if (mode === "replace" || mode === "add" || mode === "subtract" || mode === "intersect") {
+        onMode(mode);
+        syncMode();
+      }
+      closeModePop();
+      return;
+    }
     const target = (event.target as HTMLElement).closest<HTMLElement>("[data-sel-action]");
     if (!target) return;
     event.preventDefault();
     event.stopPropagation();
     const action = target.dataset.selAction;
-    if (action === "lasso") {
-      onLasso();
+    if (action === "mode") {
+      toggleModePop();
       return;
     }
-    if (action === "add") {
-      onAdd();
+    closeModePop();
+    if (action === "lasso") {
+      onLasso();
       return;
     }
     if (action === "invert") {
@@ -288,6 +386,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     outline = engine.selectionOutline?.() ?? [boundsOutline(bounds)];
     root.hidden = false;
     syncPaste();
+    syncMode();
     placeAnts(outline);
     placeBar();
   }
@@ -298,10 +397,31 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     placeBar();
   }
 
+  /** Closes the popup when the press lands outside the mode button and its menu. */
+  function onDocPointer(event: PointerEvent): void {
+    if (modePop.hidden) return;
+    const target = event.target as Node | null;
+    if (target && (modePop.contains(target) || modeButton?.contains(target))) return;
+    closeModePop();
+  }
+
+  /** Closes the popup on Escape before the same key clears the selection. */
+  function onDocKey(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || modePop.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeModePop();
+  }
+
+  document.addEventListener("pointerdown", onDocPointer, true);
+  document.addEventListener("keydown", onDocKey, true);
+
   return {
     sync,
     followView,
     destroy() {
+      document.removeEventListener("pointerdown", onDocPointer, true);
+      document.removeEventListener("keydown", onDocKey, true);
       root.remove();
     },
   };
