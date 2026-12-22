@@ -3821,7 +3821,13 @@ html[data-chrome="float"] {
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   pointer-events: auto;
-  z-index: 5;
+  /* Above the paper, tile canvas, zoom badge, and quick-shape bar. */
+  z-index: 34;
+}
+
+/* `display: flex` would otherwise beat the hidden attribute and leave the bar on screen. */
+.selection-actions-bar[hidden] {
+  display: none;
 }
 
 .selection-actions-btn {
@@ -3883,7 +3889,7 @@ html[data-chrome="float"] {
   pointer-events: none;
 }
 
-/* Mode and style lists sit on their buttons and inherit the bar's upright counter-scale. */
+/* Mode and style lists sit on their buttons. The bar is already upright on the stage. */
 .selection-mode-pop {
   position: absolute;
   left: 0;

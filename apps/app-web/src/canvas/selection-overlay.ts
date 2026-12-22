@@ -5,14 +5,16 @@
 /**
  * Marching ants for the document selection.
  *
- * Lives inside the transformed stage surface, so pan / zoom / rotation move it
- * with the paper. The outline comes from the selection mask in Rust, so lasso,
- * magic wand, invert, and combined selections all show their real shape.
- * There is no dimming mask.
+ * The outline lives on the transformed paper, so pan, zoom, and rotation move it
+ * with the drawing. The action bar sits on the stage instead, above the paper
+ * clip and the stage badges, so edge popups stay fully visible. The outline
+ * comes from the selection mask in Rust, so lasso, magic wand, invert, and
+ * combined selections all show their real shape. There is no dimming mask.
  */
 
 import type { SelectionLoop, SelectionMode, WebBrushEngine } from "@hcp/brush-api";
 import { iconHtml } from "../icons";
+import { shellScale } from "../shell-scale";
 
 export type SelectionOverlayHandle = {
   /** Rebuilds the marching ants from the engine; hides them when the selection is empty. */
@@ -81,10 +83,13 @@ function styleChoice(style: SelectionStyle): (typeof STYLE_CHOICES)[number] {
 }
 
 /**
- * Mounts the selection overlay on `surface` and returns sync/destroy handles.
+ * Mounts the selection outline on `surface` and the action bar on the stage.
+ * Returns sync/destroy handles.
  */
 export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOverlayHandle {
   const { surface, engine, getSize, onChanged, selectionStyle, onStyle, selectionMode, onMode, onPixelsChanged } = deps;
+  /** Stage around the paper. The floating menu is clipped by this box, not by the paper. */
+  const stage = surface.parentElement ?? surface;
   const root = document.createElement("div");
   root.className = "selection-overlay";
   root.hidden = true;
@@ -143,7 +148,8 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
       `<button type="button" class="selection-actions-btn" role="menuitemradio" data-sel-mode="${choice.id}" title="${choice.hint}" aria-label="${choice.hint}">${iconHtml(choice.icon)}<span>${choice.label}</span></button>`,
   ).join("");
   bar.appendChild(modePop);
-  root.appendChild(bar);
+  bar.hidden = true;
+  stage.appendChild(bar);
   surface.appendChild(root);
 
   let bounds: SelectionBounds | null = null;
@@ -162,6 +168,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     closeStylePop();
     closeModePop();
     root.hidden = true;
+    bar.hidden = true;
   }
 
   /** Paints the style button and popup from the selection tool the host currently holds. */
@@ -186,17 +193,19 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     styleButton?.classList.remove("is-open");
   }
 
-  /** Screen rectangle where the paper is actually visible inside the stage. */
+  /**
+   * Stage rectangle the floating menu must stay inside.
+   * The paper can end inside the stage, and a popup that leaves the paper is
+   * still fully visible on the stage margin. Viewport pixels, shell scale included.
+   */
   function visibleClip(): { left: number; right: number; top: number; bottom: number } | null {
-    const stage = surface.parentElement?.getBoundingClientRect();
-    if (!stage) return null;
-    const paper = surface.getBoundingClientRect();
-    const margin = 6;
+    const box = stage.getBoundingClientRect();
+    const margin = 6 * shellScale();
     const clip = {
-      left: Math.max(stage.left, paper.left) + margin,
-      right: Math.min(stage.right, paper.right) - margin,
-      top: Math.max(stage.top, paper.top) + margin,
-      bottom: Math.min(stage.bottom, paper.bottom) - margin,
+      left: box.left + margin,
+      right: box.right - margin,
+      top: box.top + margin,
+      bottom: box.bottom - margin,
     };
     if (clip.right <= clip.left || clip.bottom <= clip.top) return null;
     return clip;
@@ -219,47 +228,59 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   }
 
   /**
-   * Moves the menu back inside the visible paper after it was placed on the selection.
-   * The paper can extend past the stage, so a paper-only clamp still leaves buttons cut off.
+   * Moves the menu back inside the stage after it was placed on the selection.
+   * The paper can extend past the stage, and the fitted paper leaves a margin,
+   * so the stage box is the visible limit.
    */
   function clampBar(): void {
     const clip = visibleClip();
     if (!clip) return;
     const { dx, dy } = shiftIntoClip(bar.getBoundingClientRect(), clip);
     if (dx === 0 && dy === 0) return;
-    const { ratio, rotation } = readSurfaceSpin();
-    const cos = Math.cos(rotation);
-    const sin = Math.sin(rotation);
-    const localX = (dx * cos + dy * sin) / ratio;
-    const localY = (-dx * sin + dy * cos) / ratio;
-    const width = surface.clientWidth || 1;
-    const height = surface.clientHeight || 1;
-    const left = (Number.parseFloat(bar.style.left) || 0) + (localX / width) * 100;
-    const top = (Number.parseFloat(bar.style.top) || 0) + (localY / height) * 100;
-    bar.style.left = `${left}%`;
-    bar.style.top = `${top}%`;
+    const scale = shellScale();
+    const left = (Number.parseFloat(bar.style.left) || 0) + dx / scale;
+    const top = (Number.parseFloat(bar.style.top) || 0) + dy / scale;
+    bar.style.left = `${left}px`;
+    bar.style.top = `${top}px`;
   }
 
   /**
    * Places one popup on its button.
    * It opens toward the selection, flips when that side would leave the stage,
-   * and slides sideways when the paper edge would cut it off.
+   * and slides sideways when the stage edge would cut it off.
    */
   function placePop(pop: HTMLElement, button: HTMLButtonElement | null): void {
     if (pop.hidden || !button) return;
     pop.classList.toggle("is-below", !barBelow);
     pop.style.left = `${button.offsetLeft + button.offsetWidth / 2}px`;
-    const stage = surface.parentElement?.getBoundingClientRect();
-    const box = pop.getBoundingClientRect();
-    if (!stage) return;
-    const clipped = box.top < stage.top + 4 || box.bottom > stage.bottom - 4;
-    if (clipped) pop.classList.toggle("is-below");
     const clip = visibleClip();
     if (!clip) return;
+    const box = pop.getBoundingClientRect();
+    const clipped = box.top < clip.top || box.bottom > clip.bottom;
+    if (clipped) pop.classList.toggle("is-below");
     const shift = shiftIntoClip(pop.getBoundingClientRect(), clip);
     if (shift.dx === 0) return;
     const left = Number.parseFloat(pop.style.left) || 0;
-    pop.style.left = `${left + shift.dx}px`;
+    pop.style.left = `${left + shift.dx / shellScale()}px`;
+  }
+
+  /**
+   * Keeps an open style or mode popup fully inside the stage.
+   * A vertical miss moves the bar, because the popup is anchored to the bar.
+   */
+  function fitOpenPopups(): void {
+    placePop(stylePop, styleButton);
+    placePop(modePop, modeButton);
+    const clip = visibleClip();
+    const open = !stylePop.hidden ? stylePop : !modePop.hidden ? modePop : null;
+    if (!clip || !open) return;
+    const { dy } = shiftIntoClip(open.getBoundingClientRect(), clip);
+    if (dy === 0) return;
+    const top = (Number.parseFloat(bar.style.top) || 0) + dy / shellScale();
+    bar.style.top = `${top}px`;
+    clampBar();
+    placePop(stylePop, styleButton);
+    placePop(modePop, modeButton);
   }
 
   /** Opens the style popup, or closes it when it is already open. */
@@ -374,25 +395,11 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     };
   }
 
-  /** Maps a screen-space offset from the surface center back to document pixels. */
-  function fromScreen(
-    screen: { x: number; y: number },
-    width: number,
-    height: number,
-    rotation: number,
-  ): { x: number; y: number } {
-    const lx = screen.x * Math.cos(rotation) + screen.y * Math.sin(rotation);
-    const ly = -screen.x * Math.sin(rotation) + screen.y * Math.cos(rotation);
-    return {
-      x: (lx / width + 0.5) * docW,
-      y: (ly / height + 0.5) * docH,
-    };
-  }
-
   /**
    * Places the menu under the screen-space center of the selection bounds.
-   * The menu stays upright. It flips above the selection when the paper below is too short,
-   * then shifts so the whole button row stays inside the visible paper.
+   * The menu stays upright and unscaled on the stage. It flips above the
+   * selection when the stage below is too short, then shifts so the buttons
+   * and any open popup stay inside the stage.
    */
   function placeBar(): void {
     if (!bounds || docW <= 0 || docH <= 0) return;
@@ -412,25 +419,27 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
       minY = Math.min(minY, corner.y);
       maxY = Math.max(maxY, corner.y);
     }
-    const gap = 8 / ratio;
-    const barH = (bar.offsetHeight || 52) / ratio;
-    const barW = (bar.offsetWidth || 280) / ratio;
-    const below = maxY + gap + barH <= height / 2;
+    const scale = shellScale();
+    const stageBox = stage.getBoundingClientRect();
+    const surfaceBox = surface.getBoundingClientRect();
+    const centerX = (surfaceBox.left + surfaceBox.width / 2 - stageBox.left) / scale;
+    const centerY = (surfaceBox.top + surfaceBox.height / 2 - stageBox.top) / scale;
+    const gap = 8;
+    const barH = bar.offsetHeight || 52;
+    const selBottom = centerY + maxY * ratio;
+    const selTop = centerY + minY * ratio;
+    const clip = visibleClip();
+    const clipBottom = clip ? (clip.bottom - stageBox.top) / scale : stageBox.height / scale;
+    const below = selBottom + gap + barH <= clipBottom;
     barBelow = below;
-    const screen = {
-      x: (minX + maxX) / 2,
-      y: below ? maxY : minY,
-    };
-    const half = barW / 2;
-    screen.x = Math.min(width / 2 - half, Math.max(-width / 2 + half, screen.x));
-    const anchor = fromScreen(screen, width, height, rotation);
-    bar.style.left = `${(anchor.x / docW) * 100}%`;
-    bar.style.top = `${(anchor.y / docH) * 100}%`;
+    const anchorX = centerX + ((minX + maxX) / 2) * ratio;
+    const anchorY = below ? selBottom : selTop;
+    bar.style.left = `${anchorX}px`;
+    bar.style.top = `${anchorY}px`;
     const shift = below ? `${gap}px` : `calc(-100% - ${gap}px)`;
-    bar.style.transform = `translate(-50%, ${shift}) rotate(${-rotation}rad) scale(${1 / ratio})`;
+    bar.style.transform = `translate(-50%, ${shift})`;
     clampBar();
-    placePop(stylePop, styleButton);
-    placePop(modePop, modeButton);
+    fitOpenPopups();
   }
 
   /** Shows paste only while the session clipboard can land on this canvas. */
@@ -534,6 +543,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     cachedSurfaceH = surface.clientHeight || 0;
     outline = engine.selectionOutline?.() ?? [boundsOutline(bounds)];
     root.hidden = false;
+    bar.hidden = false;
     syncPaste();
     syncStyle();
     syncMode();
@@ -577,6 +587,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
       document.removeEventListener("pointerdown", onDocPointer, true);
       document.removeEventListener("keydown", onDocKey, true);
       root.remove();
+      bar.remove();
     },
   };
 }
