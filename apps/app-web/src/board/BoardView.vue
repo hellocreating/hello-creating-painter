@@ -423,7 +423,10 @@ defineExpose({ rootEl });
           <MobilePalette :bridge="bridge" />
           <SelectionBar :bridge="bridge" />
           <label class="filled-bar" :class="{ 'is-on': showFilled }">
-            <input id="filledInput" type="checkbox" checked />
+            <span class="ui-switch">
+              <input id="filledInput" type="checkbox" role="switch" checked aria-label="矩形 / 圆形填充" />
+              <span class="ui-switch-track" aria-hidden="true"></span>
+            </span>
             <span>矩形 / 圆形填充</span>
           </label>
           <div class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }">

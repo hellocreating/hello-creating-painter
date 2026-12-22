@@ -7,6 +7,7 @@
  */
 
 import { openDialog } from "../ui/dialog";
+import { mountUiSwitch } from "../ui/ui-switch";
 
 export type ExportFormat = "png" | "jpg" | "hcpcan" | "psd";
 
@@ -49,9 +50,11 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
   const frameInput = document.createElement("input");
   frameInput.type = "checkbox";
   frameInput.checked = true;
+  frameInput.setAttribute("aria-label", "仅导出当前选中的帧");
   const frameText = document.createElement("span");
   frameText.textContent = "仅导出当前选中的帧";
   frameRow.append(frameInput, frameText);
+  mountUiSwitch(frameInput);
   frameRow.hidden = !animation;
 
   /** Shows the current-frame option only for still image formats on an animation. */

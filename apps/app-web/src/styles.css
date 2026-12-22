@@ -327,8 +327,76 @@ button.color-pair-slot.is-active {
   display: flex;
 }
 
-.filled-bar input {
-  accent-color: var(--ui-accent);
+/* Two-state pill switch. The checkbox stays in the layout, fully transparent. */
+.ui-switch {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 46px;
+  height: 28px;
+  vertical-align: middle;
+}
+
+.ui-switch input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.ui-switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #d8d8dc;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #000 8%, transparent);
+  transition: background 140ms ease;
+  pointer-events: none;
+}
+
+.ui-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.22);
+  transition: transform 140ms ease;
+}
+
+.ui-switch input:checked + .ui-switch-track {
+  background: var(--ui-accent);
+}
+
+.ui-switch input:checked + .ui-switch-track::after {
+  transform: translateX(18px);
+}
+
+.ui-switch input:focus-visible + .ui-switch-track {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.ui-switch input:disabled {
+  cursor: default;
+}
+
+.ui-switch input:disabled + .ui-switch-track {
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-switch-track,
+  .ui-switch-track::after {
+    transition: none;
+  }
 }
 
 /* 粗细滑块：4px 轨道 + accent 拇指（§3.4 的默认几何，交给 UA 绘制） */
@@ -5350,7 +5418,8 @@ html[data-handset="1"] .so-toolbar {
 .so-menu-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 10px;
   font-size: var(--ui-font-xs);
 }
 
@@ -6047,6 +6116,12 @@ html[data-layout-edit="1"] .so-float {
   flex-direction: column;
   gap: 4px;
   cursor: pointer;
+}
+
+.brush-params-check {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .brush-params-row-head {

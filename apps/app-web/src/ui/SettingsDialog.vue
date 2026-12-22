@@ -17,6 +17,7 @@ import PressureSettings from "../canvas/PressureSettings.vue";
 import ShortcutSettings from "./ShortcutSettings.vue";
 import { iconHtml } from "../icons";
 import ThemeToggle from "./ThemeToggle.vue";
+import UiSwitch from "./UiSwitch.vue";
 import AccentSettings from "./AccentSettings.vue";
 import { rotationSnapSettings } from "../canvas/rotation-snap";
 import { promptPwaInstall, pwaInstall } from "../pwa-install";
@@ -183,11 +184,10 @@ onBeforeUnmount(() => {
               </p>
               <div class="pressure-row">
                 <span class="pressure-label">吸附到直角</span>
-                <el-switch
+                <UiSwitch
                   :model-value="rotationSnapSettings.enabled"
-                  size="small"
-                  aria-label="角度吸附开关"
-                  @change="(value: string | number | boolean) => (rotationSnapSettings.enabled = Boolean(value))"
+                  label="角度吸附开关"
+                  @update:model-value="(value) => (rotationSnapSettings.enabled = value)"
                 />
               </div>
             </section>
