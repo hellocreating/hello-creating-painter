@@ -113,11 +113,13 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   if (pasteButton) pasteButton.hidden = true;
   const styleButton = bar.querySelector<HTMLButtonElement>('[data-sel-action="style"]');
   if (styleButton) {
+    styleButton.classList.add("has-flyout");
     styleButton.setAttribute("aria-haspopup", "menu");
     styleButton.setAttribute("aria-expanded", "false");
   }
   const modeButton = bar.querySelector<HTMLButtonElement>('[data-sel-action="mode"]');
   if (modeButton) {
+    modeButton.classList.add("has-flyout");
     modeButton.setAttribute("aria-haspopup", "menu");
     modeButton.setAttribute("aria-expanded", "false");
   }

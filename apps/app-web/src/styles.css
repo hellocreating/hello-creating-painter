@@ -3865,6 +3865,24 @@ html[data-chrome="float"] {
   background: var(--ui-wash);
 }
 
+/* Same 4px corner mark as the tool rail: these two buttons open a menu. */
+.selection-actions-btn.has-flyout {
+  position: relative;
+}
+
+.selection-actions-btn.has-flyout::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 0 4px 4px;
+  border-color: transparent transparent currentColor transparent;
+  pointer-events: none;
+}
+
 /* Mode and style lists sit on their buttons and inherit the bar's upright counter-scale. */
 .selection-mode-pop {
   position: absolute;
