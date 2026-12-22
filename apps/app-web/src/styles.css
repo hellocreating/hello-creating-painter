@@ -1053,7 +1053,10 @@ button.color-pair-slot.is-active {
   max-height: min(82vh, 560px);
   padding: var(--ui-space-3);
   border: 1px solid var(--ui-line-strong);
-  background: var(--ui-panel);
+  /* 95% opaque glass: the canvas stays faintly visible behind the layer panel. */
+  background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-3);
   overflow: hidden;
@@ -3288,6 +3291,11 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
 html[data-app-mode="gallery"] .ui-dialog-input,
 html[data-app-mode="gallery"] .ui-dialog .ui-dialog-btn {
   border-radius: var(--ui-radius-card);
+}
+
+/* 丢弃 and 恢复 on the unsaved-draft prompt. 8px matches the other rounded board controls; do not change --ui-radius-control. */
+html .ui-dialog.ui-dialog-unsaved-draft .ui-dialog-btn {
+  border-radius: 8px;
 }
 
 .ui-dialog-error {
