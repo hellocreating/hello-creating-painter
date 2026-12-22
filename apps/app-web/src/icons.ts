@@ -408,6 +408,20 @@ const MATERIAL_SVG: Record<string, string> = {
     `<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>`,
   ),
   select_alpha: SVG_SELECT_RECT,
+  /** Lucide square — replace the selection with a new one. */
+  selection_replace: lucideSvgHtml(`<rect width="18" height="18" x="3" y="3" rx="2"/>`),
+  /** Lucide squares-unite — add the next gesture to the selection. */
+  selection_add: lucideSvgHtml(
+    `<path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3a1 1 0 0 0 1 1h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2v-3a1 1 0 0 0-1-1z"/>`,
+  ),
+  /** Lucide squares-subtract — remove the next gesture from the selection. */
+  selection_subtract: lucideSvgHtml(
+    `<path d="M10 22a2 2 0 0 1-2-2"/><path d="M16 22h-2"/><path d="M16 4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3a1 1 0 0 0 1-1v-5a2 2 0 0 1 2-2h5a1 1 0 0 0 1-1z"/><path d="M20 8a2 2 0 0 1 2 2"/><path d="M22 14v2"/><path d="M22 20a2 2 0 0 1-2 2"/>`,
+  ),
+  /** Lucide squares-intersect — keep only the overlap with the next gesture. */
+  selection_intersect: lucideSvgHtml(
+    `<path d="M10 22a2 2 0 0 1-2-2"/><path d="M14 2a2 2 0 0 1 2 2"/><path d="M16 22h-2"/><path d="M2 10V8"/><path d="M2 4a2 2 0 0 1 2-2"/><path d="M20 8a2 2 0 0 1 2 2"/><path d="M22 14v2"/><path d="M22 20a2 2 0 0 1-2 2"/><path d="M4 16a2 2 0 0 1-2-2"/><path d="M8 10a2 2 0 0 1 2-2h5a1 1 0 0 1 1 1v5a2 2 0 0 1-2 2H9a1 1 0 0 1-1-1z"/><path d="M8 2h2"/>`,
+  ),
   fill_layer: SVG_PAINT_BUCKET,
   stamp_visible: lucideSvgHtml(
     `<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="M12 12v6"/><path d="M9 15h6"/>`,

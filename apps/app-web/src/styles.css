@@ -4524,6 +4524,19 @@ html[data-debug="1"] .engine-switch {
   cursor: pointer;
 }
 
+.selection-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+}
+
+.selection-mode-btn .tool-lucide-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
 /* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` so these chips stay rounded. */
 .room-screen button.selection-mode-btn,
 .room-screen button.selection-tool-cmd {

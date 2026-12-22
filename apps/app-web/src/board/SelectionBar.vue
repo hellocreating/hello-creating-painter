@@ -13,14 +13,15 @@ import { computed } from "vue";
 import type { SelectionMode } from "@hcp/brush-api";
 import type { BoardBridge } from "./board-ui";
 import { findEntry } from "../tools/tool-set";
+import { iconHtml } from "../icons";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
-const MODES: { id: SelectionMode; label: string; hint: string }[] = [
-  { id: "replace", label: "新选区", hint: "替换当前选区" },
-  { id: "add", label: "加选", hint: "加入当前选区（Shift）" },
-  { id: "subtract", label: "减选", hint: "从当前选区减去（Alt）" },
-  { id: "intersect", label: "交集", hint: "只保留重叠部分（Shift+Alt）" },
+const MODES: { id: SelectionMode; icon: string; hint: string }[] = [
+  { id: "replace", icon: "selection_replace", hint: "替换当前选区" },
+  { id: "add", icon: "selection_add", hint: "加入当前选区（Shift）" },
+  { id: "subtract", icon: "selection_subtract", hint: "从当前选区减去（Alt）" },
+  { id: "intersect", icon: "selection_intersect", hint: "只保留重叠部分（Shift+Alt）" },
 ];
 
 /** True only while one of the selection tools is active. */
@@ -60,9 +61,8 @@ function clearSelection(): void {
         :data-tooltip="mode.hint"
         :data-selection-mode="mode.id"
         @click="chooseMode(mode.id)"
-      >
-        {{ mode.label }}
-      </button>
+        v-html="iconHtml(mode.icon)"
+      ></button>
     </div>
     <span class="selection-tool-sep" aria-hidden="true"></span>
     <button
