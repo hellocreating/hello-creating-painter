@@ -34,8 +34,10 @@ const MAGIC: &[u8; 4] = b"HCPD";
 /// - 6: `current_rev`/`next_rev` cursor + deduplicated CoW buffer pool + sparse 64x64 tile undo steps.
 /// - 7: optional animation block after undo/redo (frames, cels, holds, static layers).
 /// - 8: animation play mode, onion opacity, and onion blend.
-/// All earlier versions (1..=7) still decode cleanly.
-const VERSION: u8 = 8;
+/// - 9: animation cels use the same sparse 64×64 tiles as paint layers, so a
+///   draft no longer stores one raw full-frame buffer per cel and undo snapshot.
+/// All earlier versions (1..=8) still decode cleanly.
+const VERSION: u8 = 9;
 /// Edge length (in pixels) of one sparse tile in `HCPD` v4+.
 const SPARSE_TILE: u32 = 64;
 /// Maximum persisted undo/redo depth (matches in-memory safety ceiling so normal works keep all steps).
@@ -113,7 +115,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if !(1..=8).contains(&version) {
+    if !(1..=9).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -330,7 +332,7 @@ fn write_step(
             for layer in layers {
                 write_layer(out, layer, width, height, pool);
             }
-            write_animation_parts(out, animation.as_ref(), layers);
+            write_animation_parts(out, animation.as_ref(), layers, width, height);
         }
         UndoStep::Selection {
             before,
@@ -1039,14 +1041,23 @@ fn read_cel_undo(cur: &mut Cursor<'_>, version: u8) -> Result<(u32, bool), &'sta
 
 /// Appends the animation block. Still documents write a zero flag.
 fn write_animation(out: &mut Vec<u8>, doc: &crate::document::Document) {
-    write_animation_parts(out, doc.animation.as_ref(), &doc.layers);
+    write_animation_parts(
+        out,
+        doc.animation.as_ref(),
+        &doc.layers,
+        doc.width,
+        doc.height,
+    );
 }
 
 /// Writes one animation header plus each layer's cels.
+/// Paint cels are sparse tiles (v9). Non-paint rows keep a raw byte payload.
 fn write_animation_parts(
     out: &mut Vec<u8>,
     animation: Option<&crate::document::AnimationState>,
     layers: &[Layer],
+    width: u32,
+    height: u32,
 ) {
     let Some(anim) = animation else {
         out.push(0);
@@ -1067,10 +1078,6 @@ fn write_animation_parts(
     out.push(anim.onion_opacity.min(100));
     out.push(u8::from(anim.onion_blend));
     write_u32(out, layers.len() as u32);
-    let px = layers
-        .first()
-        .map(|layer| layer.pixels.len())
-        .unwrap_or(0);
     for layer in layers {
         out.push(u8::from(layer.animated));
         out.push(u8::from(layer.owns_current));
@@ -1088,19 +1095,61 @@ fn write_animation_parts(
             }
         }
         write_u32(out, cels.len() as u32);
+        let px_expected = (width as usize) * (height as usize) * 4;
         for (frame, pixels) in cels {
             write_u32(out, frame);
-            let bytes = if pixels.len() == px || layer.kind != crate::document::LayerKind::Paint {
-                pixels.as_slice()
+            if layer.kind == crate::document::LayerKind::Paint && pixels.len() == px_expected {
+                // Sparse tiles keep blank and lightly painted cels far smaller than a raw frame.
+                let _ = write_paint_pixels(out, pixels, width, height);
             } else {
-                pixels.as_slice()
-            };
-            write_bytes(out, bytes);
+                write_bytes(out, pixels);
+            }
         }
     }
 }
 
-/// Reads the v7 animation block and installs cels on `layers`.
+/// Reads one v9 paint cel written by [`write_paint_pixels`] and expands it to a full RGBA buffer.
+fn read_sparse_cel(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Vec<u8>, &'static str> {
+    let px_len = (width as usize) * (height as usize) * 4;
+    match cur.read_u8()? {
+        0 => Ok(vec![0; px_len]),
+        1 => cur.read_vec(px_len),
+        2 => {
+            let tiles_x = width.div_ceil(SPARSE_TILE) as usize;
+            let tiles_y = height.div_ceil(SPARSE_TILE) as usize;
+            let tile_count = tiles_x * tiles_y;
+            let bitset_len = tile_count.div_ceil(8);
+            let bitset = cur.read_slice(bitset_len)?;
+            let mut buf = vec![0u8; px_len];
+            let w = width as usize;
+            let h = height as usize;
+            let ts = SPARSE_TILE as usize;
+            for ty in 0..tiles_y {
+                let y0 = ty * ts;
+                let th = (h - y0).min(ts);
+                for tx in 0..tiles_x {
+                    let idx = ty * tiles_x + tx;
+                    if (bitset[idx >> 3] & (1u8 << (idx & 7))) == 0 {
+                        continue;
+                    }
+                    let x0 = tx * ts;
+                    let tw = (w - x0).min(ts);
+                    let row_bytes = tw * 4;
+                    let tile_bytes = cur.read_slice(row_bytes * th)?;
+                    for row in 0..th {
+                        let dst = ((y0 + row) * w + x0) * 4;
+                        let src = row * row_bytes;
+                        buf[dst..dst + row_bytes].copy_from_slice(&tile_bytes[src..src + row_bytes]);
+                    }
+                }
+            }
+            Ok(buf)
+        }
+        _ => Err("bad cel pixels"),
+    }
+}
+
+/// Reads the animation block and installs cels on `layers`. v9 paint cels are sparse tiles; earlier versions store raw frames.
 fn read_animation(
     cur: &mut Cursor<'_>,
     layers: &mut [Layer],
@@ -1150,10 +1199,15 @@ fn read_animation(
         layer.cels.clear();
         for _ in 0..cel_count {
             let frame = cur.read_u32()?;
-            let bytes = read_bytes(cur)?;
-            if bytes.len() != px_len && !(layer.kind == LayerKind::Group && bytes.is_empty()) {
-                return Err("bad cel pixels");
-            }
+            let bytes = if version >= 9 && layer.kind == LayerKind::Paint {
+                read_sparse_cel(cur, width, height)?
+            } else {
+                let raw = read_bytes(cur)?;
+                if raw.len() != px_len && !(layer.kind == LayerKind::Group && raw.is_empty()) {
+                    return Err("bad cel pixels");
+                }
+                raw
+            };
             if frame >= frame_count {
                 return Err("bad cel frame");
             }
@@ -1434,6 +1488,52 @@ mod tests {
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([10, 20, 30, 255]));
         assert_eq!(other.undo(), Some(UndoKind::Pixels));
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([0, 0, 0, 0]));
+    }
+
+    /// v8 drafts stored every cel as a raw frame. Readers must still open those files.
+    #[test]
+    fn v8_raw_animation_cels_still_import() {
+        let blob = include_bytes!("../tests/fixtures/animation-v8.hcpd");
+        assert_eq!(blob[4], 8);
+        let mut doc = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        doc.import_state(blob).unwrap();
+        assert!(doc.is_animation());
+        assert_eq!(doc.animation_state().unwrap().frame_count, 2);
+        assert!(doc.set_frame(0));
+        let paint = doc
+            .layers()
+            .into_iter()
+            .find(|layer| layer.animated)
+            .unwrap()
+            .id;
+        assert_eq!(doc.layer_pixel(&paint, 1, 1), Some([9, 8, 7, 255]));
+    }
+
+    /// Three 1080p frames used to rewrite raw cels into the draft and its undo snapshots.
+    #[test]
+    fn animation_draft_keeps_blank_frames_sparse() {
+        let mut doc = Document::new_animation(1920, 1080, [255, 255, 255]).unwrap();
+        let id = doc.active_id().to_string();
+        assert!(doc.begin_stroke());
+        doc.poke(&id, 40, 40, [220, 40, 40, 255]);
+        assert!(doc.end_stroke());
+        assert!(doc.duplicate_frame());
+        assert!(doc.duplicate_frame());
+        let draft = doc.export_draft();
+        let raw_frame = 1920usize * 1080 * 4;
+        assert!(
+            draft.len() < raw_frame * 2,
+            "sparse animation draft is {} bytes, raw frame is {}",
+            draft.len(),
+            raw_frame
+        );
+        let mut other = Document::new(8, 8, [0, 0, 0, 255]).unwrap();
+        other.import_state(&draft).unwrap();
+        assert_eq!(other.animation_state().unwrap().frame_count, 3);
+        assert!(other.set_frame(0));
+        assert_eq!(other.layer_pixel(&id, 40, 40), Some([220, 40, 40, 255]));
+        assert!(other.undo().is_some());
+        assert_eq!(other.animation_state().unwrap().frame_count, 2);
     }
 
     #[test]
