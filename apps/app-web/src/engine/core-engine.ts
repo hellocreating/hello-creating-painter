@@ -205,8 +205,8 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Last selection mode sent to the paint session. */
   private appliedSelectionMode: SelectionMode = "replace";
   private thumbUrl: { id: string; url: string } | null = null;
-  private blitQueue: Presented[] = [];
-  private blitRaf = 0;
+  /** True while one remote `strokeBatch` is in flight; later moves stay queued. */
+  private brushBatchBusy = false;
   private paper: [number, number, number] = [255, 255, 255];
   /** New paintings open with a transparent substrate and a white fill layer. */
   private paintingStack = false;
@@ -237,7 +237,7 @@ class CoreBrushEngine implements WebBrushEngine {
   private strokeLayerId = "";
   private finishedStroke: RecordedStroke | null = null;
   private layerRecords: object[] = [];
-  /** One upload per frame. Pointer events only queue the rectangle they dirtied. */
+  /** Main-thread fallback: one dab/upload per frame. Remote brush skips this wait. */
   private presentFrame: number | null = null;
   /**
    * Rectangles the core reported since the last present. The core hands back
@@ -572,16 +572,13 @@ class CoreBrushEngine implements WebBrushEngine {
     }
   }
 
-  /** Queues worker rectangles so one animation frame uploads all of them. */
+  /**
+   * Uploads worker rectangles as soon as they arrive.
+   * Waiting for the next animation frame added a full vsync of ink lag on tablets.
+   */
   private queueBlit(presented: Presented): void {
     if (presented.selection) this.rememberSelection(presented.selection);
-    this.blitQueue.push(presented);
-    if (this.blitRaf) return;
-    this.blitRaf = requestAnimationFrame(() => {
-      this.blitRaf = 0;
-      const batch = this.blitQueue.splice(0);
-      for (const item of batch) this.blitPresented(item);
-    });
+    this.blitPresented(presented);
   }
 
   /** Writes one worker present onto the canvas. An empty rect list is a no-op. */
@@ -729,7 +726,8 @@ class CoreBrushEngine implements WebBrushEngine {
     if (this.params.tool === "fill" || this.params.tool === "selectWand") {
       this.painting = false;
     }
-    this.schedulePresent();
+    // Worker brush pixels arrive with the stroke RPC; other tools still batch to a frame.
+    if (!(this.remote && this.usingBrush)) this.schedulePresent();
   }
 
   /**
@@ -768,14 +766,18 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Extends the open stroke. Brush samples go through the Rust core; the next
-   * frame uploads only the dirtied rectangle onto the canvas.
+   * Extends the open stroke. Remote brush samples go to the worker as soon as
+   * it is idle; the main-thread fallback still uploads on the next frame.
    */
   addSample(sample: PointerSample): void {
     if (!this.painting) return;
     this.capture(sample);
     if (this.usingBrush) {
       this.queueBrushMove(sample);
+      if (this.remote) {
+        this.kickRemoteBrushBatch();
+        return;
+      }
     } else if (isShapeTool(this.params.tool)) {
       // Shape previews only care about the latest endpoint; coalescing keeps
       // high-frequency line/rect/ellipse drags from flooding the worker queue.
@@ -1924,7 +1926,7 @@ class CoreBrushEngine implements WebBrushEngine {
     this.brushFrom = null;
     this.pendingRects = [];
     this.cancelPresent();
-    if (this.blitRaf) cancelAnimationFrame(this.blitRaf);
+    this.brushBatchBusy = false;
     this.remote?.destroy();
     this.remote = null;
   }
@@ -2054,6 +2056,15 @@ class CoreBrushEngine implements WebBrushEngine {
     };
   }
 
+  /**
+   * Starts a remote brush batch when the worker is free.
+   * Samples that arrive during the in-flight batch stay queued and go out next.
+   */
+  private kickRemoteBrushBatch(): void {
+    if (!this.remote || this.brushBatchBusy || this.moveCount === 0) return;
+    this.flushBrushMoves();
+  }
+
   /** Sends buffered moves as one `core_stroke_batch` before present or pen-up. */
   private flushBrushMoves(): void {
     const count = this.moveCount;
@@ -2067,16 +2078,22 @@ class CoreBrushEngine implements WebBrushEngine {
       const colors = this.moveColors.slice(0, count * 4);
       const tools = this.moveTools.slice(0, count);
       const flags = this.moveFlags.slice(0, count);
+      this.brushBatchBusy = true;
       void this.enqueue(async () => {
-        const presented = (await this.post({
-          op: "strokeBatch",
-          phases,
-          coords,
-          colors,
-          tools,
-          flags,
-        })) as Presented;
-        this.queueBlit(presented);
+        try {
+          const presented = (await this.post({
+            op: "strokeBatch",
+            phases,
+            coords,
+            colors,
+            tools,
+            flags,
+          })) as Presented;
+          this.queueBlit(presented);
+        } finally {
+          this.brushBatchBusy = false;
+          this.kickRemoteBrushBatch();
+        }
       });
       return;
     }
