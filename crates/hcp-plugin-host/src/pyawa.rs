@@ -12,7 +12,8 @@ use pyawa_abi::host::{param_flags, pa_param, pa_sig, PaHostFn};
 use pyawa_abi::status::PA_OK;
 use pyawa_abi::{
     pa_call, pa_create, pa_destroy, pa_errmsg, pa_exec_string, pa_getfield, pa_getglobal, pa_gettop, pa_host,
-    pa_register, pa_set_memory_limit, pa_settop, pa_state, pa_tostring, PA_ABI_VERSION,
+    pa_newlist, pa_pushbytes, pa_pushinteger, pa_register, pa_set_memory_limit, pa_settable, pa_settop,
+    pa_state, pa_tobytes, pa_tostring, PA_ABI_VERSION,
 };
 
 use crate::manifest::HostError;
@@ -189,6 +190,55 @@ pub fn string_arg(state: *mut pa_state, index: i32) -> Option<String> {
     }
     let bytes = unsafe { std::slice::from_raw_parts(text.cast::<u8>(), len) };
     String::from_utf8(bytes.to_vec()).ok()
+}
+
+/// Reads one bytes argument from a host callback. Index follows the Pyawa stack.
+pub fn bytes_arg(state: *mut pa_state, index: i32) -> Option<Vec<u8>> {
+    let mut len = 0usize;
+    let pointer = unsafe { pa_tobytes(state, index, &mut len) };
+    if pointer.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), len) };
+    Some(bytes.to_vec())
+}
+
+/// Leaves one bytes object on the callback stack as the host function result.
+pub fn push_bytes(state: *mut pa_state, bytes: &[u8]) -> i32 {
+    let code = unsafe { pa_pushbytes(state, bytes.as_ptr().cast(), bytes.len() as isize) };
+    if code == pyawa_abi::status::PA_OK {
+        code
+    } else {
+        raise(state, "宿主无法返回结果")
+    }
+}
+
+/// Leaves a list of short bytes chunks. One host write per byte is too slow for a recording.
+pub fn push_byte_chunks(state: *mut pa_state, bytes: &[u8]) -> i32 {
+    const CHUNK: usize = 256;
+    let count = bytes.len().div_ceil(CHUNK);
+    let Ok(length) = i32::try_from(count) else {
+        return raise(state, "文件太大");
+    };
+    let created = unsafe { pa_newlist(state, length) };
+    if created != PA_OK {
+        return raise(state, "宿主无法返回结果");
+    }
+    for (index, chunk) in bytes.chunks(CHUNK).enumerate() {
+        let pushed_key = unsafe { pa_pushinteger(state, index as i64) };
+        if pushed_key != PA_OK {
+            return raise(state, "宿主无法返回结果");
+        }
+        let pushed_chunk = push_bytes(state, chunk);
+        if pushed_chunk != PA_OK {
+            return pushed_chunk;
+        }
+        let stored = unsafe { pa_settable(state, -3) };
+        if stored != PA_OK {
+            return raise(state, "宿主无法返回结果");
+        }
+    }
+    PA_OK
 }
 
 /// Leaves one string on the callback stack as the host function result.

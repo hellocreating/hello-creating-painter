@@ -13,8 +13,9 @@ use pyawa_abi::status::PA_OK;
 
 use crate::manifest::{inspect_manifest, HostError, Manifest};
 use crate::package::read_package;
-use crate::pyawa::{push_string, raise, string_arg, Vm};
-use crate::shell::{call_shell, clear_current_plugin, set_current_plugin};
+use crate::pyawa::{bytes_arg, push_byte_chunks, push_string, raise, string_arg, Vm};
+
+use crate::shell::{call_shell, clear_current_plugin, package_file_bytes, set_current_plugin};
 
 const BOOTSTRAP: &str = include_str!("bootstrap.py");
 
@@ -635,6 +636,8 @@ fn register_host_functions(vm: &Vm) -> Result<(), HostError> {
     vm.register("_hcp_panel_add", host_panel_add as PaHostFn, 1)?;
     vm.register("_hcp_store", host_store as PaHostFn, 1)?;
     vm.register("_hcp_shell", host_shell as PaHostFn, 1)?;
+    vm.register("_hcp_package_read", host_package_read as PaHostFn, 1)?;
+    vm.register("_hcp_bytes_to_list", host_bytes_to_list as PaHostFn, 1)?;
     vm.register("_hcp_require", host_require as PaHostFn, 1)?;
     vm.register("_hcp_log", host_log as PaHostFn, 1)?;
     Ok(())
@@ -780,6 +783,25 @@ unsafe extern "C-unwind" fn host_shell(state: *mut pa_state) -> i32 {
     };
     let response = call_shell(&request);
     push_string(state, &response)
+}
+
+/// Returns one package file as short bytes chunks. The bootstrap joins them into a byte list.
+unsafe extern "C-unwind" fn host_package_read(state: *mut pa_state) -> i32 {
+    let Some(path) = string_arg(state, -1) else {
+        return raise(state, "路径不合法");
+    };
+    match package_file_bytes(&path) {
+        Ok(bytes) => push_byte_chunks(state, &bytes),
+        Err(message) => raise(state, &message),
+    }
+}
+
+/// Turns one bytes object into short chunks. A bytes index copies the whole object, so callers join the chunks.
+unsafe extern "C-unwind" fn host_bytes_to_list(state: *mut pa_state) -> i32 {
+    let Some(bytes) = bytes_arg(state, -1) else {
+        return raise(state, "需要字节");
+    };
+    push_byte_chunks(state, &bytes)
 }
 
 unsafe extern "C-unwind" fn host_require(state: *mut pa_state) -> i32 {

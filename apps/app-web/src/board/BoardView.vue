@@ -35,7 +35,7 @@ import {
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
 import SelectionBar from "./SelectionBar.vue";
-import { pluginCommands, pluginSampleIds, refreshPluginEntries } from "../plugins/plugin-state";
+import { pluginActiveIds, pluginCommands, pluginNames, pluginSampleIds, refreshPluginEntries } from "../plugins/plugin-state";
 import { setSamplePlugins } from "../plugins/plugin-input";
 import { runPluginCommand } from "../plugins/plugin-bridge";
 import { notePluginPopupAnchor } from "../plugins/plugin-panel";
@@ -59,8 +59,22 @@ const rootEl = ref<HTMLElement | null>(null);
 /** Initial value of the engine debug switch; the controller reads changes. */
 const engineChoice = ref<BrushEngineId>(props.engineId);
 
+/** True while the more-menu plugin list is expanded. */
+const pluginMenuOpen = ref(false);
+
+/** Commands contributed by one enabled plugin, in registration order. */
+function commandsFor(pluginId: string) {
+  return pluginCommands.value.filter((command) => command.pluginId === pluginId);
+}
+
+/** Opens or closes the installed-plugin list inside the more menu. */
+function togglePluginMenu(): void {
+  pluginMenuOpen.value = !pluginMenuOpen.value;
+}
+
 /** Runs one plugin command and closes the more menu so it does not cover the panel. */
 function onPluginCommand(pluginId: string, commandId: string): void {
+  pluginMenuOpen.value = false;
   const fold = document.getElementById("studioMoreFold");
   if (fold?.dataset.expand === "open") document.getElementById("studioMoreBtn")?.click();
   notePluginPopupAnchor(null);
@@ -384,20 +398,45 @@ defineExpose({ rootEl });
                 <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
                   <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
+                <button
+                  v-if="pluginActiveIds.length"
+                  type="button"
+                  id="pluginMoreBtn"
+                  class="ws-btn studio-more-item"
+                  data-tooltip="已安装的插件"
+                  aria-label="插件"
+                  :aria-expanded="pluginMenuOpen"
+                  @click="togglePluginMenu"
+                >
+                  <span v-html="iconHtml('apps')"></span><span>插件</span>
+                </button>
+                <div v-if="pluginMenuOpen && pluginActiveIds.length" class="studio-plugin-menu">
+                  <template v-for="pluginId in pluginActiveIds" :key="pluginId">
+                    <button
+                      v-for="command in commandsFor(pluginId)"
+                      :key="command.id"
+                      type="button"
+                      class="ws-btn studio-more-item plugin-command"
+                      :disabled="!command.enabled"
+                      :data-tooltip="command.title"
+                      :aria-label="command.title"
+                      @click="onPluginCommand(command.pluginId, command.id)"
+                    >
+                      <span>{{ commandsFor(pluginId).length > 1 ? `${pluginNames[pluginId] || pluginId} · ${command.title}` : (pluginNames[pluginId] || command.title) }}</span>
+                    </button>
+                    <button
+                      v-if="!commandsFor(pluginId).length"
+                      type="button"
+                      class="ws-btn studio-more-item plugin-command"
+                      disabled
+                      :aria-label="pluginNames[pluginId] || pluginId"
+                    >
+                      <span>{{ pluginNames[pluginId] || pluginId }}</span>
+                    </button>
+                  </template>
+                </div>
                 <button type="button" id="backGalleryBtn" class="ws-btn studio-more-item" data-tooltip="返回图库" aria-label="返回图库">
                   <span v-html="iconHtml('arrow_back')"></span><span>返回图库</span>
-                </button>
-                <button
-                  v-for="command in pluginCommands"
-                  :key="command.id"
-                  type="button"
-                  class="ws-btn studio-more-item plugin-command"
-                  :disabled="!command.enabled"
-                  :data-tooltip="command.title"
-                  :aria-label="command.title"
-                  @click="onPluginCommand(command.pluginId, command.id)"
-                >
-                  <span>{{ command.title }}</span>
                 </button>
               </div>
             </div>

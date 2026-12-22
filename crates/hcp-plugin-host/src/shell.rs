@@ -662,6 +662,22 @@ fn check_fs_path(path: &str) -> Result<(), String> {
     check_package_path(path).map_err(|_| "路径不合法".to_string())
 }
 
+/// Returns one package file for the plugin that is running now.
+/// The Python side receives these bytes directly, so a large file is not expanded into a JSON number list.
+pub fn package_file_bytes(path: &str) -> Result<Vec<u8>, String> {
+    if let Err(message) = check_fs_path(path) {
+        return Err(message);
+    }
+    let bytes = CURRENT.with(|slot| slot.borrow().files.get(path).cloned());
+    let Some(bytes) = bytes else {
+        return Err("文件不存在".to_string());
+    };
+    if bytes.len() > READ_LIMIT {
+        return Err("文件太大".to_string());
+    }
+    Ok(bytes)
+}
+
 fn package_read(value: &Value) -> String {
     let path = value.get("path").and_then(Value::as_str).unwrap_or("");
     if let Err(message) = check_fs_path(path) {

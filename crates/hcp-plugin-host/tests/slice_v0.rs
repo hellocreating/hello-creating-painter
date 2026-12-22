@@ -41,6 +41,10 @@ fn add_dir(writer: &mut ZipWriter<&mut Cursor<Vec<u8>>>, root: &Path, dir: &Path
 }
 
 fn zip_sources(manifest: &str, main: &str) -> Vec<u8> {
+    zip_with_file(manifest, main, "", &[])
+}
+
+fn zip_with_file(manifest: &str, main: &str, name: &str, body: &[u8]) -> Vec<u8> {
     let mut cursor = Cursor::new(Vec::new());
     {
         let mut writer = ZipWriter::new(&mut cursor);
@@ -49,6 +53,10 @@ fn zip_sources(manifest: &str, main: &str) -> Vec<u8> {
         writer.write_all(manifest.as_bytes()).unwrap();
         writer.start_file("main.py", options).unwrap();
         writer.write_all(main.as_bytes()).unwrap();
+        if !name.is_empty() {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(body).unwrap();
+        }
         writer.finish().unwrap();
     }
     cursor.into_inner()
@@ -298,6 +306,59 @@ fn cancelled_task_stops_before_the_next_item() {
         .run_command("org.example.panel", "org.example.panel.task")
         .expect_err("cancelled");
     assert!(error.message.contains("Cancelled"), "{}", error.message);
+}
+
+#[test]
+fn package_bytes_can_be_indexed_without_copying_the_file() {
+    reset_memory_shell();
+    let manifest = r#"{
+      "schemaVersion": 1,
+      "id": "org.example.bytes",
+      "name": "Bytes",
+      "version": "1.0.0",
+      "api": ">=1.4 <2",
+      "runtime": "pyawa",
+      "entry": "main.py",
+      "mainClass": "BytesPlugin",
+      "permissions": ["ui.panel"],
+      "author": "HCP",
+      "description": "Indexes one package file.",
+      "contributes": {
+        "commands": [{ "id": "org.example.bytes.open", "title": "Bytes" }],
+        "panels": [{ "id": "org.example.bytes.panel", "title": "Bytes" }]
+      }
+    }"#;
+    let main = r#"
+class BytesPlugin:
+    def activate(self, plugin):
+        self.plugin = plugin
+        plugin.commands.add(Command(id="org.example.bytes.open", title="Bytes", run=self.run))
+        plugin.panels.add(Panel(id="org.example.bytes.panel", title="Bytes", location="fullscreen", build=self.build))
+
+    def build(self):
+        return {"type": "column", "children": [{"type": "label", "text": "ok"}]}
+
+    def run(self):
+        raw = app.fs.package.file("clip.bin").read()
+        data = bytes(raw)
+        if data[0:4] != b"RIFF":
+            raise RuntimeError("header")
+        if data[0] != 82 or data[len(data) - 1] != 7:
+            raise RuntimeError("index")
+        self.plugin.panels.open("org.example.bytes.panel")
+"#;
+    let mut body = b"RIFF".to_vec();
+    body.extend(std::iter::repeat(7u8).take(4_000));
+    let bytes = zip_with_file(manifest, main, "clip.bin", &body);
+    let mut host = PluginHost::new();
+    host.activate(ActivateRequest {
+        bytes: &bytes,
+        granted: &["ui.panel".into()],
+    })
+    .expect("bytes plugin activates");
+    host.run_command("org.example.bytes", "org.example.bytes.open")
+        .expect("indexing a package file finishes inside the command budget");
+    assert_eq!(memory_opened_panel(), "org.example.bytes.panel");
 }
 
 #[test]

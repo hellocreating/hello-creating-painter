@@ -4794,6 +4794,12 @@ html[data-chrome="float"] .filled-bar.is-on {
   min-height: 32px;
   padding: 4px 8px;
 }
+.studio-plugin-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 12px;
+}
 
 /* Author display beats the hidden attribute, so these controls need an explicit hide. */
 #enableAnimationBtn[hidden],
