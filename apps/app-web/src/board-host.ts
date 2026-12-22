@@ -1882,6 +1882,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       autosave.schedule();
       syncHistoryButtons();
     },
+    onLasso: () => applyEntry("core.select.lasso"),
+    onAdd: () => {
+      applySelectionMode("add");
+      const tool = findEntry(activeEntryId)?.tool;
+      if (tool !== "selectRect" && tool !== "selectLasso" && tool !== "selectWand") {
+        applyEntry("core.select.lasso");
+      }
+    },
+    onPixelsChanged: () => {
+      layerPixelsDirty = true;
+      noteEdit();
+      renderLayers();
+      selectionOverlay?.sync();
+    },
   });
   selectionOverlay.sync();
 
@@ -2841,6 +2855,33 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (id === "select.invert") {
       finishSelectionCommand(engine.invertSelection?.());
+      return;
+    }
+    if (id === "edit.copy") {
+      if (!engine.hasSelection?.()) return;
+      finishSelectionCommand(engine.copySelection?.());
+      return;
+    }
+    if (id === "edit.cut") {
+      if (!engine.hasSelection?.()) return;
+      if (!engine.cutSelection?.()) return;
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+        selectionOverlay?.sync();
+      });
+      return;
+    }
+    if (id === "edit.paste") {
+      if (!engine.hasSelectionClipboard?.()) return;
+      if (!engine.pasteSelection?.()) return;
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+        selectionOverlay?.sync();
+      });
       return;
     }
     if (id === "layer.add") {

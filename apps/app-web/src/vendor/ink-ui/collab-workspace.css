@@ -639,16 +639,17 @@ body.is-dock-split-dragging * {
 }
 .selection-actions-bar.hidden { display: none; }
 .selection-actions-btn {
-  width: 28px;
-  height: 28px;
-  padding: 0;
+  min-width: 44px;
+  height: auto;
+  padding: 4px 6px 3px;
   margin: 0;
   border: none;
-  border-radius: var(--ui-radius-control);
+  border-radius: 10px;
   background: transparent;
   color: var(--ui-text);
   cursor: pointer;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
 }

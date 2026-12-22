@@ -40,8 +40,12 @@ import init, {
   core_picked,
   core_redo,
   core_selection_clear,
+  core_selection_clipboard,
+  core_selection_copy,
+  core_selection_cut,
   core_selection_invert,
   core_selection_mask,
+  core_selection_paste,
   core_selection_polygon,
   core_stroke,
   core_stroke_batch,
@@ -122,6 +126,10 @@ export type WorkerRequest =
   | { id: number; op: "selectionAll" }
   | { id: number; op: "selectionInvert" }
   | { id: number; op: "selectionClear" }
+  | { id: number; op: "selectionCopy" }
+  | { id: number; op: "selectionCut" }
+  | { id: number; op: "selectionPaste" }
+  | { id: number; op: "selectionClipboard" }
   | { id: number; op: "selectionPolygon"; points: string }
   | { id: number; op: "view"; state: string; command: string }
   | { id: number; op: "setBrush"; presetId: string }
@@ -446,6 +454,14 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_selection_invert() };
       case "selectionClear":
         return { id: msg.id, ok: true, result: core_selection_clear() };
+      case "selectionCopy":
+        return { id: msg.id, ok: true, result: core_selection_copy() };
+      case "selectionCut":
+        return { id: msg.id, ok: true, result: core_selection_cut() };
+      case "selectionPaste":
+        return { id: msg.id, ok: true, result: core_selection_paste() };
+      case "selectionClipboard":
+        return { id: msg.id, ok: true, result: core_selection_clipboard() };
       case "selectionPolygon":
         return { id: msg.id, ok: true, result: core_selection_polygon(msg.points) };
       case "setSelectionMode":

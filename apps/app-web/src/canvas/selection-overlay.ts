@@ -33,15 +33,26 @@ type SelectionOverlayDeps = {
   getSize(): { width: number; height: number };
   /** Called after invert / clear so the host can autosave and refresh history. */
   onChanged(): void;
+  /** Switches the rail to the lasso. The current selection stays. */
+  onLasso(): void;
+  /** Sets the next selection gesture to add, switching to lasso when needed. */
+  onAdd(): void;
+  /** Called after cut or paste so the host can refresh layer pixels and history. */
+  onPixelsChanged(): void;
   /** Kept so paint strokes can still report a busy canvas; the overlay no longer samples it. */
   isBusy?: () => boolean;
 };
+
+/** One labeled action on the floating selection menu. */
+function actionButton(action: string, icon: string, label: string): string {
+  return `<button type="button" class="selection-actions-btn" data-sel-action="${action}" title="${label}" aria-label="${label}">${iconHtml(icon)}<span>${label}</span></button>`;
+}
 
 /**
  * Mounts the selection overlay on `surface` and returns sync/destroy handles.
  */
 export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOverlayHandle {
-  const { surface, engine, getSize, onChanged } = deps;
+  const { surface, engine, getSize, onChanged, onLasso, onAdd, onPixelsChanged } = deps;
   const root = document.createElement("div");
   root.className = "selection-overlay";
   root.hidden = true;
@@ -57,14 +68,17 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
 
   const bar = document.createElement("div");
   bar.className = "selection-actions-bar";
-  bar.innerHTML = `
-    <button type="button" class="selection-actions-btn" data-sel-action="invert" title="反选" aria-label="反选">
-      ${iconHtml("invert_colors")}
-    </button>
-    <button type="button" class="selection-actions-btn" data-sel-action="clear" title="取消选区" aria-label="取消选区">
-      ${iconHtml("deselect")}
-    </button>
-  `;
+  bar.innerHTML = [
+    actionButton("lasso", "selection_lasso", "套索"),
+    actionButton("add", "selection_add", "增加"),
+    actionButton("invert", "invert_colors", "反选"),
+    actionButton("copy", "selection_copy", "复制"),
+    actionButton("cut", "selection_cut", "剪切"),
+    actionButton("clear", "deselect", "取消"),
+    actionButton("paste", "selection_paste", "粘贴"),
+  ].join("");
+  const pasteButton = bar.querySelector<HTMLElement>('[data-sel-action="paste"]');
+  if (pasteButton) pasteButton.hidden = true;
   root.appendChild(bar);
   surface.appendChild(root);
 
@@ -129,37 +143,89 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     ];
   }
 
+  /** Maps a document point into the unrotated surface, then into screen space. */
+  function toScreen(
+    point: { x: number; y: number },
+    width: number,
+    height: number,
+    rotation: number,
+  ): { x: number; y: number } {
+    const lx = (point.x / docW - 0.5) * width;
+    const ly = (point.y / docH - 0.5) * height;
+    return {
+      x: lx * Math.cos(rotation) - ly * Math.sin(rotation),
+      y: lx * Math.sin(rotation) + ly * Math.cos(rotation),
+    };
+  }
+
+  /** Maps a screen-space offset from the surface center back to document pixels. */
+  function fromScreen(
+    screen: { x: number; y: number },
+    width: number,
+    height: number,
+    rotation: number,
+  ): { x: number; y: number } {
+    const lx = screen.x * Math.cos(rotation) + screen.y * Math.sin(rotation);
+    const ly = -screen.x * Math.sin(rotation) + screen.y * Math.cos(rotation);
+    return {
+      x: (lx / width + 0.5) * docW,
+      y: (ly / height + 0.5) * docH,
+    };
+  }
+
   /**
-   * Pins the buttons on the screen-lowest corner and cancels the surface spin.
-   * The corner is chosen in the current view so the buttons stay under the box
-   * after the canvas turns.
+   * Places the menu under the screen-space center of the selection bounds.
+   * The menu stays upright. It flips above the selection when the paper below is too short.
    */
   function placeBar(): void {
-    if (!outline || outline.length === 0 || docW <= 0 || docH <= 0) return;
+    if (!bounds || docW <= 0 || docH <= 0) return;
     const { ratio, rotation } = readSurfaceSpin();
     const width = cachedSurfaceW || surface.clientWidth || 1;
     const height = cachedSurfaceH || surface.clientHeight || 1;
     cachedSurfaceW = width;
     cachedSurfaceH = height;
-    const first = outline[0]?.[0];
-    if (!first) return;
-    let anchor = first;
-    let best = -Infinity;
-    for (const loop of outline) {
-      for (const point of loop) {
-        const lx = (point.x / docW - 0.5) * width;
-        const ly = (point.y / docH - 0.5) * height;
-        const screenY = lx * Math.sin(rotation) + ly * Math.cos(rotation);
-        if (screenY > best) {
-          best = screenY;
-          anchor = point;
-        }
-      }
+    const corners = boundsOutline(bounds).map((point) => toScreen(point, width, height, rotation));
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const corner of corners) {
+      minX = Math.min(minX, corner.x);
+      maxX = Math.max(maxX, corner.x);
+      minY = Math.min(minY, corner.y);
+      maxY = Math.max(maxY, corner.y);
     }
+    const gap = 8 / ratio;
+    const barH = (bar.offsetHeight || 52) / ratio;
+    const barW = (bar.offsetWidth || 280) / ratio;
+    const below = maxY + gap + barH <= height / 2;
+    const screen = {
+      x: (minX + maxX) / 2,
+      y: below ? maxY : minY,
+    };
+    const half = barW / 2;
+    screen.x = Math.min(width / 2 - half, Math.max(-width / 2 + half, screen.x));
+    const anchor = fromScreen(screen, width, height, rotation);
     bar.style.left = `${(anchor.x / docW) * 100}%`;
     bar.style.top = `${(anchor.y / docH) * 100}%`;
-    bar.style.transform =
-      `translate(-50%, ${8 / ratio}px) rotate(${-rotation}rad) scale(${1 / ratio})`;
+    const shift = below ? `${gap}px` : `calc(-100% - ${gap}px)`;
+    bar.style.transform = `translate(-50%, ${shift}) rotate(${-rotation}rad) scale(${1 / ratio})`;
+  }
+
+  /** Shows paste only while the session clipboard can land on this canvas. */
+  function syncPaste(): void {
+    if (!pasteButton) return;
+    pasteButton.hidden = !engine.hasSelectionClipboard?.();
+  }
+
+  /** Waits for the engine job, then refreshes the overlay and host chrome. */
+  function afterCommand(pixels: boolean): void {
+    const idle = (engine as { whenIdle?: () => Promise<void> }).whenIdle?.();
+    void Promise.resolve(idle).then(() => {
+      sync();
+      if (pixels) onPixelsChanged();
+      else onChanged();
+    });
   }
 
   bar.addEventListener("click", (event) => {
@@ -168,18 +234,38 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     event.preventDefault();
     event.stopPropagation();
     const action = target.dataset.selAction;
-    if (action === "invert") {
-      if (!engine.invertSelection?.()) return;
-    } else if (action === "clear") {
-      if (!engine.clearSelection?.()) return;
-    } else {
+    if (action === "lasso") {
+      onLasso();
       return;
     }
-    const idle = (engine as { whenIdle?: () => Promise<void> }).whenIdle?.();
-    void Promise.resolve(idle).then(() => {
-      sync();
-      onChanged();
-    });
+    if (action === "add") {
+      onAdd();
+      return;
+    }
+    if (action === "invert") {
+      if (!engine.invertSelection?.()) return;
+      afterCommand(false);
+      return;
+    }
+    if (action === "clear") {
+      if (!engine.clearSelection?.()) return;
+      afterCommand(false);
+      return;
+    }
+    if (action === "copy") {
+      if (!engine.copySelection?.()) return;
+      afterCommand(false);
+      return;
+    }
+    if (action === "cut") {
+      if (!engine.cutSelection?.()) return;
+      afterCommand(true);
+      return;
+    }
+    if (action === "paste") {
+      if (!engine.pasteSelection?.()) return;
+      afterCommand(true);
+    }
   });
 
   /** Rebuilds mask state from the engine and shows or hides the overlay. */
@@ -201,6 +287,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     cachedSurfaceH = surface.clientHeight || 0;
     outline = engine.selectionOutline?.() ?? [boundsOutline(bounds)];
     root.hidden = false;
+    syncPaste();
     placeAnts(outline);
     placeBar();
   }

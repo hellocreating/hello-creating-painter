@@ -56,9 +56,13 @@ import {
   core_picked,
   core_redo,
   core_selection_clear,
+  core_selection_clipboard,
+  core_selection_copy,
+  core_selection_cut,
   core_selection_info,
   core_selection_invert,
   core_selection_mask,
+  core_selection_paste,
   core_selection_all,
   core_selection_outline,
   core_selection_polygon,
@@ -193,6 +197,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private chain: Promise<void> = Promise.resolve();
   private layerCache: LayerAnswer = { ok: true, active: "", layers: [] };
   private selectionCache: SelectionInfo = { active: false };
+  /** Worker-side clipboard flag. Main-thread mode reads wasm directly. */
+  private clipboardCache = false;
   private maskCache: Uint8Array | null = null;
   /** Boundary loops of the current selection, derived from the mask in Rust. */
   private outlineCache: SelectionLoop[] | null = null;
@@ -1462,6 +1468,67 @@ class CoreBrushEngine implements WebBrushEngine {
     return ok;
   }
 
+  /** Copies the active layer's selected pixels into the session clipboard. */
+  copySelection(): boolean {
+    if (this.remote) {
+      void this.enqueue(async () => {
+        const ok = Boolean(await this.post({ op: "selectionCopy" }));
+        this.clipboardCache = Boolean(await this.post({ op: "selectionClipboard" }));
+        if (!ok) return;
+      });
+      return true;
+    }
+    const ok = core_selection_copy();
+    this.clipboardCache = core_selection_clipboard();
+    return ok;
+  }
+
+  /** Copies the selection, then clears those pixels. Refreshes the canvas. */
+  cutSelection(): boolean {
+    if (this.remote) {
+      void this.enqueue(async () => {
+        const ok = Boolean(await this.post({ op: "selectionCut" }));
+        this.clipboardCache = Boolean(await this.post({ op: "selectionClipboard" }));
+        if (!ok) return;
+        this.layerRecords.push({ action: "selectionCut" });
+        await this.pullFrame(true);
+      });
+      return true;
+    }
+    const ok = core_selection_cut();
+    this.clipboardCache = core_selection_clipboard();
+    if (ok) {
+      this.layerRecords.push({ action: "selectionCut" });
+      this.present();
+    }
+    return ok;
+  }
+
+  /** Pastes the session clipboard onto the active layer at the copied position. */
+  pasteSelection(): boolean {
+    if (this.remote) {
+      void this.enqueue(async () => {
+        const ok = Boolean(await this.post({ op: "selectionPaste" }));
+        if (!ok) return;
+        this.layerRecords.push({ action: "selectionPaste" });
+        await this.pullFrame(true);
+      });
+      return true;
+    }
+    const ok = core_selection_paste();
+    if (ok) {
+      this.layerRecords.push({ action: "selectionPaste" });
+      this.present();
+    }
+    return ok;
+  }
+
+  /** True when a copied selection can be pasted onto the current canvas. */
+  hasSelectionClipboard(): boolean {
+    if (this.remote) return this.clipboardCache;
+    return core_selection_clipboard();
+  }
+
   /**
    * Keeps the bitmap at document resolution and writes the CSS box from Rust.
    * Only re-presents when the canvas backing store dimensions actually changed
@@ -1681,6 +1748,7 @@ class CoreBrushEngine implements WebBrushEngine {
         await this.refreshLayerCache();
         await this.refreshUndoLabel();
         await this.refreshSelection();
+        this.clipboardCache = Boolean(await this.post({ op: "selectionClipboard" }));
         await this.pullFrame();
       });
       this.reinstallBrush();
@@ -1790,6 +1858,7 @@ class CoreBrushEngine implements WebBrushEngine {
           await this.refreshLayerCache();
           await this.refreshUndoLabel();
           await this.refreshSelection();
+          this.clipboardCache = Boolean(await this.post({ op: "selectionClipboard" }));
           await this.pullFrame();
         });
         this.reinstallBrush();

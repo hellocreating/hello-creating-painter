@@ -22,6 +22,30 @@ pub(crate) const MAX_UNDO: usize = 8192;
 /// session would otherwise keep more than this much history in memory.
 pub(crate) const MAX_UNDO_BYTES: usize = 192 * 1024 * 1024;
 
+/// Straight-alpha source-over. A transparent source leaves the destination unchanged.
+fn over_straight(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
+    let src_a = u32::from(src[3]);
+    if src_a == 0 {
+        return dst;
+    }
+    if src_a == 255 {
+        return src;
+    }
+    let dst_a = u32::from(dst[3]);
+    let inv = 255 - src_a;
+    let out_a = src_a + (dst_a * inv) / 255;
+    if out_a == 0 {
+        return [0, 0, 0, 0];
+    }
+    let mut out = [0u8; 4];
+    for channel in 0..3 {
+        let blended = u32::from(src[channel]) * src_a + (u32::from(dst[channel]) * dst_a * inv) / 255;
+        out[channel] = (blended / out_a) as u8;
+    }
+    out[3] = out_a as u8;
+    out
+}
+
 /// Turns an optional dirty rectangle into an exclusive pixel span inside the document.
 fn clip_span(bounds: Option<(u32, u32, u32, u32)>, width: u32, height: u32) -> (u32, u32, u32, u32) {
     let Some((x, y, w, h)) = bounds else {
@@ -301,6 +325,17 @@ impl UndoStep {
     }
 }
 
+/// Pixels copied from the active layer's selection. Lives only for this session.
+struct SelectionClipboard {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    doc_width: u32,
+    doc_height: u32,
+    rgba: Vec<u8>,
+}
+
 /// One still document. Index 0 is the bottom layer.
 pub struct Document {
     pub(crate) width: u32,
@@ -329,6 +364,8 @@ pub struct Document {
     pub(crate) animation: Option<AnimationState>,
     /// Onion skin is a preview toggle and is not written into saved pixels.
     pub(crate) onion_on: bool,
+    /// Last selection copy or cut. Cleared when a saved document is restored.
+    selection_clipboard: Option<SelectionClipboard>,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -363,6 +400,7 @@ impl Document {
             opacity_preview: None,
             animation: None,
             onion_on: false,
+            selection_clipboard: None,
         };
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));
@@ -2041,6 +2079,202 @@ impl Document {
         self.set_selection(next, "反选")
     }
 
+    /// Copies the active paint layer inside the selection into the session clipboard.
+    /// Coverage scales alpha. The layer itself is unchanged.
+    pub fn copy_selection(&mut self) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        let index = self.active;
+        if self.layers.get(index).map(|layer| layer.kind) != Some(LayerKind::Paint) {
+            return false;
+        }
+        let Some((x, y, width, height)) = self.selection_bounds() else {
+            return false;
+        };
+        let Some(mask) = self.selection.clone() else {
+            return false;
+        };
+        self.ensure_current_cel(index);
+        let pixels = self.layers[index].pixels.as_slice();
+        let mut rgba = vec![0u8; (width as usize) * (height as usize) * 4];
+        for row in 0..height {
+            for col in 0..width {
+                let doc_i = ((y + row) * self.width + (x + col)) as usize;
+                let cov = mask.get(doc_i).copied().unwrap_or(0);
+                if cov == 0 {
+                    continue;
+                }
+                let src = doc_i * 4;
+                let dst = ((row * width + col) * 4) as usize;
+                rgba[dst] = pixels[src];
+                rgba[dst + 1] = pixels[src + 1];
+                rgba[dst + 2] = pixels[src + 2];
+                rgba[dst + 3] = ((u32::from(pixels[src + 3]) * u32::from(cov)) / 255) as u8;
+            }
+        }
+        self.selection_clipboard = Some(SelectionClipboard {
+            x,
+            y,
+            width,
+            height,
+            doc_width: self.width,
+            doc_height: self.height,
+            rgba,
+        });
+        true
+    }
+
+    /// Drops the session clipboard. A restored document must not paste pixels from the previous one.
+    pub(crate) fn clear_selection_clipboard(&mut self) {
+        self.selection_clipboard = None;
+    }
+
+    /// True when the session clipboard matches the current canvas size.
+    pub fn has_selection_clipboard(&self) -> bool {
+        self.selection_clipboard.as_ref().is_some_and(|clip| {
+            clip.doc_width == self.width && clip.doc_height == self.height && !clip.rgba.is_empty()
+        })
+    }
+
+    /// Copies the selection, then clears those pixels on the active layer.
+    /// The selection stays. Alpha lock leaves the pixels unchanged after the copy.
+    pub fn cut_selection(&mut self) -> bool {
+        let index = self.active;
+        let Some(layer) = self.layers.get(index) else {
+            return false;
+        };
+        if layer.kind != LayerKind::Paint || layer.locked {
+            return false;
+        }
+        if !self.copy_selection() {
+            return false;
+        }
+        let Some((x, y, width, height)) = self.selection_bounds() else {
+            return false;
+        };
+        let alpha_lock = self.layers[index].alpha_lock;
+        if alpha_lock {
+            return true;
+        }
+        let rect = PixelRect { x, y, width, height };
+        let (frame, owned_before, prev) = self.begin_cel_edit(index);
+        let mask = self.selection.clone();
+        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
+        for row in 0..height {
+            for col in 0..width {
+                let doc_i = ((y + row) * self.width + (x + col)) as usize;
+                let cov = mask
+                    .as_deref()
+                    .and_then(|mask| mask.get(doc_i).copied())
+                    .unwrap_or(0);
+                if cov == 0 {
+                    continue;
+                }
+                let at = doc_i * 4;
+                let keep = 255 - u32::from(cov);
+                if keep == 0 {
+                    pixels[at..at + 4].fill(0);
+                } else {
+                    pixels[at + 3] = ((u32::from(prev[at + 3]) * keep) / 255) as u8;
+                }
+            }
+        }
+        self.record_pixel_edit(index, rect, prev, frame, owned_before, "剪切选区");
+        true
+    }
+
+    /// Paints the session clipboard back at the coordinates it was copied from.
+    /// The paste is not clipped to the current selection.
+    pub fn paste_selection(&mut self) -> bool {
+        if self.live.is_some() || !self.has_selection_clipboard() {
+            return false;
+        }
+        let index = self.active;
+        let Some(layer) = self.layers.get(index) else {
+            return false;
+        };
+        if layer.kind != LayerKind::Paint || layer.locked {
+            return false;
+        }
+        let Some(clip) = self.selection_clipboard.as_ref() else {
+            return false;
+        };
+        let x = clip.x;
+        let y = clip.y;
+        let width = clip.width;
+        let height = clip.height;
+        let rgba = clip.rgba.clone();
+        let alpha_lock = layer.alpha_lock;
+        let rect = PixelRect { x, y, width, height };
+        let (frame, owned_before, prev) = self.begin_cel_edit(index);
+        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
+        for row in 0..height {
+            for col in 0..width {
+                let src = ((row * width + col) * 4) as usize;
+                let src_px = [
+                    rgba[src],
+                    rgba[src + 1],
+                    rgba[src + 2],
+                    rgba[src + 3],
+                ];
+                if src_px[3] == 0 {
+                    continue;
+                }
+                let doc_x = x + col;
+                let doc_y = y + row;
+                if doc_x >= self.width || doc_y >= self.height {
+                    continue;
+                }
+                let at = ((doc_y * self.width + doc_x) * 4) as usize;
+                let dst = [prev[at], prev[at + 1], prev[at + 2], prev[at + 3]];
+                if alpha_lock && dst[3] == 0 {
+                    continue;
+                }
+                let mut out = over_straight(dst, src_px);
+                if alpha_lock {
+                    out[3] = dst[3];
+                }
+                pixels[at..at + 4].copy_from_slice(&out);
+            }
+        }
+        self.record_pixel_edit(index, rect, prev, frame, owned_before, "粘贴选区");
+        true
+    }
+
+    /// Records a sparse undo step for a finished pixel edit, or drops a no-op edit.
+    fn record_pixel_edit(
+        &mut self,
+        index: usize,
+        rect: PixelRect,
+        prev: Arc<Vec<u8>>,
+        frame: u32,
+        owned_before: bool,
+        label: &str,
+    ) {
+        let Some(patch) = SparseRgbaPatch::capture(
+            self.layers[index].pixels.as_slice(),
+            prev.as_slice(),
+            self.width,
+            self.height,
+            rect,
+        ) else {
+            return;
+        };
+        let before_rev = self.advance_forward_rev();
+        self.push_undo(UndoStep::Tiles {
+            index,
+            rect,
+            rgba: Some(patch),
+            mask: None,
+            before_rev,
+            label: label.to_string(),
+            frame,
+            owned_before,
+        });
+        self.store_current_cel(index);
+    }
+
     /// Stores a new selection mask and records one undo step when it actually changes.
     fn set_selection(&mut self, next: Option<Vec<u8>>, label: &str) -> bool {
         if self.selection.as_deref() == next.as_ref() {
@@ -3206,5 +3440,43 @@ mod tests {
         assert!(document.set_visible(&white, false));
         assert_eq!(&document.composite().bytes[0..4], &[0, 0, 0, 0]);
         assert_eq!(document.composite_rect(0, 0, 2, 2)[3], 0);
+    }
+
+    #[test]
+    fn selection_copy_leaves_pixels_and_cut_paste_round_trip() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        document.poke(&id, 1, 1, [200, 10, 10, 255]);
+        document.poke(&id, 2, 1, [10, 200, 10, 255]);
+        let mut mask = vec![0u8; 16];
+        mask[1 * 4 + 1] = 255;
+        mask[1 * 4 + 2] = 128;
+        assert!(document.replace_selection(mask));
+
+        assert!(document.copy_selection());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 10, 10, 255]));
+        assert_eq!(document.layer_pixel(&id, 2, 1), Some([10, 200, 10, 255]));
+        assert!(document.has_selection_clipboard());
+
+        assert!(document.cut_selection());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([0, 0, 0, 0]));
+        assert_eq!(document.layer_pixel(&id, 2, 1).unwrap()[3], 127);
+        assert!(document.has_selection());
+
+        assert!(document.undo().is_some());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 10, 10, 255]));
+        assert!(document.has_selection_clipboard());
+
+        assert!(document.cut_selection());
+        assert!(document.paste_selection());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 10, 10, 255]));
+        let partial = document.layer_pixel(&id, 2, 1).unwrap();
+        assert_eq!(partial[1], 200);
+        assert!(partial[3] > 180);
+
+        document.width = 8;
+        assert!(!document.has_selection_clipboard());
+        assert!(!document.paste_selection());
+        document.width = 4;
     }
 }

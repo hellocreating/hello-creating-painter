@@ -183,6 +183,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     doc.live = None;
     doc.animation = animation;
     doc.onion_on = false;
+    doc.clear_selection_clipboard();
     doc.load_frame_display();
     Ok(())
 }

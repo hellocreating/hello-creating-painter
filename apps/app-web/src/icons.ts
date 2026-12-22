@@ -305,6 +305,18 @@ const SVG_ERROR = lucideSvgHtml(`<circle cx="12" cy="12" r="10"/><path d="m15 9-
 const SVG_INVERT = lucideSvgHtml(
   `<circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 0 20Z" fill="currentColor" stroke="none"/>`,
 );
+/** Lucide copy — two stacked rounded squares. */
+const SVG_COPY = lucideSvgHtml(
+  `<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`,
+);
+/** Lucide scissors — blades crossing between two finger rings. */
+const SVG_SCISSORS = lucideSvgHtml(
+  `<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>`,
+);
+/** Lucide clipboard-paste — clipboard with an arrow into the page. */
+const SVG_CLIPBOARD_PASTE = lucideSvgHtml(
+  `<path d="M12 14h8"/><path d="M16 4h2a2 2 0 0 1 2 2v2.37"/><path d="m17 17 3-3-3-3"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-.37"/><rect x="8" y="2" width="8" height="4" rx="1"/>`,
+);
 const SVG_DESELECT = lucideSvgHtml(
   `<path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/><path d="M21 19a2 2 0 0 1-2 2"/><path d="M5 21a2 2 0 0 1-2-2"/><path d="M9 3h1"/><path d="M9 21h1"/><path d="M14 3h1"/><path d="M14 21h1"/><path d="M3 9v1"/><path d="M21 9v1"/><path d="M3 14v1"/><path d="M21 14v1"/>`,
 );
@@ -374,6 +386,10 @@ const MATERIAL_SVG: Record<string, string> = {
   error: SVG_ERROR,
   invert_colors: SVG_INVERT,
   deselect: SVG_DESELECT,
+  selection_copy: SVG_COPY,
+  selection_cut: SVG_SCISSORS,
+  selection_paste: SVG_CLIPBOARD_PASTE,
+  selection_lasso: SVG_LASSO,
   block: SVG_BAN,
   refresh: SVG_REFRESH,
   gradient: SVG_GRADIENT,

@@ -3813,8 +3813,8 @@ html[data-chrome="float"] {
   position: absolute;
   display: flex;
   gap: 2px;
-  padding: 2px;
-  border-radius: 4px;
+  padding: 6px;
+  border-radius: 14px;
   background: var(--ui-panel);
   border: 1px solid var(--ui-wash);
   box-shadow: var(--ui-shadow-2);
@@ -3823,16 +3823,26 @@ html[data-chrome="float"] {
 }
 
 .selection-actions-btn {
-  width: 28px;
-  height: 28px;
+  min-width: 44px;
+  height: auto;
+  padding: 4px 6px 3px;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 10px;
   background: transparent;
   color: var(--ui-text);
+  font-size: 11px;
+  line-height: 1.2;
   cursor: pointer;
+}
+
+/* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` without touching the hover fill. */
+.room-screen button.selection-actions-btn {
+  border-radius: 10px;
 }
 
 .selection-actions-btn:hover {
@@ -3842,6 +3852,10 @@ html[data-chrome="float"] {
 .selection-actions-btn svg {
   width: 18px;
   height: 18px;
+}
+
+.selection-actions-btn[hidden] {
+  display: none;
 }
 
 .canvas-stage.is-zoom-marquee,

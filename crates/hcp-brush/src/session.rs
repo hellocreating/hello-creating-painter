@@ -2066,6 +2066,29 @@ impl Session {
         self.document.clear_selection()
     }
 
+    /// Copies the active layer's selected pixels into the session clipboard.
+    pub fn copy_selection(&mut self) -> bool {
+        self.select = None;
+        self.document.copy_selection()
+    }
+
+    /// Copies the selection, then clears those pixels. The selection stays.
+    pub fn cut_selection(&mut self) -> bool {
+        self.select = None;
+        self.document.cut_selection()
+    }
+
+    /// Pastes the session clipboard onto the active layer at the copied position.
+    pub fn paste_selection(&mut self) -> bool {
+        self.select = None;
+        self.document.paste_selection()
+    }
+
+    /// True when a copied selection can be pasted onto the current canvas.
+    pub fn has_selection_clipboard(&self) -> bool {
+        self.document.has_selection_clipboard()
+    }
+
     /// Serializes layers and capped undo/redo for document snapshots.
     pub fn export_state(&self) -> Vec<u8> {
         self.document.export_state()

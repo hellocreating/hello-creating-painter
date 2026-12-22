@@ -1002,4 +1002,52 @@ mod bind {
         };
         session.clear_selection()
     }
+
+    /// Copies the active layer's selected pixels into the session clipboard.
+    #[wasm_bindgen]
+    pub fn core_selection_copy() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.copy_selection()
+    }
+
+    /// Copies the selection, then clears those pixels on the active layer.
+    #[wasm_bindgen]
+    pub fn core_selection_cut() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.cut_selection()
+    }
+
+    /// Pastes the session clipboard onto the active layer.
+    #[wasm_bindgen]
+    pub fn core_selection_paste() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.paste_selection()
+    }
+
+    /// True when a copied selection can be pasted onto the current canvas.
+    #[wasm_bindgen]
+    pub fn core_selection_clipboard() -> bool {
+        let Ok(guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_ref() else {
+            return false;
+        };
+        session.has_selection_clipboard()
+    }
 }
