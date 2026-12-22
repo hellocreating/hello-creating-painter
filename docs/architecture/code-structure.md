@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-22 15:20 +0800  
+> **更新时间：** 2026-12-22 15:35 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -33,7 +33,7 @@ SPDX-License-Identifier: MPL-2.0
 hello_create_painter/
 ├── crates/          # Rust 业务 SoT + 两个薄入口（ffi / wasm）
 ├── apps/app-web/    # 唯一已实现的壳（Vue + Canvas）
-├── apps/site-web/   # 内测说明页（静态；与画板分开跑）
+├── apps/site-web/   # 内测官网（静态首页；与画板分开跑）
 ├── packages/        # TS 辅助包（图库字节、笔刷类型、stub）
 ├── third_party/     # hokusai / libmypaint 等上游
 ├── docs/            # 公开开发规范（本文在 architecture/）
@@ -51,7 +51,7 @@ hello_create_painter/
 | Web 调 Rust | `crates/hcp-wasm` → `packages/gallery/src/wasm/`（生成物） |
 | 原生壳以后怎么链 | `crates/hcp-ffi` |
 | 画板 UI / 指针 / Worker | `apps/app-web/src/{board,canvas,engine}` |
-| 内测说明页 | `apps/site-web` |
+| 内测官网 | `apps/site-web` |
 | 跨端复用规则 | [`portable-core.md`](portable-core.md) |
 | 插件规划（未实现） | [`plugin-api.md`](plugin-api.md)；私有仓大纲 |
 
@@ -63,7 +63,7 @@ hello_create_painter/
 |------|------|
 | `Cargo.toml` | Rust workspace：8 个 `crates/*` |
 | `package.json` | npm workspaces：`apps/*`、`packages/*`；`build:wasm` / `lint:web` / `smoke:boot` |
-| `apps/` | `app-web` 画板壳；`site-web` 内测说明页 |
+| `apps/` | `app-web` 画板壳；`site-web` 内测官网 |
 | `crates/` | 领域库 + `hcp-ffi` + `hcp-wasm` |
 | `packages/` | `@hcp/gallery`、`@hcp/brush-api`、`@hcp/brush-engine-stub` |
 | `third_party/` | 笔刷上游（hokusai 路径进 `hcp-brush`） |
@@ -134,7 +134,7 @@ hcp-wasm / hcp-ffi ──► document, brush, file, gallery
 | 包 | 名 | 职责 |
 |----|-----|------|
 | `apps/app-web` | `@hcp/app-web` | Web 产品壳 |
-| `apps/site-web` | `@hcp/site-web` | 内测说明页 |
+| `apps/site-web` | `@hcp/site-web` | 内测官网 |
 | `packages/gallery` | `@hcp/gallery` | 图库 TS：IndexedDB 存储、迁移、调用 wasm 产物 |
 | `packages/brush-api` | `@hcp/brush-api` | TS 笔刷类型 / 契约说明（非运行时权威） |
 | `packages/brush-engine-stub` | `@hcp/brush-engine-stub` | 调试用空引擎 |
