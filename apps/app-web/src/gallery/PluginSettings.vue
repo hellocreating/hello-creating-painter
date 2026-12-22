@@ -7,7 +7,8 @@ SPDX-License-Identifier: MPL-2.0
 <script setup lang="ts">
 /**
  * Gallery settings plugin page: pick a package, confirm the manifest,
- * then install, search, enable, or uninstall. Does not run painting commands.
+ * then install, search, enable, or uninstall. A same-id newer package asks
+ * before replacing the installed copy. Does not run painting commands.
  */
 import { computed, onMounted, ref } from "vue";
 import { deletePlugin, listPlugins, savePlugin, type StoredPlugin } from "@hcp/gallery";
@@ -40,6 +41,7 @@ const query = ref("");
 const confirm = ref<InspectOk | null>(null);
 const pendingBytes = ref<Uint8Array | null>(null);
 const confirmError = ref("");
+const replacing = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 
 const visible = computed(() => {
@@ -78,22 +80,57 @@ async function onFile(event: Event): Promise<void> {
   pendingBytes.value = bytes;
   confirm.value = null;
   confirmError.value = "";
+  replacing.value = false;
   try {
     const json = await pluginCall({ op: "inspect", bytes });
     const parsed = JSON.parse(json) as InspectOk | { ok: false; error: string };
     if (!parsed.ok) {
+      pendingBytes.value = null;
       confirmError.value = parsed.error;
       return;
     }
     const clash = commandClash(parsed.manifest.id, parsed.manifest.contributes?.commands ?? []);
     if (clash) {
+      pendingBytes.value = null;
       confirmError.value = clash;
       return;
     }
+    const installed = plugins.value.find((plugin) => plugin.id === parsed.manifest.id);
+    if (installed) {
+      const order = compareVersions(parsed.manifest.version, installed.version);
+      if (order <= 0) {
+        pendingBytes.value = null;
+        confirmError.value = `已安装 ${installed.name} ${installed.version}。选中的包是 ${parsed.manifest.version}，版本没有更高，没有替换。`;
+        return;
+      }
+      const replace = await confirmAction({
+        title: `替换已安装的「${installed.name}」？`,
+        message: `已安装 ${installed.version}。选中的包是 ${parsed.manifest.version}。要替换已安装的插件吗？`,
+        confirmLabel: "替换",
+      });
+      if (!replace) {
+        pendingBytes.value = null;
+        notify("已保留原来的插件");
+        return;
+      }
+      replacing.value = true;
+    }
     confirm.value = parsed;
   } catch (error) {
+    pendingBytes.value = null;
     confirmError.value = error instanceof Error ? error.message : String(error);
   }
+}
+
+/** Compares two x.y.z versions. Positive when `left` is newer. */
+function compareVersions(left: string, right: string): number {
+  const a = left.split(".").map((part) => Number(part));
+  const b = right.split(".").map((part) => Number(part));
+  for (let index = 0; index < 3; index += 1) {
+    const delta = (a[index] ?? 0) - (b[index] ?? 0);
+    if (delta !== 0) return delta;
+  }
+  return 0;
 }
 
 /** Lists commands, panels, and brush packs for the confirm page. */
@@ -115,11 +152,15 @@ function commandClash(pluginId: string, commands: { id: string }[]): string {
   return hit ? `命令 ${hit.id} 已被其它插件使用` : "";
 }
 
-/** Stores the package. `enable` also activates it in the worker. */
+/**
+ * Stores the package. `enable` also activates it in the worker.
+ * A failed replace puts the previous copy back so the old version stays usable.
+ */
 async function install(enable: boolean): Promise<void> {
   const inspected = confirm.value;
   const bytes = pendingBytes.value;
   if (!inspected || !bytes) return;
+  const previous = plugins.value.find((plugin) => plugin.id === inspected.manifest.id);
   const record: StoredPlugin = {
     id: inspected.manifest.id,
     name: inspected.manifest.name,
@@ -133,14 +174,39 @@ async function install(enable: boolean): Promise<void> {
     commands: (inspected.manifest.contributes?.commands ?? []).map((item) => ({ id: item.id, title: item.title })),
     bytes: bytes.slice().buffer,
   };
-  await savePlugin(record);
+  try {
+    await savePlugin(record);
+  } catch (error) {
+    if (previous) await savePlugin(previous);
+    confirmError.value = error instanceof Error ? error.message : String(error);
+    confirm.value = null;
+    pendingBytes.value = null;
+    replacing.value = false;
+    return;
+  }
   confirm.value = null;
   pendingBytes.value = null;
-  if (enable) await enableStored(record, true);
-  else {
+  const wasReplace = replacing.value;
+  replacing.value = false;
+  if (enable) {
+    await enableStored(record, true);
+    if (wasReplace && previous && !record.enabled) {
+      await restorePrevious(previous);
+      notify(`更新失败，仍使用 ${previous.version}`);
+    }
+  } else {
     plugins.value = await listPlugins();
-    notify("已安装，尚未启用");
+    notify(wasReplace ? "已替换，尚未启用" : "已安装，尚未启用");
   }
+}
+
+/** Puts the previous plugin record back and re-enables it when it was on. */
+async function restorePrevious(previous: StoredPlugin): Promise<void> {
+  await pluginCall({ op: "deactivate", pluginId: previous.id });
+  await savePlugin(previous);
+  if (previous.enabled) await enableStored(previous, false);
+  else plugins.value = await listPlugins();
+  await refreshPluginEntries();
 }
 
 /** Closes the confirm page and drops the pending package. */
@@ -148,6 +214,7 @@ function cancelConfirm(): void {
   confirm.value = null;
   pendingBytes.value = null;
   confirmError.value = "";
+  replacing.value = false;
 }
 
 /** Turns one plugin on or off. */
@@ -224,7 +291,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
       @change="onFile"
     />
     <div v-if="confirm || confirmError" class="plugin-confirm">
-      <h3 class="settings-section-title">{{ confirm ? "安装插件" : "无法安装" }}</h3>
+      <h3 class="settings-section-title">{{ confirm ? (replacing ? "更新" : "安装插件") : "无法安装" }}</h3>
       <p v-if="confirmError" class="settings-section-text">{{ confirmError }}</p>
       <template v-if="confirm">
         <p class="settings-section-text">
@@ -241,8 +308,8 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
           <li>可以使用自己的插件数据</li>
         </ul>
         <div class="plugin-actions">
-          <button type="button" class="ui-btn is-primary" @click="install(true)">安装并启用</button>
-          <button type="button" class="ui-btn" @click="install(false)">安装</button>
+          <button type="button" class="ui-btn is-primary" @click="install(true)">{{ replacing ? "更新并启用" : "安装并启用" }}</button>
+          <button type="button" class="ui-btn" @click="install(false)">{{ replacing ? "更新" : "安装" }}</button>
           <button type="button" class="ui-btn" @click="cancelConfirm">取消</button>
         </div>
       </template>
