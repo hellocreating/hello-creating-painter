@@ -4099,6 +4099,7 @@ html[data-debug="1"] .engine-switch {
   height: 28px;
   padding: 0;
   border: 1px solid var(--ui-line);
+  border-radius: 8px;
   background: transparent;
   cursor: pointer;
 }
