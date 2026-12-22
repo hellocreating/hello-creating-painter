@@ -759,6 +759,7 @@ body.is-dock-split-dragging * {
   border-radius: var(--ui-radius-control);
 }
 .canvas-zoom-badge:hover { background: var(--ui-panel-3); border-color: var(--ui-line-strong); }
+.canvas-zoom-badge[hidden] { display: none; }
 
 /* Brush diameter ring: paper inner stroke + ink outer stroke stays readable on
    white paper, dark ink and the eraser checker alike. */

@@ -269,6 +269,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let lastResizeKey = "";
 
   const zoomBadge = root.querySelector<HTMLElement>("[data-zoom-badge]");
+  /** Hides the badge after a one-shot zoom or rotate has had time to paint. */
+  let zoomBadgeHide = 0;
+  /** True while a wheel zoom is still settling, so the badge stays up between ticks. */
+  let wheelZooming = false;
+  /** True while a pinch is changing scale or rotation. */
+  let pinchZooming = false;
   /** Shows while strokes are being written into the active layer's mask. */
   const maskBadge = root.querySelector<HTMLElement>("[data-mask-badge]");
   const brushCursor = createBrushCursor(stage);
@@ -284,15 +290,84 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       tileViewport?.syncView(state);
     },
     onChange: (state) => {
+      // Keep the readout current even while the badge is hidden at rest.
       if (zoomBadge) {
         const percent = Math.round(state.scale * 100);
         const degrees = Math.round((state.rotation * 180) / Math.PI);
-        zoomBadge.textContent = degrees === 0 ? `${percent}%` : `${percent}% · ${degrees}°`;
+        zoomBadge.textContent = `${percent}%, ${degrees}°`;
       }
       brushCursor.setScale(state.scale);
       selectionOverlay?.followView();
     },
   });
+
+  /**
+   * Writes the badge label and shows it. Callers hide it again when the zoom
+   * or rotate action ends, so the badge does not stay on screen at rest.
+   */
+  function showZoomBadge(): void {
+    if (!zoomBadge) return;
+    if (zoomBadgeHide) {
+      window.clearTimeout(zoomBadgeHide);
+      zoomBadgeHide = 0;
+    }
+    const state = viewport.state();
+    const percent = Math.round(state.scale * 100);
+    const degrees = Math.round((state.rotation * 180) / Math.PI);
+    zoomBadge.textContent = `${percent}%, ${degrees}°`;
+    zoomBadge.hidden = false;
+  }
+
+  /** Hides the zoom badge unless a wheel zoom or pinch is still in progress. */
+  function hideZoomBadge(): void {
+    if (!zoomBadge || wheelZooming || pinchZooming) return;
+    if (zoomBadgeHide) {
+      window.clearTimeout(zoomBadgeHide);
+      zoomBadgeHide = 0;
+    }
+    zoomBadge.hidden = true;
+  }
+
+  /**
+   * Shows the badge for a one-shot zoom or rotate, then hides it shortly after
+   * the view stops changing. Held wheel and pinch zooms use showZoomBadge instead.
+   */
+  function flashZoomBadge(): void {
+    showZoomBadge();
+    zoomBadgeHide = window.setTimeout(() => {
+      zoomBadgeHide = 0;
+      hideZoomBadge();
+    }, 160);
+  }
+
+  const zoomBy = viewport.zoomBy.bind(viewport);
+  const setScale = viewport.setScale.bind(viewport);
+  const fitRect = viewport.fitRect.bind(viewport);
+  const pinchBy = viewport.pinchBy.bind(viewport);
+  /** Wheel and pinch keep the badge up for the gesture; other zooms only flash it. */
+  viewport.zoomBy = (factor, anchor) => {
+    zoomBy(factor, anchor);
+    if (wheelZooming) showZoomBadge();
+    else flashZoomBadge();
+  };
+  /** Keyboard actual-size is a zoom step, so the badge flashes with the new scale. */
+  viewport.setScale = (scale, anchor) => {
+    setScale(scale, anchor);
+    flashZoomBadge();
+  };
+  /** A zoom-tool rectangle fit is a zoom, so the badge flashes with the new scale. */
+  viewport.fitRect = (a, b) => {
+    fitRect(a, b);
+    flashZoomBadge();
+  };
+  /** A two-finger pinch shows the badge only when scale or rotation actually changes. */
+  viewport.pinchBy = (change) => {
+    pinchBy(change);
+    if (change.scale !== 1 || change.rotation !== 0) {
+      pinchZooming = true;
+      showZoomBadge();
+    }
+  };
 
   /** Entry currently driving the engine; rail and popup read this. */
   let activeEntryId = resolveActiveEntryId();
@@ -1814,6 +1889,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     /** A finished pinch keeps its zoom and lands in the next draft. */
     onGestureEnd(info): void {
       viewport.endGesture();
+      pinchZooming = false;
+      hideZoomBadge();
       if (info.changed) noteView();
     },
   });
@@ -1914,17 +1991,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Wheel settles into one draft write instead of a save per tick. */
   let wheelSettle = 0;
 
-  /** Records the view once the wheel has been still for a moment. */
+  /** Records the view once the wheel has been still for a moment, and hides the zoom badge. */
   function settleWheel(): void {
     if (wheelSettle) window.clearTimeout(wheelSettle);
     wheelSettle = window.setTimeout(() => {
       wheelSettle = 0;
       viewport.endGesture();
+      wheelZooming = false;
+      hideZoomBadge();
       noteView();
     }, 160);
   }
 
-  /** Wheel: the bound zoom chord zooms; shift or a horizontal delta pans. */
+  /** Wheel: the bound zoom chord zooms and shows the badge; shift or a horizontal delta pans and leaves the badge hidden. */
   function onWheel(event: WheelEvent): void {
     if (bridge.apis.popup?.isOpen()) return;
     if (!stage.contains(event.target as Node)) return;
@@ -1947,6 +2026,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       settleWheel();
       return;
     }
+    wheelZooming = true;
     viewport.zoomBy(Math.exp(-deltaY * 0.0015), { clientX: event.clientX, clientY: event.clientY });
     settleWheel();
   }
@@ -3095,6 +3175,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     tileCanvas?.removeEventListener("pointermove", onCursorMove);
     tileCanvas?.removeEventListener("pointerleave", onCursorLeave);
     stage.removeEventListener("wheel", onWheel);
+    if (zoomBadgeHide) window.clearTimeout(zoomBadgeHide);
     gestures.destroy();
     brushCursor.destroy();
     viewport.destroy();

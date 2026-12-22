@@ -2254,7 +2254,7 @@ html[data-chrome="float"] {
     overflow: hidden;
   }
 
-  /* 手机和平板：缩放百分比和旋转角度放在屏幕底边中央。竖屏手机左轨顶到屏幕顶后，左上角会被轨道盖住。 */
+  /* 手机和平板：缩放时徽标出现在屏幕底边中央。竖屏手机左轨顶到屏幕顶后，左上角会被轨道盖住。 */
   .canvas-zoom-badge {
     top: auto;
     left: 50%;
@@ -2262,6 +2262,11 @@ html[data-chrome="float"] {
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     transform: translateX(-50%);
     z-index: calc(var(--ui-z-dock) + 1);
+  }
+
+  /* The resting badge stays hidden; float placement must not override [hidden]. */
+  .canvas-zoom-badge[hidden] {
+    display: none;
   }
 }
 

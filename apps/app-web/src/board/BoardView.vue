@@ -481,7 +481,7 @@ defineExpose({ rootEl });
               <!-- Corners sit on the canvas, so a desktop timeline below the stage lifts the bottom shortcuts. -->
               <CanvasCorners :bridge="bridge" />
               <div id="canvasStage" class="canvas-stage">
-                <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
+                <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布" hidden>100%, 0°</div>
                 <button type="button" class="canvas-mask-badge" data-mask-badge title="点击退出蒙版编辑" hidden>
                   <span class="canvas-mask-badge-icon" v-html="iconHtml('contrast')"></span><span>蒙版</span>
                 </button>
