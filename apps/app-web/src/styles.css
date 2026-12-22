@@ -6558,24 +6558,81 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
 .plugin-dialog-body,
 .plugin-dialog-column { display: flex; flex-direction: column; gap: 8px; }
 .plugin-dialog-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.plugin-dialog-field { min-width: 0; }
+.plugin-dialog-label { margin: 0; color: var(--ui-text); }
+.plugin-dialog-field {
+  min-width: 0;
+  width: 100%;
+  color: var(--ui-text);
+  background: var(--ui-panel-2);
+  border: 1px solid var(--ui-line);
+}
 .plugin-panel-mount { display: contents; }
 .plugin-panel {
-  background: var(--panel, #fff);
-  border: 1px solid var(--line, #ddd);
+  box-sizing: border-box;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line);
   padding: 8px;
-  z-index: 4;
+  z-index: var(--ui-z-float);
 }
-.plugin-panel-side { width: min(280px, 40vw); }
-.plugin-panel-bottom {
+.plugin-panel-window {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  max-height: 40vh;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  box-shadow: var(--ui-shadow-2);
+}
+.plugin-panel-window .plugin-dialog-body {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
 }
-.plugin-panel-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.plugin-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.plugin-panel-title { min-width: 0; }
+.plugin-panel-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.plugin-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-modal);
+  display: flex;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+}
+.plugin-panel-fullscreen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  padding: 16px;
+}
+.plugin-panel-fullscreen .plugin-panel-head { cursor: default; }
+.plugin-panel-fullscreen .plugin-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  max-width: 560px;
+}
 .plugin-task-bar {
   position: fixed;
   right: 12px;
@@ -6584,8 +6641,9 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   gap: 8px;
   align-items: center;
   padding: 8px 10px;
-  background: var(--panel, #fff);
-  border: 1px solid var(--line, #ddd);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line);
   z-index: 6;
 }
 .plugin-command:disabled,

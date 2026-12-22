@@ -58,6 +58,13 @@ const rootEl = ref<HTMLElement | null>(null);
 /** Initial value of the engine debug switch; the controller reads changes. */
 const engineChoice = ref<BrushEngineId>(props.engineId);
 
+/** Runs one plugin command and closes the more menu so it does not cover the panel. */
+function onPluginCommand(pluginId: string, commandId: string): void {
+  const fold = document.getElementById("studioMoreFold");
+  if (fold?.dataset.expand === "open") document.getElementById("studioMoreBtn")?.click();
+  void runPluginCommand(pluginId, commandId);
+}
+
 /** Mode selects mirror bridge.ui.pickerMode; changes go through the action. */
 function onPickerModeSelect(event: Event): void {
   const mode = (event.target as HTMLSelectElement).value as ColorPickerMode;
@@ -386,7 +393,7 @@ defineExpose({ rootEl });
                   :disabled="!command.enabled"
                   :data-tooltip="command.title"
                   :aria-label="command.title"
-                  @click="runPluginCommand(command.pluginId, command.id)"
+                  @click="onPluginCommand(command.pluginId, command.id)"
                 >
                   <span>{{ command.title }}</span>
                 </button>

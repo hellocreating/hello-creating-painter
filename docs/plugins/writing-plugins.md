@@ -14,10 +14,10 @@ SPDX-License-Identifier: MPL-2.0
 
 插件用 [Pyawa](https://github.com/pyawa-lang/pyawa) 运行。写法接近 Python。不要假设完整的 CPython 标准库，也不要 `import` 本机模块。宿主注入 `app`，并在启用时把 `plugin` 交给你的 `activate`。
 
-当前宿主 API 是 `1.2.0`。下面这些已经能用：
+当前宿主 API 是 `1.3.0`。下面这些已经能用：
 
 - 菜单命令、左侧栏按钮、快捷键
-- 对话框、面板、提示
+- 对话框、面板、提示、全屏弹窗
 - 读改当前作品的图层和选区
 - 知道用户当前选中的笔刷、橡皮、图层、选区工具或其它画布操作
 - 用当前笔刷画一笔
@@ -305,7 +305,7 @@ def open_panel(self):
     self.plugin.panels.open("org.example.hello.panel")
 ```
 
-`location` 可以是 `side`、`bottom` 或 `modal`。不要假设面板的宽高。
+`location` 可以是 `side`、`bottom`、`modal` 或 `fullscreen`。`side` 和 `bottom` 是可拖动、可改大小的浮窗。`fullscreen` 铺满屏幕，适合设置页。不要假设面板的宽高。
 
 滑条和下拉一改就会进 `on_event`。读数变了就调用 `plugin.panels.refresh("org.example.hello.panel")`，不要为了刷新再等一颗按钮。
 

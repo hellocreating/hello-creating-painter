@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Shows one plugin panel beside the canvas, in a bottom drawer, or as a modal.
+ * Shows one plugin panel as a floating window, a modal, or a fullscreen popup.
  * Panels open only from that plugin's command. The right dock gets no plugin button.
  * Sliders and dropdowns report as soon as they change. Refresh keeps a field the user is dragging.
  */
@@ -11,6 +11,7 @@
 import { openDialog } from "../ui/dialog";
 import { confirmAction } from "../ui/confirm";
 import { readPluginValues, renderPluginTree } from "./plugin-ui";
+import { bindFloatingWindow } from "./plugin-window";
 
 type PanelEventSender = (pluginId: string, panelId: string, event: string) => Promise<void>;
 let sendPanelEvent: PanelEventSender | null = null;
@@ -29,40 +30,65 @@ type PanelRequest = {
   tree: unknown;
 };
 
-let openPanel: { plugin: string; id: string; root: HTMLElement; values: Record<string, unknown> } | null = null;
+type OpenPanel = {
+  plugin: string;
+  id: string;
+  root: HTMLElement;
+  host: HTMLElement;
+  values: Record<string, unknown>;
+  dispose: (() => void) | null;
+};
+
+let openPanel: OpenPanel | null = null;
 let liveFrame = 0;
 let liveSend: (() => void) | null = null;
 
 /** Opens one panel. A later open from the same plugin replaces the previous one. */
 export function openPluginPanel(request: PanelRequest): void {
   closePluginPanel(request.plugin);
-  const narrow = window.matchMedia("(max-width: 720px)").matches;
-  const location = request.location === "side" && narrow ? "bottom" : request.location || "side";
+  const location = normalizeLocation(request.location);
   const root = document.createElement("section");
-  root.className = `plugin-panel plugin-panel-${location}`;
+  root.className = `plugin-panel plugin-panel-${location === "side" || location === "bottom" ? "window" : location}`;
   root.dataset.pluginPanel = request.plugin;
+  root.setAttribute("role", location === "fullscreen" ? "dialog" : "region");
+  if (location === "fullscreen") root.setAttribute("aria-modal", "true");
   const head = document.createElement("header");
   head.className = "plugin-panel-head";
-  head.textContent = `${request.pluginName} · ${request.title}`;
+  const title = document.createElement("span");
+  title.className = "plugin-panel-title";
+  title.textContent = `${request.pluginName} · ${request.title}`;
   const close = document.createElement("button");
   close.type = "button";
   close.className = "ui-btn";
   close.textContent = "关闭";
   close.addEventListener("click", () => closePluginPanel(request.plugin));
-  head.append(close);
+  head.append(title, close);
   const body = document.createElement("div");
   body.className = "plugin-dialog-body";
   const values: Record<string, unknown> = {};
   renderPluginTree(request.tree, body, values);
   bindPanelControls(request, body, values);
   root.append(head, body);
+
+  let host: HTMLElement = root;
+  let dispose: (() => void) | null = null;
   if (location === "modal") {
-    openDialog({ title: head.textContent ?? request.title, body: root, buttons: [{ label: "关闭", value: "close" }] });
+    openDialog({ title: title.textContent ?? request.title, body: root, buttons: [{ label: "关闭", value: "close" }] });
+  } else if (location === "fullscreen") {
+    host = document.createElement("div");
+    host.className = "plugin-fullscreen";
+    host.append(root);
+    document.body.append(host);
+    dispose = bindFullscreenClose(request.plugin);
   } else {
-    const mount = document.getElementById("pluginPanelMount") ?? document.body;
-    mount.append(root);
+    const handle = document.createElement("div");
+    handle.className = "plugin-panel-resize";
+    handle.setAttribute("aria-hidden", "true");
+    root.append(handle);
+    document.body.append(root);
+    dispose = bindFloatingWindow(root, head, handle);
   }
-  openPanel = { plugin: request.plugin, id: request.id, root, values };
+  openPanel = { plugin: request.plugin, id: request.id, root, host, values, dispose };
 }
 
 /** Rebuilds an open panel. A field the user is editing keeps its value and focus. */
@@ -89,8 +115,28 @@ export function refreshPluginPanel(request: PanelRequest): void {
 export function closePluginPanel(pluginId?: string): void {
   if (!openPanel) return;
   if (pluginId && openPanel.plugin !== pluginId) return;
-  openPanel.root.remove();
+  openPanel.dispose?.();
+  openPanel.host.remove();
   openPanel = null;
+}
+
+/** Maps a plugin location to a host presentation. Side and bottom are floating windows. */
+function normalizeLocation(location: string): "window" | "modal" | "fullscreen" | "side" | "bottom" {
+  if (location === "fullscreen" || location === "modal") return location;
+  if (location === "bottom") return "bottom";
+  return "side";
+}
+
+/** Closes a fullscreen popup on Escape. */
+function bindFullscreenClose(pluginId: string): () => void {
+  /** Leaves the fullscreen popup when the user presses Escape. */
+  function onKey(event: KeyboardEvent): void {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    closePluginPanel(pluginId);
+  }
+  window.addEventListener("keydown", onKey);
+  return () => window.removeEventListener("keydown", onKey);
 }
 
 /** Listens for buttons and for slider or dropdown changes. */

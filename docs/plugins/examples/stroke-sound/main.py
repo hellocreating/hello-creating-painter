@@ -32,7 +32,7 @@ class StrokeSoundPlugin:
         plugin.panels.add(Panel(
             id="org.hellocreating.stroke-sound.panel",
             title="书写音",
-            location="side",
+            location="fullscreen",
             build=self.build,
             on_event=self.on_event,
         ))

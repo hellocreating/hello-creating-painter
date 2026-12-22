@@ -2,7 +2,7 @@
 
 旁听 `stroke.samples`，不接管画笔。声音是插件自己合成的短循环，不是第三方录音。
 
-需要宿主 API `1.1`：循环播放、`set(gain, rate, roughness)`、图库启用时可以订阅笔画、面板滑条即时回传。
+需要宿主 API `1.3`：循环播放、面板滑条即时回传，以及全屏设置弹窗。书写音设置用 `location="fullscreen"`，不使用可拖动的小窗。
 
 打包：把本目录里的 `plugin.json` 和 `main.py` 放进 zip 根目录，后缀改成 `.hcp-plugin`，再在图库设置的插件页安装。
 

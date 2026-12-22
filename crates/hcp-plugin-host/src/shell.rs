@@ -704,6 +704,7 @@ fn app_info() -> Value {
             "dialogs",
             "plugin_data",
             "panels",
+            "ui.fullscreen",
             "fs",
             "tasks",
             "events",
