@@ -26,17 +26,21 @@ export interface ConfirmOptions {
   cancelLabel?: string;
   /** Paints the confirm button in the danger colour. */
   danger?: boolean;
+  /** Extra class on the dialog shell, for local styling of one confirm. */
+  className?: string;
 }
 
 /**
  * Opens the dialog and resolves `true` when confirmed.
  * Resolves `false` on cancel, Escape, backdrop click, or if another dialog is
  * already open (one dialog at a time keeps focus handling unambiguous).
+ * `className` is copied onto the dialog shell when one prompt needs its own style.
  */
 export function confirmAction(options: ConfirmOptions): Promise<boolean> {
   return openDialog({
     title: options.title,
     message: options.message,
+    className: options.className,
     role: "alertdialog",
     buttons: [
       { label: options.cancelLabel ?? "取消", value: "cancel" },

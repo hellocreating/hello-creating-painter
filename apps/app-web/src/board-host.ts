@@ -372,6 +372,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           message: "上次离开时还有比已保存版本更新的自动保存内容。恢复它，还是丢弃？",
           confirmLabel: "恢复",
           cancelLabel: "丢弃",
+          className: "ui-dialog-unsaved-draft",
         });
         if (restore) {
           rememberView(openState.draftView ? { view: openState.draftView } : null);
