@@ -2128,7 +2128,7 @@ html[data-chrome="float"] {
     color: var(--ui-muted);
   }
 
-  .mobile-layers-close {
+  .mobile-layers-lock {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2141,15 +2141,20 @@ html[data-chrome="float"] {
     cursor: pointer;
   }
 
-  .mobile-layers-close:hover {
+  .mobile-layers-lock:hover {
     color: var(--ui-text);
   }
 
-  .mobile-layers-close-icon {
+  .mobile-layers-lock[aria-pressed="true"] {
+    color: var(--ui-accent);
+    border-color: var(--ui-accent);
+  }
+
+  .mobile-layers-lock-icon {
     font-size: var(--ui-icon-sm);
   }
 
-  .mobile-layers-close-icon .tool-lucide-icon svg,
+  .mobile-layers-lock-icon .tool-lucide-icon svg,
   .mobile-palette-close-icon .tool-lucide-icon svg {
     width: 18px;
     height: 18px;

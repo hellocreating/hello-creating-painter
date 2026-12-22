@@ -97,12 +97,13 @@ export type MobilePaletteApi = {
 
 /** Imperative surface of the mobile layer drawer. */
 export type LayerDrawerApi = {
-  /** Shows the drawer; `pinned` keeps it open after a selection. */
-  open(pinned: boolean): void;
+  /** Shows the drawer. Stay-open follows the lock the sheet already remembers. */
+  open(): void;
   close(): void;
   isOpen(): boolean;
+  /** True while the lock keeps the sheet open after an outside tap or a selection. */
   isPinned(): boolean;
-  /** Called after a layer is picked; closes only when not pinned. */
+  /** Called after a layer is picked; closes only when the lock is open. */
   notifySelection(): void;
 };
 

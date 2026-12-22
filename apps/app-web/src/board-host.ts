@@ -1220,7 +1220,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // opening palette also folds the rail flyout and the layer detail menu.
   bridge.hooks.onMobilePaletteChange = (isOpen) => {
     if (!isOpen) return;
-    bridge.apis.layerDrawer?.close();
+    // A locked layer sheet stays up; an unlocked one still yields to the palette.
+    if (!bridge.apis.layerDrawer?.isPinned()) bridge.apis.layerDrawer?.close();
     closeLayerDetails();
     setToolMenu(false);
   };
@@ -1407,7 +1408,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Opens the layer list: float sheet under #cornerLayersBtn, or the right dock. */
   function openLayersSurface(): void {
-    if (document.documentElement.dataset.chrome === "float") bridge.apis.layerDrawer?.open(true);
+    if (document.documentElement.dataset.chrome === "float") bridge.apis.layerDrawer?.open();
     else revealRightDock("#dockRightBottom");
   }
 

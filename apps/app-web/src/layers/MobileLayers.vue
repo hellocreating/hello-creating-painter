@@ -7,8 +7,9 @@ SPDX-License-Identifier: MPL-2.0
 <!--
   Vue port of layer-drawer.ts: floating layer sheet for float chrome.
   The trigger is BoardView's #cornerLayersBtn (studio cluster); there is no
-  second mobile layers button. First tap opens immediately (transient; picking
-  a layer closes it). A quick second tap pins it. Anchored under that button.
+  second mobile layers button. The sheet header lock chooses whether a tap
+  outside, or picking a layer, closes the sheet. The lock survives close and
+  reopen. Anchored under the layers button.
 -->
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
@@ -19,34 +20,28 @@ import LayerStrip from "./LayerStrip.vue";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
-/**
- * Window after an immediate open in which a second tap upgrades to pinned.
- * Must not delay the first open — tablets make a 260ms wait feel broken.
- */
-const DOUBLE_TAP_MS = 280;
 /** Gap between the studio-cluster layers button and the sheet. */
 const ANCHOR_GAP_PX = 8;
 
 const open = ref(false);
-const pinned = ref(false);
+/** Stays set when the sheet closes, so the next open uses the same mode. */
+const locked = ref(false);
 const sheetEl = ref<HTMLElement>();
 const sheetPos = ref({ top: "52px", right: "8px" });
 let triggerEl: HTMLButtonElement | null = null;
-/** Arms after an immediate open so a quick second tap can pin. */
-let pinWindowTimer = 0;
 
 /** True while float chrome is using this sheet instead of the right dock. */
 function isFloatChrome(): boolean {
   return document.documentElement.dataset.chrome === "float";
 }
 
-/** Syncs open/pin onto the studio-cluster trigger for a11y and accent. */
+/** Syncs open/lock onto the studio-cluster trigger for a11y and accent. */
 function syncTriggerAttrs(): void {
   if (!triggerEl) return;
   triggerEl.setAttribute("aria-expanded", open.value ? "true" : "false");
   triggerEl.setAttribute("aria-controls", "mobileLayersSheet");
   triggerEl.classList.toggle("is-layers-open", open.value);
-  triggerEl.classList.toggle("is-layers-pinned", pinned.value);
+  triggerEl.classList.toggle("is-layers-pinned", locked.value);
 }
 
 /**
@@ -67,55 +62,40 @@ function placeSheet(): void {
   };
 }
 
-/** Applies a new open/pin state and tells the controller. */
-function setOpen(nextOpen: boolean, nextPinned = false): void {
-  const changed = open.value !== nextOpen || pinned.value !== nextPinned;
+/** Opens or closes the sheet. Closing leaves the lock as it was. */
+function setOpen(nextOpen: boolean): void {
+  const changed = open.value !== nextOpen;
   open.value = nextOpen;
-  pinned.value = nextOpen ? nextPinned : false;
   syncTriggerAttrs();
   if (nextOpen) void nextTick(placeSheet);
   if (changed) props.bridge.hooks.onLayerDrawerChange?.(nextOpen);
 }
 
+/** Closes the sheet without changing whether the next open stays locked. */
 function closeDrawer(): void {
-  clearPinWindow();
   if (!open.value) return;
   setOpen(false);
 }
 
-/** Clears the post-open pin window without changing drawer state. */
-function clearPinWindow(): void {
-  if (!pinWindowTimer) return;
-  window.clearTimeout(pinWindowTimer);
-  pinWindowTimer = 0;
-}
-
 /**
- * Float chrome trigger: act on the first tap immediately so tablets do not
- * wait for a double-tap timeout. A second tap inside DOUBLE_TAP_MS pins the
- * already-open sheet. Dock chrome leaves the click for board-host.
+ * Float chrome trigger: one tap opens, the next tap closes. Lock mode is
+ * not toggled here. Dock chrome leaves the click for board-host.
  */
 function onTriggerClick(event: MouseEvent): void {
   if (!isFloatChrome()) return;
   event.preventDefault();
   event.stopPropagation();
+  if (open.value) closeDrawer();
+  else setOpen(true);
+}
 
-  // Second tap in the pin window → keep the sheet open and pin it.
-  if (pinWindowTimer) {
-    clearPinWindow();
-    if (open.value) setOpen(true, true);
-    return;
-  }
-
-  if (open.value) {
-    closeDrawer();
-    return;
-  }
-
-  setOpen(true, false);
-  pinWindowTimer = window.setTimeout(() => {
-    pinWindowTimer = 0;
-  }, DOUBLE_TAP_MS);
+/**
+ * Switches the sheet between auto-dismiss and stay-open. Does not close the
+ * sheet, and the choice is kept for the next time the sheet opens.
+ */
+function toggleLock(): void {
+  locked.value = !locked.value;
+  syncTriggerAttrs();
 }
 
 /**
@@ -130,14 +110,14 @@ function pressKeepsDrawer(target: EventTarget | null): boolean {
   return Boolean(el?.closest(".layer-detail"));
 }
 
-/** Taps outside the sheet and its properties popover close a transient drawer; a pinned one stays put. */
+/** Taps outside the sheet close it only while the lock is open. */
 const onDocPointerDown = (event: PointerEvent): void => {
-  if (!open.value || pinned.value) return;
+  if (!open.value || locked.value) return;
   if (pressKeepsDrawer(event.target)) return;
   closeDrawer();
 };
 
-/** Esc always closes, independent of the pin. */
+/** Esc always closes the sheet and leaves the lock unchanged. */
 const onDocKey = (event: KeyboardEvent): void => {
   if (event.key !== "Escape" || !open.value) return;
   event.preventDefault();
@@ -161,24 +141,24 @@ onMounted(() => {
   window.addEventListener("resize", onViewportChange);
   window.addEventListener("scroll", onViewportChange, true);
   // Widening back to the side docks hides this drawer; drop the open state.
+  // The lock stays, so the next float open uses the same mode.
   unwatchChrome = watchChrome((chrome) => {
     if (chrome === "dock") closeDrawer();
     else if (open.value) void nextTick(placeSheet);
   });
   props.bridge.apis.layerDrawer = {
-    open: (nextPinned: boolean) => setOpen(true, nextPinned),
+    open: () => setOpen(true),
     close: closeDrawer,
     isOpen: () => open.value,
-    isPinned: () => pinned.value,
-    /** Selection closes a transient drawer, leaving a pinned one alone. */
+    isPinned: () => locked.value,
+    /** Selection closes an unlocked sheet and leaves a locked one open. */
     notifySelection: () => {
-      if (!pinned.value) closeDrawer();
+      if (!locked.value) closeDrawer();
     },
   };
 });
 
 onBeforeUnmount(() => {
-  clearPinWindow();
   triggerEl?.removeEventListener("click", onTriggerClick);
   triggerEl?.removeAttribute("aria-expanded");
   triggerEl?.removeAttribute("aria-controls");
@@ -194,7 +174,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside id="mobileLayers" class="mobile-panel-rail" :class="{ 'is-open': open, 'is-pinned': pinned }">
+  <aside id="mobileLayers" class="mobile-panel-rail" :class="{ 'is-open': open, 'is-pinned': locked }">
     <div
       id="mobileLayersSheet"
       ref="sheetEl"
@@ -208,8 +188,16 @@ onBeforeUnmount(() => {
     >
       <header class="mobile-layers-head">
         <span class="mobile-layers-title">图层</span>
-        <button type="button" class="mobile-layers-close" data-mobile-layers-close aria-label="收起图层" @click="closeDrawer">
-          <span class="mobile-layers-close-icon" v-html="iconHtml('expand_less')"></span>
+        <button
+          type="button"
+          class="mobile-layers-lock"
+          data-mobile-layers-lock
+          :aria-pressed="locked ? 'true' : 'false'"
+          :aria-label="locked ? '解锁图层，点别处时收起' : '锁定图层，点别处时保持展开'"
+          :data-tooltip="locked ? '已锁定' : '未锁定'"
+          @click="toggleLock"
+        >
+          <span class="mobile-layers-lock-icon" v-html="iconHtml(locked ? 'lock' : 'lock_open')"></span>
         </button>
       </header>
       <div id="mobileLayerPanelMount" class="mobile-layers-body">
