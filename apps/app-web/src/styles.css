@@ -4103,6 +4103,11 @@ html[data-debug="1"] .engine-switch {
   cursor: pointer;
 }
 
+/* 恢复默认 sits in appearance settings. Local radius only; do not change --ui-radius-control. */
+.accent-settings .ui-btn {
+  border-radius: 8px;
+}
+
 /* Accent picker floats above the settings card and reuses the board picker. */
 .accent-picker {
   position: fixed;
