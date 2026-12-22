@@ -14,7 +14,7 @@ SPDX-License-Identifier: MPL-2.0
       name="description"
       content="Hello Creating! Painter 现在是 Web 内测。浏览器打开就能画，不用注册。作品存在这台设备的浏览器里。"
     />
-    <meta name="theme-color" content="#121418" />
+    <meta name="theme-color" content="#0b0d10" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -37,96 +37,124 @@ SPDX-License-Identifier: MPL-2.0
     </header>
 
     <main id="main">
-      <section class="hero" id="top">
-        <img
-          class="hero-shot"
-          src="./assets/board.png"
-          alt="Hello Creating! Painter 画板：画布、笔刷和图层"
-          width="1600"
-          height="791"
-        />
-        <div class="hero-card">
-          <p class="eyebrow">Web 内测</p>
+      <section class="hero wrap" id="top">
+        <div class="hero-copy">
+          <p class="badge">Web 内测</p>
           <h1>在浏览器里画画</h1>
-          <p>打开就能画，不用注册。作品存在这台设备的浏览器里。</p>
+          <p class="lead">打开就能画，不用注册。作品存在这台设备的浏览器里。</p>
           <div class="hero-actions">
             <a class="cta" data-painter-link href="http://127.0.0.1:5173/">打开画板</a>
-            <a class="ghost" href="#features">看现在能做什么</a>
+            <a class="ghost" href="#features">看功能</a>
+            <a class="ghost" href="https://github.com/hellocreating/hello-creating-painter">源码</a>
           </div>
         </div>
+        <figure class="hero-shot">
+          <img
+            src="./assets/board.png"
+            alt="Hello Creating! Painter 画板：画布、笔刷和图层"
+            width="1600"
+            height="791"
+          />
+        </figure>
       </section>
 
-      <section class="band" id="features">
-        <div class="wrap">
-          <h2>现在可以画的</h2>
-          <p class="section-lead">先把能画、能存、能带走做清楚。下面这些已经可以试用。</p>
-
-          <article class="feature">
-            <img
-              src="./assets/board.png"
-              alt="画板界面，中间是画布，右侧是图层和颜色"
-              width="1600"
-              height="791"
-            />
-            <div>
-              <h3>图层、笔刷、选区</h3>
-              <p>新建画布后，可以在同一份稿上用图层、笔刷和选区画画。</p>
-              <ul>
-                <li>图层分开改，不互相盖死</li>
-                <li>笔刷可以画，也可以擦</li>
-                <li>选区用来限制要改的范围</li>
-              </ul>
-            </div>
+      <section class="section wrap" id="features">
+        <h2>现在可以画的</h2>
+        <p class="section-lead">先把能画、能存、能带走做清楚。下面这些已经可以试用。</p>
+        <div class="card-grid">
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8"/></svg>
+            </span>
+            <h3>浏览器打开</h3>
+            <p>不用安装，也不用注册。用现在的浏览器就能进画板。</p>
           </article>
-
-          <article class="feature feature-text">
-            <div>
-              <h3>存在这台设备里</h3>
-              <p>作品保存在当前浏览器的图库中，不用先注册账号。</p>
-              <ul>
-                <li>关掉页面再打开，还能从库里找回</li>
-                <li>可导出 PNG、JPG 或 PSD</li>
-                <li>工程文件是 <code>.hcpcan</code></li>
-              </ul>
-            </div>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 19l7-7-3-3-7 7-1 4z"/><path d="M16 5l3 3"/></svg>
+            </span>
+            <h3>笔刷和橡皮</h3>
+            <p>可以画，也可以擦。先把落笔这件事做稳。</p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="4" rx="1"/><rect x="4" y="10" width="16" height="4" rx="1"/><rect x="4" y="15" width="16" height="4" rx="1"/></svg>
+            </span>
+            <h3>图层</h3>
+            <p>一层一层改，不把整张稿盖死。</p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 8V5h3"/><path d="M17 5h3v3"/><path d="M20 16v3h-3"/><path d="M7 19H4v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>
+            </span>
+            <h3>选区</h3>
+            <p>先圈出要改的范围，再画或再擦。</p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg>
+            </span>
+            <h3>本机图库</h3>
+            <p>作品存在这台设备的浏览器里。关掉再打开，还能从库里找回。</p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 4v10"/><path d="M8 10l4 4 4-4"/><path d="M5 19h14"/></svg>
+            </span>
+            <h3>导出带走</h3>
+            <p>可导出 PNG、JPG 或 PSD。工程文件是 <code>.hcpcan</code>。</p>
           </article>
         </div>
       </section>
 
-      <section class="band band-alt" id="start">
-        <div class="wrap start-grid">
-          <div>
-            <h2>开始画</h2>
-            <ol class="steps">
-              <li>打开画板</li>
-              <li>新建画布</li>
-              <li>画几笔，保存</li>
-              <li>导出 PNG 或 PSD</li>
-            </ol>
-            <a class="cta" data-painter-link href="http://127.0.0.1:5173/">打开画板</a>
-          </div>
-          <aside class="note">
-            <h3>开始之前</h3>
-            <p>
-              作品只存在当前这台设备的浏览器里。清除这个站点的数据后，作品会一起消失。重要的稿，画完请导出。
-            </p>
-            <p>
-              卡住了：
-              <a href="https://docs.qq.com/form/page/DTUpJYXFzcm9ZeEhJ">填写反馈表</a>
-            </p>
-          </aside>
+      <section class="section wrap" id="start">
+        <h2>开始画</h2>
+        <p class="section-lead">按这四步试一次。画完请导出一份。</p>
+        <ol class="step-grid">
+          <li class="card">
+            <span class="step-no">1</span>
+            <h3>打开画板</h3>
+            <p>从这一页点进画板。</p>
+          </li>
+          <li class="card">
+            <span class="step-no">2</span>
+            <h3>新建画布</h3>
+            <p>在图库里新建一张。</p>
+          </li>
+          <li class="card">
+            <span class="step-no">3</span>
+            <h3>画几笔并保存</h3>
+            <p>用笔刷画，再保存到本机图库。</p>
+          </li>
+          <li class="card">
+            <span class="step-no">4</span>
+            <h3>导出</h3>
+            <p>导出 PNG 或 PSD，把稿带走。</p>
+          </li>
+        </ol>
+        <div class="hero-actions">
+          <a class="cta" data-painter-link href="http://127.0.0.1:5173/">打开画板</a>
         </div>
       </section>
 
-      <section class="band foss">
-        <div class="wrap">
-          <h2>开源</h2>
+      <section class="section wrap split">
+        <article class="card">
+          <h3>开始之前</h3>
           <p>
-            Hello Creating! Painter 是开源软件，许可是
-            <strong>MPL-2.0</strong>。你可以查看源码，也可以按许可证使用和修改。
+            作品只存在当前这台设备的浏览器里。清除这个站点的数据后，作品会一起消失。重要的稿，画完请导出。
           </p>
-          <a class="ghost" href="https://github.com/hellocreating/hello-creating-painter">查看源码</a>
-        </div>
+        </article>
+        <article class="card">
+          <h3>开源</h3>
+          <p>
+            许可是 <strong>MPL-2.0</strong>。你可以查看源码，也可以按许可证使用和修改。
+          </p>
+          <p>
+            <a href="https://github.com/hellocreating/hello-creating-painter">查看源码</a>
+            ·
+            <a href="https://docs.qq.com/form/page/DTUpJYXFzcm9ZeEhJ">填写反馈表</a>
+          </p>
+        </article>
       </section>
     </main>
 
