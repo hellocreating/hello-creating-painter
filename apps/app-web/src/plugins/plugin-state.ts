@@ -13,7 +13,6 @@ import { findShortcut, type ShortcutChord } from "../input/shortcut-map";
 import { parseAbcbru } from "@hcp/gallery";
 import { pluginCall } from "./plugin-bridge";
 import { closePluginPanel } from "./plugin-panel";
-import { clearPluginFiles } from "./plugin-files";
 import { findEntry, registerBrushPresets, removeBrushPresets } from "../tools/tool-set";
 
 export type PluginCommandEntry = {
@@ -193,12 +192,11 @@ async function installPluginBrushes(pluginId: string): Promise<void> {
   pluginBrushIds.set(pluginId, added);
 }
 
-/** Removes only the preset ids this plugin installed. */
+/** Removes only the preset ids this plugin installed. Local plugin files stay until uninstall deletes them. */
 function dropPluginBrushes(pluginId: string): void {
   const ids = pluginBrushIds.get(pluginId) ?? [];
   removeBrushPresets(ids);
   pluginBrushIds.delete(pluginId);
-  clearPluginFiles(pluginId);
   closePluginPanel(pluginId);
 }
 

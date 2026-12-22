@@ -75,6 +75,15 @@ export function pluginStorageFits(plugin: string, extra: number): boolean {
   return storageSize(plugin) + extra <= QUOTA;
 }
 
+/**
+ * Drops this plugin's preferences and plugin-data files.
+ * The installed package itself is removed separately by the plugin store.
+ */
+export function clearPluginLocalData(plugin: string): void {
+  clearPluginFiles(plugin);
+  localStorage.removeItem(`hcp-plugin-pref:${plugin}`);
+}
+
 /** Drops handles and data files for one plugin. */
 export function clearPluginFiles(plugin: string): void {
   for (const [id, item] of handles) {

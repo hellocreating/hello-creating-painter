@@ -2909,7 +2909,7 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
 .ui-dialog-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--ui-z-modal);
+  z-index: calc(var(--ui-z-modal) + 2);
   display: grid;
   place-items: center;
   padding: var(--ui-space-5);
@@ -2928,6 +2928,10 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
 
 .ui-dialog.ui-dialog-canvas-size {
   width: min(760px, 100%);
+}
+
+.ui-dialog.ui-dialog-uninstall {
+  width: min(440px, 100%);
 }
 
 .canvas-size {
@@ -3389,6 +3393,7 @@ html[data-app-mode="gallery"] .ui-dialog .ui-dialog-btn {
 
 .ui-dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--ui-space-3);
 }

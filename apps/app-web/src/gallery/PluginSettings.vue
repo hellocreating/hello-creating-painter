@@ -13,10 +13,12 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, onMounted, ref } from "vue";
 import { deletePlugin, listPlugins, savePlugin, type StoredPlugin } from "@hcp/gallery";
 import { confirmAction } from "../ui/confirm";
+import { openDialog } from "../ui/dialog";
 import { notify } from "../ui/feedback";
 import { pluginCall } from "../plugins/plugin-bridge";
 import { refreshPluginEntries } from "../plugins/plugin-state";
 import { closeAllPluginAudio } from "../plugins/plugin-audio";
+import { clearPluginLocalData } from "../plugins/plugin-files";
 
 type InspectOk = {
   ok: true;
@@ -266,16 +268,27 @@ async function enableStored(plugin: StoredPlugin, announce: boolean): Promise<vo
   } else if (announce) notify(plugin.error);
 }
 
-/** Removes one plugin after confirmation. */
+/**
+ * Removes one plugin after the uninstall dialog.
+ * Keep leaves that plugin's preferences and plugin-data; delete clears them.
+ */
 async function uninstall(plugin: StoredPlugin): Promise<void> {
-  const ok = await confirmAction({
+  const choice = await openDialog({
     title: `卸载「${plugin.name}」？`,
-    message: "卸载后这个插件会从列表里去掉。",
-    confirmLabel: "卸载",
-  });
-  if (!ok) return;
+    message: "插件会从列表里去掉。本机文件是这个插件存在这台设备上的数据和设置。可以保留这些文件，或把插件和这些文件一起删除。",
+    role: "alertdialog",
+    className: "ui-dialog-uninstall",
+    buttons: [
+      { label: "取消", value: "cancel" },
+      { label: "保留本机文件", value: "keep" },
+      { label: "连同本机文件删除", value: "delete", danger: true },
+    ],
+  }).result;
+  if (choice !== "keep" && choice !== "delete") return;
   await pluginCall({ op: "deactivate", pluginId: plugin.id });
+  closeAllPluginAudio();
   await deletePlugin(plugin.id);
+  if (choice === "delete") clearPluginLocalData(plugin.id);
   plugins.value = await listPlugins();
   await refreshPluginEntries();
 }
