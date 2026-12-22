@@ -1882,7 +1882,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       autosave.schedule();
       syncHistoryButtons();
     },
-    onLasso: () => applyEntry("core.select.lasso"),
+    selectionStyle: () => {
+      const tool = findEntry(activeEntryId)?.tool;
+      if (tool === "selectRect") return "rect";
+      if (tool === "selectWand") return "wand";
+      return "lasso";
+    },
+    /** Switches the rail to the style picked in the floating menu. The selection stays. */
+    onStyle: (style) => {
+      applyEntry(style === "rect" ? "core.select.rect" : style === "wand" ? "core.select.wand" : "core.select.lasso");
+      selectionOverlay?.sync();
+    },
     selectionMode: () => bridge.ui.selectionMode,
     /** Applies the popup choice, and switches to lasso when the rail is not already a selection tool. */
     onMode: (mode) => {

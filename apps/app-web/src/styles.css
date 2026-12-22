@@ -3865,7 +3865,7 @@ html[data-chrome="float"] {
   background: var(--ui-wash);
 }
 
-/* Mode list sits on the mode button and inherits the bar's upright counter-scale. */
+/* Mode and style lists sit on their buttons and inherit the bar's upright counter-scale. */
 .selection-mode-pop {
   position: absolute;
   left: 0;
