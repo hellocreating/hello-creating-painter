@@ -1,0 +1,121 @@
+/*
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+*/
+
+:root {
+  color-scheme: dark;
+  --bg: #1a1a1e;
+  --text: #f2f2f4;
+  --muted: #b4b4bc;
+  --line: #2c2c32;
+  --cta: #3d8eff;
+  --cta-text: #ffffff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.6;
+}
+
+.top,
+main,
+footer {
+  width: min(40rem, calc(100% - 2rem));
+  margin-inline: auto;
+}
+
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 1.25rem 0 0.5rem;
+}
+
+.brand,
+.badge,
+.lead,
+footer p {
+  margin: 0;
+}
+
+.brand {
+  font-weight: 650;
+}
+
+.badge,
+.lead,
+li,
+footer,
+section p {
+  color: var(--muted);
+}
+
+.hero {
+  padding: 2.5rem 0 1.5rem;
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.8rem, 5vw, 2.4rem);
+  line-height: 1.25;
+}
+
+h2 {
+  margin: 0 0 0.6rem;
+  font-size: 1.05rem;
+}
+
+.cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  margin-top: 1.25rem;
+  padding: 0 1.25rem;
+  border-radius: 0.5rem;
+  background: var(--cta);
+  color: var(--cta-text);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.cta:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--cta);
+  outline-offset: 3px;
+}
+
+section {
+  padding: 1.25rem 0;
+  border-top: 1px solid var(--line);
+}
+
+ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.95em;
+}
+
+a {
+  color: var(--cta);
+}
+
+footer {
+  padding: 1.5rem 0 2rem;
+  border-top: 1px solid var(--line);
+}

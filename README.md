@@ -26,6 +26,17 @@ npm run dev
 
 浏览器打开终端提示的本地地址。默认引擎是 `core`（唯一产品路径）。`/?engine=stub` 只用于换引擎调试。
 
+## 本地运行（内测说明页）
+
+说明页和画板分开跑。先开画板，再开说明页：
+
+```bash
+npm run dev
+npm run dev:site
+```
+
+说明页在 http://127.0.0.1:5180 。主按钮会跳到本机画板 http://127.0.0.1:5173 。这一页还没有公网地址，也不会替换 https://hcp.potatoblock.top 。
+
 ## 网站发布
 
 合并进 `main`（经 PR）会跑 [Deploy hcp](.github/workflows/deploy.yml)：编出静态站，挂到名为 `hcp` 的滚动 Release 上。服务器上的定时任务拉取这个包，更新 https://hcp.potatoblock.top 。工作流里不放服务器密钥。只改文档不会触发发布。

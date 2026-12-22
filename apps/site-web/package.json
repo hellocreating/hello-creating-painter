@@ -1,0 +1,11 @@
+{
+  "name": "@hcp/site-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MPL-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "python3 -m http.server 5180",
+    "preview": "python3 -m http.server 5180"
+  }
+}

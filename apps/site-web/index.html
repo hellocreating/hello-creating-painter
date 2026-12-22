@@ -1,0 +1,69 @@
+<!--
+SPDX-FileCopyrightText: 2026 baitang_bt
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hello Creating! Painter</title>
+    <meta
+      name="description"
+      content="Hello Creating! Painter 现在是 Web 内测。浏览器打开就能画，不用注册。作品存在这台设备的浏览器里。"
+    />
+    <meta name="theme-color" content="#1a1a1e" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="top">
+      <p class="brand">Hello Creating! Painter</p>
+      <p class="badge">Web 内测</p>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>在浏览器里画画</h1>
+        <p class="lead">打开就能画，不用注册。</p>
+        <a class="cta" data-painter-link href="http://127.0.0.1:5173/">打开画板</a>
+      </section>
+
+      <section>
+        <h2>现在可以</h2>
+        <ul>
+          <li>新建画布，用图层、笔刷、选区画画</li>
+          <li>作品保存在这台设备的浏览器里</li>
+          <li>导出 PNG、JPG 或 PSD</li>
+          <li>工程文件是 <code>.hcpcan</code></li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>开始之前</h2>
+        <p>
+          作品只存在当前这台设备的浏览器里。清除这个站点的数据后，作品会一起消失。重要的稿，画完请导出。
+        </p>
+      </section>
+
+      <section>
+        <h2>试一次</h2>
+        <p>新建 → 画几笔 → 保存 → 导出 PNG 或 PSD。</p>
+        <p>
+          遇到问题：
+          <a href="https://docs.qq.com/form/page/DTUpJYXFzcm9ZeEhJ">反馈表</a>
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        开源，许可 MPL-2.0。
+        <a href="https://github.com/hellocreating/hello-creating-painter">源码</a>
+      </p>
+    </footer>
+
+    <script type="module" src="./site.js"></script>
+  </body>
+</html>
