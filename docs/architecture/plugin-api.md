@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 插件接口
 
-> **更新时间：** 2026-12-22 16:10 +0800  
+> **更新时间：** 2026-12-22 16:30 +0800  
 > **状态：** v0 已接，像素、帧、色板、剪贴板和图库写入未接。接口按第 12 节往后加。  
 > **上位：** [`docs/开发方针.md`](../开发方针.md) §8。嵌入与网页 JIT 见文档仓 `docs/plugins/pyawa-host.md`。  
 > **读者：** 宿主、壳、插件作者。第一次写插件先看 [`docs/plugins/writing-plugins.md`](../plugins/writing-plugins.md)。本文是完整约定。先看目录，只读需要的小节。  
@@ -71,7 +71,7 @@ HCP 按用途重排。名字跟自己的文档模型。
 | `Sprite:newLayer`、删层、图层属性 | 改图层结构 | `Document.layers`、`Layer` | v0 |
 | `sprite.selection` | 选区 | `Document.selection`。v0 给范围和是否为空；v1 给掩码 | v0 / v1 |
 | `app.fgColor`、`app.bgColor`、`Color` | 前景、背景色 | `app.color` | v0 |
-| `app.brush`、`app.tool`、`app.useTool` | 当前笔刷、模拟一笔 | `app.brush`、`Layer.stroke`。插件工具只提交宿主笔画 | v0 |
+| `app.brush`、`app.tool`、`app.useTool` | 当前笔刷、当前操作、模拟一笔 | `app.brush`、`app.tool`、`Layer.stroke`。插件工具只提交宿主笔画 | v0 / `1.2` |
 | `app.transaction`、`undo`、`redo` | 一次撤销 | `Document.transaction` | v0 |
 | `app.open`、`saveAs`、`saveCopyAs` | 打开、保存、另存副本 | 打开走图库或用户选中的文件；保存由宿主执行 | v0 |
 | `app.fs` | 读写文件 | `app.fs`，只有授权作用域 | v0 |
@@ -279,6 +279,7 @@ class HelloPlugin:
 | `app.document` | 当前 `Document`，没有则空 |
 | `app.color` | 前景色、背景色 |
 | `app.brush` | 当前笔刷 |
+| `app.tool` | 当前选中的画布操作。见 6.5 |
 | `app.ui` | 对话框、提示、选文件 |
 | `app.commands` | 执行已公开的命令 |
 | `app.gallery` | 图库 |
@@ -346,6 +347,7 @@ doc.layers.merge_down(layer)
 layer.name, layer.visible, layer.locked, layer.opacity, layer.blend_mode
 doc.selection.bounds      # 空选区返回空
 doc.selection.empty
+doc.selection.mode        # replace / add / subtract / intersect
 doc.selection.all()
 doc.selection.none()
 doc.selection.invert()
@@ -372,20 +374,33 @@ app.documents.open(document_id)
 
 动画文档在 v1 增加 `doc.frames`：列表、当前帧、新建、删除、帧时长。没有帧的文档访问帧对象时返回 `Unsupported`。不另做「动画插件」类型。
 
-### 6.5 `app.color`、`app.brush`、`Stroke`
+### 6.5 `app.color`、`app.brush`、`app.tool`、`Stroke`
 
 ```python
 app.color.foreground          # Color，分量 0 到 255
 app.color.background
 app.brush                     # 当前笔刷
+app.tool                      # 当前选中的操作
 stroke = layer.stroke()
 stroke.add(sample)            # sample 是 PointerSample，或至少带 x、y
 stroke.end()
 ```
 
-`app.brush` 只读。插件能读到当前预设、名称、粗细、不透明度、当前是笔还是橡皮，以及这支笔吃不吃压感、速度、倾斜。插件不能改这些值，也不能换笔刷引擎。
+`app.brush` 只读。插件能读到当前预设、名称、粗细、不透明度、引擎当前是笔还是橡皮，以及这支笔吃不吃压感、速度、倾斜。插件不能改这些值，也不能换笔刷引擎。用户选中的是橡皮、选区还是抓手，读 `app.tool`。
 
-这是 Aseprite `useTool` 的收窄版：插件交出点列，笔刷引擎在宿主里画。坐标用文档像素。`begin` 到 `end` 是一条撤销记录。图层锁定或选区外的像素由宿主裁掉。
+`app.tool` 只读，报告用户当前选中的画布操作。不另要权限。画板没打开时调用失败。长按取色是临时吸管，不改这里的选中项。
+
+| 属性 | 含义 |
+|------|------|
+| `app.tool.id` | 宿主工具：`brush`、`eraser`、`fill`、`gradient`、`line`、`rect`、`ellipse`、`eyedropper`、`selectRect`、`selectLasso`、`selectWand`、`hand`、`zoom`。插件工具选中时为 `plugin` |
+| `app.tool.kind` | 粗类：`paint`、`erase`、`fill`、`pick`、`shape`、`select`、`view`、`plugin` |
+| `app.tool.plugin` | 选中插件工具时的插件 ID。宿主工具为空串 |
+| `app.tool.plugin_tool` | 选中插件工具时的工具 ID。宿主工具为空串 |
+| `app.tool.selection_mode` | 下一次选区手势的组合方式，与 `doc.selection.mode` 相同 |
+
+当前图层仍读 `doc.layers.active`，选区范围和是否为空仍读 `doc.selection.bounds`、`doc.selection.empty`。这两项要 `document.read`。
+
+`Layer.stroke` 是 Aseprite `useTool` 的收窄版：插件交出点列，笔刷引擎在宿主里画。坐标用文档像素。`begin` 到 `end` 是一条撤销记录。图层锁定或选区外的像素由宿主裁掉。
 
 `stroke.add` 吃的是和指针相同的 `PointerSample`。插件只给 `x`、`y` 时，压感、速度、倾斜用宿主对鼠标的同一套默认值。插件给出的压感和速度会交给当前笔刷，由引擎按这支笔是否吃这些参数来用。
 
@@ -455,6 +470,7 @@ plugin.formats.add_exporter(Exporter(
 | `document.activated` | `sitechange` | 文档 ID |
 | `layer.activated` | `sitechange` | 图层 ID |
 | `selection.changed` | 选区变化 | 文档 ID |
+| `tool.changed` | 当前操作切换 | `id`、`kind`、`plugin`、`pluginTool` |
 | `color.foreground` / `color.background` | `fgcolorchange` / `bgcolorchange` | 颜色 |
 | `command.before` / `command.after` | `beforecommand` / `aftercommand` | 命令 ID、参数 |
 
@@ -798,7 +814,7 @@ HCP 的插件是整个应用一份。不为每张作品建一套插件配置。�
 
 ## 12. 版本、预算与故障
 
-当前宿主 API 是 `1.1.0`。`1.0` 包含命令、面板、文件、任务、事件、笔刷包、工具、格式、图库只读、网络、音频和笔画采样。`1.1` 增加循环播放、播放参数、面板即时回传和打开中刷新。以后每加一块接口，小版本加一。
+当前宿主 API 是 `1.2.0`。`1.0` 包含命令、面板、文件、任务、事件、笔刷包、工具、格式、图库只读、网络、音频和笔画采样。`1.1` 增加循环播放、播放参数、面板即时回传和打开中刷新。`1.2` 增加当前操作 `app.tool`、选区组合方式，以及 `tool.changed`。当前图层和选区范围仍用原来的 `document.read` 接口。以后每加一块接口，小版本加一。
 
 - API 版本独立于 HCP 版本。`app.version` 是宿主版本，`app.api_version` 是插件 API 版本。
 - 同一主版本里只增加对象、方法、字段、权限、贡献种类、事件名和能力名。已经公开的名字不改含义，也不删。改语义或删名字就升主版本。

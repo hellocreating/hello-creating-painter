@@ -339,6 +339,7 @@ _EVENT_NAMES = (
     "command.before",
     "command.after",
     "stroke.samples",
+    "tool.changed",
 )
 
 
@@ -456,6 +457,12 @@ class _Selection:
     def empty(self):
         """True when nothing is selected."""
         return self.bounds is None
+
+    @property
+    def mode(self):
+        """How the next selection gesture combines: replace, add, subtract, or intersect."""
+        _hcp_require("document.read")
+        return _shell({"op": "selection.mode"}).get("mode") or "replace"
 
     def rect(self, x, y, w, h):
         """Replaces the selection with one rectangle in document pixels."""
@@ -915,6 +922,7 @@ class _App:
         self.audio = _Audio()
         self.color = _Color()
         self.brush = _Brush()
+        self.tool = _Tool()
         self.fs = _Fs()
         self.tasks = _Tasks()
         self.i18n = _I18n()
@@ -1019,6 +1027,39 @@ class _Brush:
     @property
     def tool(self):
         return self._read().get("tool")
+
+
+class _Tool:
+    """Read-only current canvas operation: brush, eraser, selection, and the rest."""
+
+    def _read(self):
+        """Asks the shell for the tool the user has selected on the open board."""
+        return _shell({"op": "tool.get"})
+
+    @property
+    def id(self):
+        """Stable tool id, or `plugin` when a plugin tool owns the canvas."""
+        return self._read().get("id")
+
+    @property
+    def kind(self):
+        """Coarse group: paint, erase, fill, pick, shape, select, view, or plugin."""
+        return self._read().get("kind")
+
+    @property
+    def plugin(self):
+        """Plugin id when a plugin tool is selected. Empty for host tools."""
+        return self._read().get("plugin") or ""
+
+    @property
+    def plugin_tool(self):
+        """Plugin tool id when a plugin tool is selected. Empty for host tools."""
+        return self._read().get("pluginTool") or ""
+
+    @property
+    def selection_mode(self):
+        """Selection combine mode currently chosen on the board."""
+        return self._read().get("selectionMode") or "replace"
 
 
 class _Gallery:

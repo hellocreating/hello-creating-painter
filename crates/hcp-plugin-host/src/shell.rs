@@ -436,6 +436,26 @@ impl MemoryShell {
                 "opacity": 1,
                 "tool": "brush",
             })),
+            "tool.get" => {
+                if self.selected_tool.is_empty() {
+                    ok(json!({
+                        "id": "brush",
+                        "kind": "paint",
+                        "plugin": "",
+                        "pluginTool": "",
+                        "selectionMode": "replace",
+                    }))
+                } else {
+                    ok(json!({
+                        "id": "plugin",
+                        "kind": "plugin",
+                        "plugin": "",
+                        "pluginTool": self.selected_tool,
+                        "selectionMode": "replace",
+                    }))
+                }
+            }
+            "selection.mode" => ok(json!({ "mode": "replace" })),
             "documents.create" => {
                 self.created_docs += 1;
                 ok(json!({
@@ -687,7 +707,8 @@ fn app_info() -> Value {
             "fs",
             "tasks",
             "events",
-            "brushes"
+            "brushes",
+            "tool"
         ]
     })
 }

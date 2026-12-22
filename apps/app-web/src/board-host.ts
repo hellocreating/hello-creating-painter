@@ -111,7 +111,7 @@ import {
   chordFromWheelEvent,
   findShortcut,
 } from "./input/shortcut-map";
-import { bindPluginBoard, bindPluginGallery, bindPluginPaint, pluginCall } from "./plugins/plugin-bridge";
+import { bindPluginBoard, bindPluginGallery, bindPluginPaint, pluginCall, pluginToolSnapshot } from "./plugins/plugin-bridge";
 import { bindPluginInput, cancelPluginPointer, setSamplePlugins } from "./plugins/plugin-input";
 import {
   activePluginTool,
@@ -179,6 +179,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Last layer and selection already announced to plugins. */
   let pluginNotedLayer = "";
   let pluginNotedSelection = "";
+  let pluginNotedTool = "";
 
   const statusDebug = isStatusDebugEnabled();
 
@@ -573,6 +574,21 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       pluginNotedSelection = selectionKey;
       pluginEventSoon(pluginActiveIds.value, "selection.changed", { id: documentId });
     }
+    notePluginTool();
+  }
+
+  /** Tells plugins when the selected canvas operation changes. */
+  function notePluginTool(): void {
+    const snap = pluginToolSnapshot(boardPluginStyle());
+    const key = [snap.id, snap.plugin, snap.pluginTool].join(":");
+    if (key === pluginNotedTool) return;
+    pluginNotedTool = key;
+    pluginEventSoon(pluginActiveIds.value, "tool.changed", {
+      id: snap.id,
+      kind: snap.kind,
+      plugin: snap.plugin,
+      pluginTool: snap.pluginTool,
+    });
   }
 
   onAnimationEdit(() => {
@@ -1407,6 +1423,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Current board colour and brush, in the plugin sample units. */
   function boardPluginStyle() {
     const params = engine.getParams();
+    const entry = findEntry(activeEntryId);
+    const selected = activePluginTool.value
+      ? "plugin"
+      : entry?.viewportTool || entry?.tool || params.tool;
     return {
       size: params.size,
       color: hexRgba(params.color, params.opacity ?? 1),
@@ -1417,6 +1437,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       name: params.presetId ?? params.tool,
       opacity: params.opacity ?? 1,
       tool: params.tool,
+      selected,
+      pluginTool: activePluginTool.value,
+      selectionMode: bridge.ui.selectionMode,
     };
   }
 
@@ -1499,6 +1522,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setToolMenu(false);
     if (maskChanged) renderLayers({ thumbs: false });
     scheduleToolSwitchSync();
+    notePluginTool();
   }
 
   // Initial push: engine colours and the saved recent ring onto the bridge.
@@ -1625,6 +1649,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (dockRight) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
     syncHistoryButtons();
+    notePluginTool();
     renderLayers({ thumbs: false });
     if (statusEl) {
       const caps = engine.capabilities();
@@ -2162,6 +2187,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   function applySelectionMode(mode: SelectionMode): void {
     bridge.ui.selectionMode = mode;
     storeSelectionMode(mode);
+    notePluginTool();
   }
 
   /**
@@ -3117,7 +3143,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   window.addEventListener("hcp-plugin-document", onPluginDocument);
   bindPluginBoard({
     style: () => boardPluginStyle(),
-    selectTool: (pluginId, toolId) => selectPluginTool(pluginId, toolId),
+    selectTool: (pluginId, toolId) => {
+      selectPluginTool(pluginId, toolId);
+      notePluginTool();
+    },
     documentMeta: () => ({
       id: documentId,
       title: docTitle,
@@ -3129,6 +3158,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   bindPluginEventIds(() => pluginActiveIds.value);
   pluginNotedLayer = engine.activeLayerId();
   pluginNotedSelection = JSON.stringify(engine.selectionBounds?.() ?? null);
+  pluginNotedTool = "";
+  notePluginTool();
   pluginEventSoon(pluginActiveIds.value, "document.activated", { id: documentId });
   bindPluginInput({
     width,

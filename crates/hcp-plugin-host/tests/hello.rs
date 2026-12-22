@@ -246,10 +246,16 @@ def activate(plugin):
     plugin.commands.add(Command(id="org.example.info.run", title="Info", run=run))
 
 def run():
-    if app.api_version != "1.1.0":
+    if app.api_version != "1.2.0":
         raise RuntimeError("api")
-    if "tools" not in app.capabilities or "audio.loop" not in app.capabilities or "pixels" in app.capabilities:
+    if "tools" not in app.capabilities or "audio.loop" not in app.capabilities or "tool" not in app.capabilities or "pixels" in app.capabilities:
         raise RuntimeError("capabilities")
+    if app.tool.id != "brush" or app.tool.kind != "paint":
+        raise RuntimeError("tool")
+    if app.tool.selection_mode != "replace" or app.document.selection.mode != "replace":
+        raise RuntimeError("mode")
+    if not app.document.layers.active.id:
+        raise RuntimeError("layer")
     app.document.layers.add(app.api_version)
 
 def deactivate(plugin):

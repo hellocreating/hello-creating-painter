@@ -38,6 +38,10 @@ export type PluginBoardStyle = {
   name: string;
   opacity: number;
   tool: string;
+  /** Rail or plugin operation the user has selected. Viewport tools use `hand` / `zoom`. */
+  selected?: string;
+  pluginTool?: { pluginId: string; toolId: string } | null;
+  selectionMode?: string;
 };
 
 type PluginBoardHooks = {
@@ -410,6 +414,14 @@ async function serveShell(raw: string): Promise<string> {
       tool: style?.tool ?? "brush",
     });
   }
+  if (op === "tool.get") {
+    if (!boardHooks) return JSON.stringify({ ok: false, error: "画板还没打开" });
+    return JSON.stringify({ ok: true, ...pluginToolSnapshot(boardHooks.style()) });
+  }
+  if (op === "selection.mode") {
+    if (!boardHooks) return JSON.stringify({ ok: false, error: "画板还没打开" });
+    return JSON.stringify({ ok: true, mode: boardHooks.style().selectionMode || "replace" });
+  }
   if (op === "gallery.folders") {
     if (!galleryHooks) return JSON.stringify({ ok: false, error: "图库还没打开" });
     return JSON.stringify({ ok: true, folders: galleryHooks.folders() });
@@ -694,6 +706,45 @@ function showTaskBar(title: string): void {
 /** Removes the task cancel control. */
 function hideTaskBar(): void {
   document.getElementById("pluginTaskBar")?.remove();
+}
+
+/** Builds the current canvas operation a plugin can read. */
+export function pluginToolSnapshot(style: PluginBoardStyle): {
+  id: string;
+  kind: string;
+  plugin: string;
+  pluginTool: string;
+  selectionMode: string;
+} {
+  const plugin = style.pluginTool;
+  if (plugin) {
+    return {
+      id: "plugin",
+      kind: "plugin",
+      plugin: plugin.pluginId,
+      pluginTool: plugin.toolId,
+      selectionMode: style.selectionMode || "replace",
+    };
+  }
+  const id = style.selected || style.tool || "brush";
+  return {
+    id,
+    kind: toolKind(id),
+    plugin: "",
+    pluginTool: "",
+    selectionMode: style.selectionMode || "replace",
+  };
+}
+
+/** Maps a host tool id onto the coarse kind plugins switch on. */
+function toolKind(id: string): string {
+  if (id === "eraser") return "erase";
+  if (id === "fill" || id === "gradient") return "fill";
+  if (id === "eyedropper") return "pick";
+  if (id === "line" || id === "rect" || id === "ellipse") return "shape";
+  if (id === "selectRect" || id === "selectLasso" || id === "selectWand") return "select";
+  if (id === "hand" || id === "zoom") return "view";
+  return "paint";
 }
 
 /** Maps a plugin layer operation onto the existing layer command. */

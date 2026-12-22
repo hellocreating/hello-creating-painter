@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # 编写 HCP 插件
 
-> **更新时间：** 2026-12-22 16:10 +0800  
+> **更新时间：** 2026-12-22 16:30 +0800  
 > **读者：** 想给 Hello Creating! Painter 写插件的人。  
 > **完整约定：** 字段、权限和对象以 [`docs/architecture/plugin-api.md`](../architecture/plugin-api.md) 为准。本文说明插件是什么，以及怎样写出第一个能安装的包。
 
@@ -14,11 +14,12 @@ SPDX-License-Identifier: MPL-2.0
 
 插件用 [Pyawa](https://github.com/pyawa-lang/pyawa) 运行。写法接近 Python。不要假设完整的 CPython 标准库，也不要 `import` 本机模块。宿主注入 `app`，并在启用时把 `plugin` 交给你的 `activate`。
 
-当前宿主 API 是 `1.1.0`。下面这些已经能用：
+当前宿主 API 是 `1.2.0`。下面这些已经能用：
 
 - 菜单命令、左侧栏按钮、快捷键
 - 对话框、面板、提示
 - 读改当前作品的图层和选区
+- 知道用户当前选中的笔刷、橡皮、图层、选区工具或其它画布操作
 - 用当前笔刷画一笔
 - 插件自己的偏好，以及跟作品走的数据
 - 用户当场选中的文件
@@ -239,7 +240,19 @@ layer.opacity = 0.4
 doc.selection.rect(10, 10, 64, 64)
 ```
 
-常用读取：`doc.width`、`doc.height`、`doc.title`、`layer.name`、`layer.visible`、`layer.locked`、`layer.opacity`、`doc.selection.bounds`。
+常用读取：`doc.width`、`doc.height`、`doc.title`、`layer.name`、`layer.visible`、`layer.locked`、`layer.opacity`、`doc.selection.bounds`、`doc.selection.empty`、`doc.selection.mode`。
+
+当前选中的操作读 `app.tool`。画板打开后就能读，不必再要一项权限：
+
+```python
+app.tool.id             # brush、eraser、selectRect、plugin …
+app.tool.kind           # paint、erase、select、view、plugin …
+app.tool.plugin         # 插件工具的插件 ID，宿主工具为空
+app.tool.plugin_tool
+app.tool.selection_mode
+```
+
+长按取色不会改 `app.tool`。切换工具时订阅 `tool.changed`，切换图层时订阅 `layer.activated`，选区变化时订阅 `selection.changed`。
 
 多步修改要收成一次撤销时：
 
@@ -444,6 +457,7 @@ app.events.on("command.before", self.on_before)
 | `document.activated` | 当前作品切换 |
 | `layer.activated` | 当前图层切换 |
 | `selection.changed` | 选区变化 |
+| `tool.changed` | 当前画布操作切换。载荷有 `id`、`kind`、`plugin`、`pluginTool` |
 | `color.foreground` / `color.background` | 前景色或背景色变化 |
 | `command.before` | 命令执行前。处理函数返回 `cancel` 可以取消这一次 |
 | `command.after` | 命令执行后 |
@@ -454,6 +468,7 @@ app.events.on("command.before", self.on_before)
 
 - `app.color.foreground`、`app.color.background`：只读，分量 0 到 255
 - `app.brush`：只读的当前笔刷
+- `app.tool`：只读的当前选中操作
 - `app.gallery.folders`、`app.gallery.documents()`、`app.gallery.thumbnail(id)`：只读图库
 - `app.net.fetch(url)`：只允许清单里的域名，并且只用 HTTPS
 - `app.audio.open(output=True)`：插件自己播放或采集。网页在浏览器还不允许出声时，打开会失败，用户再点一次命令后可以重试
