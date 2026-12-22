@@ -19,6 +19,7 @@ import {
   clearGalleryBackground,
   getGalleryBackgroundPlacement,
   loadGalleryBackground,
+  loadRememberedGalleryBackgroundBrightness,
   prepareBackgroundBlob,
   saveGalleryBackground,
   saveGalleryBackgroundPlacement,
@@ -36,19 +37,19 @@ const scalePercent = ref(100);
 const fileInput = ref<HTMLInputElement | null>(null);
 let currentBlob: Blob | null = null;
 
-/** Reloads the saved background into the controls. */
+/** Reloads the saved background into the controls, keeping the last brightness. */
 async function syncFromStore(): Promise<void> {
   const saved = await loadGalleryBackground();
   currentBlob = saved?.blob ?? null;
   hasImage.value = !!saved;
-  brightness.value = saved?.brightness ?? 100;
+  brightness.value = await loadRememberedGalleryBackgroundBrightness();
   scalePercent.value = Math.round((saved?.scale ?? 1) * 100);
 }
 
-/** Saves a new image fitted to the page and paints it immediately. */
+/** Saves a new image fitted to the page and paints it at the remembered brightness. */
 async function commitImage(blob: Blob): Promise<void> {
   const prepared = await prepareBackgroundBlob(blob);
-  const nextBrightness = hasImage.value ? brightness.value : 100;
+  const nextBrightness = brightness.value;
   const placement = { scale: 1, offsetX: 0, offsetY: 0 };
   await saveGalleryBackground({ blob: prepared, brightness: nextBrightness, ...placement });
   currentBlob = prepared;
@@ -144,14 +145,13 @@ function onAdjustClick(): void {
   emit("adjust-background");
 }
 
-/** Removes the background image and returns the gallery to its plain background. */
+/** Removes the background image and keeps the last brightness value on the slider. */
 async function onClear(): Promise<void> {
   await clearGalleryBackground();
   currentBlob = null;
   hasImage.value = false;
-  brightness.value = 100;
   scalePercent.value = 100;
-  showGalleryBackground(null, 100);
+  showGalleryBackground(null, brightness.value);
 }
 
 onMounted(() => {
