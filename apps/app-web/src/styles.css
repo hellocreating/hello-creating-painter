@@ -6410,7 +6410,7 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
 /* Buttons stay clear so the menu glass is the surface, not a solid chip. */
 .anim-frame-menu button {
   background: transparent;
-  border-color: color-mix(in srgb, var(--ui-line) 70%, transparent);
+  border: 0;
 }
 .anim-frame-menu button:disabled { opacity: 0.4; }
 /* Desktop frame menu has more actions than the timeline is wide. */
