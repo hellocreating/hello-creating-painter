@@ -20,7 +20,7 @@ import {
   writePluginAudio,
 } from "./plugin-audio";
 import { choosePluginFile, pluginStorageFits, readPluginFile, writePluginFile } from "./plugin-files";
-import { bindPanelEventSender, openPluginPanel, refreshPluginPanel } from "./plugin-panel";
+import { bindPanelEventSender, notePluginPopupAnchor, openPluginPanel, refreshPluginPanel } from "./plugin-panel";
 import { showPluginDialog } from "./plugin-ui";
 import type { PluginWorkerRequest, PluginWorkerResponse } from "./plugin-worker";
 
@@ -227,12 +227,16 @@ function notePluginDocument(undo = false): void {
 
 /** Runs one enabled plugin command and tells the board to redraw. */
 export async function runPluginCommand(pluginId: string, commandId: string): Promise<void> {
-  if (commandGate && (await commandGate(commandId))) return;
-  const json = await pluginCall({ op: "run", pluginId, commandId, sab: new SharedArrayBuffer(8) });
-  const parsed = JSON.parse(json) as { ok?: boolean; error?: string };
-  notePluginDocument();
-  if (!parsed.ok) throw new Error(parsed.error || "命令失败");
-  pluginCommandAfter(commandId);
+  try {
+    if (commandGate && (await commandGate(commandId))) return;
+    const json = await pluginCall({ op: "run", pluginId, commandId, sab: new SharedArrayBuffer(8) });
+    const parsed = JSON.parse(json) as { ok?: boolean; error?: string };
+    notePluginDocument();
+    if (!parsed.ok) throw new Error(parsed.error || "命令失败");
+    pluginCommandAfter(commandId);
+  } finally {
+    notePluginPopupAnchor(null);
+  }
 }
 
 bindPanelEventSender(async (pluginId, panelId, event) => {

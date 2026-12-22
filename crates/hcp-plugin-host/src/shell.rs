@@ -705,6 +705,8 @@ fn app_info() -> Value {
             "plugin_data",
             "panels",
             "ui.fullscreen",
+            "ui.page",
+            "ui.popup",
             "fs",
             "tasks",
             "events",

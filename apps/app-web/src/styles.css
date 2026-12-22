@@ -6614,29 +6614,97 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   cursor: nwse-resize;
   touch-action: none;
 }
+/* Fullscreen plugin panels reuse the settings card: scrim, title, left nav, and body. */
 .plugin-fullscreen {
-  position: fixed;
-  inset: 0;
   z-index: var(--ui-z-modal);
-  display: flex;
-  background: var(--ui-panel);
-  color: var(--ui-text);
 }
 .plugin-panel-fullscreen {
-  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border: 0;
-  padding: 16px;
 }
-.plugin-panel-fullscreen .plugin-panel-head { cursor: default; }
 .plugin-panel-fullscreen .plugin-dialog-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  max-width: 560px;
+}
+/* A plugin page covers the board. The painting chrome stays mounted underneath. */
+html[data-plugin-page="1"] .hcp-shell.room-screen {
+  visibility: hidden;
+}
+.plugin-page {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-modal);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+}
+.plugin-page-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.plugin-page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 14px;
+  cursor: pointer;
+}
+.plugin-page-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.plugin-page .plugin-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px;
+}
+/* Small plugin popup uses the color-palette float: transparent dismiss layer, dark panel, short rise. */
+.plugin-popup {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-ring);
+  pointer-events: none;
+}
+.plugin-popup-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  background: transparent;
+}
+.plugin-popup-panel {
+  position: absolute;
+  pointer-events: auto;
+  min-width: 180px;
+  max-width: 280px;
+  padding: 10px 12px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 2px solid var(--ui-line-strong);
+  box-shadow: var(--ui-shadow-3);
+  transition:
+    opacity var(--ui-dur-fast) var(--ui-ease),
+    transform var(--ui-dur-fast) var(--ui-ease);
+}
+.plugin-popup-panel.is-enter {
+  opacity: 0;
+  transform: translate3d(0, 2px, 0);
+}
+.plugin-popup-panel .plugin-panel-head {
+  cursor: default;
+  margin-bottom: 8px;
 }
 .plugin-task-bar {
   position: fixed;

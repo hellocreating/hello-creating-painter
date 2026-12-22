@@ -38,6 +38,7 @@ import SelectionBar from "./SelectionBar.vue";
 import { pluginCommands, pluginSampleIds, refreshPluginEntries } from "../plugins/plugin-state";
 import { setSamplePlugins } from "../plugins/plugin-input";
 import { runPluginCommand } from "../plugins/plugin-bridge";
+import { notePluginPopupAnchor } from "../plugins/plugin-panel";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -62,6 +63,7 @@ const engineChoice = ref<BrushEngineId>(props.engineId);
 function onPluginCommand(pluginId: string, commandId: string): void {
   const fold = document.getElementById("studioMoreFold");
   if (fold?.dataset.expand === "open") document.getElementById("studioMoreBtn")?.click();
+  notePluginPopupAnchor(null);
   void runPluginCommand(pluginId, commandId);
 }
 

@@ -3,13 +3,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Shows one plugin panel as a floating window, a modal, or a fullscreen popup.
+ * Shows one plugin panel as a floating window, a modal, a settings card, a board page, or a small popup.
  * Panels open only from that plugin's command. The right dock gets no plugin button.
  * Sliders and dropdowns report as soon as they change. Refresh keeps a field the user is dragging.
  */
 
 import { openDialog } from "../ui/dialog";
 import { confirmAction } from "../ui/confirm";
+import { iconHtml } from "../icons";
+import { shellScale } from "../shell-scale";
 import { readPluginValues, renderPluginTree } from "./plugin-ui";
 import { bindFloatingWindow } from "./plugin-window";
 
@@ -42,33 +44,109 @@ type OpenPanel = {
 let openPanel: OpenPanel | null = null;
 let liveFrame = 0;
 let liveSend: (() => void) | null = null;
+/** Button rectangle captured when a rail or corner click starts a command. */
+let popupAnchor: DOMRect | null = null;
 
-/** Opens one panel. A later open from the same plugin replaces the previous one. */
+/**
+ * Remembers the button that should anchor the next plugin popup.
+ * Pass null when the command did not start from a rail or corner button.
+ */
+export function notePluginPopupAnchor(anchor: HTMLElement | null): void {
+  popupAnchor = anchor ? anchor.getBoundingClientRect() : null;
+}
+
+/**
+ * Opens one panel. A later open from the same plugin replaces the previous one.
+ * Fullscreen panels use the settings card. A page covers the board. A popup sits by its button.
+ * Opening the same popup again closes it.
+ */
 export function openPluginPanel(request: PanelRequest): void {
-  closePluginPanel(request.plugin);
   const location = normalizeLocation(request.location);
+  if (
+    location === "popup" &&
+    openPanel &&
+    openPanel.plugin === request.plugin &&
+    openPanel.id === request.id &&
+    openPanel.host.classList.contains("plugin-popup")
+  ) {
+    closePluginPanel(request.plugin);
+    return;
+  }
+  closePluginPanel(request.plugin);
   const root = document.createElement("section");
   root.className = `plugin-panel plugin-panel-${location === "side" || location === "bottom" ? "window" : location}`;
   root.dataset.pluginPanel = request.plugin;
-  root.setAttribute("role", location === "fullscreen" ? "dialog" : "region");
-  if (location === "fullscreen") root.setAttribute("aria-modal", "true");
+  root.setAttribute("role", location === "fullscreen" || location === "page" ? "dialog" : "region");
+  if (location === "fullscreen") {
+    root.classList.add("settings-dialog");
+    root.setAttribute("aria-modal", "true");
+  }
+  if (location === "page") {
+    root.classList.add("plugin-page");
+    root.setAttribute("aria-modal", "true");
+  }
   const head = document.createElement("header");
-  head.className = "plugin-panel-head";
+  head.className =
+    location === "fullscreen" ? "settings-head" : location === "page" ? "plugin-page-head" : "plugin-panel-head";
   const title = document.createElement("span");
-  title.className = "plugin-panel-title";
+  title.className =
+    location === "fullscreen" ? "settings-title" : location === "page" ? "plugin-page-title" : "plugin-panel-title";
   title.textContent = `${request.pluginName} · ${request.title}`;
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "ui-btn";
-  close.textContent = "关闭";
-  close.addEventListener("click", () => closePluginPanel(request.plugin));
-  head.append(title, close);
   const body = document.createElement("div");
-  body.className = "plugin-dialog-body";
+  body.className = location === "fullscreen" ? "plugin-dialog-body settings-body" : "plugin-dialog-body";
   const values: Record<string, unknown> = {};
   renderPluginTree(request.tree, body, values);
   bindPanelControls(request, body, values);
-  root.append(head, body);
+  if (location === "page") {
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "plugin-page-back";
+    back.setAttribute("aria-label", "返回");
+    const backIcon = document.createElement("span");
+    backIcon.innerHTML = iconHtml("arrow_back");
+    const backLabel = document.createElement("span");
+    backLabel.textContent = "返回";
+    back.append(backIcon, backLabel);
+    back.addEventListener("click", () => closePluginPanel(request.plugin));
+    head.append(back, title);
+    root.append(head, body);
+  } else if (location === "popup") {
+    head.append(title);
+    root.append(head, body);
+  } else {
+    const close = document.createElement("button");
+    close.type = "button";
+    if (location === "fullscreen") {
+      close.className = "ui-btn is-icon";
+      close.setAttribute("aria-label", "关闭");
+      close.innerHTML = iconHtml("close");
+    } else {
+      close.className = "ui-btn";
+      close.textContent = "关闭";
+    }
+    close.addEventListener("click", () => closePluginPanel(request.plugin));
+    head.append(title, close);
+  }
+  if (location === "fullscreen") {
+    const main = document.createElement("div");
+    main.className = "settings-main";
+    const nav = document.createElement("nav");
+    nav.className = "settings-nav";
+    nav.setAttribute("aria-label", "面板分类");
+    const navItem = document.createElement("button");
+    navItem.type = "button";
+    navItem.className = "settings-nav-item is-active";
+    const navIcon = document.createElement("span");
+    navIcon.innerHTML = iconHtml("tune");
+    const navLabel = document.createElement("span");
+    navLabel.textContent = request.title;
+    navItem.append(navIcon, navLabel);
+    nav.append(navItem);
+    main.append(nav, body);
+    root.append(head, main);
+  } else if (location !== "page" && location !== "popup") {
+    root.append(head, body);
+  }
 
   let host: HTMLElement = root;
   let dispose: (() => void) | null = null;
@@ -76,9 +154,28 @@ export function openPluginPanel(request: PanelRequest): void {
     openDialog({ title: title.textContent ?? request.title, body: root, buttons: [{ label: "关闭", value: "close" }] });
   } else if (location === "fullscreen") {
     host = document.createElement("div");
-    host.className = "plugin-fullscreen";
+    host.className = "plugin-fullscreen settings-backdrop";
     host.append(root);
+    host.addEventListener("click", (event) => {
+      if (event.target === host) closePluginPanel(request.plugin);
+    });
     document.body.append(host);
+    dispose = bindFullscreenClose(request.plugin);
+  } else if (location === "page") {
+    document.documentElement.dataset.pluginPage = "1";
+    document.body.append(root);
+    dispose = bindFullscreenClose(request.plugin);
+  } else if (location === "popup") {
+    host = document.createElement("div");
+    host.className = "plugin-popup";
+    const backdrop = document.createElement("div");
+    backdrop.className = "plugin-popup-backdrop";
+    backdrop.addEventListener("click", () => closePluginPanel(request.plugin));
+    root.classList.add("plugin-popup-panel", "is-enter");
+    host.append(backdrop, root);
+    document.body.append(host);
+    placePluginPopup(root, popupAnchor);
+    window.requestAnimationFrame(() => root.classList.remove("is-enter"));
     dispose = bindFullscreenClose(request.plugin);
   } else {
     const handle = document.createElement("div");
@@ -91,17 +188,14 @@ export function openPluginPanel(request: PanelRequest): void {
   openPanel = { plugin: request.plugin, id: request.id, root, host, values, dispose };
 }
 
-/** Rebuilds an open panel. A field the user is editing keeps its value and focus. */
+/**
+ * Rebuilds an already open panel. A closed panel stays closed.
+ * A field the user is editing keeps its value and focus.
+ */
 export function refreshPluginPanel(request: PanelRequest): void {
-  if (!openPanel || openPanel.plugin !== request.plugin || openPanel.id !== request.id) {
-    openPluginPanel(request);
-    return;
-  }
+  if (!openPanel || openPanel.plugin !== request.plugin || openPanel.id !== request.id) return;
   const body = openPanel.root.querySelector<HTMLElement>(".plugin-dialog-body");
-  if (!body) {
-    openPluginPanel(request);
-    return;
-  }
+  if (!body) return;
   const active = document.activeElement;
   const keepId =
     active instanceof HTMLElement && body.contains(active) ? (active.dataset.pluginField ?? "") : "";
@@ -118,13 +212,39 @@ export function closePluginPanel(pluginId?: string): void {
   openPanel.dispose?.();
   openPanel.host.remove();
   openPanel = null;
+  delete document.documentElement.dataset.pluginPage;
 }
 
 /** Maps a plugin location to a host presentation. Side and bottom are floating windows. */
-function normalizeLocation(location: string): "window" | "modal" | "fullscreen" | "side" | "bottom" {
-  if (location === "fullscreen" || location === "modal") return location;
+function normalizeLocation(location: string): "window" | "modal" | "fullscreen" | "page" | "popup" | "side" | "bottom" {
+  if (location === "fullscreen" || location === "modal" || location === "page" || location === "popup") return location;
   if (location === "bottom") return "bottom";
   return "side";
+}
+
+/**
+ * Places a small popup beside the button that opened it, clamped to the window.
+ * Without a button, the popup sits at the upper right of the board.
+ */
+function placePluginPopup(panel: HTMLElement, anchor: DOMRect | null): void {
+  const margin = 12;
+  const gap = 8;
+  const inv = 1 / shellScale();
+  const width = panel.offsetWidth || 220;
+  const height = panel.offsetHeight || 120;
+  const viewW = window.innerWidth * inv;
+  const viewH = window.innerHeight * inv;
+  let left = viewW - width - margin;
+  let top = margin + 48;
+  if (anchor) {
+    left = anchor.right * inv + gap;
+    top = anchor.top * inv;
+    if (left + width > viewW - margin) left = anchor.left * inv - width - gap;
+  }
+  left = Math.max(margin, Math.min(viewW - width - margin, left));
+  top = Math.max(margin, Math.min(viewH - height - margin, top));
+  panel.style.left = `${left}px`;
+  panel.style.top = `${top}px`;
 }
 
 /** Closes a fullscreen popup on Escape. */

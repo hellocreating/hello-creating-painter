@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # 编写 HCP 插件
 
-> **更新时间：** 2026-12-22 21:40 +0800  
+> **更新时间：** 2026-12-22 22:40 +0800  
 > **读者：** 想给 Hello Creating! Painter 写插件的人。  
 > **完整约定：** 字段、权限和对象以 [`docs/architecture/plugin-api.md`](../architecture/plugin-api.md) 为准。本文说明插件是什么，以及怎样写出第一个能安装的包。
 
@@ -14,10 +14,10 @@ SPDX-License-Identifier: MPL-2.0
 
 插件用 [Pyawa](https://github.com/pyawa-lang/pyawa) 运行。写法接近 Python。不要假设完整的 CPython 标准库，也不要 `import` 本机模块。宿主注入 `app`，并在启用时把 `plugin` 交给你的 `activate`。
 
-当前宿主 API 是 `1.3.0`。下面这些已经能用：
+当前宿主 API 是 `1.4.0`。下面这些已经能用：
 
 - 菜单命令、左侧栏按钮、快捷键
-- 对话框、面板、提示、全屏弹窗
+- 对话框、面板、提示、全屏弹窗、独立页面、按钮小弹窗
 - 读改当前作品的图层和选区
 - 知道用户当前选中的笔刷、橡皮、图层、选区工具或其它画布操作
 - 用当前笔刷画一笔
@@ -306,9 +306,9 @@ def open_panel(self):
     self.plugin.panels.open("org.example.hello.panel")
 ```
 
-`location` 可以是 `side`、`bottom`、`modal` 或 `fullscreen`。`side` 和 `bottom` 是可拖动、可改大小的浮窗。`fullscreen` 铺满屏幕，适合设置页。不要假设面板的宽高。
+`location` 可以是 `side`、`bottom`、`modal`、`fullscreen`、`page` 或 `popup`。`side` 和 `bottom` 是可拖动、可改大小的浮窗。`fullscreen` 和应用设置用同一套居中卡片：标题、关闭、左侧分类和右侧内容，适合设置页。`page` 铺满画板，左上角固定返回，点了回到画板。`popup` 是贴在左侧栏按钮或画布角按钮旁的小弹窗，外观跟调色弹出盘一样浮出，里面仍是普通控件。不要假设面板的宽高。
 
-滑条和下拉一改就会进 `on_event`。读数变了就调用 `plugin.panels.refresh("org.example.hello.panel")`，不要为了刷新再等一颗按钮。
+滑条和下拉一改就会进 `on_event`。读数变了就调用 `plugin.panels.refresh("org.example.hello.panel")`，不要为了刷新再等一颗按钮。面板没打开时，这次刷新不会把它打开。
 
 ## 偏好和文件
 

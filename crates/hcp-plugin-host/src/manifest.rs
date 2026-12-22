@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::package::check_package_path;
 
 /// Host API version plugins declare against.
-pub const HOST_API: &str = "1.3.0";
+pub const HOST_API: &str = "1.4.0";
 
 /// A rejected package or activation, with a sentence the shell can show.
 #[derive(Debug, Clone)]

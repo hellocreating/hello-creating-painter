@@ -26,6 +26,7 @@ import {
 } from "../animation/animation-state";
 import { activePluginTool, pluginRails } from "../plugins/plugin-state";
 import { runPluginCommand } from "../plugins/plugin-bridge";
+import { notePluginPopupAnchor } from "../plugins/plugin-panel";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -258,7 +259,7 @@ function setShelved(id: ChromeItemId, shelved: boolean): void {
   saveLayout();
 }
 
-/** Runs the action a button stands for. Ignored while the layout is being edited. */
+/** Runs the action a button stands for. A plugin rail click also anchors the next popup. Ignored while the layout is being edited. */
 function activate(item: ChromeItem, event: MouseEvent): void {
   if (editing.value) return;
   const anchor = event.currentTarget as HTMLElement;
@@ -266,6 +267,7 @@ function activate(item: ChromeItem, event: MouseEvent): void {
     const rail = pluginRails.value.find((entry) => entry.id === item.id);
     if (rail) {
       if (!rail.enabled) return;
+      notePluginPopupAnchor(anchor);
       shelfOpen.value = false;
       void runPluginCommand(rail.pluginId, rail.command);
       return;

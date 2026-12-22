@@ -653,7 +653,7 @@ class Panel:
     """One plugin panel. `build` returns a control tree. `on_event` receives control changes."""
 
     def __init__(self, id, title, location="side", build=None, on_event=None):
-        """Stores one panel. `fullscreen` asks the shell for a fullscreen popup."""
+        """Stores one panel. `fullscreen` is a settings card, `page` covers the board, and `popup` is a small button popup."""
         self.id = id
         self.title = title
         self.location = location

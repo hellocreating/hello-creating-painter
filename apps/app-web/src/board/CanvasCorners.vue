@@ -16,6 +16,7 @@ import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "./board-ui";
 import { pluginCommandAvailable, pluginCommandId, pluginCommands } from "../plugins/plugin-state";
 import { runPluginCommand } from "../plugins/plugin-bridge";
+import { notePluginPopupAnchor } from "../plugins/plugin-panel";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -112,7 +113,7 @@ function cornerEnabled(id: CornerId): boolean {
   return pluginCommands.value.find((item) => item.id === commandId)?.enabled !== false;
 }
 
-/** Runs the filled action. Layout edit opens the picker instead. */
+/** Runs the filled action. A plugin command also anchors the next popup to this corner. Layout edit opens the picker instead. */
 function onPointerDown(id: CornerId, event: PointerEvent): void {
   if (event.button !== 0) return;
   if (props.bridge.ui.layoutEdit) return;
@@ -124,7 +125,10 @@ function onPointerDown(id: CornerId, event: PointerEvent): void {
   else {
     const commandId = pluginCommandId(action);
     const command = pluginCommands.value.find((item) => item.id === commandId);
-    if (command?.enabled) void runPluginCommand(command.pluginId, command.id);
+    if (command?.enabled) {
+      notePluginPopupAnchor(event.currentTarget as HTMLElement);
+      void runPluginCommand(command.pluginId, command.id);
+    }
   }
 }
 
