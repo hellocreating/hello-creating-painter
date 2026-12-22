@@ -4899,13 +4899,13 @@ html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"][data-dock-ri
   grid-template-columns: 1fr;
 }
 
-/* 浮窗工具轨：水平居中，高度从中线向上下伸出。S/O 留在栏底，工具多了只滚上面的按钮。 */
+/* 浮窗左轨贴左缘，竖直中心落在画布中线。高度随内容变时从中线向上下伸出。S/O 留在栏底，工具多了只滚上面的按钮。 */
 html[data-chrome="float"] #dockLeft,
 html[data-handset="1"] #dockLeft {
   display: flex;
   flex-direction: column;
   position: absolute;
-  left: 50%;
+  left: 0;
   top: 50%;
   bottom: auto;
   width: var(--ui-rail-w);
@@ -4915,12 +4915,13 @@ html[data-handset="1"] #dockLeft {
   overflow-x: hidden;
   overflow-y: hidden;
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
+  border-left: none;
+  border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
   background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
   box-shadow: var(--ui-shadow-2);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  transform: translate(-50%, -50%);
+  transform: translateY(-50%);
 }
 
 html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
