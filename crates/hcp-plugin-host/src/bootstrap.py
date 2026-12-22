@@ -191,15 +191,64 @@ class _Preferences(dict):
 
 
 class _PluginData(dict):
-    """Per-document data for one plugin."""
+    """Per-document data for one plugin. Construction does not touch the board."""
 
     def __init__(self, plugin_id):
         super().__init__()
         self._plugin_id = plugin_id
-        loaded = _shell({"op": "plugin_data.get", "plugin": plugin_id}).get("data") or {}
+        self._loaded = False
+
+    def _ensure(self):
+        """Loads document plugin data on first use. Gallery enable has no board yet."""
+        if self._loaded:
+            return
+        loaded = _shell({"op": "plugin_data.get", "plugin": self._plugin_id}).get("data") or {}
         super().update(loaded)
+        self._loaded = True
+
+    def __getitem__(self, key):
+        """Reads one key after the document data is loaded."""
+        self._ensure()
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        """Returns one key, or `default` when it is missing."""
+        self._ensure()
+        return super().get(key, default)
+
+    def __contains__(self, key):
+        """True when the loaded document data has this key."""
+        self._ensure()
+        return super().__contains__(key)
+
+    def __iter__(self):
+        """Iterates keys after the document data is loaded."""
+        self._ensure()
+        return super().__iter__()
+
+    def __len__(self):
+        """Number of keys in the loaded document data."""
+        self._ensure()
+        return super().__len__()
+
+    def keys(self):
+        """Loaded keys."""
+        self._ensure()
+        return super().keys()
+
+    def items(self):
+        """Loaded key and value pairs."""
+        self._ensure()
+        return super().items()
+
+    def values(self):
+        """Loaded values."""
+        self._ensure()
+        return super().values()
 
     def __setitem__(self, key, value):
+        """Writes one key and saves the document data."""
+        self._ensure()
         super().__setitem__(key, value)
         _shell({"op": "plugin_data.set", "plugin": self._plugin_id, "data": dict(self)})
 
@@ -594,7 +643,7 @@ class _LayerStroke:
 
 
 class Panel:
-    """One plugin panel. `build` returns a control tree. `on_event` receives clicks."""
+    """One plugin panel. `build` returns a control tree. `on_event` receives control changes."""
 
     def __init__(self, id, title, location="side", build=None, on_event=None):
         self.id = id
@@ -626,13 +675,21 @@ class _Panels:
 
     def open(self, panel_id):
         """Builds the panel and asks the shell to show it."""
+        self._show(panel_id, "panel.open")
+
+    def refresh(self, panel_id):
+        """Rebuilds an already open panel so labels can show new readings."""
+        self._show(panel_id, "panel.refresh")
+
+    def _show(self, panel_id, op):
+        """Builds one panel tree and sends it to the shell."""
         _hcp_require("ui.panel")
         panel = self._items.get(panel_id)
         if panel is None or panel.build is None:
             raise RuntimeError("面板不存在")
         tree = panel.build()
         _shell({
-            "op": "panel.open",
+            "op": op,
             "plugin": plugin.id,
             "id": panel.id,
             "title": panel.title,
@@ -1019,6 +1076,28 @@ class _AudioSession:
     def write(self, pcm):
         """Writes interleaved float samples."""
         _shell({"op": "audio.write", "id": self.id, "pcm": pcm})
+
+    def loop(self, pcm=None):
+        """Starts looping playback. `pcm` is a short buffer. `None` uses host friction."""
+        payload = {"op": "audio.loop", "id": self.id}
+        if pcm is not None:
+            payload["pcm"] = pcm
+        _shell(payload)
+
+    def stop(self):
+        """Stops looping playback. One-shot writes are left to finish."""
+        _shell({"op": "audio.stop", "id": self.id})
+
+    def set(self, gain=None, rate=None, roughness=None):
+        """Updates live gain, playback rate, and paper roughness. Does not read or write audio buffers."""
+        payload = {"op": "audio.set", "id": self.id}
+        if gain is not None:
+            payload["gain"] = gain
+        if rate is not None:
+            payload["rate"] = rate
+        if roughness is not None:
+            payload["roughness"] = roughness
+        _shell(payload)
 
     def read(self):
         """Returns samples already captured. Does not block."""

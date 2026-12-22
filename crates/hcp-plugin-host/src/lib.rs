@@ -22,8 +22,8 @@ pub use host::{
     RegisteredTool,
 };
 pub use shell::{
-    memory_cancel_task, memory_created_docs, memory_fill_quota, memory_layer_count, memory_opened_panel, memory_selected_tool,
-    memory_stroke_samples, memory_undo_depth, reset_memory_shell, set_shell,
+    memory_audio_ops, memory_cancel_task, memory_created_docs, memory_fill_quota, memory_layer_count, memory_opened_panel,
+    memory_selected_tool, memory_stroke_samples, memory_undo_depth, reset_memory_shell, set_shell,
 };
 pub use manifest::{inspect_manifest, permission_label, HostError, Manifest, HOST_API};
 

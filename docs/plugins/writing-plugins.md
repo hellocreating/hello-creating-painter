@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # 编写 HCP 插件
 
-> **更新时间：** 2026-12-22 02:50 +0800  
+> **更新时间：** 2026-12-22 16:10 +0800  
 > **读者：** 想给 Hello Creating! Painter 写插件的人。  
 > **完整约定：** 字段、权限和对象以 [`docs/architecture/plugin-api.md`](../architecture/plugin-api.md) 为准。本文说明插件是什么，以及怎样写出第一个能安装的包。
 
@@ -14,7 +14,7 @@ SPDX-License-Identifier: MPL-2.0
 
 插件用 [Pyawa](https://github.com/pyawa-lang/pyawa) 运行。写法接近 Python。不要假设完整的 CPython 标准库，也不要 `import` 本机模块。宿主注入 `app`，并在启用时把 `plugin` 交给你的 `activate`。
 
-当前宿主 API 是 `1.0.0`。下面这些已经能用：
+当前宿主 API 是 `1.1.0`。下面这些已经能用：
 
 - 菜单命令、左侧栏按钮、快捷键
 - 对话框、面板、提示
@@ -25,7 +25,9 @@ SPDX-License-Identifier: MPL-2.0
 - 笔刷预设包
 - 导入、导出格式
 - 图库只读、限定域名的 HTTPS 请求、音频
+- 循环播放，以及播放中的增益、速度和纸面粗糙度
 - 已授权时读取正在绘制的笔画采样
+- 面板滑条和下拉改动即回传，打开中的面板可以刷新读数
 
 现在还不能做的：
 
@@ -292,6 +294,8 @@ def open_panel(self):
 
 `location` 可以是 `side`、`bottom` 或 `modal`。不要假设面板的宽高。
 
+滑条和下拉一改就会进 `on_event`。读数变了就调用 `plugin.panels.refresh("org.example.hello.panel")`，不要为了刷新再等一颗按钮。
+
 ## 偏好和文件
 
 `plugin.preferences` 在关闭应用后仍然保留。每个插件的偏好、作品外数据和 `plugin-data` 合计不超过 1 MiB。
@@ -359,7 +363,9 @@ def on_pointer(self, sample):
 app.document.events.on("stroke.samples", self.on_samples)
 ```
 
-这条流是只读的。插件来不及时，宿主丢掉中间的采样，当前这一笔继续画。
+这条流是只读的。插件来不及时，宿主丢掉中间的采样，当前这一笔继续画。订阅可以写在 `activate` 里。图库里启用时还没有打开画板，这时碰 `app.document` 只会拿到事件订阅，不会去读作品数据。
+
+连续书写音不要在采样回调里 `write` 音频。先在用户点过的命令里 `open`，笔画按下时 `session.loop(...)`，移动时只 `session.set(gain=..., rate=..., roughness=...)`，抬笔 `session.stop()`。示例在 [`docs/plugins/examples/stroke-sound/`](examples/stroke-sound/)。
 
 ## 笔刷包
 
@@ -451,6 +457,7 @@ app.events.on("command.before", self.on_before)
 - `app.gallery.folders`、`app.gallery.documents()`、`app.gallery.thumbnail(id)`：只读图库
 - `app.net.fetch(url)`：只允许清单里的域名，并且只用 HTTPS
 - `app.audio.open(output=True)`：插件自己播放或采集。网页在浏览器还不允许出声时，打开会失败，用户再点一次命令后可以重试
+- `session.loop(pcm)` / `session.loop()` / `session.stop()` / `session.set(gain=, rate=, roughness=)`：循环播放和只改参数。省略 `pcm` 时宿主播放一小段纸面摩擦声
 - `app.tasks.map(items, fn, title="导出")`：长任务。用户取消后，下一项收到取消
 - `app.platform`、`app.locale`、`app.api_version`、`app.capabilities`：判断当前宿主
 - `app.log("...")`：写一条宿主日志

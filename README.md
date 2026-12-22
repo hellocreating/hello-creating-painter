@@ -12,6 +12,7 @@
 - **[笔刷手感调研](docs/architecture/brush-feel.md)**（用户「手感好」要求与实现原因，改引擎对照）
 - **[笔刷运行时检查](docs/architecture/brush-runtime-check.md)**
 - **[编写插件](docs/plugins/writing-plugins.md)**（社区怎么写、怎么打包、怎么安装）
+- **[插件示例](docs/plugins/examples/stroke-sound/)**（书写音：旁听笔画并循环播放摩擦声）
 - **[插件 API](docs/architecture/plugin-api.md)**（接口约定。v0 已接，像素等仍未接）
 - **[Web UI 设计语言](docs/web-ui-design-language.md)**
 - **[UI 路线图](docs/ui-roadmap.md)**

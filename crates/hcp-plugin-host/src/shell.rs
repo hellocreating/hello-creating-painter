@@ -147,6 +147,11 @@ pub fn memory_opened_panel() -> String {
     MEMORY.with(|shell| shell.borrow().opened_panel.clone())
 }
 
+/// Audio shell ops recorded after `audio.open`, in call order.
+pub fn memory_audio_ops() -> Vec<String> {
+    MEMORY.with(|shell| shell.borrow().audio_ops.clone())
+}
+
 #[derive(Clone)]
 struct LayerRec {
     id: String,
@@ -173,6 +178,7 @@ struct MemoryShell {
     stroke_samples: usize,
     created_docs: usize,
     audio_next: u32,
+    audio_ops: Vec<String>,
     revision: u64,
     selection: Option<(u32, u32, u32, u32)>,
     opened_panel: String,
@@ -206,6 +212,7 @@ impl MemoryShell {
             stroke_samples: 0,
             created_docs: 0,
             audio_next: 1,
+            audio_ops: Vec::new(),
             revision: 0,
             selection: None,
             opened_panel: String::new(),
@@ -359,7 +366,7 @@ impl MemoryShell {
             "fs.read" => self.fs_read(&value),
             "fs.write" => self.fs_write(&value),
             "fs.list" => self.fs_list(&value),
-            "panel.open" => {
+            "panel.open" | "panel.refresh" => {
                 self.opened_panel = value.get("id").and_then(Value::as_str).unwrap_or("").to_string();
                 ok(json!({}))
             }
@@ -457,7 +464,10 @@ impl MemoryShell {
                 self.audio_next += 1;
                 ok(json!({ "id": id, "sampleRate": 48000, "channels": 1 }))
             }
-            "audio.write" | "audio.close" => ok(json!({})),
+            "audio.write" | "audio.close" | "audio.loop" | "audio.stop" | "audio.set" => {
+                self.audio_ops.push(op.to_string());
+                ok(json!({}))
+            }
             "audio.read" => ok(json!({ "pcm": [] })),
             _ => err("宿主不支持这项操作"),
         }
@@ -669,6 +679,7 @@ fn app_info() -> Value {
             "gallery.read",
             "net",
             "audio",
+            "audio.loop",
             "stroke.samples",
             "dialogs",
             "plugin_data",

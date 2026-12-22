@@ -7,8 +7,8 @@
 use std::io::{Cursor, Write};
 
 use hcp_plugin_host::{
-    inspect_package_json, memory_created_docs, memory_selected_tool, memory_stroke_samples, memory_undo_depth,
-    reset_memory_shell, ActivateRequest, PluginHost,
+    inspect_package_json, memory_audio_ops, memory_created_docs, memory_selected_tool, memory_stroke_samples,
+    memory_undo_depth, reset_memory_shell, ActivateRequest, PluginHost,
 };
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
@@ -289,6 +289,46 @@ def deactivate(plugin):
     host.run_command("org.example.audio", "org.example.audio.run")
         .expect("audio output opens");
 
+    let loop_main = r#"
+def activate(plugin):
+    plugin.commands.add(Command(id="org.example.audio.run", title="Audio", run=run))
+
+def run():
+    session = app.audio.open(output=True, input=False)
+    session.loop([0.0, 0.1, 0.0, -0.1])
+    session.set(gain=0.4, rate=1.2, roughness=0.5)
+    session.stop()
+    session.loop()
+    session.stop()
+    session.close()
+
+def deactivate(plugin):
+    pass
+"#;
+    reset_memory_shell();
+    let loop_bytes = zip_sources(manifest, loop_main);
+    let mut loop_host = PluginHost::new();
+    loop_host
+        .activate(ActivateRequest {
+            bytes: &loop_bytes,
+            granted: &["audio.output".into()],
+        })
+        .unwrap();
+    loop_host
+        .run_command("org.example.audio", "org.example.audio.run")
+        .expect("loop playback and live params");
+    assert_eq!(
+        memory_audio_ops(),
+        vec![
+            "audio.loop".to_string(),
+            "audio.set".to_string(),
+            "audio.stop".to_string(),
+            "audio.loop".to_string(),
+            "audio.stop".to_string(),
+            "audio.close".to_string(),
+        ]
+    );
+
     let denied_manifest = manifest.replace("\"audio.output\"", "\"document.read\"");
     let denied = zip_sources(&denied_manifest, main);
     let mut denied_host = PluginHost::new();
@@ -326,6 +366,7 @@ def on_samples(batch):
         seen.append(sample.pressure)
 
 def activate(plugin):
+    # Touching the document only to subscribe must not require plugin_data.
     app.document.events.on("stroke.samples", on_samples)
 
 def deactivate(plugin):
@@ -356,6 +397,30 @@ def deactivate(plugin):
         })
         .expect_err("subscription without input.stroke must fail");
     assert!(error.message.contains("PermissionDenied"), "{}", error.message);
+}
+
+#[test]
+fn stroke_sound_example_activates_and_subscribes() {
+    reset_memory_shell();
+    let manifest = include_str!("../../../docs/plugins/examples/stroke-sound/plugin.json");
+    let main = include_str!("../../../docs/plugins/examples/stroke-sound/main.py");
+    let bytes = zip_sources(manifest, main);
+    let mut host = PluginHost::new();
+    host.activate(ActivateRequest {
+        bytes: &bytes,
+        granted: &[
+            "document.read".into(),
+            "ui.panel".into(),
+            "audio.output".into(),
+            "input.stroke".into(),
+        ],
+    })
+    .expect("official stroke-sound example activates");
+    host.deliver_samples(
+        "org.hellocreating.stroke-sound",
+        r#"{"samples":[{"phase":"down","x":1,"y":2,"pressure":0.4,"speed":120,"pointer_type":"mouse"}]}"#,
+    )
+    .expect("example hears stroke samples");
 }
 
 #[test]

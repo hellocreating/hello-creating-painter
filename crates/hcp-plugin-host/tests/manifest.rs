@@ -61,7 +61,7 @@ fn accepts_unknown_manifest_fields() {
 
 #[test]
 fn rejects_api_newer_than_host() {
-    let manifest = hello_manifest().replace("\">=1.0 <2\"", "\">=1.1 <2\"");
+    let manifest = hello_manifest().replace("\">=1.0 <2\"", "\">=1.2 <2\"");
     let main = std::fs::read_to_string("tests/fixtures/hello/main.py").unwrap();
     let bytes = zip_with(&[("plugin.json", &manifest), ("main.py", &main)]);
     let result = inspect_package_json(&bytes);

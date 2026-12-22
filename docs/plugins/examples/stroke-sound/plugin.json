@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "org.hellocreating.stroke-sound",
+  "name": "书写音",
+  "version": "0.2.0",
+  "api": ">=1.1 <2",
+  "runtime": "pyawa",
+  "entry": "main.py",
+  "mainClass": "StrokeSoundPlugin",
+  "permissions": ["document.read", "ui.panel", "audio.output", "input.stroke"],
+  "author": "HCP",
+  "license": "MPL-2.0",
+  "description": "旁听宿主笔画，按压感和笔速循环播放纸面摩擦声。不接管画笔。",
+  "contributes": {
+    "commands": [
+      { "id": "org.hellocreating.stroke-sound.open", "title": "书写音" },
+      { "id": "org.hellocreating.stroke-sound.preview", "title": "试听书写音" }
+    ],
+    "panels": [{ "id": "org.hellocreating.stroke-sound.panel", "title": "书写音" }],
+    "railButtons": [{ "id": "org.hellocreating.stroke-sound.rail", "title": "书写音", "command": "org.hellocreating.stroke-sound.open" }]
+  }
+}

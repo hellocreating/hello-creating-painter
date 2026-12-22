@@ -80,6 +80,12 @@ fn panel_registers_opens_and_records_a_click() {
         .unwrap();
     host.check_script("org.example.panel", "assert plugin.preferences['clicked'] == 1\n")
         .unwrap();
+    host.check_script(
+        "org.example.panel",
+        "plugin.panels.refresh('org.example.panel.main')\n",
+    )
+    .expect("open panel can refresh");
+    assert_eq!(memory_opened_panel(), "org.example.panel.main");
 }
 
 #[test]

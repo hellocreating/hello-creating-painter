@@ -9,9 +9,18 @@
 
 import wasmUrl from "../../../../packages/gallery/src/wasm/hcp_wasm_bg.wasm?url";
 import { notify } from "../ui/feedback";
-import { closeAllPluginAudio, closePluginAudio, openPluginAudio, readPluginAudio, writePluginAudio } from "./plugin-audio";
+import {
+  closeAllPluginAudio,
+  closePluginAudio,
+  loopPluginAudio,
+  openPluginAudio,
+  readPluginAudio,
+  setPluginAudio,
+  stopPluginAudio,
+  writePluginAudio,
+} from "./plugin-audio";
 import { choosePluginFile, pluginStorageFits, readPluginFile, writePluginFile } from "./plugin-files";
-import { bindPanelEventSender, openPluginPanel } from "./plugin-panel";
+import { bindPanelEventSender, openPluginPanel, refreshPluginPanel } from "./plugin-panel";
 import { showPluginDialog } from "./plugin-ui";
 import type { PluginWorkerRequest, PluginWorkerResponse } from "./plugin-worker";
 
@@ -288,6 +297,9 @@ async function serveShell(raw: string): Promise<string> {
     output?: boolean;
     input?: boolean;
     pcm?: number[];
+    gain?: number;
+    rate?: number;
+    roughness?: number;
   };
   const op = request.op ?? "";
   if (op === "preferences.get") {
@@ -321,16 +333,18 @@ async function serveShell(raw: string): Promise<string> {
     if (!picked) return JSON.stringify({ ok: false, error: "Cancelled" });
     return JSON.stringify({ ok: true, handle: picked.handle, name: picked.name });
   }
-  if (op === "panel.open") {
+  if (op === "panel.open" || op === "panel.refresh") {
     const meta = boardHooks?.documentMeta?.();
-    openPluginPanel({
+    const panel = {
       plugin: request.plugin ?? "",
       pluginName: meta?.pluginName?.(request.plugin ?? "") || request.plugin || "插件",
       id: request.id ?? "",
       title: request.title ?? "",
       location: request.location ?? "side",
       tree: request.tree,
-    });
+    };
+    if (op === "panel.refresh") refreshPluginPanel(panel);
+    else openPluginPanel(panel);
     return JSON.stringify({ ok: true });
   }
   if (op === "fs.read" || op === "fs.write") {
@@ -422,6 +436,22 @@ async function serveShell(raw: string): Promise<string> {
   }
   if (op === "audio.write") {
     return JSON.stringify(writePluginAudio(request.id ?? "", request.pcm ?? []));
+  }
+  if (op === "audio.loop") {
+    const pcm = Array.isArray(request.pcm) ? request.pcm : null;
+    return JSON.stringify(loopPluginAudio(request.id ?? "", pcm));
+  }
+  if (op === "audio.stop") {
+    return JSON.stringify(stopPluginAudio(request.id ?? ""));
+  }
+  if (op === "audio.set") {
+    return JSON.stringify(
+      setPluginAudio(request.id ?? "", {
+        gain: request.gain,
+        rate: request.rate,
+        roughness: request.roughness,
+      }),
+    );
   }
   if (op === "audio.read") {
     return JSON.stringify(readPluginAudio(request.id ?? ""));

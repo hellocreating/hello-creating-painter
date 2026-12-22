@@ -969,6 +969,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       activePointerId = event.pointerId;
       drawing = true;
       drawSamples(samples);
+      // Long-press holds the first samples. Plugins still need that down and the moves that followed.
+      if (samples.length > 0) {
+        offerStrokeSamples("down", [samples[0]!]);
+        if (samples.length > 1) offerStrokeSamples("move", samples.slice(1));
+      }
       quickStillX = event.clientX;
       quickStillY = event.clientY;
       armQuickHold(event);
@@ -1083,7 +1088,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     onDrawMove(event as PointerEvent);
   }
 
-  /** Ends the active stroke, pan, zoom-tool drag, or Shift size gesture. */
+  /** Ends the active stroke, pan, zoom-tool drag, or Shift size gesture, and reports samples to plugins. */
   function onPointerUp(event: PointerEvent): void {
     clearPaintDodge();
     if (sizeDrag && sizeDrag.pointerId === event.pointerId) {
@@ -1140,6 +1145,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       if (samples.length > 1) drawSamples(samples);
       else engine.beginStroke(dot);
       engine.endStroke(samples.length > 1 ? upSample : dot);
+      // A short tap never leaves the long-press gate, so the sample stream still needs down and up.
+      if (samples.length > 0) {
+        offerStrokeSamples("down", [samples[0]!]);
+        if (samples.length > 1) offerStrokeSamples("move", samples.slice(1));
+      }
+      offerStrokeSamples(event.type === "pointercancel" ? "cancel" : "up", [upSample]);
       drawing = false;
       deps.commitEdit();
       // Paint strokes already refresh undo via commitEdit; skip full syncToolbar

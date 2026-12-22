@@ -246,9 +246,9 @@ def activate(plugin):
     plugin.commands.add(Command(id="org.example.info.run", title="Info", run=run))
 
 def run():
-    if app.api_version != "1.0.0":
+    if app.api_version != "1.1.0":
         raise RuntimeError("api")
-    if "tools" not in app.capabilities or "pixels" in app.capabilities:
+    if "tools" not in app.capabilities or "audio.loop" not in app.capabilities or "pixels" in app.capabilities:
         raise RuntimeError("capabilities")
     app.document.layers.add(app.api_version)
 
