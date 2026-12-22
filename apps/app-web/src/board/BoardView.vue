@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * mobile floaters. Behaviour stays in the board controller (board-host.ts),
  * which queries the same ids this markup has always emitted.
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
@@ -42,6 +42,7 @@ import {
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
 import { notify } from "../ui/feedback";
+import { shellScale } from "../shell-scale";
 import { findEntry } from "../tools/tool-set";
 import type { BoardBridge } from "./board-ui";
 
@@ -198,6 +199,49 @@ watch(frameStripOn, () => {
   refitDockStage();
 });
 
+/** Gap between the painting stage top and the layout-edit popup, matching the canvas toast. */
+const LAYOUT_EDIT_TIP_GAP_PX = 12;
+
+/** True when two viewport rectangles share any area. */
+function rectsOverlap(a: DOMRect, b: DOMRect): boolean {
+  return a.bottom > b.top && a.top < b.bottom && a.left < b.right && a.right > b.left;
+}
+
+/**
+ * Pins the layout-edit popup to the top of the painting stage, the same place
+ * as the hold-to-shape toast. It stays out of the chrome flow so opening it
+ * does not shift the board. Drops below the corner cluster only when the two
+ * would overlap.
+ */
+function placeLayoutEditBar(): void {
+  const bar = rootEl.value?.querySelector<HTMLElement>("#layoutEditBar");
+  const stage = document.getElementById("canvasStage");
+  if (!bar || bar.hidden || !stage) return;
+  const rect = stage.getBoundingClientRect();
+  const scale = shellScale();
+  bar.style.left = `${(rect.left + rect.width / 2) / scale}px`;
+  bar.style.top = `${(rect.top + LAYOUT_EDIT_TIP_GAP_PX) / scale}px`;
+  const cluster = document.getElementById("studioCluster");
+  if (!cluster) return;
+  const barRect = bar.getBoundingClientRect();
+  const clusterRect = cluster.getBoundingClientRect();
+  if (barRect.width === 0 || !rectsOverlap(barRect, clusterRect)) return;
+  bar.style.top = `${(clusterRect.bottom + LAYOUT_EDIT_TIP_GAP_PX) / scale}px`;
+}
+
+/** Shows the layout-edit popup on the stage, and keeps it there while the window changes. */
+watch(
+  () => props.bridge.ui.layoutEdit,
+  (on) => {
+    if (on) {
+      window.addEventListener("resize", placeLayoutEditBar);
+      void nextTick(placeLayoutEditBar);
+    } else {
+      window.removeEventListener("resize", placeLayoutEditBar);
+    }
+  },
+);
+
 /** Closes the wrench menu when the pointer lands outside it. */
 function onWrenchPointerDown(event: PointerEvent): void {
   if (!wrenchOpen.value) return;
@@ -216,6 +260,7 @@ watch(wrenchOpen, (open) => {
 onUnmounted(() => {
   stopAnimationListen?.();
   document.removeEventListener("pointerdown", onWrenchPointerDown);
+  window.removeEventListener("resize", placeLayoutEditBar);
 });
 
 defineExpose({ rootEl });
@@ -256,8 +301,8 @@ defineExpose({ rootEl });
           </select>
         </label>
       </div>
-      <div id="layoutEditBar" class="layout-edit-bar" :hidden="!bridge.ui.layoutEdit">
-        <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。点画布三个角的按钮，可以填入撤销、重做或切换橡皮/笔。此状态下不能绘画。</p>
+      <div id="layoutEditBar" class="layout-edit-bar" role="status" :hidden="!bridge.ui.layoutEdit">
+        <p>拖动排序，收纳可收放，角落可放快捷操作。此时不能绘画。</p>
         <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
       </div>
       <p v-if="debugStatus" id="statusText" class="status-text"></p>

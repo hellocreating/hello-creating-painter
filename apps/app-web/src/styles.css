@@ -6111,15 +6111,22 @@ html[data-layout-edit="1"] .so-float {
   border-color: var(--ui-accent);
 }
 
+/* Out of flow, same surface as the canvas toast, so layout edit does not push the board down. */
 .layout-edit-bar {
+  position: fixed;
+  z-index: var(--ui-z-tooltip);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  background: var(--ui-panel-2);
-  border-bottom: 1px solid var(--ui-accent);
+  gap: var(--ui-space-3);
+  max-width: min(420px, calc(100vw - 32px));
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel);
   color: var(--ui-text);
+  box-shadow: var(--ui-shadow-2);
+  font-size: var(--ui-font-sm);
+  transform: translateX(-50%);
 }
 
 .layout-edit-bar[hidden] {
@@ -6130,9 +6137,7 @@ html[data-layout-edit="1"] .so-float {
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: var(--ui-font-xs);
   line-height: 1.45;
-  text-wrap: balance;
 }
 
 /* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` so this stays rounded. */
