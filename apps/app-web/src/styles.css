@@ -3927,6 +3927,11 @@ html[data-debug="1"] .engine-switch {
   border-radius: 8px;
 }
 
+/* 恢复默认 sits in appearance settings. Local radius only; do not change --ui-radius-control. */
+.accent-settings .ui-btn {
+  border-radius: 8px;
+}
+
 .accent-settings-swatch {
   width: 42px;
   height: 28px;
