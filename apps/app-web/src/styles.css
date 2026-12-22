@@ -6254,6 +6254,11 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
   margin-bottom: 12px;
 }
 
+/* 安装插件 sits beside the rounded plugin search. Local radius only; do not change --ui-radius-control. */
+.plugin-toolbar .ui-btn.is-primary {
+  border-radius: var(--ui-radius-card);
+}
+
 .plugin-search {
   flex: 1;
   min-width: 0;
