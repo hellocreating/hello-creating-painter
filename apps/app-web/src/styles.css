@@ -6697,3 +6697,8 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   .anim-timeline-fold-enter-active,
   .anim-timeline-fold-leave-active { transition: none; }
 }
+
+/* 安装插件 sits beside the rounded plugin search. Local radius only; do not change --ui-radius-control. */
+.plugin-toolbar .ui-btn.is-primary {
+  border-radius: var(--ui-radius-card);
+}
