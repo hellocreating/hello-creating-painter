@@ -18,7 +18,8 @@ use pyawa_abi::{
 
 use crate::manifest::HostError;
 
-const MEMORY_LIMIT: u64 = 32 * 1024 * 1024;
+/// Per-instance Pyawa heap cap. Three decoded writing-sound recordings need more than 256 MiB.
+const MEMORY_LIMIT: u64 = 512 * 1024 * 1024;
 
 /// One live Pyawa instance. Dropping it destroys the instance.
 pub struct Vm {

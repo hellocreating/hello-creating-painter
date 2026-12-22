@@ -727,10 +727,10 @@ class _File:
         self.name = path
 
     def read(self):
-        """Reads bytes. Package files come back as a list of byte values."""
+        """Reads bytes. Package files come back as a bytearray."""
         _require_file("read", self.scope)
         if self.scope == "package":
-            return _join_byte_chunks(_hcp_package_read(self.path))
+            return bytearray(_hcp_package_read(self.path))
         return _shell(self._payload("read")).get("bytes") or []
 
     def read_text(self):
@@ -1430,36 +1430,41 @@ def _json_number(state):
 
 
 class _ByteSeq:
-    """Byte sequence stored as a list. Indexing it does not copy a runtime bytes buffer."""
+    """Byte sequence stored as a bytearray. A slice returns a bytearray so later indexes stay cheap."""
 
     def __init__(self, source):
-        """Keeps a byte list as it is. Other sources are copied into a list."""
-        if isinstance(source, list):
+        """Keeps a bytearray. Lists and other byte sources are copied into one."""
+        if isinstance(source, bytearray):
             self._data = source
             return
-        data = []
-        for value in source:
-            data.append(int(value) & 255)
-        self._data = data
+        if isinstance(source, list) or isinstance(source, tuple):
+            data = bytearray(len(source))
+            index = 0
+            for value in source:
+                data[index] = int(value) & 255
+                index = index + 1
+            self._data = data
+            return
+        self._data = bytearray(source)
 
     def __len__(self):
         """Returns the number of bytes."""
         return len(self._data)
 
     def __getitem__(self, key):
-        """Returns one byte, or a shorter sequence for a slice."""
+        """Returns one byte, or a bytearray slice. A runtime bytes slice would copy on each index."""
         if isinstance(key, slice):
-            return _ByteSeq(self._data[key])
+            return bytearray(self._data[key])
         return self._data[key]
 
     def __eq__(self, other):
-        """Compares with another byte sequence, a byte list, or a runtime bytes object."""
+        """Compares with another byte sequence, a bytearray, a byte list, or runtime bytes."""
         if isinstance(other, _ByteSeq):
             return self._data == other._data
         if isinstance(other, list):
-            return self._data == other
+            return list(self._data) == other
         try:
-            return self._data == _join_byte_chunks(_hcp_bytes_to_list(other))
+            return self._data == other
         except Exception:
             return False
 
@@ -1471,30 +1476,12 @@ class _ByteSeq:
 def bytes(source=None):
     """Builds a byte sequence whose indexes stay cheap on a multi-megabyte file."""
     if source is None:
-        return _ByteSeq([])
+        return _ByteSeq(bytearray())
     if isinstance(source, _ByteSeq):
         return source
-    if isinstance(source, list):
-        return _ByteSeq(source)
-    if isinstance(source, tuple):
-        return _ByteSeq(source)
     if isinstance(source, int):
-        zeros = []
-        index = 0
-        while index < source:
-            zeros.append(0)
-            index = index + 1
-        return _ByteSeq(zeros)
-    return _ByteSeq(_join_byte_chunks(_hcp_bytes_to_list(source)))
-
-
-def _join_byte_chunks(chunks):
-    """Joins short bytes chunks into a list. Each chunk is small enough to scan."""
-    data = []
-    for chunk in chunks:
-        for value in chunk:
-            data.append(value)
-    return data
+        return _ByteSeq(bytearray(source))
+    return _ByteSeq(source)
 
 
 def _hcp_make_plugin(plugin_id, version):

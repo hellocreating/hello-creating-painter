@@ -13,7 +13,7 @@ use pyawa_abi::status::PA_OK;
 
 use crate::manifest::{inspect_manifest, HostError, Manifest};
 use crate::package::read_package;
-use crate::pyawa::{bytes_arg, push_byte_chunks, push_string, raise, string_arg, Vm};
+use crate::pyawa::{bytes_arg, push_byte_chunks, push_bytes, push_string, raise, string_arg, Vm};
 
 use crate::shell::{call_shell, clear_current_plugin, package_file_bytes, set_current_plugin};
 
@@ -785,13 +785,13 @@ unsafe extern "C-unwind" fn host_shell(state: *mut pa_state) -> i32 {
     push_string(state, &response)
 }
 
-/// Returns one package file as short bytes chunks. The bootstrap joins them into a byte list.
+/// Returns one package file as a single bytes object. The bootstrap wraps it without a byte list.
 unsafe extern "C-unwind" fn host_package_read(state: *mut pa_state) -> i32 {
     let Some(path) = string_arg(state, -1) else {
         return raise(state, "路径不合法");
     };
     match package_file_bytes(&path) {
-        Ok(bytes) => push_byte_chunks(state, &bytes),
+        Ok(bytes) => push_bytes(state, &bytes),
         Err(message) => raise(state, &message),
     }
 }

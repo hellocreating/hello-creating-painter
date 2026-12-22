@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # 编写 HCP 插件
 
-> **更新时间：** 2026-12-22 23:13 +0800  
+> **更新时间：** 2026-12-23 00:20 +0800  
 > **读者：** 想给 Hello Creating! Painter 写插件的人。  
 > **完整约定：** 字段、权限和对象以 [`docs/architecture/plugin-api.md`](../architecture/plugin-api.md) 为准。本文说明插件是什么，以及怎样写出第一个能安装的包。
 
@@ -340,7 +340,7 @@ pcm = app.fs.package.file("sounds/pencil.wav").read()
 data = bytes(pcm)
 ```
 
-`read()` 返回字节列表。`bytes(...)` 得到可以切片、按下标取整数、并和 `b"RIFF"` 比较的字节序列。
+包内 `read()` 返回 `bytearray`。`bytes(...)` 得到可以切片、按下标取整数、并和 `b"RIFF"` 比较的字节序列。切片结果仍可按下标取整数。
 
 ## 工具和笔画
 
