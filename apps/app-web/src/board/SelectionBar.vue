@@ -5,7 +5,7 @@ SPDX-License-Identifier: MPL-2.0
 -->
 <script setup lang="ts">
 /**
- * Selection-tool options: combine mode for the next gesture plus Select All.
+ * Selection-tool options: combine mode for the next gesture, Select All, and Cancel.
  * Visible only while a selection tool owns the rail; the in-canvas action bar
  * keeps invert / deselect for selections that outlive the selection tool.
  */
@@ -39,6 +39,11 @@ function chooseMode(mode: SelectionMode): void {
 function selectAll(): void {
   props.bridge.actions.selectAll?.();
 }
+
+/** Clears the current selection. */
+function clearSelection(): void {
+  props.bridge.actions.clearSelection?.();
+}
 </script>
 
 <template>
@@ -69,6 +74,16 @@ function selectAll(): void {
       @click="selectAll"
     >
       全选
+    </button>
+    <button
+      type="button"
+      class="selection-tool-cmd"
+      data-selection-command="clear"
+      aria-label="取消选区"
+      data-tooltip="取消选区（⌘/Ctrl+D）"
+      @click="clearSelection"
+    >
+      取消
     </button>
   </div>
 </template>

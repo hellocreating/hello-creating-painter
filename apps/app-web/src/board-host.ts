@@ -1433,6 +1433,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   bridge.actions.applySampleAllLayers = (allLayers) => applySampleAllLayers(allLayers);
   bridge.actions.applySelectionMode = (mode) => applySelectionMode(mode);
   bridge.actions.selectAll = () => finishSelectionCommand(engine.selectAll?.());
+  /** Drops the current selection. The shortcut uses the same clear path. */
+  bridge.actions.clearSelection = () => {
+    if (!engine.hasSelection?.()) return;
+    finishSelectionCommand(engine.clearSelection?.());
+  };
   bridge.actions.undo = () => performUndo();
   bridge.actions.redo = () => performRedo();
   bridge.actions.toggleBrushEraser = () => toggleBrushEraser();

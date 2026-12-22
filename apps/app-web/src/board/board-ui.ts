@@ -206,6 +206,8 @@ export function createBoardBridge() {
     applySelectionMode: undefined as ((mode: SelectionMode) => void) | undefined,
     /** Selects the whole canvas. */
     selectAll: undefined as (() => void) | undefined,
+    /** Clears the current selection. No-op when nothing is selected. */
+    clearSelection: undefined as (() => void) | undefined,
     /** Undoes one step. Used by the customizable canvas corners. */
     undo: undefined as (() => void) | undefined,
     /** Redoes one step. Used by the customizable canvas corners. */
