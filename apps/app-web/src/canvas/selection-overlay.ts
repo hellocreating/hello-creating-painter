@@ -186,9 +186,64 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     styleButton?.classList.remove("is-open");
   }
 
+  /** Screen rectangle where the paper is actually visible inside the stage. */
+  function visibleClip(): { left: number; right: number; top: number; bottom: number } | null {
+    const stage = surface.parentElement?.getBoundingClientRect();
+    if (!stage) return null;
+    const paper = surface.getBoundingClientRect();
+    const margin = 6;
+    const clip = {
+      left: Math.max(stage.left, paper.left) + margin,
+      right: Math.min(stage.right, paper.right) - margin,
+      top: Math.max(stage.top, paper.top) + margin,
+      bottom: Math.min(stage.bottom, paper.bottom) - margin,
+    };
+    if (clip.right <= clip.left || clip.bottom <= clip.top) return null;
+    return clip;
+  }
+
+  /** Screen shift that brings `box` fully inside the visible paper, or pins it if it cannot fit. */
+  function shiftIntoClip(
+    box: DOMRect,
+    clip: { left: number; right: number; top: number; bottom: number },
+  ): { dx: number; dy: number } {
+    let dx = 0;
+    let dy = 0;
+    if (box.left < clip.left) dx = clip.left - box.left;
+    if (box.right + dx > clip.right) dx = clip.right - box.right;
+    if (box.width > clip.right - clip.left) dx = clip.left - box.left;
+    if (box.top < clip.top) dy = clip.top - box.top;
+    if (box.bottom + dy > clip.bottom) dy = clip.bottom - box.bottom;
+    if (box.height > clip.bottom - clip.top) dy = clip.top - box.top;
+    return { dx, dy };
+  }
+
+  /**
+   * Moves the menu back inside the visible paper after it was placed on the selection.
+   * The paper can extend past the stage, so a paper-only clamp still leaves buttons cut off.
+   */
+  function clampBar(): void {
+    const clip = visibleClip();
+    if (!clip) return;
+    const { dx, dy } = shiftIntoClip(bar.getBoundingClientRect(), clip);
+    if (dx === 0 && dy === 0) return;
+    const { ratio, rotation } = readSurfaceSpin();
+    const cos = Math.cos(rotation);
+    const sin = Math.sin(rotation);
+    const localX = (dx * cos + dy * sin) / ratio;
+    const localY = (-dx * sin + dy * cos) / ratio;
+    const width = surface.clientWidth || 1;
+    const height = surface.clientHeight || 1;
+    const left = (Number.parseFloat(bar.style.left) || 0) + (localX / width) * 100;
+    const top = (Number.parseFloat(bar.style.top) || 0) + (localY / height) * 100;
+    bar.style.left = `${left}%`;
+    bar.style.top = `${top}%`;
+  }
+
   /**
    * Places one popup on its button.
-   * It opens toward the selection, and flips when that side would leave the stage.
+   * It opens toward the selection, flips when that side would leave the stage,
+   * and slides sideways when the paper edge would cut it off.
    */
   function placePop(pop: HTMLElement, button: HTMLButtonElement | null): void {
     if (pop.hidden || !button) return;
@@ -199,6 +254,12 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     if (!stage) return;
     const clipped = box.top < stage.top + 4 || box.bottom > stage.bottom - 4;
     if (clipped) pop.classList.toggle("is-below");
+    const clip = visibleClip();
+    if (!clip) return;
+    const shift = shiftIntoClip(pop.getBoundingClientRect(), clip);
+    if (shift.dx === 0) return;
+    const left = Number.parseFloat(pop.style.left) || 0;
+    pop.style.left = `${left + shift.dx}px`;
   }
 
   /** Opens the style popup, or closes it when it is already open. */
@@ -330,7 +391,8 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
 
   /**
    * Places the menu under the screen-space center of the selection bounds.
-   * The menu stays upright. It flips above the selection when the paper below is too short.
+   * The menu stays upright. It flips above the selection when the paper below is too short,
+   * then shifts so the whole button row stays inside the visible paper.
    */
   function placeBar(): void {
     if (!bounds || docW <= 0 || docH <= 0) return;
@@ -366,6 +428,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     bar.style.top = `${(anchor.y / docH) * 100}%`;
     const shift = below ? `${gap}px` : `calc(-100% - ${gap}px)`;
     bar.style.transform = `translate(-50%, ${shift}) rotate(${-rotation}rad) scale(${1 / ratio})`;
+    clampBar();
     placePop(stylePop, styleButton);
     placePop(modePop, modeButton);
   }
