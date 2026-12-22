@@ -3815,9 +3815,11 @@ html[data-chrome="float"] {
   gap: 2px;
   padding: 6px;
   border-radius: 14px;
-  background: var(--ui-panel);
-  border: 1px solid var(--ui-wash);
+  background: var(--ui-panel-glass);
+  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
   box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   pointer-events: auto;
   z-index: 5;
 }
