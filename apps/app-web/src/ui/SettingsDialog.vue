@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
             <section v-else-if="active === 'layout'" class="settings-section">
               <h3 class="settings-section-title">自定义布局</h3>
               <p class="settings-section-text">
-                调整左侧边栏按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持在原位。进入调整后，画布左上、左下、右下三个角可以填入撤销、重做或切换橡皮/笔。没填的角在绘画时不显示。
+                调整左侧边栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持在原位。进入调整后，画布左上、左下、右下三个角可以填入撤销、重做或切换橡皮/笔。没填的角在绘画时不显示。
               </p>
               <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
             </section>

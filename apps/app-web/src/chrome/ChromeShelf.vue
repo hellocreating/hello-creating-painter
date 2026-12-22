@@ -554,37 +554,40 @@ function beginTouchDrag(event: PointerEvent): void {
   }
 }
 
+/** True when a viewport point lies inside a rectangle. */
+function containsPoint(rect: DOMRect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
 /**
- * Resolves the drop indicator under the finger. Hides the ghost briefly so
- * elementFromPoint hits the real chrome rows underneath.
+ * Resolves the drop indicator under the finger from button rectangles.
+ * The floating drag ghost is ignored. A point on the dragged button cancels
+ * the move. A point on the shelf padding, and not on a button, shelves the
+ * item at the end.
  */
 function updateTouchDropTarget(x: number, y: number): void {
-  const ghost = touchDrag?.ghost ?? null;
-  if (ghost) ghost.style.visibility = "hidden";
-  const el = document.elementFromPoint(x, y);
-  if (ghost) ghost.style.visibility = "";
-  if (!(el instanceof Element)) {
-    dropTarget.value = null;
-    return;
-  }
-  const row = el.closest(".chrome-row[data-chrome-id]");
-  if (row instanceof HTMLElement) {
+  const rows = document.querySelectorAll<HTMLElement>(".chrome-row[data-chrome-id]");
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.classList.contains("chrome-drag-ghost")) continue;
+    const rect = row.getBoundingClientRect();
+    if (!containsPoint(rect, x, y)) continue;
     const id = row.dataset.chromeId;
-    if (id && isChromeId(id) && id !== touchDrag?.id) {
-      const shelved = row.classList.contains("is-shelved");
-      const rect = row.getBoundingClientRect();
-      const after = shelved
-        ? x > rect.left + rect.width / 2
-        : y > rect.top + rect.height / 2;
-      dropTarget.value = { id, after };
+    if (!id || !isChromeId(id)) continue;
+    if (id === touchDrag?.id) {
+      dropTarget.value = null;
       return;
     }
-  }
-  if (el.closest("[data-chrome-shelf='1']") || el.closest(".chrome-shelf")) {
-    dropTarget.value = "shelf-btn";
+    const shelved = row.classList.contains("is-shelved");
+    const after = shelved ? x > rect.left + rect.width / 2 : y > rect.top + rect.height / 2;
+    dropTarget.value = { id, after };
     return;
   }
-  dropTarget.value = null;
+  const shelf = document.querySelector<HTMLElement>(".chrome-shelf");
+  const shelfBtn = document.querySelector<HTMLElement>("[data-chrome-shelf='1']");
+  const onShelf = Boolean(shelf && containsPoint(shelf.getBoundingClientRect(), x, y));
+  const onShelfBtn = Boolean(shelfBtn && containsPoint(shelfBtn.getBoundingClientRect(), x, y));
+  dropTarget.value = onShelf || onShelfBtn ? "shelf-btn" : null;
 }
 
 function onTouchDragMove(event: PointerEvent): void {
