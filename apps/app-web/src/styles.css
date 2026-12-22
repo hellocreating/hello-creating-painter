@@ -2196,26 +2196,28 @@ html[data-chrome="float"] {
     color: var(--ui-muted);
   }
 
-  .mobile-layers-lock {
+  /* 图层锁钮：圆角、无描边。选择器压过 .room-screen button 的直角。锁定态改用底色，不再靠描边。 */
+  .room-screen button.mobile-layers-lock {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 28px;
     height: 28px;
     padding: 0;
-    border: 1px solid var(--ui-line);
+    border: none;
+    border-radius: 8px;
     background: var(--ui-panel-2);
     color: var(--ui-muted);
     cursor: pointer;
   }
 
-  .mobile-layers-lock:hover {
+  .room-screen button.mobile-layers-lock:hover {
     color: var(--ui-text);
   }
 
-  .mobile-layers-lock[aria-pressed="true"] {
+  .room-screen button.mobile-layers-lock[aria-pressed="true"] {
     color: var(--ui-accent);
-    border-color: var(--ui-accent);
+    background: var(--ui-panel-3);
   }
 
   .mobile-layers-lock-icon {
@@ -2250,6 +2252,16 @@ html[data-chrome="float"] {
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
+  }
+
+  /* 手机和平板：缩放百分比和旋转角度放在屏幕底边中央。竖屏手机左轨顶到屏幕顶后，左上角会被轨道盖住。 */
+  .canvas-zoom-badge {
+    top: auto;
+    left: 50%;
+    right: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    z-index: calc(var(--ui-z-dock) + 1);
   }
 }
 
@@ -5086,6 +5098,15 @@ html[data-handset="1"] #dockLeft {
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   transform: translateY(-50%);
+}
+
+/* 竖屏手机：左轨顶边贴屏幕顶，不再竖直居中而在上方留空。高度仍随内容，超出时在栏内滚动。 */
+@media (orientation: portrait) {
+  html[data-handset="1"] #dockLeft {
+    top: 0;
+    max-height: 100%;
+    transform: none;
+  }
 }
 
 html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
