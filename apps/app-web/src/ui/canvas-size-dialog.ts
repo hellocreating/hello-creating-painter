@@ -12,6 +12,7 @@
 
 import { CANVAS_SIZE_CATEGORIES, type CanvasPreset } from "../gallery/canvas-presets";
 import { openDialog } from "./dialog";
+import { bindNumericKeypad } from "./numeric-keypad";
 
 const CUSTOM_SIZE_KEY = "hcp.canvas-size-custom";
 const SIZE_MIN = 1;
@@ -262,6 +263,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     input.step = "1";
     input.inputMode = "numeric";
     input.value = String(value);
+    bindNumericKeypad(input);
     input.dataset.side = side;
     input.setAttribute("aria-label", labelText);
     const apply = (): void => {

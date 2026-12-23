@@ -29,6 +29,7 @@ import {
 import type { ColorPickerHost } from "./color-picker-host";
 import type { ColorPickerMode, PopupPickerShape } from "./color-settings";
 import { iconHtml } from "../icons";
+import { bindNumericKeypad } from "../ui/numeric-keypad";
 
 /** Modes the surface can show, including the popup-only HSV triangle. */
 type DisplayMode = ColorPickerMode | "triangle";
@@ -368,6 +369,39 @@ function onChannelNumber(i: number, e: Event): void {
   applyChannels();
   noteCommit();
 }
+
+/**
+ * Keeps the channel value in sync while the built-in keypad edits the field.
+ * Empty text stays on screen until the field commits, so clear is not an undo.
+ */
+function onChannelNumberInput(i: number, e: Event): void {
+  const raw = (e.target as HTMLInputElement).value;
+  if (raw === "" || raw === "-" || raw === "." || raw === "-.") return;
+  const value = Number(raw);
+  if (Number.isNaN(value)) return;
+  const next = channelVals.value.slice() as [number, number, number];
+  next[i] = value;
+  channelVals.value = next;
+  applyChannels();
+}
+
+const channelNumberInputs = ref<HTMLInputElement[]>([]);
+
+/** Stores one plain-layout channel field and binds the float keypad to it. */
+function bindChannelInput(index: number, el: unknown): void {
+  if (!(el instanceof HTMLInputElement)) return;
+  channelNumberInputs.value[index] = el;
+  bindNumericKeypad(el);
+}
+
+/** Binds the plain-layout channel fields to the float keypad after they mount. */
+function bindChannelKeypads(): void {
+  for (const input of channelNumberInputs.value) bindNumericKeypad(input);
+}
+
+onMounted(() => {
+  void nextTick(bindChannelKeypads);
+});
 
 // ---- Wheel mode ----
 
@@ -753,10 +787,13 @@ function revert(): void {
           @change="noteCommit"
         />
         <input
+          :ref="(el) => bindChannelInput(i, el)"
           type="number"
           min="0"
           :max="ch.max"
+          step="1"
           :value="channelVals[i]"
+          @input="onChannelNumberInput(i, $event)"
           @change="onChannelNumber(i, $event)"
         />
       </div>

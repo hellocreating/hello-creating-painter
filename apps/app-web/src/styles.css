@@ -6694,6 +6694,49 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   z-index: 6;
 }
 .studio-wrench-menu button { text-align: left; min-height: 32px; border: 0; background: transparent; color: inherit; }
+
+/* Built-in numeric pad. Float chrome uses it instead of the system keyboard. */
+.numeric-keypad {
+  position: fixed;
+  z-index: 12000;
+  display: grid;
+  grid-template-columns: repeat(4, 48px);
+  gap: 1px;
+  padding: 4px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: #2b2b2b;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+.numeric-keypad[hidden] { display: none; }
+.numeric-keypad-key {
+  min-width: 48px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 6px;
+  background: #3a3a3a;
+  color: #f2f2f2;
+  font: inherit;
+  font-size: 16px;
+}
+.numeric-keypad-key[data-key="clear"] { font-size: 12px; }
+.numeric-keypad-prompt {
+  position: fixed;
+  z-index: 12000;
+  left: 50%;
+  top: 18%;
+  transform: translateX(-50%);
+  padding: 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-panel);
+}
+.numeric-keypad-prompt-input {
+  width: 140px;
+  min-height: 36px;
+  font: inherit;
+  font-size: 18px;
+}
 /* Collapse hides the timeline. Showing it again slides it up from below. */
 .anim-timeline-fold-enter-active,
 .anim-timeline-fold-leave-active {

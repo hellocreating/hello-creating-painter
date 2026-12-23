@@ -7,6 +7,7 @@
  */
 
 import { openDialog } from "../ui/dialog";
+import { bindNumericKeypad } from "../ui/numeric-keypad";
 import { TIMELAPSE_FORMATS, type TimelapseFormat } from "./formats";
 import {
   formatDurationPreview,
@@ -95,6 +96,7 @@ export function openTimelapseExportDialog(
   framesInput.max = String(strokeCount);
   framesInput.step = "1";
   framesInput.value = String(frameCount);
+  bindNumericKeypad(framesInput);
   framesField.append(framesLabel, framesInput);
 
   // —— timing mode ——
@@ -127,6 +129,7 @@ export function openTimelapseExportDialog(
   rateInput.min = "0.01";
   rateInput.step = "0.1";
   rateInput.value = String(rate);
+  bindNumericKeypad(rateInput);
   const ratePreview = document.createElement("p");
   ratePreview.className = "timelapse-preview";
   rateField.append(rateLabel, rateInput, ratePreview);
@@ -144,6 +147,7 @@ export function openTimelapseExportDialog(
   durationInput.min = "0.01";
   durationInput.step = "0.1";
   durationInput.value = duration.toFixed(1);
+  bindNumericKeypad(durationInput);
   const durationPreview = document.createElement("p");
   durationPreview.className = "timelapse-preview";
   durationField.append(durationLabel, durationInput, durationPreview);
@@ -161,7 +165,9 @@ export function openTimelapseExportDialog(
     frameCount = Number.isFinite(rawFrames)
       ? Math.min(strokeCount, Math.max(1, Math.floor(rawFrames)))
       : strokeCount;
-    if (String(frameCount) !== framesInput.value) framesInput.value = String(frameCount);
+    if (document.activeElement !== framesInput && String(frameCount) !== framesInput.value) {
+      framesInput.value = String(frameCount);
+    }
 
     if (mode === "rate") {
       const rawRate = Number(rateInput.value);
@@ -173,7 +179,7 @@ export function openTimelapseExportDialog(
       rateInput.disabled = false;
       durationInput.readOnly = true;
       durationInput.disabled = true;
-      rateInput.value = String(rate);
+      if (document.activeElement !== rateInput) rateInput.value = String(rate);
       durationInput.value = duration.toFixed(2);
       ratePreview.textContent = "";
       durationPreview.textContent = `导出时长 ${formatDurationPreview(duration)}`;
@@ -188,7 +194,7 @@ export function openTimelapseExportDialog(
       rateInput.disabled = true;
       durationInput.readOnly = false;
       durationInput.disabled = false;
-      durationInput.value = String(duration);
+      if (document.activeElement !== durationInput) durationInput.value = String(duration);
       rateInput.value = rate.toFixed(2);
       durationPreview.textContent = "";
       ratePreview.textContent = `每秒笔画数 ${formatRatePreview(rate)}`;
