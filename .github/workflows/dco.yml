@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Fail the PR if any commit in the range lacks Signed-off-by or Relicensed-by.
+# Fail the PR if any commit in the range lacks a Signed-off-by trailer (DCO 1.1).
 name: DCO
 
 on:
@@ -26,8 +26,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Require both trailers on each pull-request commit. This checks presence only.
-      - name: Require Signed-off-by and Relicensed-by on each commit
+      - name: Require Signed-off-by on each commit
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -43,15 +42,10 @@ jobs:
               git log -1 --oneline "$sha"
               missing=1
             fi
-            if ! grep -qiE '^Relicensed-by: .+ <.+@.+>$' <<<"$body"; then
-              echo "::error::Commit ${sha:0:7} is missing a Relicensed-by line. See CONTRIBUTING.md and RELICENSE.md"
-              git log -1 --oneline "$sha"
-              missing=1
-            fi
           done < <(git rev-list --reverse "${BASE_SHA}..${HEAD_SHA}")
           if [ "$missing" -ne 0 ]; then
-            echo "Contribution check failed. Amend or rebase and add both trailers."
-            echo "See CONTRIBUTING.md, DCO, and RELICENSE.md."
+            echo "DCO failed. Amend or rebase with: git commit -s / git rebase -i and re-sign."
+            echo "See CONTRIBUTING.md and DCO."
             exit 1
           fi
-          echo "All commits in this PR have Signed-off-by and Relicensed-by."
+          echo "All commits in this PR have Signed-off-by."

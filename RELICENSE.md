@@ -16,4 +16,4 @@ By making a contribution to this project, I agree that:
 
 4. I certify that I have the right to grant this relicense for my contribution. If part of the contribution is not mine, this grant covers only the rights I am allowed to grant.
 
-5. Each commit that carries the relicense trailer is a separate acceptance of this grant for the contribution in that commit.
+5. Each commit that carries a Signed-off-by line is a separate acceptance of this grant for the contribution in that commit. The same Signed-off-by line also records acceptance of the Developer Certificate of Origin.

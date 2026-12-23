@@ -17,30 +17,29 @@ SPDX-License-Identifier: MPL-2.0
 
 本仓库采用 [Developer Certificate of Origin 1.1](DCO)。DCO 继续有效。另外还有一份单独的 [换证授权](RELICENSE.md)（relicense grant）：它只授予换证权利，不转让版权，也不是完整的 CLA。
 
-每条提交的说明里必须有这两行：
+每条提交的说明里必须有一行：
 
 ```text
 Signed-off-by: Your Name <you@example.com>
-Relicensed-by: Your Name <you@example.com>
 ```
 
 推荐用法：
 
 ```bash
-git commit -s --trailer "Relicensed-by: $(git config user.name) <$(git config user.email)>"
+git commit -s
 ```
 
-`-s` 会按 `user.name` / `user.email` 自动加上 Sign-off。`Signed-off-by` 表示你同意 [`DCO`](DCO) 中的声明。`Relicensed-by` 表示你同意 [`RELICENSE.md`](RELICENSE.md) 中的换证授权。一行不能代替另一行。
+`-s` 会按 `user.name` / `user.email` 自动加上 Sign-off。这一行 `Signed-off-by` 同时表示你同意 [`DCO`](DCO) 中的声明，以及 [`RELICENSE.md`](RELICENSE.md) 中的换证授权。不需要第二行 trailer。
 
-**不必**为合入前已存在的历史提交补签或强制 rebase。只要求规则落地之后**新的**贡献提交同时带上这两行。PR 上的 [DCO](.github/workflows/dco.yml) 检查会核对本次 PR 内的提交。
+**不必**为合入前已存在的历史提交补签或强制 rebase。只要求规则落地之后**新的**贡献提交带上 Sign-off。PR 上的 [DCO](.github/workflows/dco.yml) 检查会核对本次 PR 内的提交。
 
-若漏了其中一行，可对未推送的最新提交补上：
+若漏签，可对未推送的最新提交：
 
 ```bash
-git commit --amend -s --trailer "Relicensed-by: $(git config user.name) <$(git config user.email)>" --no-edit
+git commit --amend -s --no-edit
 ```
 
-多条未推送提交可用交互式 rebase，给每条补上两行（不要改已推到共享分支且他人已基于其上的历史）。
+多条未推送提交可用交互式 rebase，对每条加 `-s`（不要改已推到共享分支且他人已基于其上的历史）。
 
 ## 分支与 PR
 
