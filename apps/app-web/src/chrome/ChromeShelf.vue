@@ -24,6 +24,7 @@ import {
   onAnimationChange,
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
+import { onSymmetryChange, symmetrySnapshot, toggleSymmetry } from "../canvas/symmetry-state";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -41,7 +42,8 @@ type ChromeItemId =
   | "shape"
   | "selection"
   | "view"
-  | "animation";
+  | "animation"
+  | "symmetry";
 
 type ChromeKind = "widget" | "tool";
 
@@ -69,10 +71,11 @@ const ITEMS: ChromeItem[] = [
   { id: "color", label: "调色", icon: "palette", kind: "widget" },
   { id: "layers", label: "图层", icon: "layers", kind: "widget" },
   { id: "animation", label: "动画", icon: "animation", kind: "widget" },
+  { id: "symmetry", label: "轴对称", icon: "symmetry", kind: "widget" },
 ];
 
 const DEFAULT_ORDER: ChromeItemId[] = ITEMS.map((item) => item.id);
-const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation"];
+const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation", "symmetry"];
 
 /** True when this id cannot be placed inside the shelf menu. */
 function isNonShelvable(id: ChromeItemId): boolean {
@@ -106,6 +109,7 @@ function sanitize(raw: unknown): LayoutState {
     const rest = order.filter((id) => !NON_SHELVABLE.has(id));
     order.splice(0, order.length, "brush", "eraser", ...rest);
   }
+  const symmetryIsNew = !savedOrder.includes("symmetry");
   for (const id of DEFAULT_ORDER) {
     if (!order.includes(id)) order.push(id);
   }
@@ -118,6 +122,8 @@ function sanitize(raw: unknown): LayoutState {
   }
   // Older layouts never listed 动画. Put that new button in the shelf.
   if (animationIsNew && !shelved.includes("animation")) shelved.push("animation");
+  // Older layouts never listed 轴对称. Put that new button in the shelf.
+  if (symmetryIsNew && !shelved.includes("symmetry")) shelved.push("symmetry");
   return { order, shelved };
 }
 
@@ -160,7 +166,9 @@ function dropPos(id: ChromeItemId): "before" | "after" | null {
 
 const animationOn = ref(Boolean(animationSnapshot()?.animation));
 const frameStripOn = ref(animationFrameStripVisible());
+const symmetryOn = ref(symmetrySnapshot().enabled);
 let stopAnimationListen: (() => void) | null = null;
+let stopSymmetryListen: (() => void) | null = null;
 
 /** The animation button is only useful after the painting has a timeline. */
 function itemAvailable(id: ChromeItemId): boolean {
@@ -211,6 +219,7 @@ function shelvedButtonHtml(item: ChromeItem): string {
 /** Highlights the tool button that owns the active entry. */
 function isItemActive(item: ChromeItem): boolean {
   if (item.id === "animation") return frameStripOn.value;
+  if (item.id === "symmetry") return symmetryOn.value;
   if (item.kind !== "tool") return false;
   const group = findGroup(item.id);
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
@@ -221,7 +230,9 @@ function isItemActive(item: ChromeItem): boolean {
  * Animation and layers stay highlighted inside the shelf, but they do not light the shelf button.
  */
 const shelfHoldsActive = computed(() =>
-  shelfItems.value.some((id) => id !== "animation" && id !== "layers" && isItemActive(itemOf(id))),
+  shelfItems.value.some(
+    (id) => id !== "animation" && id !== "layers" && id !== "symmetry" && isItemActive(itemOf(id)),
+  ),
 );
 
 /** True when a second tap opens the tool-rail flyout (multi-entry groups). */
@@ -273,6 +284,7 @@ function activate(item: ChromeItem, event: MouseEvent): void {
     else if (item.id === "color") props.bridge.actions.chrome?.openColor();
     else if (item.id === "layers") props.bridge.actions.chrome?.openLayers();
     else if (item.id === "animation") setAnimationFrameStripVisible(!animationFrameStripVisible());
+    else if (item.id === "symmetry") toggleSymmetry();
     return;
   }
   const group = findGroup(item.id);
@@ -443,10 +455,14 @@ onMounted(() => {
     animationOn.value = Boolean(animationSnapshot()?.animation);
     frameStripOn.value = animationFrameStripVisible();
   });
+  stopSymmetryListen = onSymmetryChange((next) => {
+    symmetryOn.value = next.enabled;
+  });
 });
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointerDown, true);
   stopAnimationListen?.();
+  stopSymmetryListen?.();
   cleanupTouchDrag();
 });
 

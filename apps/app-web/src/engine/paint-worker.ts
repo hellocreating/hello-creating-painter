@@ -24,6 +24,7 @@ import init, {
   core_selection_outline,
   core_set_brush,
   core_set_feel,
+  core_set_symmetry,
   core_set_tolerance,
   core_set_sample_all_layers,
   core_set_selection_mode,
@@ -139,6 +140,7 @@ export type WorkerRequest =
       endTaper: number;
     }
   | { id: number; op: "setTolerance"; value: number }
+  | { id: number; op: "setSymmetry"; json: string }
   | { id: number; op: "setSampleAllLayers"; allLayers: boolean }
   | { id: number; op: "setSelectionMode"; mode: number }
   | { id: number; op: "history"; delta: number }
@@ -339,6 +341,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         };
       case "setTolerance":
         return { id: msg.id, ok: true, result: core_set_tolerance(msg.value) };
+      case "setSymmetry":
+        return { id: msg.id, ok: true, result: core_set_symmetry(msg.json) };
       case "setSampleAllLayers":
         return { id: msg.id, ok: true, result: core_set_sample_all_layers(msg.allLayers) };
       case "historyState":

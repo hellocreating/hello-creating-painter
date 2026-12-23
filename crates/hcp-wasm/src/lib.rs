@@ -320,6 +320,18 @@ mod bind {
         true
     }
 
+    /// Applies session symmetry from a JSON object. Centre is normalized 0..1.
+    #[wasm_bindgen]
+    pub fn core_set_symmetry(json: &str) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_symmetry_json(json)
+    }
+
     /// Sets the shared fill and magic-wand tolerance (clamped to 1..=255).
     #[wasm_bindgen]
     pub fn core_set_tolerance(value: u8) -> bool {

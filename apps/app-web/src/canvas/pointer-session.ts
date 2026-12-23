@@ -123,6 +123,12 @@ export type CanvasPointerDeps = {
   filterCenterActive?(): boolean;
   /** Writes a dragged center in document 0..1 coordinates. */
   moveFilterCenter?(x: number, y: number): void;
+  /** True when a symmetry handle owns this press, so the stroke must not start. */
+  symmetryBeginDrag?(sample: PointerSample): boolean;
+  /** Moves the active symmetry handle. */
+  symmetryDrag?(sample: PointerSample): void;
+  /** Ends a symmetry handle drag. */
+  symmetryEndDrag?(): void;
 };
 
 export type CanvasPointerHandle = {
@@ -236,6 +242,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let sizeDragSpentId: number | null = null;
   /** Pointer currently dragging a filter center, or null. */
   let filterCenterPointer: number | null = null;
+  /** Pointer currently dragging a symmetry handle. */
+  let symmetryDragId: number | null = null;
   /**
    * Ring buffer of recent numeric samples to dedupe `pointerrawupdate` vs `pointermove`
    * without allocating per-sample strings at 120–240 Hz.
@@ -866,6 +874,14 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
 
+    // Edit-mode handles move the axis. A miss still paints, so the dashed line is not a dead zone.
+    if (deps.symmetryBeginDrag?.(downSample)) {
+      event.preventDefault();
+      capturePointer(event.currentTarget, event.pointerId);
+      symmetryDragId = event.pointerId;
+      return;
+    }
+
     // Tablets (esp. iPadOS) cancel the pointer for scroll/zoom unless the down
     // is marked handled — touch-action alone is not always enough with capture.
     event.preventDefault();
@@ -910,6 +926,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
 
   /** Pans the view or grows the zoom rectangle. Returns true when the event was used. */
   function onViewDrag(event: PointerEvent): boolean {
+    if (symmetryDragId === event.pointerId) {
+      deps.symmetryDrag?.(sampleFromEvent(event));
+      return true;
+    }
     if (sizeDrag && sizeDrag.pointerId === event.pointerId) {
       if (!event.shiftKey) {
         endSizeDrag(true);
@@ -1091,6 +1111,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   /** Ends the active stroke, pan, zoom-tool drag, or Shift size gesture. */
   function onPointerUp(event: PointerEvent): void {
     clearPaintDodge();
+    if (symmetryDragId === event.pointerId) {
+      deps.symmetryDrag?.(sampleFromEvent(event));
+      deps.symmetryEndDrag?.();
+      symmetryDragId = null;
+      return;
+    }
     if (sizeDrag && sizeDrag.pointerId === event.pointerId) {
       endSizeDrag(false);
       sizeDragSpentId = null;
