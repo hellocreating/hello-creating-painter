@@ -6,6 +6,10 @@ SPDX-License-Identifier: MPL-2.0
 
 # 贡献指南
 
+> **在提交里加上 `Signed-off-by`，表示两件事：同意 DCO，并且接受换证授权。**
+>
+> 人们熟悉的这一行原本只表示同意 Developer Certificate of Origin。在本仓库里，加上 `Signed-off-by` 同时表示同意 [`DCO`](DCO)，并且接受 [`RELICENSE.md`](RELICENSE.md) 中的换证授权（relicense grant）。只需要这一行，不需要第二个 trailer。换证授权不转让版权。
+
 感谢参与 Hello Creating! Painter（HCP）。
 
 ## 许可证
@@ -15,7 +19,7 @@ SPDX-License-Identifier: MPL-2.0
 
 ## Developer Certificate of Origin（DCO）
 
-本仓库采用 [Developer Certificate of Origin 1.1](DCO)，**不是** CLA。
+本仓库采用 [Developer Certificate of Origin 1.1](DCO)。DCO 继续有效。另外还有一份单独的 [换证授权](RELICENSE.md)（relicense grant）：它只授予换证权利，不转让版权，也不是完整的 CLA。
 
 每条提交的说明里必须有一行：
 
@@ -29,9 +33,9 @@ Signed-off-by: Your Name <you@example.com>
 git commit -s
 ```
 
-`-s` 会按 `user.name` / `user.email` 自动加上 Sign-off。提交即表示你同意 [`DCO`](DCO) 中的声明。
+`-s` 会按 `user.name` / `user.email` 自动加上 Sign-off。这一行 `Signed-off-by` 同时表示你同意 [`DCO`](DCO) 中的声明，以及 [`RELICENSE.md`](RELICENSE.md) 中的换证授权。不需要第二行 trailer。
 
-**不必**为合入前已存在的历史提交补签或强制 rebase。只要求**新的**贡献提交带上 Sign-off。PR 上的 [DCO](.github/workflows/dco.yml) 检查会核对本次 PR 内的提交。
+**不必**为合入前已存在的历史提交补签或强制 rebase。只要求规则落地之后**新的**贡献提交带上 Sign-off。PR 上的 [DCO](.github/workflows/dco.yml) 检查会核对本次 PR 内的提交。
 
 若漏签，可对未推送的最新提交：
 
