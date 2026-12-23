@@ -64,6 +64,11 @@ function syncFromProps(): void {
   state.gradientEnd = next.gradientEnd;
   state.centerX = next.centerX;
   state.centerY = next.centerY;
+  state.toneBands = {
+    shadows: { ...next.toneBands.shadows },
+    midtones: { ...next.toneBands.midtones },
+    highlights: { ...next.toneBands.highlights },
+  };
 }
 
 watch(
@@ -89,7 +94,23 @@ function emitChange(): void {
     gradientEnd: state.gradientEnd,
     centerX: state.centerX,
     centerY: state.centerY,
+    toneBands: {
+      shadows: { ...state.toneBands.shadows },
+      midtones: { ...state.toneBands.midtones },
+      highlights: { ...state.toneBands.highlights },
+    },
   });
+}
+
+/** Writes the visible red/green/blue sliders into the active color-balance tone. */
+function rememberToneBand(): void {
+  if (props.filterId !== "colorBalance") return;
+  const tone = state.choices.tone === "shadows" || state.choices.tone === "highlights" ? state.choices.tone : "midtones";
+  state.toneBands[tone] = {
+    red: state.numbers.red ?? 0,
+    green: state.numbers.green ?? 0,
+    blue: state.numbers.blue ?? 0,
+  };
 }
 
 /** Clamps a typed or dragged number into the catalog range. */
@@ -106,6 +127,7 @@ function onSlide(key: string, event: Event): void {
   const input = event.target;
   if (!(input instanceof HTMLInputElement)) return;
   state.numbers[key] = clampNumber(key, Number(input.value));
+  rememberToneBand();
   emitChange();
 }
 
@@ -115,11 +137,22 @@ function onNumericCommit(key: string, event: Event): void {
   if (!(input instanceof HTMLInputElement)) return;
   state.numbers[key] = clampNumber(key, Number(input.value));
   input.value = String(state.numbers[key]);
+  rememberToneBand();
   emitChange();
 }
 
-/** Choice buttons write one catalog option. */
+/** Choice buttons write one catalog option. Color-balance tones swap the stored RGB. */
 function onChoice(key: string, value: string): void {
+  if (key === "tone" && props.filterId === "colorBalance") {
+    rememberToneBand();
+    state.choices[key] = value;
+    const tone = value === "shadows" || value === "highlights" ? value : "midtones";
+    state.numbers.red = state.toneBands[tone].red;
+    state.numbers.green = state.toneBands[tone].green;
+    state.numbers.blue = state.toneBands[tone].blue;
+    emitChange();
+    return;
+  }
   state.choices[key] = value;
   emitChange();
 }
@@ -197,14 +230,6 @@ function onPreview(): void {
 const pendingNote = computed(() => {
   if (props.filterId === "lumaToAlpha") {
     return "锁定透明时可以预览，确认不可用，也不会改 alpha。";
-  }
-  if (!entry.value.pixelReady) return "本版尚未写入像素。参数可以改，确认不会提交假的效果。";
-  if (props.filterId === "hsl") return "对比度的像素改动还没接上。对比度不是 0 时确认不可用。";
-  if (props.filterId === "colorBalance") {
-    return "本版只预览中间调的红绿蓝。阴影、高光或关闭保留明度时确认不可用。";
-  }
-  if (props.filterId === "gaussianBlur") {
-    return "本版高斯模糊只接到 0 到 40 的整数半径。超出或带小数时确认不可用。";
   }
   return "";
 });

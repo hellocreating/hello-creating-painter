@@ -71,6 +71,8 @@ export type FilterControl =
 
 export type CurvePoint = { x: number; y: number };
 
+export type ToneBand = { red: number; green: number; blue: number };
+
 export type FilterParamState = {
   numbers: Record<string, number>;
   flags: Record<string, boolean>;
@@ -81,6 +83,8 @@ export type FilterParamState = {
   gradientEnd: string;
   centerX: number;
   centerY: number;
+  /** Color-balance shifts kept per tone so switching bands does not drop earlier edits. */
+  toneBands: Record<"shadows" | "midtones" | "highlights", ToneBand>;
 };
 
 export type FilterCatalogEntry = {
@@ -131,11 +135,11 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
       { kind: "toggle", key: "preserveLuma", label: "保留明度", defaultValue: true },
     ],
   },
-  { id: "curves", label: "曲线", pixelReady: false, controls: [{ kind: "curves" }] },
+  { id: "curves", label: "曲线", pixelReady: true, controls: [{ kind: "curves" }] },
   {
     id: "gradientMap",
     label: "渐变映射",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "gradient" },
       { kind: "number", key: "strength", label: "强度", min: 0, max: 100, step: 1, defaultValue: 100 },
@@ -152,7 +156,7 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
   {
     id: "motionBlur",
     label: "动感模糊",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "angle", label: "角度", min: -180, max: 180, step: 1, defaultValue: 0 },
       { kind: "number", key: "distance", label: "距离", min: 0, max: 999, step: 1, defaultValue: 0 },
@@ -161,7 +165,7 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
   {
     id: "perspectiveBlur",
     label: "透视模糊",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "amount", label: "模糊度", min: 0, max: 100, step: 1, defaultValue: 0 },
       { kind: "number", key: "centerRadius", label: "中心半径", min: 0, max: 100, step: 1, defaultValue: 0 },
@@ -171,7 +175,7 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
   {
     id: "gridLine",
     label: "网格/线稿",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       {
         kind: "choice",
@@ -192,7 +196,7 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
   {
     id: "noise",
     label: "杂色",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "amount", label: "数量", min: 0, max: 100, step: 1, defaultValue: 0 },
       { kind: "toggle", key: "color", label: "彩色", defaultValue: false },
@@ -201,7 +205,7 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
   {
     id: "grain",
     label: "颗粒",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "strength", label: "强度", min: 0, max: 100, step: 1, defaultValue: 0 },
       { kind: "toggle", key: "color", label: "彩色", defaultValue: false },
@@ -210,16 +214,16 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
   {
     id: "sharpen",
     label: "锐化",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "amount", label: "锐化度", min: 0, max: 500, step: 1, defaultValue: 0 },
     ],
   },
-  { id: "invert", label: "反相", pixelReady: false, controls: [] },
+  { id: "invert", label: "反相", pixelReady: true, controls: [] },
   {
     id: "chromatic",
     label: "色散",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "strength", label: "强度", min: 0, max: 100, step: 1, defaultValue: 0 },
       { kind: "center", label: "中心" },
@@ -228,16 +232,16 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
   {
     id: "findEdges",
     label: "查找边缘",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "strength", label: "强度", min: 0, max: 100, step: 1, defaultValue: 100 },
     ],
   },
-  { id: "lumaToAlpha", label: "亮度转透明度", pixelReady: false, controls: [] },
+  { id: "lumaToAlpha", label: "亮度转透明度", pixelReady: true, controls: [] },
   {
     id: "glow",
     label: "发光",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "amount", label: "发光度", min: 0, max: 100, step: 1, defaultValue: 0 },
       { kind: "number", key: "spread", label: "扩散度", min: 0, max: 250, step: 1, defaultValue: 0 },
@@ -246,7 +250,7 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
   {
     id: "halftone",
     label: "半色调",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "size", label: "大小", min: 3, max: 100, step: 1, defaultValue: 10 },
       {
@@ -265,25 +269,25 @@ export const FILTER_CATALOG: readonly FilterCatalogEntry[] = [
   {
     id: "mosaic",
     label: "马赛克",
-    pixelReady: false,
+    pixelReady: true,
     controls: [{ kind: "number", key: "size", label: "大小", min: 2, max: 200, step: 1, defaultValue: 2 }],
   },
   {
     id: "oilPaint",
     label: "油画",
-    pixelReady: false,
+    pixelReady: true,
     controls: [{ kind: "number", key: "strength", label: "强度", min: 0, max: 10, step: 1, defaultValue: 0 }],
   },
   {
     id: "emboss",
     label: "浮雕",
-    pixelReady: false,
+    pixelReady: true,
     controls: [{ kind: "number", key: "strength", label: "强度", min: 0, max: 100, step: 1, defaultValue: 0 }],
   },
   {
     id: "glitch",
     label: "错位故障",
-    pixelReady: false,
+    pixelReady: true,
     controls: [
       { kind: "number", key: "height", label: "高度", min: 1, max: 64, step: 1, defaultValue: 1 },
       { kind: "number", key: "strength", label: "强度", min: 0, max: 100, step: 1, defaultValue: 0 },
@@ -325,7 +329,17 @@ export function defaultParamState(id: FilterId): FilterParamState {
     gradientEnd: "#ffffff",
     centerX: 0.5,
     centerY: 0.5,
+    toneBands: {
+      shadows: { red: 0, green: 0, blue: 0 },
+      midtones: { red: 0, green: 0, blue: 0 },
+      highlights: { red: 0, green: 0, blue: 0 },
+    },
   };
+}
+
+/** Curve points as the `[x, y]` pairs the document engine reads. */
+function curvePairs(points: CurvePoint[]): [number, number][] {
+  return points.map((point) => [point.x, point.y]);
 }
 
 /** True when this filter exposes a canvas center the session may drag. */
@@ -333,13 +347,9 @@ export function filterHasCenter(id: FilterId): boolean {
   return filterEntry(id).controls.some((control) => control.kind === "center");
 }
 
-/** Largest integer blur radius the current document engine applies without clamping. */
-export const GAUSSIAN_ENGINE_RADIUS_MAX = 40;
-
 /**
- * Builds a live preview payload for filters this build can already apply.
- * Contrast, tone ranges, preserve-luma, and blur radii the engine would clamp
- * or round stay UI-only until pixel work lands.
+ * Builds the live preview payload for one catalog filter.
+ * Every listed filter now has a document kernel, so this returns null only for an unknown id.
  */
 export function payloadForFilter(id: FilterId, state: FilterParamState): LayerFilterPayload | null {
   if (id === "hsl") {
@@ -348,37 +358,124 @@ export function payloadForFilter(id: FilterId, state: FilterParamState): LayerFi
       hue: state.numbers.hue ?? 0,
       saturation: state.numbers.saturation ?? 0,
       lightness: state.numbers.lightness ?? 0,
+      contrast: state.numbers.contrast ?? 0,
     };
   }
   if (id === "colorBalance") {
-    if ((state.choices.tone ?? "midtones") !== "midtones") return null;
+    const tone = state.choices.tone === "shadows" || state.choices.tone === "highlights" ? state.choices.tone : "midtones";
+    const bands = {
+      ...state.toneBands,
+      [tone]: {
+        red: state.numbers.red ?? state.toneBands[tone].red,
+        green: state.numbers.green ?? state.toneBands[tone].green,
+        blue: state.numbers.blue ?? state.toneBands[tone].blue,
+      },
+    };
     return {
       filter: "colorBalance",
-      red: state.numbers.red ?? 0,
-      green: state.numbers.green ?? 0,
-      blue: state.numbers.blue ?? 0,
+      shadowRed: bands.shadows.red,
+      shadowGreen: bands.shadows.green,
+      shadowBlue: bands.shadows.blue,
+      midRed: bands.midtones.red,
+      midGreen: bands.midtones.green,
+      midBlue: bands.midtones.blue,
+      highRed: bands.highlights.red,
+      highGreen: bands.highlights.green,
+      highBlue: bands.highlights.blue,
+      preserveLuma: state.flags.preserveLuma !== false,
     };
   }
   if (id === "gaussianBlur") {
-    const radius = state.numbers.radius ?? 0;
-    if (!Number.isInteger(radius) || radius < 0 || radius > GAUSSIAN_ENGINE_RADIUS_MAX) return null;
-    return { filter: "blur", radius };
+    return { filter: "blur", radius: state.numbers.radius ?? 0 };
+  }
+  if (id === "curves") {
+    return {
+      filter: "curves",
+      rgb: curvePairs(state.curves.rgb),
+      red: curvePairs(state.curves.red),
+      green: curvePairs(state.curves.green),
+      blue: curvePairs(state.curves.blue),
+    };
+  }
+  if (id === "gradientMap") {
+    return {
+      filter: "gradientMap",
+      start: state.gradientStart,
+      end: state.gradientEnd,
+      strength: state.numbers.strength ?? 100,
+    };
+  }
+  if (id === "motionBlur") {
+    return {
+      filter: "motionBlur",
+      angle: state.numbers.angle ?? 0,
+      distance: state.numbers.distance ?? 0,
+    };
+  }
+  if (id === "perspectiveBlur") {
+    return {
+      filter: "perspectiveBlur",
+      amount: state.numbers.amount ?? 0,
+      centerRadius: state.numbers.centerRadius ?? 0,
+      centerX: state.centerX,
+      centerY: state.centerY,
+    };
+  }
+  if (id === "gridLine") {
+    return {
+      filter: "gridLine",
+      mode: state.choices.mode ?? "line",
+      width: state.numbers.width ?? 1,
+      spacing: state.numbers.spacing ?? 32,
+      hideGrid: state.flags.hideGrid === true,
+      mono: state.flags.mono !== false,
+    };
+  }
+  if (id === "noise") {
+    return { filter: "noise", amount: state.numbers.amount ?? 0, color: state.flags.color === true };
+  }
+  if (id === "grain") {
+    return { filter: "grain", strength: state.numbers.strength ?? 0, color: state.flags.color === true };
+  }
+  if (id === "sharpen") return { filter: "sharpen", amount: state.numbers.amount ?? 0 };
+  if (id === "invert") return { filter: "invert" };
+  if (id === "chromatic") {
+    return {
+      filter: "chromatic",
+      strength: state.numbers.strength ?? 0,
+      centerX: state.centerX,
+      centerY: state.centerY,
+    };
+  }
+  if (id === "findEdges") return { filter: "findEdges", strength: state.numbers.strength ?? 100 };
+  if (id === "lumaToAlpha") return { filter: "lumaToAlpha" };
+  if (id === "glow") {
+    return { filter: "glow", amount: state.numbers.amount ?? 0, spread: state.numbers.spread ?? 0 };
+  }
+  if (id === "halftone") {
+    return { filter: "halftone", size: state.numbers.size ?? 10, effect: state.choices.effect ?? "mono" };
+  }
+  if (id === "mosaic") return { filter: "mosaic", size: state.numbers.size ?? 2 };
+  if (id === "oilPaint") return { filter: "oilPaint", strength: state.numbers.strength ?? 0 };
+  if (id === "emboss") return { filter: "emboss", strength: state.numbers.strength ?? 0 };
+  if (id === "glitch") {
+    return {
+      filter: "glitch",
+      height: state.numbers.height ?? 1,
+      strength: state.numbers.strength ?? 0,
+      colorShift: state.numbers.colorShift ?? 0,
+    };
   }
   return null;
 }
 
-/** Confirm may write pixels only when the engine can honor the current controls. */
+/** Confirm writes pixels when the session is open. Locked luma-to-alpha stays preview-only. */
 export function filterConfirmAllowed(
   id: FilterId,
-  state: FilterParamState,
+  _state: FilterParamState,
   options: { sessionOpen: boolean; alphaLock: boolean },
 ): boolean {
   if (!options.sessionOpen) return false;
   if (id === "lumaToAlpha" && options.alphaLock) return false;
-  if (id === "hsl") return (state.numbers.contrast ?? 0) === 0;
-  if (id === "colorBalance") {
-    return (state.choices.tone ?? "midtones") === "midtones" && state.flags.preserveLuma !== false;
-  }
-  if (id === "gaussianBlur") return payloadForFilter(id, state) !== null;
-  return false;
+  return payloadForFilter(id, _state) !== null;
 }

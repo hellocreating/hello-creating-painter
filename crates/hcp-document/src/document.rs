@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::blend::{blend_pixel, BlendMode};
-use crate::filters::{apply_filter, FilterOp};
+use crate::filters::{apply_filter, filter_rewrites_alpha, FilterOp};
 use crate::outline::mask_outline;
 use crate::selection::{combine_masks, SelectionMode};
 use crate::undo_tiles::{SparseA8Patch, SparseRgbaPatch, HOT_UNDO_WINDOW};
@@ -138,6 +138,8 @@ pub(crate) struct FilterPreview {
     pub(crate) pixels: Arc<Vec<u8>>,
     /// Hold preview restored if the filter is cancelled after creating a blank cel.
     pub(crate) created_cel: bool,
+    /// Last previewed op, used to refuse an alpha rewrite on a locked layer.
+    pub(crate) last_op: Option<FilterOp>,
 }
 
 pub(crate) struct StrokeBase {
@@ -1020,6 +1022,7 @@ impl Document {
             index,
             pixels: if created_cel { hold } else { Arc::clone(&self.layers[index].pixels) },
             created_cel,
+            last_op: None,
         });
         true
     }
@@ -1041,15 +1044,29 @@ impl Document {
             Arc::make_mut(&mut layer.pixels).as_mut_slice(),
             self.width,
             self.height,
-            op,
+            op.clone(),
             sel,
             alpha_lock,
         );
+        if let Some(preview) = self.filter_preview.as_mut() {
+            preview.last_op = Some(op);
+        }
         true
     }
 
     /// Commits the current filter preview as a single pixel undo step.
+    ///
+    /// Brightness-to-alpha on a transparency-locked layer previews, but this
+    /// returns false and leaves the session open so the locked alpha is not kept.
     pub fn commit_filter_preview(&mut self, label: &str) -> bool {
+        let Some(preview) = self.filter_preview.as_ref() else {
+            return false;
+        };
+        if let Some(layer) = self.layers.get(preview.index) {
+            if layer.alpha_lock && preview.last_op.as_ref().is_some_and(filter_rewrites_alpha) {
+                return false;
+            }
+        }
         let Some(preview) = self.filter_preview.take() else {
             return false;
         };
@@ -3187,6 +3204,7 @@ mod tests {
             hue: 120.0,
             saturation: 0.0,
             lightness: 0.0,
+            contrast: 0.0,
         }));
         assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
         assert!(document.cancel_filter_preview());
@@ -3197,6 +3215,7 @@ mod tests {
             hue: 120.0,
             saturation: 0.0,
             lightness: 0.0,
+            contrast: 0.0,
         }));
         assert!(document.commit_filter_preview("HSL 调整"));
         assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
@@ -3209,6 +3228,7 @@ mod tests {
             hue: 120.0,
             saturation: 0.0,
             lightness: 0.0,
+            contrast: 0.0,
         }));
         assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
         assert!(document.show_filter_original());
@@ -3217,9 +3237,24 @@ mod tests {
             hue: 120.0,
             saturation: 0.0,
             lightness: 0.0,
+            contrast: 0.0,
         }));
         assert!(document.cancel_filter_preview());
         assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
+    }
+
+    #[test]
+    fn luma_to_alpha_previews_on_alpha_lock_but_does_not_commit() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        document.poke(&id, 0, 0, [0, 0, 0, 255]);
+        assert!(document.set_alpha_lock(&id, true));
+        assert!(document.begin_filter_preview(&id));
+        assert!(document.update_filter_preview(FilterOp::LumaToAlpha));
+        assert_eq!(document.layer_pixel(&id, 0, 0).unwrap()[3], 0);
+        assert!(!document.commit_filter_preview("亮度转透明度"));
+        assert!(document.cancel_filter_preview());
+        assert_eq!(document.layer_pixel(&id, 0, 0), Some([0, 0, 0, 255]));
     }
 
     #[test]

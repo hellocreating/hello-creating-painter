@@ -21,7 +21,7 @@ mod view;
 
 pub use blend::BlendMode;
 pub use document::{AnimationState, Composite, Document, ImportedLayer, LayerKind, LayerView, UndoKind};
-pub use filters::{EdgeMode, FilterOp};
+pub use filters::{EdgeMode, FilterOp, GridLineMode, HalftoneEffect, ToneShift};
 pub use outline::mask_outline;
 pub use persist::PERSIST_UNDO_CAP;
 pub use selection::SelectionMode;

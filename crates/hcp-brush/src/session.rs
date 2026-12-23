@@ -14,7 +14,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use hcp_document::{Document, EdgeMode, FilterOp, LayerView, SelectionMode};
+use hcp_document::{
+    Document, EdgeMode, FilterOp, GridLineMode, HalftoneEffect, LayerView, SelectionMode, ToneShift,
+};
 use hokusai::{Brush, BrushState, TiledSurface};
 use serde_json::{json, Value};
 
@@ -2357,22 +2359,93 @@ fn parse_rgba_field(value: Option<&Value>) -> [u8; 4] {
     ]
 }
 
+/// Reads one numeric filter field, or `fallback` when the key is missing.
+fn filter_f32(command: &Value, key: &str, fallback: f32) -> f32 {
+    command.get(key).and_then(Value::as_f64).unwrap_or(f64::from(fallback)) as f32
+}
+
+/// Reads one unsigned filter field, or `fallback` when the key is missing.
+fn filter_u32(command: &Value, key: &str, fallback: u32) -> u32 {
+    command
+        .get(key)
+        .and_then(Value::as_u64)
+        .map(|value| value as u32)
+        .unwrap_or(fallback)
+}
+
+/// Reads one boolean filter field, or `fallback` when the key is missing.
+fn filter_bool(command: &Value, key: &str, fallback: bool) -> bool {
+    command.get(key).and_then(Value::as_bool).unwrap_or(fallback)
+}
+
+/// Reads one color-balance band from three channel keys.
+fn filter_tone(command: &Value, red: &str, green: &str, blue: &str) -> ToneShift {
+    ToneShift {
+        red: filter_f32(command, red, 0.0),
+        green: filter_f32(command, green, 0.0),
+        blue: filter_f32(command, blue, 0.0),
+    }
+}
+
+/// Reads curve points as `[x, y]` pairs. Missing or short curves stay identity.
+fn filter_curve(command: &Value, key: &str) -> Vec<(u8, u8)> {
+    let Some(points) = command.get(key).and_then(Value::as_array) else {
+        return vec![(0, 0), (255, 255)];
+    };
+    let mut out = Vec::new();
+    for point in points.iter().take(16) {
+        let Some(pair) = point.as_array() else {
+            continue;
+        };
+        let x = pair.first().and_then(Value::as_u64).unwrap_or(0).min(255) as u8;
+        let y = pair.get(1).and_then(Value::as_u64).unwrap_or(0).min(255) as u8;
+        out.push((x, y));
+    }
+    if out.len() < 2 {
+        vec![(0, 0), (255, 255)]
+    } else {
+        out
+    }
+}
+
+/// Parses `#rrggbb` from a filter payload. Invalid text becomes black.
+fn filter_hex(command: &Value, key: &str, fallback: [u8; 3]) -> [u8; 3] {
+    let Some(text) = command.get(key).and_then(Value::as_str) else {
+        return fallback;
+    };
+    let hex = text.strip_prefix('#').unwrap_or(text);
+    if hex.len() != 6 {
+        return fallback;
+    }
+    let parse = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    match (parse(0), parse(2), parse(4)) {
+        (Some(r), Some(g), Some(b)) => [r, g, b],
+        _ => fallback,
+    }
+}
+
 /// Reads a layer-filter payload from a `Session::layer` command.
 fn parse_filter_op(command: &Value) -> Option<FilterOp> {
     let kind = command.get("filter").and_then(Value::as_str)?;
     match kind {
         "hsl" => Some(FilterOp::Hsl {
-            hue: command.get("hue").and_then(Value::as_f64).unwrap_or(0.0) as f32,
-            saturation: command.get("saturation").and_then(Value::as_f64).unwrap_or(0.0) as f32,
-            lightness: command.get("lightness").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            hue: filter_f32(command, "hue", 0.0),
+            saturation: filter_f32(command, "saturation", 0.0),
+            lightness: filter_f32(command, "lightness", 0.0),
+            contrast: filter_f32(command, "contrast", 0.0),
         }),
         "colorBalance" => Some(FilterOp::ColorBalance {
-            red: command.get("red").and_then(Value::as_f64).unwrap_or(0.0) as f32,
-            green: command.get("green").and_then(Value::as_f64).unwrap_or(0.0) as f32,
-            blue: command.get("blue").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            shadows: filter_tone(command, "shadowRed", "shadowGreen", "shadowBlue"),
+            midtones: ToneShift {
+                red: filter_f32(command, "midRed", filter_f32(command, "red", 0.0)),
+                green: filter_f32(command, "midGreen", filter_f32(command, "green", 0.0)),
+                blue: filter_f32(command, "midBlue", filter_f32(command, "blue", 0.0)),
+            },
+            highlights: filter_tone(command, "highRed", "highGreen", "highBlue"),
+            preserve_luma: filter_bool(command, "preserveLuma", true),
         }),
         "blur" => Some(FilterOp::GaussianBlur {
-            radius: command.get("radius").and_then(Value::as_u64).unwrap_or(0) as u32,
+            radius: filter_f32(command, "radius", 0.0),
         }),
         "edge" => {
             let mode = match command.get("mode").and_then(Value::as_str).unwrap_or("watercolor") {
@@ -2381,12 +2454,90 @@ fn parse_filter_op(command: &Value) -> Option<FilterOp> {
             };
             Some(FilterOp::EdgeEffect {
                 mode,
-                width: command.get("width").and_then(Value::as_u64).unwrap_or(3) as u32,
-                strength: command.get("strength").and_then(Value::as_f64).unwrap_or(0.5) as f32,
-                hardness: command.get("hardness").and_then(Value::as_f64).unwrap_or(0.4) as f32,
+                width: filter_u32(command, "width", 3),
+                strength: filter_f32(command, "strength", 0.5),
+                hardness: filter_f32(command, "hardness", 0.4),
                 color: parse_rgba_field(command.get("color")),
             })
         }
+        "curves" => Some(FilterOp::Curves {
+            rgb: filter_curve(command, "rgb"),
+            red: filter_curve(command, "red"),
+            green: filter_curve(command, "green"),
+            blue: filter_curve(command, "blue"),
+        }),
+        "gradientMap" => Some(FilterOp::GradientMap {
+            start: filter_hex(command, "start", [0, 0, 0]),
+            end: filter_hex(command, "end", [255, 255, 255]),
+            strength: filter_f32(command, "strength", 100.0),
+        }),
+        "motionBlur" => Some(FilterOp::MotionBlur {
+            angle: filter_f32(command, "angle", 0.0),
+            distance: filter_u32(command, "distance", 0),
+        }),
+        "perspectiveBlur" => Some(FilterOp::PerspectiveBlur {
+            amount: filter_f32(command, "amount", 0.0),
+            center_radius: filter_f32(command, "centerRadius", 0.0),
+            center_x: filter_f32(command, "centerX", 0.5),
+            center_y: filter_f32(command, "centerY", 0.5),
+        }),
+        "gridLine" => Some(FilterOp::GridLine {
+            mode: match command.get("mode").and_then(Value::as_str).unwrap_or("line") {
+                "grid" => GridLineMode::Grid,
+                _ => GridLineMode::Line,
+            },
+            width: filter_u32(command, "width", 1),
+            spacing: filter_u32(command, "spacing", 32),
+            hide_grid: filter_bool(command, "hideGrid", false),
+            mono: filter_bool(command, "mono", true),
+        }),
+        "noise" => Some(FilterOp::Noise {
+            amount: filter_f32(command, "amount", 0.0),
+            color: filter_bool(command, "color", false),
+        }),
+        "grain" => Some(FilterOp::Grain {
+            strength: filter_f32(command, "strength", 0.0),
+            color: filter_bool(command, "color", false),
+        }),
+        "sharpen" => Some(FilterOp::Sharpen {
+            amount: filter_f32(command, "amount", 0.0),
+        }),
+        "invert" => Some(FilterOp::Invert),
+        "chromatic" => Some(FilterOp::Chromatic {
+            strength: filter_f32(command, "strength", 0.0),
+            center_x: filter_f32(command, "centerX", 0.5),
+            center_y: filter_f32(command, "centerY", 0.5),
+        }),
+        "findEdges" => Some(FilterOp::FindEdges {
+            strength: filter_f32(command, "strength", 100.0),
+        }),
+        "lumaToAlpha" => Some(FilterOp::LumaToAlpha),
+        "glow" => Some(FilterOp::Glow {
+            amount: filter_f32(command, "amount", 0.0),
+            spread: filter_u32(command, "spread", 0),
+        }),
+        "halftone" => Some(FilterOp::Halftone {
+            size: filter_u32(command, "size", 10),
+            effect: match command.get("effect").and_then(Value::as_str).unwrap_or("mono") {
+                "overlay" => HalftoneEffect::Overlay,
+                "cover" => HalftoneEffect::Cover,
+                _ => HalftoneEffect::Mono,
+            },
+        }),
+        "mosaic" => Some(FilterOp::Mosaic {
+            size: filter_u32(command, "size", 2),
+        }),
+        "oilPaint" => Some(FilterOp::OilPaint {
+            strength: filter_u32(command, "strength", 0),
+        }),
+        "emboss" => Some(FilterOp::Emboss {
+            strength: filter_f32(command, "strength", 0.0),
+        }),
+        "glitch" => Some(FilterOp::Glitch {
+            height: filter_u32(command, "height", 1),
+            strength: filter_f32(command, "strength", 0.0),
+            color_shift: filter_f32(command, "colorShift", 0.0),
+        }),
         _ => None,
     }
 }
