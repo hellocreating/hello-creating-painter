@@ -1056,8 +1056,8 @@ impl Document {
 
     /// Commits the current filter preview as a single pixel undo step.
     ///
-    /// Brightness-to-alpha on a transparency-locked layer previews, but this
-    /// returns false and leaves the session open so the locked alpha is not kept.
+    /// Brightness-to-alpha on a transparency-locked layer may open for preview,
+    /// but this returns false so confirm cannot write. The locked alpha stays unchanged.
     pub fn commit_filter_preview(&mut self, label: &str) -> bool {
         let Some(preview) = self.filter_preview.as_ref() else {
             return false;
@@ -3251,8 +3251,9 @@ mod tests {
         assert!(document.set_alpha_lock(&id, true));
         assert!(document.begin_filter_preview(&id));
         assert!(document.update_filter_preview(FilterOp::LumaToAlpha));
-        assert_eq!(document.layer_pixel(&id, 0, 0).unwrap()[3], 0);
+        assert_eq!(document.layer_pixel(&id, 0, 0), Some([0, 0, 0, 255]));
         assert!(!document.commit_filter_preview("亮度转透明度"));
+        assert_eq!(document.layer_pixel(&id, 0, 0), Some([0, 0, 0, 255]));
         assert!(document.cancel_filter_preview());
         assert_eq!(document.layer_pixel(&id, 0, 0), Some([0, 0, 0, 255]));
     }

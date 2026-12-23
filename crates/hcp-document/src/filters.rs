@@ -136,7 +136,6 @@ pub fn apply_filter(
     if src.len() != expected || dst.len() != expected {
         return;
     }
-    let rewrite_alpha = filter_rewrites_alpha(&op);
     match op {
         FilterOp::Hsl {
             hue,
@@ -236,9 +235,9 @@ pub fn apply_filter(
         }
     }
 
-    // Luma-to-alpha is allowed to preview a new alpha even when transparency is locked.
-    // Commit is refused separately so the locked layer never keeps that alpha.
-    if alpha_lock && !rewrite_alpha {
+    // Transparency lock keeps the original alpha for every filter, including
+    // brightness-to-alpha. That session may still open, but confirm stays unavailable.
+    if alpha_lock {
         let count = (width as usize) * (height as usize);
         for i in 0..count {
             let at = i * 4;
@@ -868,10 +867,18 @@ mod tests {
     }
 
     #[test]
-    fn luma_to_alpha_writes_alpha_even_when_transparency_is_locked() {
+    fn luma_to_alpha_keeps_alpha_when_transparency_is_locked() {
         let src = [0u8, 0, 0, 255];
         let mut dst = [0u8; 4];
         apply_filter(&src, &mut dst, 1, 1, FilterOp::LumaToAlpha, None, true);
+        assert_eq!(dst, src);
+    }
+
+    #[test]
+    fn luma_to_alpha_rewrites_alpha_when_transparency_is_unlocked() {
+        let src = [0u8, 0, 0, 255];
+        let mut dst = [0u8; 4];
+        apply_filter(&src, &mut dst, 1, 1, FilterOp::LumaToAlpha, None, false);
         assert_eq!(dst[3], 0);
     }
 
