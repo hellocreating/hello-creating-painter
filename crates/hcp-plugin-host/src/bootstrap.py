@@ -843,6 +843,17 @@ class _Ui:
         """Shows a control tree and returns the shell result."""
         return _shell({"op": "ui.dialog", "tree": tree})
 
+    def keypad(self, value=None, min=None, max=None, integer=False):
+        """Opens the host numeric pad and returns a number, or None when cancelled."""
+        payload = {"op": "ui.keypad", "integer": bool(integer)}
+        if value is not None:
+            payload["value"] = value
+        if min is not None:
+            payload["min"] = min
+        if max is not None:
+            payload["max"] = max
+        return _shell(payload).get("value")
+
     def alert(self, text, buttons=None):
         """Shows an alert."""
         return _shell({"op": "ui.alert", "text": str(text), "buttons": buttons or ["OK"]})

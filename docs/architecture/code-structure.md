@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-22 02:50 +0800  
+> **更新时间：** 2026-12-23 23:40 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -162,7 +162,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 | `color/` | 取色 / 色对 / 移动端色板 |
 | `chrome/` | 边缘滑条等壳层控件 |
 | `timelapse/` | 延时摄影导出（帧与编码） |
-| `ui/` | 通用对话框、设置、主题 |
+| `ui/` | 通用对话框、设置、主题、浮动壳数字键盘 `numeric-keypad.ts` |
 | `brush/` | mypaint/wasm 辅助类型与模块加载 |
 | `util/` | debug、下载等 |
 | `vendor/ink-ui/` | 历史 UI 样式参考残留 |

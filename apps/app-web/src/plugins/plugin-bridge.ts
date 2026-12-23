@@ -22,6 +22,7 @@ import {
 import { choosePluginFile, pluginStorageFits, readPluginFile, writePluginFile } from "./plugin-files";
 import { bindPanelEventSender, notePluginPopupAnchor, openPluginPanel, refreshPluginPanel } from "./plugin-panel";
 import { showPluginDialog } from "./plugin-ui";
+import { promptNumericKeypad } from "../ui/numeric-keypad";
 import type { PluginWorkerRequest, PluginWorkerResponse } from "./plugin-worker";
 
 type PaintRequest = (body: object) => Promise<unknown>;
@@ -296,6 +297,9 @@ async function serveShell(raw: string): Promise<string> {
     format?: string;
     tree?: unknown;
     text?: string;
+    min?: number;
+    max?: number;
+    integer?: boolean;
     sample?: Record<string, unknown>;
     width?: number;
     height?: number;
@@ -324,6 +328,15 @@ async function serveShell(raw: string): Promise<string> {
   if (op === "ui.dialog") {
     const result = await showPluginDialog(request.tree);
     return JSON.stringify({ ok: true, confirmed: result.confirmed, values: result.values });
+  }
+  if (op === "ui.keypad") {
+    const value = await promptNumericKeypad({
+      value: typeof request.value === "number" || typeof request.value === "string" ? request.value : undefined,
+      min: request.min,
+      max: request.max,
+      integer: request.integer === true,
+    });
+    return JSON.stringify({ ok: true, value });
   }
   if (op === "ui.alert" || op === "ui.confirm") {
     const result = await showPluginDialog({

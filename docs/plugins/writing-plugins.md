@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # 编写 HCP 插件
 
-> **更新时间：** 2026-12-23 00:20 +0800  
+> **更新时间：** 2026-12-23 23:40 +0800  
 > **读者：** 想给 Hello Creating! Painter 写插件的人。  
 > **完整约定：** 字段、权限和对象以 [`docs/architecture/plugin-api.md`](../architecture/plugin-api.md) 为准。本文说明插件是什么，以及怎样写出第一个能安装的包。
 
@@ -14,10 +14,10 @@ SPDX-License-Identifier: MPL-2.0
 
 插件用 [Pyawa](https://github.com/pyawa-lang/pyawa) 运行。写法接近 Python。不要假设完整的 CPython 标准库，也不要 `import` 本机模块。宿主注入 `app`，并在启用时把 `plugin` 交给你的 `activate`。
 
-当前宿主 API 是 `1.4.0`。下面这些已经能用：
+当前宿主 API 是 `1.5.0`。下面这些已经能用：
 
 - 菜单命令、左侧栏按钮、快捷键
-- 对话框、面板、提示、全屏弹窗、独立页面、按钮小弹窗
+- 对话框、面板、提示、全屏弹窗、独立页面、按钮小弹窗、数字键盘
 - 读改当前作品的图层和选区
 - 知道用户当前选中的笔刷、橡皮、图层、选区工具或其它画布操作
 - 用当前笔刷画一笔
@@ -281,6 +281,16 @@ result = app.ui.dialog({
 ```
 
 短提示用 `app.ui.notify("已经完成")`。需要用户点一下的说明用 `app.ui.alert("完成")`。
+
+手机和平板上，对话框和面板里的 `number` 框会使用宿主数字键盘。插件也可以自己打开这套键盘：
+
+```python
+count = app.ui.keypad(value=4, min=1, max=20, integer=True)
+if count is None:
+    return
+```
+
+确认后得到数字，取消得到空。先看 `app.capabilities` 里有没有 `ui.keypad`。
 
 面板要有 `ui.panel`，并且写进 `contributes.panels`。面板由一条命令打开。
 

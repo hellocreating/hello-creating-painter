@@ -8,6 +8,7 @@
  */
 
 import { openDialog } from "../ui/dialog";
+import { bindNumericKeypad } from "../ui/numeric-keypad";
 
 const CONTROLS = new Set([
   "label",
@@ -116,6 +117,11 @@ function renderControl(control: Control, parent: HTMLElement, values: Record<str
       if (control.min != null) field.min = String(control.min);
       if (control.max != null) field.max = String(control.max);
       field.value = String(control.value ?? control.min ?? 0);
+      // Number fields use the built-in pad on float chrome. Sliders stay ranges.
+      if (type === "number") {
+        field.step = "any";
+        bindNumericKeypad(field);
+      }
     } else if (type === "color") {
       field.type = "color";
       field.value = typeof control.value === "string" ? control.value : "#000000";
