@@ -13,6 +13,7 @@ import { reactive } from "vue";
 import type { SelectionMode } from "@hcp/brush-api";
 import { getToolGroups, resolveActiveEntryId, resolveGroupEntryId } from "../tools/tool-set";
 import type { LayerOps, LayerPanelCapabilities, LayerView } from "../layers/layer-types";
+import type { FilterId, FilterParamState } from "../layers/filter-catalog";
 import {
   loadMode,
   loadPopupShape,
@@ -77,6 +78,29 @@ export type BrushParamsApi = {
 export type LayerStripApi = {
   /** Closes the floating layer menu, e.g. when its drawer collapses. */
   closeDetail(): void;
+};
+
+/** Live filter picker and parameter-bar state owned by the board controller. */
+export type FilterUiState = {
+  listOpen: boolean;
+  layerId: string;
+  activeId: FilterId | null;
+  previewOn: boolean;
+  sessionOpen: boolean;
+  confirmEnabled: boolean;
+  params: FilterParamState | null;
+};
+
+/** Filter intents the Vue surfaces send back to the board controller. */
+export type FilterOps = {
+  openList(layerId: string): void;
+  closeList(): void;
+  pick(id: FilterId): Promise<void>;
+  setValues(values: FilterParamState): void;
+  setPreview(on: boolean): void;
+  openLayers(): void;
+  confirm(): void;
+  cancel(): void;
 };
 
 /** Imperative surface of the radial palette. */
@@ -180,6 +204,16 @@ export function createBoardBridge() {
     recentColors: [] as string[],
     /** Layout-edit mode: chrome buttons reorder/shelve, painting stays locked. */
     layoutEdit: false,
+    /** Filter list / parameter bar. Null fields mean no filter is being edited. */
+    filterUi: {
+      listOpen: false,
+      layerId: "",
+      activeId: null,
+      previewOn: true,
+      sessionOpen: false,
+      confirmEnabled: false,
+      params: null,
+    } as FilterUiState,
   });
 
   /**
@@ -213,6 +247,8 @@ export function createBoardBridge() {
     color: undefined as ColorOps | undefined,
     /** Chrome rail widget intents; assigned once by the controller. */
     chrome: undefined as ChromeOps | undefined,
+    /** Layer-filter list and parameter bar; assigned once by the controller. */
+    filters: undefined as FilterOps | undefined,
   });
 
   /** Vue surfaces register here so the controller can steer them. */

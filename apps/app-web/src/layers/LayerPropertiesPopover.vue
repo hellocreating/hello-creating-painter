@@ -7,11 +7,11 @@ SPDX-License-Identifier: MPL-2.0
 <script setup lang="ts">
 /**
  * Floating layer properties panel combining Sketchbook's compact 4-column action
- * grid + opacity slider + drill-down rows with Huashijie Pro's grouped blend
- * modes, 8-color tags, and live-preview Fx/adjustments, plus Procreate's
- * alpha-lock, clipping mask, reference, select-alpha, fill, and invert actions.
+ * grid + opacity slider + drill-down rows with grouped blend modes and
+ * 8-color tags, plus alpha-lock, clipping mask, reference, select-alpha,
+ * fill, invert, and a filter entry that opens the board filter list.
  */
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
   LAYER_BLEND_MODES,
   type LayerBlendGroup,
@@ -21,14 +21,12 @@ import {
 import { iconHtml } from "../icons";
 import {
   LAYER_TAG_COLORS,
-  type LayerFilterPayload,
   type LayerOps,
   type LayerPanelCapabilities,
   type LayerView,
 } from "./layer-types";
 
-type Subview = "main" | "blend" | "tag" | "fx";
-type FxTab = "hsl" | "balance" | "blur" | "edge";
+type Subview = "main" | "blend" | "tag";
 type GridActionId =
   | "duplicate"
   | "fill"
@@ -70,45 +68,16 @@ const emit = defineEmits<{
   (e: "close"): void;
   (e: "rename", host: HTMLElement): void;
   (e: "resize"): void;
+  (e: "openFilters"): void;
 }>();
 
 const panelEl = ref<HTMLElement | null>(null);
 const subview = ref<Subview>("main");
-const fxTab = ref<FxTab>("hsl");
 
 /** Live opacity percentage while the slider is dragged. */
 const opacityDraft = ref(Math.round(props.view.opacity * 100));
 let opacityDragging = false;
 let opacityPreviewRaf = 0;
-
-/** Live non-destructive filter preview state. */
-let filterActive = false;
-let filterPreviewRaf = 0;
-
-const fxHsl = reactive({ hue: 0, saturation: 0, lightness: 0 });
-const fxBalance = reactive({ red: 0, green: 0, blue: 0 });
-const fxBlur = reactive({ radius: 4 });
-const fxEdge = reactive<{
-  mode: "watercolor" | "stroke";
-  width: number;
-  strength: number;
-  hardness: number;
-  color: [number, number, number, number];
-}>({
-  mode: "watercolor",
-  width: 3,
-  strength: 55,
-  hardness: 45,
-  color: [20, 20, 20, 255],
-});
-
-const EDGE_SWATCHES: ReadonlyArray<{ label: string; rgba: [number, number, number, number]; cssVar: string }> = [
-  { label: "墨黑", rgba: [20, 20, 20, 255], cssVar: "var(--ui-ink)" },
-  { label: "纯白", rgba: [255, 255, 255, 255], cssVar: "var(--ui-paper)" },
-  { label: "红", rgba: [217, 83, 79, 255], cssVar: "var(--ui-tag-red)" },
-  { label: "蓝", rgba: [74, 104, 168, 255], cssVar: "var(--ui-tag-blue)" },
-  { label: "绿", rgba: [88, 139, 82, 255], cssVar: "var(--ui-tag-green)" },
-];
 
 const BLEND_GROUPS: ReadonlyArray<{ id: LayerBlendGroup; label: string }> = [
   { id: "normal", label: "常规" },
@@ -135,7 +104,8 @@ const currentTagMeta = computed(
 );
 
 const isGroup = computed(() => props.view.kind === "group");
-const canRunFx = computed(
+/** Paint layers that are unlocked and backed by a preview session can open the filter list. */
+const canOpenFilters = computed(
   () => !isGroup.value && !props.view.locked && Boolean(props.ops?.filterBegin),
 );
 
@@ -171,123 +141,14 @@ const gridActions = computed(() => {
   ];
 });
 
-function cancelActiveFilter(): void {
-  if (filterPreviewRaf) {
-    cancelAnimationFrame(filterPreviewRaf);
-    filterPreviewRaf = 0;
-  }
-  if (!filterActive) return;
-  filterActive = false;
-  props.ops?.filterCancel?.();
+/** Opens the board filter list for this paint layer. Pixels change only after a filter is chosen. */
+function openFilters(): void {
+  if (!canOpenFilters.value) return;
+  emit("openFilters");
 }
 
-function resetFxValues(): void {
-  fxHsl.hue = 0;
-  fxHsl.saturation = 0;
-  fxHsl.lightness = 0;
-  fxBalance.red = 0;
-  fxBalance.green = 0;
-  fxBalance.blue = 0;
-  fxBlur.radius = 4;
-  fxEdge.mode = "watercolor";
-  fxEdge.width = 3;
-  fxEdge.strength = 55;
-  fxEdge.hardness = 45;
-  fxEdge.color = [20, 20, 20, 255];
-}
-
-function currentFilterPayload(): LayerFilterPayload {
-  if (fxTab.value === "hsl") {
-    return {
-      filter: "hsl",
-      hue: fxHsl.hue,
-      saturation: fxHsl.saturation,
-      lightness: fxHsl.lightness,
-    };
-  }
-  if (fxTab.value === "balance") {
-    return {
-      filter: "colorBalance",
-      red: fxBalance.red,
-      green: fxBalance.green,
-      blue: fxBalance.blue,
-    };
-  }
-  if (fxTab.value === "blur") {
-    return { filter: "blur", radius: Math.round(fxBlur.radius) };
-  }
-  return {
-    filter: "edge",
-    mode: fxEdge.mode,
-    width: Math.round(fxEdge.width),
-    strength: fxEdge.strength / 100,
-    hardness: fxEdge.hardness / 100,
-    color: [...fxEdge.color],
-  };
-}
-
-function scheduleFilterPreview(): void {
-  if (!filterActive) return;
-  if (filterPreviewRaf) return;
-  filterPreviewRaf = requestAnimationFrame(() => {
-    filterPreviewRaf = 0;
-    if (!filterActive) return;
-    props.ops?.filterPreview?.(currentFilterPayload());
-  });
-}
-
-async function openFxSubview(): Promise<void> {
-  if (!canRunFx.value || !props.ops?.filterBegin) return;
-  resetFxValues();
-  fxTab.value = "hsl";
-  const ok = await props.ops.filterBegin(props.view.id);
-  if (!ok) return;
-  filterActive = true;
-  subview.value = "fx";
-  emit("resize");
-}
-
-function selectFxTab(tab: FxTab): void {
-  if (fxTab.value === tab) return;
-  fxTab.value = tab;
-  scheduleFilterPreview();
-  emit("resize");
-}
-
-function onFxReset(): void {
-  resetFxValues();
-  if (fxTab.value === "blur") fxBlur.radius = 0;
-  if (fxTab.value === "edge") fxEdge.strength = 0;
-  scheduleFilterPreview();
-}
-
-function onFxCancel(): void {
-  cancelActiveFilter();
-  subview.value = "main";
-  emit("resize");
-}
-
-function onFxCommit(): void {
-  if (!filterActive) return;
-  if (filterPreviewRaf) {
-    cancelAnimationFrame(filterPreviewRaf);
-    filterPreviewRaf = 0;
-    props.ops?.filterPreview?.(currentFilterPayload());
-  }
-  const labels: Record<FxTab, string> = {
-    hsl: "HSL 调整",
-    balance: "色彩平衡",
-    blur: "高斯模糊",
-    edge: fxEdge.mode === "stroke" ? "描边效果" : "水彩边缘",
-  };
-  filterActive = false;
-  props.ops?.filterCommit?.(labels[fxTab.value]);
-  subview.value = "main";
-  emit("resize");
-}
-
+/** Switches the properties panel between the main list and a drill-down page. */
 function setSubview(next: Subview): void {
-  if (subview.value === "fx" && next !== "fx") cancelActiveFilter();
   subview.value = next;
   emit("resize");
 }
@@ -394,18 +255,12 @@ function onPickTag(tag: LayerTagColor): void {
 }
 
 function handleClose(): void {
-  cancelActiveFilter();
   emit("close");
-}
-
-function isSameRgba(a: [number, number, number, number], b: [number, number, number, number]): boolean {
-  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
 }
 
 watch(
   () => props.view.id,
   () => {
-    cancelActiveFilter();
     subview.value = "main";
     opacityDraft.value = Math.round(props.view.opacity * 100);
     emit("resize");
@@ -421,10 +276,9 @@ watch(
 
 onBeforeUnmount(() => {
   if (opacityPreviewRaf) cancelAnimationFrame(opacityPreviewRaf);
-  cancelActiveFilter();
 });
 
-defineExpose({ panelEl, cancelActiveFilter });
+defineExpose({ panelEl });
 </script>
 
 <template>
@@ -625,16 +479,15 @@ defineExpose({ panelEl, cancelActiveFilter });
           v-if="!isGroup && ops?.filterBegin"
           type="button"
           class="layer-detail-row"
-          data-layer-subview-btn="fx"
-          :disabled="!canRunFx"
-          @click="openFxSubview"
+          data-layer-subview-btn="filters"
+          :disabled="!canOpenFilters"
+          @click="openFilters"
         >
           <span class="layer-detail-row-left">
             <span v-html="iconHtml('sparkles', 'layer-detail-row-icon')"></span>
-            <span>调整与效果 (Fx)</span>
+            <span>滤镜</span>
           </span>
           <span class="layer-detail-row-right">
-            <span class="layer-detail-row-val">HSL / 模糊 / 描边</span>
             <span v-html="iconHtml('chevron_right', 'layer-detail-row-arrow')"></span>
           </span>
         </button>
@@ -714,146 +567,6 @@ defineExpose({ panelEl, cancelActiveFilter });
             v-html="iconHtml('check', 'layer-sub-check-icon')"
           ></span>
         </button>
-      </div>
-    </template>
-
-    <!-- ── Live-Preview Adjustments & Fx Subview ── -->
-    <template v-else-if="subview === 'fx'">
-      <div class="layer-detail-subhead">
-        <button type="button" class="layer-detail-back" aria-label="取消并返回" @click="onFxCancel">
-          <span v-html="iconHtml('chevron_left', 'layer-detail-close-icon')"></span>
-          <span>调整与效果</span>
-        </button>
-        <button type="button" class="layer-detail-dismiss" aria-label="取消并关闭" @click="handleClose">
-          <span v-html="iconHtml('close', 'layer-detail-close-icon')"></span>
-        </button>
-      </div>
-
-      <div class="layer-fx-tabs" role="tablist">
-        <button
-          type="button"
-          class="layer-fx-tab"
-          :class="{ 'is-active': fxTab === 'hsl' }"
-          role="tab"
-          :aria-selected="fxTab === 'hsl'"
-          data-fx-tab="hsl"
-          @click="selectFxTab('hsl')"
-        >HSL</button>
-        <button
-          type="button"
-          class="layer-fx-tab"
-          :class="{ 'is-active': fxTab === 'balance' }"
-          role="tab"
-          :aria-selected="fxTab === 'balance'"
-          data-fx-tab="balance"
-          @click="selectFxTab('balance')"
-        >色彩平衡</button>
-        <button
-          type="button"
-          class="layer-fx-tab"
-          :class="{ 'is-active': fxTab === 'blur' }"
-          role="tab"
-          :aria-selected="fxTab === 'blur'"
-          data-fx-tab="blur"
-          @click="selectFxTab('blur')"
-        >模糊</button>
-        <button
-          type="button"
-          class="layer-fx-tab"
-          :class="{ 'is-active': fxTab === 'edge' }"
-          role="tab"
-          :aria-selected="fxTab === 'edge'"
-          data-fx-tab="edge"
-          @click="selectFxTab('edge')"
-        >边缘 Fx</button>
-      </div>
-
-      <div class="layer-fx-body">
-        <template v-if="fxTab === 'hsl'">
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>色相</span><span>{{ fxHsl.hue }}°</span></span>
-            <input v-model.number="fxHsl.hue" class="layer-detail-slider" type="range" min="-180" max="180" step="1" @input="scheduleFilterPreview" />
-          </label>
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>饱和度</span><span>{{ fxHsl.saturation }}%</span></span>
-            <input v-model.number="fxHsl.saturation" class="layer-detail-slider" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
-          </label>
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>明度</span><span>{{ fxHsl.lightness }}%</span></span>
-            <input v-model.number="fxHsl.lightness" class="layer-detail-slider" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
-          </label>
-        </template>
-
-        <template v-else-if="fxTab === 'balance'">
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>青 / 红</span><span>{{ fxBalance.red }}</span></span>
-            <input v-model.number="fxBalance.red" class="layer-detail-slider" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
-          </label>
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>品红 / 绿</span><span>{{ fxBalance.green }}</span></span>
-            <input v-model.number="fxBalance.green" class="layer-detail-slider" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
-          </label>
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>黄 / 蓝</span><span>{{ fxBalance.blue }}</span></span>
-            <input v-model.number="fxBalance.blue" class="layer-detail-slider" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
-          </label>
-        </template>
-
-        <template v-else-if="fxTab === 'blur'">
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>模糊半径</span><span>{{ fxBlur.radius }} px</span></span>
-            <input v-model.number="fxBlur.radius" class="layer-detail-slider" type="range" min="0" max="40" step="1" @input="scheduleFilterPreview" />
-          </label>
-        </template>
-
-        <template v-else>
-          <div class="layer-fx-mode-row">
-            <button
-              type="button"
-              class="layer-fx-mode-btn"
-              :class="{ 'is-active': fxEdge.mode === 'watercolor' }"
-              @click="fxEdge.mode = 'watercolor'; scheduleFilterPreview()"
-            >水彩边缘</button>
-            <button
-              type="button"
-              class="layer-fx-mode-btn"
-              :class="{ 'is-active': fxEdge.mode === 'stroke' }"
-              @click="fxEdge.mode = 'stroke'; scheduleFilterPreview()"
-            >描边</button>
-          </div>
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>宽度</span><span>{{ fxEdge.width }} px</span></span>
-            <input v-model.number="fxEdge.width" class="layer-detail-slider" type="range" min="1" max="20" step="1" @input="scheduleFilterPreview" />
-          </label>
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>强度</span><span>{{ fxEdge.strength }}%</span></span>
-            <input v-model.number="fxEdge.strength" class="layer-detail-slider" type="range" min="0" max="100" step="1" @input="scheduleFilterPreview" />
-          </label>
-          <label class="layer-fx-control">
-            <span class="layer-detail-opacity-top"><span>硬度</span><span>{{ fxEdge.hardness }}%</span></span>
-            <input v-model.number="fxEdge.hardness" class="layer-detail-slider" type="range" min="0" max="100" step="1" @input="scheduleFilterPreview" />
-          </label>
-          <div v-if="fxEdge.mode === 'stroke'" class="layer-fx-swatches">
-            <span class="layer-fx-swatch-label">描边色</span>
-            <button
-              v-for="swatch in EDGE_SWATCHES"
-              :key="swatch.label"
-              type="button"
-              class="layer-fx-swatch"
-              :class="{ 'is-active': isSameRgba(fxEdge.color, swatch.rgba) }"
-              :style="{ background: swatch.cssVar }"
-              :title="swatch.label"
-              :aria-label="swatch.label"
-              @click="fxEdge.color = [...swatch.rgba]; scheduleFilterPreview()"
-            ></button>
-          </div>
-        </template>
-      </div>
-
-      <div class="layer-fx-footer">
-        <button type="button" class="layer-fx-btn" @click="onFxReset">重置</button>
-        <button type="button" class="layer-fx-btn" data-fx-cancel @click="onFxCancel">取消</button>
-        <button type="button" class="layer-fx-btn is-primary" data-fx-apply @click="onFxCommit">应用</button>
       </div>
     </template>
   </div>

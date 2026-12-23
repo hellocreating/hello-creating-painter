@@ -103,6 +103,8 @@ export type LayerOps = {
   mergeSelected?(ids: string[]): void;
   filterBegin?(id: string): Promise<boolean>;
   filterPreview?(payload: LayerFilterPayload): void;
+  /** Puts the pre-filter pixels back on screen and leaves the session open. */
+  filterShowOriginal?(): void;
   filterCommit?(label: string): void;
   filterCancel?(): void;
   action(action: LayerAction): void;
