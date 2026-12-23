@@ -6,6 +6,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Hello Creating! Painter Relicense Grant 1.0
 
+**Adding a `Signed-off-by` line to a commit means both agreement to the Developer Certificate of Origin and acceptance of this relicense grant.** Only that one trailer is required. This grant does not assign copyright.
+
 By making a contribution to this project, I agree that:
 
 1. I retain copyright in my contribution. This grant does not assign copyright.

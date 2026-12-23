@@ -6,6 +6,10 @@ SPDX-License-Identifier: MPL-2.0
 
 # 贡献指南
 
+> **在提交里加上 `Signed-off-by`，表示两件事：同意 DCO，并且接受换证授权。**
+>
+> 人们熟悉的这一行原本只表示同意 Developer Certificate of Origin。在本仓库里，加上 `Signed-off-by` 同时表示同意 [`DCO`](DCO)，并且接受 [`RELICENSE.md`](RELICENSE.md) 中的换证授权（relicense grant）。只需要这一行，不需要第二个 trailer。换证授权不转让版权。
+
 感谢参与 Hello Creating! Painter（HCP）。
 
 ## 许可证

@@ -44,7 +44,7 @@ PR / `main` 上会跑 [Quality](.github/workflows/quality.yml)。在 `mount*` �
 
 ## 贡献
 
-欢迎开 PR。请先读 [`CONTRIBUTING.md`](CONTRIBUTING.md)：提交须带 `Signed-off-by`（`git commit -s`）。这一行同时表示同意 [`DCO`](DCO)（Developer Certificate of Origin 1.1）和 [`RELICENSE.md`](RELICENSE.md) 中的换证授权。换证授权不转让版权。从 `main` 拉 `feature/…`，经 PR 合入。
+欢迎开 PR。**在提交里加上 `Signed-off-by`（`git commit -s`）表示两件事：同意 [`DCO`](DCO)，并且接受 [`RELICENSE.md`](RELICENSE.md) 中的换证授权。** 只需要这一行。换证授权不转让版权。细则见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。从 `main` 拉 `feature/…`，经 PR 合入。
 
 ## 许可证
 
