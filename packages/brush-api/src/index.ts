@@ -416,8 +416,10 @@ export interface BrushEngine {
 export interface WebBrushEngine extends BrushEngine {
   /** Sizes the backing store to the stage element. */
   resizeToStage(stage: HTMLElement): void;
-  /** Exports the visible composite as an image blob (PNG preferred). */
+  /** Exports the current frame as PNG. Onion skin is preview-only and is left out. */
   exportComposite(opts?: { maxWidth?: number }): Promise<Blob>;
+  /** Exports one animation frame as PNG without changing the current frame. Onion skin is left out. */
+  exportFrameAt?(frame: number): Promise<Blob>;
   /** Replaces the document with a flattened bitmap (v0 open); strokes/layers are not restored. */
   importComposite(blob: Blob): Promise<void>;
   /** Writes the open layer stack as a PSD. Absent when the engine has no document. */

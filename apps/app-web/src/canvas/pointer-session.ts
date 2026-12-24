@@ -17,6 +17,7 @@ import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
 import { sizeToT, tToSize } from "../chrome/so-bars";
 import type { CanvasViewportHandle } from "./viewport";
+import { consumePlaybackPaintSuppress } from "../animation/animation-state";
 
 /** Strokes that should fade chrome they are about to draw through. */
 const PAINT_DODGE_TOOLS = new Set<BrushTool>([
@@ -761,6 +762,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    * Paint tools wait briefly: a still hold samples colour, movement draws.
    */
   function onPointerDown(event: PointerEvent): void {
+    if (consumePlaybackPaintSuppress()) {
+      event.preventDefault();
+      return;
+    }
     if (deps.isPinching()) return;
     if (deps.quickShapeEditing?.()) return;
     if (quickPending) commitQuickShape();

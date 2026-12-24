@@ -26,7 +26,7 @@ const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
 
 /**
  * Asks which file format to download.
- * Animation documents can limit PNG and JPG to the selected frame.
+ * Animation PNG and JPG can stay on the selected frame, or export every frame as a zip.
  * Resolves with the choice, or null when the dialog is cancelled.
  */
 export function openExportFormatDialog(animation?: { frame: number }): Promise<ExportChoice | null> {
@@ -54,11 +54,18 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
   frameRow.append(frameInput, frameText);
   frameRow.hidden = !animation;
 
+  const frameHint = document.createElement("p");
+  frameHint.className = "timelapse-preview";
+  frameHint.hidden = true;
+
   /** Shows the current-frame option only for still image formats on an animation. */
   function syncFrameOption(): void {
     const still = format === "png" || format === "jpg";
     frameRow.hidden = !animation || !still;
     currentFrameOnly = Boolean(animation) && still && frameInput.checked;
+    const zipAll = Boolean(animation) && still && !frameInput.checked;
+    frameHint.hidden = !zipAll;
+    frameHint.textContent = zipAll ? "将下载包含全部帧的 zip，不含洋葱皮。" : "";
   }
 
   for (const info of FORMATS) {
@@ -83,7 +90,7 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
   frameInput.addEventListener("change", () => {
     syncFrameOption();
   });
-  body.append(row, hint, frameRow);
+  body.append(row, hint, frameRow, frameHint);
   syncFrameOption();
 
   const dialog = openDialog({

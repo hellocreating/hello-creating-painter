@@ -406,7 +406,7 @@ class StubBrushEngine implements WebBrushEngine {
     this.canvas.style.height = `${Math.max(1, Math.floor(this.height * scale))}px`;
   }
 
-  /** Exports the current canvas composite as PNG. */
+  /** Exports the current canvas composite as PNG. The stub has no onion skin. */
   exportComposite(opts?: { maxWidth?: number }): Promise<Blob> {
     const maxWidth = opts?.maxWidth;
     if (maxWidth != null && maxWidth > 0 && maxWidth < this.width) {
@@ -429,6 +429,12 @@ class StubBrushEngine implements WebBrushEngine {
         "image/png",
       );
     });
+  }
+
+  /** Still images have one frame. Other indexes are rejected. */
+  exportFrameAt(frame: number): Promise<Blob> {
+    if (frame !== 0) return Promise.reject(new Error("帧不存在"));
+    return this.exportComposite();
   }
 
   /** Opens a flattened bitmap as the new document base (clears strokes). */

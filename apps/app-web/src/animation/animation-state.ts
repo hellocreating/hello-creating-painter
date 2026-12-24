@@ -52,6 +52,8 @@ let editListener: Listener | null = null;
 let engine: AnimationEngine | null = null;
 let snapshot: AnimationSnapshot | null = null;
 let playing = false;
+/** True after a canvas press stopped playback, so that same press must not paint. */
+let suppressPaintAfterPlaybackStop = false;
 let playRaf = 0;
 let lastTick = 0;
 /** Ping-pong direction. True while the playhead moves toward the last frame. */
@@ -157,6 +159,24 @@ export function stopAnimationPlayback(): void {
   if (playRaf) cancelAnimationFrame(playRaf);
   playRaf = 0;
   emit();
+}
+
+/** Stops playback from a canvas press and marks that press so it does not paint. */
+export function stopAnimationPlaybackFromPointer(): void {
+  if (playing) suppressPaintAfterPlaybackStop = true;
+  stopAnimationPlayback();
+}
+
+/** True once for the press that stopped playback. Later presses paint normally. */
+export function consumePlaybackPaintSuppress(): boolean {
+  if (!suppressPaintAfterPlaybackStop) return false;
+  suppressPaintAfterPlaybackStop = false;
+  return true;
+}
+
+/** Drops a leftover stop-press mark after that pointer is released. */
+export function clearPlaybackPaintSuppress(): void {
+  suppressPaintAfterPlaybackStop = false;
 }
 
 /** Whether playback is running. */
