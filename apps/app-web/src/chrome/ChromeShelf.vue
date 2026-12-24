@@ -450,18 +450,33 @@ function onDragStart(id: ChromeItemId, event: DragEvent): void {
   if (event.currentTarget instanceof HTMLElement) setScaledDragImage(event, event.currentTarget);
 }
 
+/** True when float chrome is in Procreate-style horizontal top-toolbar mode. */
+function isTopToolbar(): boolean {
+  const root = document.documentElement;
+  return root.dataset.chrome === "float" && root.dataset.toolbar === "top";
+}
+
+/** True when horizontal top-toolbar items flow right-to-left. */
+function isTopRtl(): boolean {
+  return isTopToolbar() && document.documentElement.dataset.toolbarDir === "rtl";
+}
+
 /**
  * Tracks the hovered row half as the insertion point. Rail rows stack
- * vertically, the shelf grid flows horizontally; rects and client coords
- * are both visual px, so the ratio ignores the shell scale.
+ * vertically in left mode and horizontally in top mode; rects and client
+ * coords are both visual px, so the ratio ignores the shell scale.
  */
 function onRowDragOver(id: ChromeItemId, shelved: boolean, event: DragEvent): void {
   if (!editing.value || !draggingId.value) return;
   event.preventDefault();
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const after = shelved
-    ? event.clientX > rect.left + rect.width / 2
-    : event.clientY > rect.top + rect.height / 2;
+  let after: boolean;
+  if (shelved || isTopToolbar()) {
+    const pastMid = event.clientX > rect.left + rect.width / 2;
+    after = !shelved && isTopRtl() ? !pastMid : pastMid;
+  } else {
+    after = event.clientY > rect.top + rect.height / 2;
+  }
   dropTarget.value = { id, after };
 }
 
@@ -579,7 +594,13 @@ function updateTouchDropTarget(x: number, y: number): void {
       return;
     }
     const shelved = row.classList.contains("is-shelved");
-    const after = shelved ? x > rect.left + rect.width / 2 : y > rect.top + rect.height / 2;
+    let after: boolean;
+    if (shelved || isTopToolbar()) {
+      const pastMid = x > rect.left + rect.width / 2;
+      after = !shelved && isTopRtl() ? !pastMid : pastMid;
+    } else {
+      after = y > rect.top + rect.height / 2;
+    }
     dropTarget.value = { id, after };
     return;
   }

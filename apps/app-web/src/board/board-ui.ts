@@ -20,6 +20,11 @@ import {
   type PopupPickerShape,
 } from "../color/color-settings";
 import type { ColorPairSnapshot, ColorSlot } from "../color/color-pair-state";
+import {
+  loadToolbarLayout,
+  type ToolbarPlacement,
+  type TopToolbarDirection,
+} from "../chrome/toolbar-layout";
 
 const SELECTION_MODE_KEY = "hcp-selection-mode-v1";
 
@@ -121,6 +126,10 @@ export type ChromeOps = {
   openLayers(): void;
   /** Enters or leaves layout-edit mode (reorder/shelve chrome buttons). */
   setLayoutEdit(on: boolean): void;
+  /** Switches float chrome between the left rail and Procreate-style top bar. */
+  setToolbarPlacement(placement: ToolbarPlacement): void;
+  /** Switches tool flow direction inside the top toolbar (`ltr` or `rtl`). */
+  setTopToolbarDirection(dir: TopToolbarDirection): void;
 };
 
 /** Colour intents the controller fills once, shared by every Vue surface. */
@@ -144,6 +153,7 @@ export type ColorOps = {
 
 /** Builds a fresh bridge; called every time a board session opens. */
 export function createBoardBridge() {
+  const initialToolbarLayout = loadToolbarLayout();
   const ui = reactive({
     /** Entry currently driving the engine; rail and flyouts highlight it. */
     activeEntryId: resolveActiveEntryId(),
@@ -187,6 +197,10 @@ export function createBoardBridge() {
     recentColors: [] as string[],
     /** Layout-edit mode: chrome buttons reorder/shelve, painting stays locked. */
     layoutEdit: false,
+    /** Float chrome toolbar placement: `left` rail or Procreate-style `top` bar. */
+    toolbarPlacement: initialToolbarLayout.placement as ToolbarPlacement,
+    /** Tool button flow inside top toolbar mode. */
+    topToolbarDirection: initialToolbarLayout.topDirection as TopToolbarDirection,
   });
 
   /**

@@ -30,6 +30,7 @@ import {
   popupShapeLabel,
   type PopupPickerShape,
 } from "../color/color-settings";
+import type { ToolbarPlacement, TopToolbarDirection } from "../chrome/toolbar-layout";
 
 type SettingsCategory = { id: string; label: string; icon: string };
 
@@ -85,13 +86,20 @@ function closeForGalleryPick(): void {
   open.value = false;
 }
 
-/**
- * Enters layout-edit mode from the 布局 page. The board takes over with its
- * own banner and 完成 button, so the settings window closes first.
- */
+/** Enters layout-edit mode from the 布局 page. */
 function startLayoutEdit(): void {
   hide();
   props.bridge?.actions.chrome?.setLayoutEdit(true);
+}
+
+/** Switches mobile/tablet toolbar placement between left rail and top bar. */
+function setToolbarPlacement(placement: ToolbarPlacement): void {
+  props.bridge?.actions.chrome?.setToolbarPlacement(placement);
+}
+
+/** Switches tool order direction inside the top toolbar (`ltr` / `rtl`). */
+function setTopToolbarDirection(dir: TopToolbarDirection): void {
+  props.bridge?.actions.chrome?.setTopToolbarDirection(dir);
 }
 
 /** Opens the browser install dialog from the gallery 应用 page. */
@@ -170,9 +178,62 @@ onBeforeUnmount(() => {
           <div class="settings-body">
             <PressureSettings v-if="active === 'brush'" />
             <section v-else-if="active === 'layout'" class="settings-section">
+              <template v-if="bridge && !isDesktop">
+                <h3 class="settings-section-title">工具栏位置</h3>
+                <p class="settings-section-text">
+                  选择经典的左侧工具栏，或参考 Procreate 的顶部工具栏（左侧仅保留两条粗细/不透明度大滑条，撤销与重做移至左上角）。
+                </p>
+                <div class="settings-segmented" role="radiogroup" aria-label="工具栏位置">
+                  <button
+                    type="button"
+                    role="radio"
+                    class="ui-btn"
+                    :class="{ 'is-primary': bridge.ui.toolbarPlacement === 'left' }"
+                    :aria-checked="bridge.ui.toolbarPlacement === 'left'"
+                    @click="setToolbarPlacement('left')"
+                  >左侧工具栏</button>
+                  <button
+                    type="button"
+                    role="radio"
+                    class="ui-btn"
+                    :class="{ 'is-primary': bridge.ui.toolbarPlacement === 'top' }"
+                    :aria-checked="bridge.ui.toolbarPlacement === 'top'"
+                    @click="setToolbarPlacement('top')"
+                  >顶部工具栏</button>
+                </div>
+                <template v-if="bridge.ui.toolbarPlacement === 'top'">
+                  <h3 class="settings-section-title">工具排布方向</h3>
+                  <p class="settings-section-text">
+                    设置顶部工具栏中自定义工具按钮的排列方向。
+                  </p>
+                  <div class="settings-segmented" role="radiogroup" aria-label="工具排布方向">
+                    <button
+                      type="button"
+                      role="radio"
+                      class="ui-btn"
+                      :class="{ 'is-primary': bridge.ui.topToolbarDirection === 'ltr' }"
+                      :aria-checked="bridge.ui.topToolbarDirection === 'ltr'"
+                      @click="setTopToolbarDirection('ltr')"
+                    >从左往右</button>
+                    <button
+                      type="button"
+                      role="radio"
+                      class="ui-btn"
+                      :class="{ 'is-primary': bridge.ui.topToolbarDirection === 'rtl' }"
+                      :aria-checked="bridge.ui.topToolbarDirection === 'rtl'"
+                      @click="setTopToolbarDirection('rtl')"
+                    >从右往左</button>
+                  </div>
+                </template>
+              </template>
               <h3 class="settings-section-title">自定义布局</h3>
               <p class="settings-section-text">
-                调整左侧边栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持在原位。进入调整后，画布左上、左下、右下三个角可以填入撤销、重做或切换橡皮/笔。没填的角在绘画时不显示。
+                <template v-if="bridge && !isDesktop && bridge.ui.toolbarPlacement === 'top'">
+                  调整顶部工具栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持可见。
+                </template>
+                <template v-else>
+                  调整左侧边栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持在原位。进入调整后，画布左上、左下、右下三个角可以填入撤销、重做或切换橡皮/笔。没填的角在绘画时不显示。
+                </template>
               </p>
               <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
             </section>
