@@ -59,6 +59,7 @@ import {
   type ToolbarPlacement,
   type TopToolbarDirection,
 } from "./chrome/toolbar-layout";
+import {
   hasDoubleTapBinding,
   hasSwipeBinding,
   touchGestureBindings,
