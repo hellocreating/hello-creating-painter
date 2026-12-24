@@ -11,11 +11,17 @@
 
 mod abccan;
 mod abcbru;
+mod clip;
 mod envelope;
 mod gzip;
 mod hcpcan;
+mod kra;
+mod ora;
+mod png_mem;
 mod psd;
 mod psd_bridge;
+mod xdts;
+mod zip_mem;
 
 pub use abccan::{
     decode_v0, decode_v1, encode_v0, encode_v1, file_map, DecodedV0, DecodedV1, EncodedPackage,
@@ -31,8 +37,12 @@ pub use hcpcan::{
     create_draft_zip_bytes, hcpcan_json, put_document_bytes, read_document_bytes, read_manifest_json,
     read_ops_bytes,
 };
+pub use clip::{clip_to_hcpd, extract_embedded_png};
+pub use kra::kra_to_hcpd;
+pub use ora::{hcpd_to_ora, ora_to_hcpd};
 pub use psd::{decode_psd, encode_psd, psd_json, PsdDoc, PsdLayer, PsdLayerKind};
 pub use psd_bridge::{hcpd_to_psd, psd_to_hcpd};
+pub use xdts::{decode_xdts, encode_xdts, XdtsSheet, XdtsTable, NULL_CELL, XDTS_HEADER};
 
 #[cfg(test)]
 mod tests {
