@@ -213,6 +213,16 @@ function onScrubDown(event: PointerEvent): void {
   rail.addEventListener("pointercancel", onUp);
 }
 
+/** Maps vertical mouse wheel scrolling to horizontal scrolling on the strip. */
+function onStripWheel(event: WheelEvent): void {
+  const el = strip.value;
+  if (!el || el.scrollWidth <= el.clientWidth) return;
+  if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+    event.preventDefault();
+    el.scrollLeft += event.deltaY;
+  }
+}
+
 /** Steps the active layer's current cel hold duration by delta frames. */
 function adjustHold(delta: number): void {
   const layer = activeAnimLayer.value;
@@ -256,7 +266,7 @@ function moveSelectedFrame(delta: number): void {
         <div class="anim-scrub-thumb" :style="{ left: `${scrubPercent}%` }"></div>
       </div>
     </div>
-    <div ref="strip" class="anim-bar-strip">
+    <div ref="strip" class="anim-bar-strip" @wheel="onStripWheel">
       <button
         v-for="(thumb, frame) in thumbs"
         :key="frame"
