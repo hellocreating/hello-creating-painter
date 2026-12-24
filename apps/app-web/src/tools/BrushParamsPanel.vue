@@ -109,7 +109,11 @@ function place(): void {
   }
 
   // Float / mobile: align inside the safe canvas band so sliders never clip.
-  const left = (dockRect ? dockRect.right : viewLeft + 52) + PLACE_GAP_PX;
+  const topToolbar = document.documentElement.dataset.toolbar === "top";
+  const slidersRect = topToolbar ? laidOutRect(document.getElementById("soRailSliders")) : null;
+  const left = topToolbar
+    ? (slidersRect ? slidersRect.right : viewLeft + 44) + PLACE_GAP_PX
+    : (dockRect ? dockRect.right : viewLeft + 52) + PLACE_GAP_PX;
   const right = viewRight - PLACE_GAP_PX;
   const puckRect = laidOutRect(
     document.querySelector<HTMLElement>("#mobilePalettePuck, .mobile-palette-puck"),
@@ -133,9 +137,29 @@ function place(): void {
   if (Number.isFinite(shortcutTop)) bottom = Math.min(bottom, shortcutTop - PLACE_GAP_PX);
 
   const width = Math.min(PANEL_WIDTH_PX, Math.max(180, right - left));
+  let finalLeft = left;
+  if (topToolbar) {
+    if (dockRect) top = dockRect.bottom + PLACE_GAP_PX;
+    // Place beside the open library when it fits, otherwise center under the brush button.
+    if (libRect && libRect.right + PLACE_GAP_PX + width <= right) {
+      finalLeft = libRect.right + PLACE_GAP_PX;
+    } else if (libRect && libRect.left - PLACE_GAP_PX - width >= left) {
+      finalLeft = libRect.left - PLACE_GAP_PX - width;
+    } else {
+      const anchorRect = laidOutRect(
+        document.querySelector<HTMLElement>(
+          '#toolRailMount .tool-rail-group[data-group="brush"], #toolRailMount .tool-rail-group-main',
+        ),
+      );
+      if (anchorRect) {
+        const centered = anchorRect.left + anchorRect.width / 2 - width / 2;
+        finalLeft = Math.min(Math.max(left, centered), Math.max(left, right - width));
+      }
+    }
+  }
   const maxHeight = Math.max(180, Math.floor(bottom - top));
   panelStyle.value = {
-    left: `${Math.round(left)}px`,
+    left: `${Math.round(finalLeft)}px`,
     top: `${Math.round(top)}px`,
     width: `${Math.round(width)}px`,
     maxHeight: `${maxHeight}px`,

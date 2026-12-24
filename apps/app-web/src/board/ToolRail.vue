@@ -67,12 +67,20 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
-/** Places the flyout beside its wrap, top-aligned, inside the viewport. */
+/** Places the flyout beside its wrap (left mode) or directly below (top toolbar mode). */
 function positionFlyout(): void {
   const el = flyoutEl.value;
   const wrap = flyoutWrap;
   if (!el || !wrap) return;
   const rect = wrap.getBoundingClientRect();
+  const root = document.documentElement;
+  if (root.dataset.chrome === "float" && root.dataset.toolbar === "top") {
+    flyoutStyle.value = {
+      left: `${Math.round(clamp(rect.left, 8, window.innerWidth - el.offsetWidth - 8))}px`,
+      top: `${Math.round(clamp(rect.bottom + 4, 8, window.innerHeight - el.offsetHeight - 8))}px`,
+    };
+    return;
+  }
   const swapped = document
     .getElementById("collabWorkspace")
     ?.classList.contains("is-sides-swapped");

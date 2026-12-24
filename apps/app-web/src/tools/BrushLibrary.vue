@@ -270,8 +270,13 @@ function place(): void {
 
   const dock = document.getElementById("dockLeft");
   const dockRect = laidOutRect(dock);
+  const topToolbar = float && document.documentElement.dataset.toolbar === "top";
+  const slidersRect = topToolbar ? laidOutRect(document.getElementById("soRailSliders")) : null;
   const edgeGap = float ? gap : PLACE_DOCK_GAP_PX;
-  const left = (dockRect ? dockRect.right : viewLeft + 56) + edgeGap;
+  const minLeft = topToolbar
+    ? (slidersRect ? slidersRect.right : viewLeft + 44) + edgeGap
+    : (dockRect ? dockRect.right : viewLeft + 56) + edgeGap;
+  const left = minLeft;
 
   if (!float) {
     const width = Math.min(LIBRARY_MAX_WIDTH_PX, Math.max(180, viewWidth - left - gap));
@@ -312,9 +317,23 @@ function place(): void {
   if (Number.isFinite(shortcutTop)) bottom = Math.min(bottom, shortcutTop - gap);
 
   const width = Math.min(LIBRARY_MAX_WIDTH_PX, Math.max(180, right - left));
+  let finalLeft = left;
+  if (topToolbar) {
+    // Anchor the library directly below the brush button in top-toolbar mode.
+    const anchorRect = laidOutRect(
+      document.querySelector<HTMLElement>(
+        '#toolRailMount .tool-rail-group[data-group="brush"], #toolRailMount .tool-rail-group-main',
+      ),
+    );
+    if (anchorRect) {
+      const centered = anchorRect.left + anchorRect.width / 2 - width / 2;
+      finalLeft = Math.min(Math.max(minLeft, centered), Math.max(minLeft, right - width));
+    }
+    if (dockRect) top = dockRect.bottom + gap;
+  }
   const height = Math.max(180, bottom - top);
   panelStyle.value = {
-    left: `${Math.round(left)}px`,
+    left: `${Math.round(finalLeft)}px`,
     top: `${Math.round(top)}px`,
     width: `${Math.round(width)}px`,
     maxHeight: `${Math.round(height)}px`,

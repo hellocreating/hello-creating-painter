@@ -304,6 +304,13 @@ async function placePopover(): Promise<void> {
     const viewW = window.innerWidth * inv;
     const viewH = window.innerHeight * inv;
     const dock = document.getElementById("dockLeft")?.getBoundingClientRect();
+    if (isTopToolbar()) {
+      const top = Math.max(SHELF_GAP, (dock ? dock.bottom * inv : rect.bottom * inv) + SHELF_GAP);
+      const maxLeft = Math.max(SHELF_GAP, viewW - width - SHELF_GAP);
+      const left = Math.max(SHELF_GAP, Math.min(rect.left * inv, maxLeft));
+      popoverStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+      return;
+    }
     const railOnLeft = !dock || dock.left * inv < viewW / 2;
     let left = rect.right * inv + SHELF_GAP;
     if (railOnLeft && dock) left = Math.max(left, dock.right * inv + SHELF_GAP);
