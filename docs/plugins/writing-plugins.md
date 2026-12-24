@@ -3,7 +3,7 @@
 
 # 编写 HCP Lua 插件
 
-HCP 插件运行在 `crates/hcp-plugin-host` 提供的沙箱化 **Lua 5.4** 运行时（纯 Rust `piccolo`）中，原生端与 Web（WASM）端共用同一套宿主与权限模型。
+HCP 插件运行在 `crates/hcp-plugin-host` 提供的沙箱化 **Lua 5.4** 运行时（`mlua` + vendored 官方 Lua 5.4）中，原生端与 Web（WASM）端共用同一套宿主与权限模型。
 
 > 旧版 `runtime: "pyawa"` 已废弃，仅作历史参考。
 
