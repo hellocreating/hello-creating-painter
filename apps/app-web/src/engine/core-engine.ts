@@ -30,6 +30,8 @@ import { enginePresetId } from "../tools/tool-set";
 import {
   core_document_export,
   core_export_psd,
+  core_export_composite,
+  core_export_frame_at,
   core_document_export_draft,
   core_document_import,
   core_dirty_rects,
@@ -205,8 +207,6 @@ class CoreBrushEngine implements WebBrushEngine {
   /** New paintings open with a transparent substrate and a white fill layer. */
   private paintingStack = false;
   private animationStack = false;
-  /** Onion preview must use a full composite, not tile uploads. */
-  private onionPreview = false;
   private undoLabel = "";
 
   private readonly canvas: HTMLCanvasElement;
@@ -490,7 +490,7 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Copies a full worker frame onto the canvas (or invalidates visible tiles when zoomed in). */
   private async pullFrame(forceFull = false): Promise<void> {
-    if (!forceFull && !this.onionPreview && this.tileViewport?.invalidateAll()) return;
+    if (!forceFull && this.tileViewport?.invalidateAll()) return;
     const frame = (await this.post({ op: "frame" })) as Uint8Array;
     this.blitFull(frame);
   }
@@ -1515,15 +1515,56 @@ class CoreBrushEngine implements WebBrushEngine {
     return Promise.resolve(bytes);
   }
 
-  /** Exports the composited frame as a PNG blob. Waits until a worker frame is on the canvas. */
+  /** Exports the current frame as PNG without onion skin. */
   async exportComposite(): Promise<Blob> {
-    if (this.remote) await this.enqueue(() => this.pullFrame(true));
-    else {
-      this.flushPresent();
-      if (this.tileViewport?.isActive()) this.presentFullMain();
+    const rgba = await this.readExportRgba();
+    return this.rgbaToPng(rgba);
+  }
+
+  /** Exports one animation frame as PNG without onion skin or changing the current frame. */
+  async exportFrameAt(frame: number): Promise<Blob> {
+    const rgba = await this.readExportFrameRgba(frame);
+    return this.rgbaToPng(rgba);
+  }
+
+  /** Reads the current-frame composite used by PNG and JPG export. */
+  private async readExportRgba(): Promise<Uint8Array> {
+    if (this.remote) {
+      return this.enqueue(async () => {
+        const bytes = (await this.post({ op: "exportComposite" })) as Uint8Array;
+        return bytes instanceof Uint8Array ? bytes : new Uint8Array();
+      });
     }
+    this.flushPresent();
+    return new Uint8Array(core_export_composite());
+  }
+
+  /** Reads one frame composite used by the all-frames zip export. */
+  private async readExportFrameRgba(frame: number): Promise<Uint8Array> {
+    if (this.remote) {
+      return this.enqueue(async () => {
+        const bytes = (await this.post({ op: "exportFrameAt", frame })) as Uint8Array;
+        return bytes instanceof Uint8Array ? bytes : new Uint8Array();
+      });
+    }
+    this.flushPresent();
+    return new Uint8Array(core_export_frame_at(frame));
+  }
+
+  /** Encodes straight RGBA as a PNG blob at the document size. */
+  private rgbaToPng(rgba: Uint8Array): Promise<Blob> {
+    const need = this.width * this.height * 4;
+    if (rgba.length !== need) return Promise.reject(new Error("导出画面失败"));
+    const scratch = document.createElement("canvas");
+    scratch.width = this.width;
+    scratch.height = this.height;
+    const ctx = scratch.getContext("2d");
+    if (!ctx) return Promise.reject(new Error("2d context unavailable"));
+    const image = new ImageData(this.width, this.height);
+    image.data.set(rgba);
+    ctx.putImageData(image, 0, 0);
     return new Promise((resolve, reject) => {
-      this.canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png");
+      scratch.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png");
     });
   }
 
@@ -2244,7 +2285,7 @@ class CoreBrushEngine implements WebBrushEngine {
       void this.enqueue(() => this.pullFrame());
       return;
     }
-    if (!this.onionPreview && this.tileViewport?.invalidateAll()) return;
+    if (this.tileViewport?.invalidateAll()) return;
     this.presentFullMain();
   }
 
@@ -2350,25 +2391,13 @@ class CoreBrushEngine implements WebBrushEngine {
     const command = JSON.stringify(body);
     if (this.remote) {
       const raw = await this.post({ op: "animation", command });
-      this.noteOnion(String(raw ?? ""));
       await this.refreshLayerCache();
       this.present();
       return String(raw ?? "");
     }
     const raw = core_animation(command);
-    this.noteOnion(raw);
     this.present();
     return raw;
-  }
-
-  /** Remembers whether the last timeline answer asked for an onion preview. */
-  private noteOnion(raw: string): void {
-    try {
-      const parsed = JSON.parse(raw) as { onionOn?: boolean };
-      this.onionPreview = Boolean(parsed.onionOn);
-    } catch {
-      this.onionPreview = false;
-    }
   }
 
   /** Thumbnail bytes for one frame: width, height, then RGBA. Onion skin is excluded. */

@@ -13,6 +13,8 @@ import init, {
   core_document_export_draft,
   core_document_import,
   core_export_psd,
+  core_export_composite,
+  core_export_frame_at,
   core_frame,
   core_frame_rect,
   core_frame_thumb,
@@ -140,6 +142,8 @@ export type WorkerRequest =
   | { id: number; op: "historyState" }
   | { id: number; op: "bumpNextRev"; minNext: number }
   | { id: number; op: "exportPsd" }
+  | { id: number; op: "exportComposite" }
+  | { id: number; op: "exportFrameAt"; frame: number }
   | { id: number; op: "documentExportDraft" };
 
 export type WorkerResponse =
@@ -346,6 +350,14 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "exportPsd": {
         const copy = Uint8Array.from(core_export_psd());
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
+      case "exportComposite": {
+        const copy = Uint8Array.from(core_export_composite());
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
+      case "exportFrameAt": {
+        const copy = Uint8Array.from(core_export_frame_at(msg.frame));
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
       case "documentExportDraft": {

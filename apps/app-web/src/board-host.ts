@@ -47,6 +47,8 @@ import {
   refreshAnimation,
   selectAnimationCell,
   stopAnimationPlayback,
+  stopAnimationPlaybackFromPointer,
+  clearPlaybackPaintSuppress,
   type AnimationEngine,
 } from "./animation/animation-state";
 import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-shape-edit";
@@ -96,6 +98,7 @@ import {
 } from "./timelapse";
 import { isStatusDebugEnabled } from "./util/debug";
 import { saveBlobAs, type SaveFileKind } from "./util/download";
+import { storeZip } from "./util/store-zip";
 import {
   chordFromKeyboardEvent,
   chordFromMouseEvent,
@@ -2210,6 +2213,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * The gallery copy is left as it is.
    */
   async function exportDocumentFile(format: ExportFormat, currentFrameOnly = false, frame = 1): Promise<void> {
+    const animation = animationSnapshot();
+    const zipFrames = Boolean(animation?.animation) && (format === "png" || format === "jpg") && !currentFrameOnly;
     const stem = currentFrameOnly ? `${exportStem()}-frame-${frame}` : exportStem();
     const kinds: Record<ExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
       png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
@@ -2225,9 +2230,17 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         label: "PSD",
       },
     };
-    const spec = kinds[format];
+    const spec = zipFrames
+      ? {
+          fileName: `${exportStem()}-frames.zip`,
+          kind: { description: "ZIP", mime: "application/zip", extension: ".zip" },
+          label: format === "jpg" ? "JPG 序列" : "PNG 序列",
+        }
+      : kinds[format];
     let blob: Blob;
-    if (format === "png") {
+    if (zipFrames) {
+      blob = await exportAnimationFrameZip(format === "jpg" ? "jpg" : "png");
+    } else if (format === "png") {
       blob = await engine.exportComposite();
     } else if (format === "jpg") {
       blob = await compositeAsJpeg(await engine.exportComposite());
@@ -2243,6 +2256,25 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     const saved = await saveBlobAs(blob, spec.fileName, spec.kind);
     if (saved) notify(`已导出 ${spec.label}`, "success");
+  }
+
+  /** Packs every animation frame as PNG or JPG. Onion skin stays out of each still. */
+  async function exportAnimationFrameZip(format: "png" | "jpg"): Promise<Blob> {
+    const snap = animationSnapshot();
+    const count = snap?.frameCount ?? 0;
+    if (!snap?.animation || count < 1) throw new Error("没有可导出的帧");
+    if (!engine.exportFrameAt) throw new Error("当前引擎不能按帧导出");
+    const files: { name: string; bytes: Uint8Array }[] = [];
+    const extension = format === "jpg" ? "jpg" : "png";
+    for (let index = 0; index < count; index += 1) {
+      const png = await engine.exportFrameAt(index);
+      const still = format === "jpg" ? await compositeAsJpeg(png) : png;
+      files.push({
+        name: `${exportStem()}-frame-${index + 1}.${extension}`,
+        bytes: new Uint8Array(await still.arrayBuffer()),
+      });
+    }
+    return storeZip(files);
   }
 
   /**
@@ -2941,9 +2973,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onBlur);
   stage.addEventListener("pointerdown", () => {
-    stopAnimationPlayback();
+    stopAnimationPlaybackFromPointer();
     void refreshAnimation();
   }, true);
+  /** Clears a stop-press mark if the canvas never consumed that pointer. */
+  const clearStoppedPress = () => {
+    clearPlaybackPaintSuppress();
+  };
+  stage.addEventListener("pointerup", clearStoppedPress, true);
+  stage.addEventListener("pointercancel", clearStoppedPress, true);
   stage.addEventListener("pointerdown", onShortcutPointerDown, true);
   stage.addEventListener("pointerup", onShortcutPointerUp, true);
   stage.addEventListener("pointercancel", onShortcutPointerUp, true);

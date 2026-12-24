@@ -591,6 +591,39 @@ pub unsafe extern "C" fn hcp_core_frame_rect(
     unsafe { write_out(&bytes, out_ptr, out_len, needed) }
 }
 
+/// Current-frame composite without onion skin. Matches wasm `core_export_composite`.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_export_composite(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| session.export_composite()) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
+/// One animation frame without onion skin. Matches wasm `core_export_frame_at`.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_export_frame_at(
+    frame: u32,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| session.export_frame_at(frame)) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
 /// Writes a downsampled composited RGBA thumbnail fitting within `max_size`:
 /// `[width_u32_le, height_u32_le, rgba...]`. Matches wasm `core_frame_thumb`.
 ///

@@ -1741,6 +1741,29 @@ impl Session {
         self.document.preview_bytes()
     }
 
+    /// Current-frame composite without onion skin. PNG and JPG export use this.
+    pub fn export_composite(&self) -> Vec<u8> {
+        self.document.composite().bytes
+    }
+
+    /// One animation frame without onion skin. Empty when the frame is out of range.
+    pub fn export_frame_at(&self, frame: u32) -> Vec<u8> {
+        if self.document.is_animation() {
+            let Some(anim) = self.document.animation_state() else {
+                return Vec::new();
+            };
+            if frame >= anim.frame_count {
+                return Vec::new();
+            }
+            return self.document.composite_frame(frame);
+        }
+        if frame == 0 {
+            self.export_composite()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Runs one animation command and returns the timeline JSON.
     pub fn animation(&mut self, command_json: &str) -> String {
         let command = match serde_json::from_str::<Value>(command_json) {

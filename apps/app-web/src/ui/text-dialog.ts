@@ -25,6 +25,8 @@ export type TextDialogOptions = {
   cancelLabel?: string;
   /** Returns a problem description, or a falsy value when the input is fine. */
   validate?: (value: string) => string | null | undefined;
+  /** Shown when the field is empty. Defaults to the name prompt. */
+  emptyMessage?: string;
 };
 
 /**
@@ -71,7 +73,7 @@ export function askText(options: TextDialogOptions): Promise<string | null> {
     onAction: (value) => {
       if (value !== "accept") return true;
       const text = input.value.trim();
-      const problem = text ? options.validate?.(text) : "请输入名称";
+      const problem = text ? options.validate?.(text) : (options.emptyMessage ?? "请输入名称");
       if (!problem) return true;
       error.textContent = problem;
       error.hidden = false;

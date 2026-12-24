@@ -6314,10 +6314,21 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
 .anim-cell.is-hold { box-shadow: inset 0 -2px 0 #c4b48a; }
 .anim-cell.is-current,
 .anim-frame-no.is-current { outline: 1px solid var(--ui-accent); }
+.anim-cell.is-drop { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 .anim-layer-row.is-active { outline: 1px solid var(--ui-accent); outline-offset: 1px; }
 /* Overlay the stage so showing or hiding the strip does not resize the canvas. */
 .canvas-column { position: relative; }
 html[data-chrome="float"] .canvas-column { overflow: visible; }
+/* Keep the play control outside the left rail so 停笔成型 does not cover it. */
+html[data-chrome="float"] .anim-bar,
+html[data-handset="1"] .anim-bar {
+  left: calc(var(--ui-rail-w) + 8px + env(safe-area-inset-left));
+  right: calc(8px + env(safe-area-inset-right));
+  width: auto;
+  max-width: 420px;
+  margin-left: auto;
+  margin-right: auto;
+}
 .anim-bar {
   position: absolute;
   left: 0;

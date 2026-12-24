@@ -931,6 +931,8 @@ mod tests {
         assert_eq!(&onion[paper..paper + 3], &plain[paper..paper + 3]);
         assert_ne!(&onion[previous..previous + 3], &plain[previous..previous + 3]);
         assert_eq!(&onion[current..current + 4], &plain[current..current + 4]);
+        assert_eq!(doc.composite().bytes, plain);
+        assert_eq!(doc.composite_frame(1), plain);
     }
 
     /// A cel preview keeps one layer's pixel and drops the other layer and the paper.
