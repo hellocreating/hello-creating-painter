@@ -7459,3 +7459,136 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   overflow-x: auto;
   justify-content: flex-start;
 }
+
+/* ── Mobile multi-finger gesture shortcuts (Settings → 手势) ─────────────── */
+.gesture-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  margin-bottom: var(--ui-space-3);
+}
+
+.gesture-head .settings-section-text {
+  margin-bottom: 0;
+}
+
+.gesture-group-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--ui-space-3);
+}
+
+.gesture-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel-2);
+}
+
+.gesture-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gesture-card-title {
+  margin: 0;
+  font-size: var(--ui-font-sm);
+  font-weight: 700;
+  color: var(--ui-text);
+}
+
+.gesture-card-sub {
+  margin: 0;
+  font-size: var(--ui-font-xs);
+  color: var(--ui-muted);
+}
+
+.gesture-tap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gesture-row,
+.gesture-swipe-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding: 6px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel);
+}
+
+.gesture-swipe-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.gesture-swipe-cell {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.gesture-row.is-bound,
+.gesture-swipe-cell.is-bound {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-weak);
+}
+
+.gesture-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  font-weight: 600;
+}
+
+.gesture-row.is-bound .gesture-row-meta,
+.gesture-swipe-cell.is-bound .gesture-row-meta {
+  color: var(--ui-text);
+}
+
+.gesture-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 15px;
+}
+
+.gesture-label {
+  white-space: nowrap;
+}
+
+.gesture-select {
+  min-width: 0;
+  width: 100%;
+  max-width: 148px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel-2);
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-font-xs);
+}
+
+.gesture-row.is-bound .gesture-select,
+.gesture-swipe-cell.is-bound .gesture-select {
+  color: var(--ui-text);
+}
+
+.gesture-swipe-cell .gesture-select {
+  max-width: none;
+}
