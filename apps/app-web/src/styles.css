@@ -7466,7 +7466,8 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--ui-space-3);
-  margin-bottom: var(--ui-space-3);
+  padding-bottom: var(--ui-space-3);
+  border-bottom: 1px solid var(--ui-line);
 }
 
 .gesture-head .settings-section-text {
@@ -7475,24 +7476,48 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
 
 .gesture-group-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--ui-space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
 }
 
 .gesture-card {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
-  padding: var(--ui-space-3);
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-panel-2);
+  gap: 0;
+  padding: var(--ui-space-3) var(--ui-space-3) var(--ui-space-2) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.gesture-card + .gesture-card {
+  padding-left: var(--ui-space-3);
+  padding-right: 0;
+  border-left: 1px solid var(--ui-line);
+}
+
+@media (max-width: 560px) {
+  .gesture-group-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .gesture-card {
+    padding: var(--ui-space-3) 0;
+  }
+
+  .gesture-card + .gesture-card {
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--ui-line);
+  }
 }
 
 .gesture-card-head {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding-bottom: var(--ui-space-2);
+  border-bottom: 1px solid var(--ui-line);
 }
 
 .gesture-card-title {
@@ -7511,7 +7536,8 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
 .gesture-tap-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
+  border-bottom: 1px solid var(--ui-line);
 }
 
 .gesture-row,
@@ -7520,29 +7546,36 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-space-2);
-  padding: 6px 8px;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-panel);
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.gesture-row + .gesture-row {
+  border-top: 1px solid var(--ui-line);
 }
 
 .gesture-swipe-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: 2px;
+  column-gap: var(--ui-space-3);
+  row-gap: 0;
+  padding-top: var(--ui-space-2);
 }
 
 .gesture-swipe-cell {
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
+  padding: 6px 0;
 }
 
-.gesture-row.is-bound,
-.gesture-swipe-cell.is-bound {
+.gesture-row.is-bound .gesture-select,
+.gesture-swipe-cell.is-bound .gesture-select {
   border-color: var(--ui-accent);
   background: var(--ui-accent-weak);
+  color: var(--ui-text);
 }
 
 .gesture-row-meta {
