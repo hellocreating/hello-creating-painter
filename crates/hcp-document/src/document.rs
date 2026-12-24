@@ -270,6 +270,8 @@ pub(crate) enum UndoStep {
         label: String,
         /// Animation header before the edit. `None` on a still document.
         animation: Option<AnimationState>,
+        /// Plugin data before the edit. Undo restores it with the layers.
+        plugin_data: String,
     },
     /// Document-level selection mask before the edit (`None` = no selection).
     Selection {
@@ -329,6 +331,14 @@ pub struct Document {
     pub(crate) animation: Option<AnimationState>,
     /// Onion skin is a preview toggle and is not written into saved pixels.
     pub(crate) onion_on: bool,
+    /// Per-plugin document data. Handles are not stored. JSON object text.
+    pub(crate) plugin_data: String,
+    /// Nesting depth of an open plugin transaction. Zero when none is open.
+    pub(crate) plugin_txn_depth: u32,
+    /// Full snapshot taken at the outermost plugin transaction, used to roll back.
+    pub(crate) plugin_txn_before: Option<Vec<u8>>,
+    /// While set, edits join the open plugin transaction instead of adding undo steps.
+    pub(crate) plugin_txn_suppress: bool,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -363,6 +373,10 @@ impl Document {
             opacity_preview: None,
             animation: None,
             onion_on: false,
+            plugin_data: "{}".to_string(),
+            plugin_txn_depth: 0,
+            plugin_txn_before: None,
+            plugin_txn_suppress: false,
         };
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));
@@ -473,6 +487,55 @@ impl Document {
         self.cancel_filter_preview();
         self.opacity_preview = None;
         crate::persist::decode(self, bytes)
+    }
+
+    /// JSON object of plugin id to that plugin's document data.
+    pub fn plugin_data_json(&self) -> String {
+        self.plugin_data.clone()
+    }
+
+    /// Replaces plugin document data. The text must be a JSON object.
+    pub fn set_plugin_data_json(&mut self, raw: &str) -> bool {
+        let trimmed = raw.trim();
+        if trimmed.len() > 1_000_000 || !trimmed.starts_with('{') || !trimmed.ends_with('}') {
+            return false;
+        }
+        self.plugin_data = trimmed.to_string();
+        true
+    }
+
+    /// Starts a plugin transaction. Nested calls join the outer one.
+    pub fn begin_plugin_transaction(&mut self, title: &str) {
+        if self.plugin_txn_depth == 0 {
+            self.plugin_txn_before = Some(self.export_state());
+            self.push_structure(title);
+            self.plugin_txn_suppress = true;
+        }
+        self.plugin_txn_depth = self.plugin_txn_depth.saturating_add(1);
+    }
+
+    /// Ends the innermost plugin transaction. The outer commit keeps one undo step.
+    pub fn commit_plugin_transaction(&mut self) {
+        if self.plugin_txn_depth == 0 {
+            return;
+        }
+        self.plugin_txn_depth -= 1;
+        if self.plugin_txn_depth == 0 {
+            self.plugin_txn_suppress = false;
+            self.plugin_txn_before = None;
+        }
+    }
+
+    /// Restores the document to the state before the outermost plugin transaction.
+    pub fn rollback_plugin_transaction(&mut self) {
+        let Some(before) = self.plugin_txn_before.take() else {
+            self.plugin_txn_depth = 0;
+            self.plugin_txn_suppress = false;
+            return;
+        };
+        self.plugin_txn_depth = 0;
+        self.plugin_txn_suppress = false;
+        let _ = self.import_state(&before);
     }
 
     /// Id of the layer that receives dabs.
@@ -2001,6 +2064,27 @@ impl Document {
         self.set_selection(next, label)
     }
 
+    /// Replaces the selection with one axis-aligned rectangle in document pixels.
+    pub fn select_rect(&mut self, x: i32, y: i32, width: i32, height: i32) -> bool {
+        if self.live.is_some() || width <= 0 || height <= 0 {
+            return false;
+        }
+        let mut mask = vec![0u8; (self.width * self.height) as usize];
+        let x0 = x.max(0) as u32;
+        let y0 = y.max(0) as u32;
+        let x1 = (x + width).clamp(0, self.width as i32) as u32;
+        let y1 = (y + height).clamp(0, self.height as i32) as u32;
+        if x0 >= x1 || y0 >= y1 {
+            return self.set_selection(None, "矩形选区");
+        }
+        for row in y0..y1 {
+            for col in x0..x1 {
+                mask[(row * self.width + col) as usize] = 255;
+            }
+        }
+        self.set_selection(Some(mask), "矩形选区")
+    }
+
     /// Selects the whole canvas. An existing full selection is already this state.
     pub fn select_all(&mut self) -> bool {
         if self.live.is_some() {
@@ -2355,12 +2439,14 @@ impl Document {
         let snapshot = self.layers.clone();
         let active = self.active;
         let animation = self.animation.clone();
+        let plugin_data = self.plugin_data.clone();
         self.push_undo(UndoStep::Structure {
             layers: snapshot,
             active,
             before_rev,
             label: label.to_string(),
             animation,
+            plugin_data,
         });
     }
 
@@ -2474,6 +2560,9 @@ impl Document {
 
     /// Pushes one undo step, compacts tiles that left the hot window, and enforces the caps.
     fn push_undo(&mut self, step: UndoStep) {
+        if self.plugin_txn_suppress {
+            return;
+        }
         self.undo.push(step);
         if self.undo.len() > HOT_UNDO_WINDOW {
             let cold_idx = self.undo.len() - 1 - HOT_UNDO_WINDOW;
@@ -2713,11 +2802,12 @@ impl Document {
                     owned_before: owned_now,
                 }
             }
-            UndoStep::Structure { layers, active, label, animation, .. } => {
+            UndoStep::Structure { layers, active, label, animation, plugin_data, .. } => {
                 self.flush_cels();
                 let old_layers = std::mem::replace(&mut self.layers, layers);
                 let old_active = std::mem::replace(&mut self.active, active);
                 let old_animation = std::mem::replace(&mut self.animation, animation);
+                let old_plugin_data = std::mem::replace(&mut self.plugin_data, plugin_data);
                 self.load_frame_display();
                 UndoStep::Structure {
                     layers: old_layers,
@@ -2725,6 +2815,7 @@ impl Document {
                     before_rev: prev_current_rev,
                     label,
                     animation: old_animation,
+                    plugin_data: old_plugin_data,
                 }
             }
             UndoStep::Selection { before, label, .. } => {
@@ -2866,6 +2957,26 @@ mod tests {
 
     fn doc() -> Document {
         Document::new(4, 4, [255, 255, 255, 255]).unwrap()
+    }
+
+    #[test]
+    fn plugin_transaction_is_one_undo_and_rolls_back() {
+        let mut document = doc();
+        document.begin_plugin_transaction("Hello");
+        document.add_layer("Hello");
+        assert!(document.set_plugin_data_json(r#"{"org.example.hello":{"n":1}}"#));
+        document.commit_plugin_transaction();
+        assert_eq!(document.layers().len(), 2);
+        assert_eq!(document.undo_depth(), 1);
+        document.undo();
+        assert_eq!(document.layers().len(), 1);
+        assert_eq!(document.plugin_data_json(), "{}");
+
+        document.begin_plugin_transaction("Hello");
+        document.add_layer("Temp");
+        document.rollback_plugin_transaction();
+        assert_eq!(document.layers().len(), 1);
+        assert_eq!(document.undo_depth(), 0);
     }
 
     #[test]

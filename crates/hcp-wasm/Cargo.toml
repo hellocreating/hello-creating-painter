@@ -18,4 +18,5 @@ hcp-brush = { path = "../hcp-brush" }
 hcp-document = { path = "../hcp-document" }
 hcp-file = { path = "../hcp-file" }
 hcp-gallery = { path = "../hcp-gallery" }
+hcp-plugin-host = { path = "../hcp-plugin-host" }
 wasm-bindgen = "0.2"

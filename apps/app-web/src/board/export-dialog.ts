@@ -8,7 +8,7 @@
 
 import { openDialog } from "../ui/dialog";
 
-export type ExportFormat = "png" | "jpg" | "hcpcan" | "psd";
+export type ExportFormat = "png" | "jpg" | "hcpcan" | "psd" | `plugin:${string}`;
 
 export type ExportChoice = {
   format: ExportFormat;
@@ -29,8 +29,12 @@ const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
  * Animation PNG and JPG can stay on the selected frame, or export every frame as a zip.
  * Resolves with the choice, or null when the dialog is cancelled.
  */
-export function openExportFormatDialog(animation?: { frame: number }): Promise<ExportChoice | null> {
+export function openExportFormatDialog(
+  animation?: { frame: number },
+  extraFormats: { id: ExportFormat; label: string; hint: string }[] = [],
+): Promise<ExportChoice | null> {
   let format: ExportFormat = "png";
+  const formats = [...FORMATS, ...extraFormats];
   let currentFrameOnly = Boolean(animation);
   const body = document.createElement("div");
   body.className = "ui-dialog-field";
@@ -42,7 +46,7 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
 
   const hint = document.createElement("p");
   hint.className = "timelapse-preview";
-  hint.textContent = FORMATS[0]!.hint;
+  hint.textContent = formats[0]!.hint;
 
   const frameRow = document.createElement("label");
   frameRow.className = "timelapse-radio";
@@ -68,7 +72,7 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
     frameHint.textContent = zipAll ? "将下载包含全部帧的 zip，不含洋葱皮。" : "";
   }
 
-  for (const info of FORMATS) {
+  for (const info of formats) {
     const label = document.createElement("label");
     label.className = "timelapse-radio";
     const input = document.createElement("input");

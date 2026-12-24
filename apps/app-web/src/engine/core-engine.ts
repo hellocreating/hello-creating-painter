@@ -24,6 +24,7 @@ import type {
 } from "@hcp/brush-api";
 import { DEFAULT_BRUSH_PARAMS, isLayerBlendMode } from "@hcp/brush-api";
 import { initGalleryCore } from "@hcp/gallery";
+import { bindPluginPaint } from "../plugins/plugin-bridge";
 import { PRESSURE_GAIN_MAX, clampMappedPressure } from "../canvas/pressure-settings";
 import type { EngineFeelConfig } from "../canvas/feel-settings";
 import { enginePresetId } from "../tools/tool-set";
@@ -39,6 +40,7 @@ import {
   core_frame_rect,
   core_frame_thumb,
   core_layer,
+  core_plugin_doc,
   core_layer_rgba,
   core_layer_thumb,
   core_load_rgba,
@@ -166,6 +168,10 @@ export async function createCoreBrushEngine(options: WebBrushEngineOptions): Pro
     bridge = await PaintBridge.create();
   } catch {
     bridge = null;
+  }
+  if (bridge) {
+    const paint = bridge;
+    bindPluginPaint((body) => paint.request(body as never));
   }
   // Class body is hoisted for `new`; ESLint still flags the factory line — not a let TDZ risk.
   // eslint-disable-next-line @typescript-eslint/no-use-before-define -- see above
@@ -1320,6 +1326,60 @@ class CoreBrushEngine implements WebBrushEngine {
     const ok = core_redo();
     if (ok && this.presentHistory) this.present();
     return ok;
+  }
+
+  /** Reloads the layer list and canvas after a plugin command changed the document. */
+  async refreshAfterPlugin(): Promise<void> {
+    if (!this.remote) {
+      this.present();
+      return;
+    }
+    await this.refreshLayerCache();
+    await this.pullFrame(true);
+    await this.refreshUndoLabel();
+  }
+
+  /**
+   * Runs one plugin document command, including snapshot, layer properties, selection, and strokes.
+   * Returns the session JSON.
+   */
+  async pluginDoc(command: object): Promise<string> {
+    const payload = JSON.stringify(command);
+    if (this.remote) {
+      return String(await this.post({ op: "pluginDoc", command: payload }));
+    }
+    return core_plugin_doc(payload);
+  }
+
+  /** Starts a plugin stroke with the current brush colour, size, and eraser flag. */
+  async beginPluginStroke(): Promise<void> {
+    const [red, green, blue, alpha] = this.rgba();
+    const [red2, green2, blue2, alpha2] = this.rgba2();
+    await this.pluginDoc({
+      op: "strokeBegin",
+      size: this.params.size,
+      color: [red, green, blue, alpha],
+      color2: [red2, green2, blue2, alpha2],
+      erase: this.params.tool === "eraser",
+    });
+  }
+
+  /** Adds one plugin sample in document pixels. */
+  async addPluginStroke(sample: Record<string, unknown>): Promise<void> {
+    await this.pluginDoc({ op: "strokeAdd", sample });
+    await this.refreshAfterPlugin();
+  }
+
+  /** Finishes the open plugin stroke as one undo step. */
+  async endPluginStroke(): Promise<void> {
+    await this.pluginDoc({ op: "strokeEnd" });
+    await this.refreshAfterPlugin();
+  }
+
+  /** Rolls back the open plugin stroke. */
+  async cancelPluginStroke(): Promise<void> {
+    await this.pluginDoc({ op: "strokeCancel" });
+    await this.refreshAfterPlugin();
   }
 
   /**

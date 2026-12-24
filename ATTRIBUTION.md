@@ -14,6 +14,11 @@ SPDX-License-Identifier: MPL-2.0
 
 - **[mypaint-brushes](https://github.com/mypaint/mypaint-brushes)** — `classic/pen.myb`, `classic/brush.myb`, `classic/calligraphy.myb`, `classic/charcoal.myb`, and `classic/marker_fat.myb` (`CC0-1.0`, The MyPaint Team), shipped under `crates/hcp-brush/brushes/classic/` with HCP tracking and pressure/feel calibration.
 
+## Plugin runtime
+
+- **[mlua](https://github.com/mlua-rs/mlua)** — Rust bindings to Lua (`MIT`, mlua Contributors), version 0.12.3, linked by `crates/hcp-plugin-host`.
+- **[Lua](https://www.lua.org/)** — Lua 5.4 (`MIT`, Lua.org, PUC-Rio), vendored through `mlua`'s `lua-src` dependency and compiled into the plugin host.
+
 ## UI icons
 
 - **[Lucide](https://lucide.dev/)** — inline SVG stroke paths embedded in `apps/app-web/src/icons.ts` (`ISC`, Lucide Contributors; portions derived from **[Feather](https://feathericons.com/)**, `MIT`, `Copyright (c) 2013-2023 Cole Bemis`).

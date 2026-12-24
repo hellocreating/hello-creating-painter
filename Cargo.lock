@@ -256,6 +256,7 @@ dependencies = [
  "hcp-document",
  "hcp-file",
  "hcp-gallery",
+ "hcp-plugin-host",
  "wasm-bindgen",
 ]
 

@@ -2912,7 +2912,7 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
 .ui-dialog-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--ui-z-modal);
+  z-index: calc(var(--ui-z-modal) + 2);
   display: grid;
   place-items: center;
   padding: var(--ui-space-5);
@@ -2931,6 +2931,10 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
 
 .ui-dialog.ui-dialog-canvas-size {
   width: min(760px, 100%);
+}
+
+.ui-dialog.ui-dialog-uninstall {
+  width: min(440px, 100%);
 }
 
 .canvas-size {
@@ -3397,6 +3401,7 @@ html .ui-dialog.ui-dialog-unsaved-draft .ui-dialog-btn {
 
 .ui-dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--ui-space-3);
 }
@@ -3935,11 +3940,17 @@ html[data-debug="1"] .engine-switch {
   border-radius: 8px;
 }
 
+/* 恢复默认 sits in appearance settings. Local radius only; do not change --ui-radius-control. */
+.accent-settings .ui-btn {
+  border-radius: 8px;
+}
+
 .accent-settings-swatch {
   width: 42px;
   height: 28px;
   padding: 0;
   border: 1px solid var(--ui-line);
+  border-radius: 8px;
   background: transparent;
   cursor: pointer;
 }
@@ -4790,6 +4801,12 @@ html[data-chrome="float"] .filled-bar.is-on {
   width: 100%;
   min-height: 32px;
   padding: 4px 8px;
+}
+.studio-plugin-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 12px;
 }
 
 /* Author display beats the hidden attribute, so these controls need an explicit hide. */
@@ -6245,6 +6262,68 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
   color: var(--ui-muted);
 }
 
+.plugin-file {
+  display: none;
+}
+
+.plugin-toolbar,
+.plugin-actions,
+.plugin-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plugin-toolbar {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+/* 安装插件 sits beside the rounded plugin search. Local radius only; do not change --ui-radius-control. */
+.plugin-toolbar .ui-btn.is-primary {
+  border-radius: var(--ui-radius-card);
+}
+
+/* Confirm actions stay in the settings dialog. 8px matches the appearance controls; do not change --ui-radius-control. */
+.plugin-confirm .plugin-actions .ui-btn,
+.plugin-confirm > .ui-btn {
+  border-radius: 8px;
+}
+
+.plugin-search {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel);
+  color: inherit;
+}
+
+.plugin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plugin-row {
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.plugin-meta {
+  display: block;
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+
+.plugin-permissions {
+  margin: 8px 0 12px;
+  padding-left: 18px;
+}
+
 .corner-picker-option {
   display: flex;
   align-items: center;
@@ -6506,3 +6585,164 @@ html[data-handset="1"] .anim-bar {
   .anim-timeline-fold-enter-active,
   .anim-timeline-fold-leave-active { transition: none; }
 }
+.plugin-dialog-body,
+.plugin-dialog-column { display: flex; flex-direction: column; gap: 8px; }
+.plugin-dialog-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.plugin-dialog-label { margin: 0; color: var(--ui-text); }
+.plugin-dialog-field {
+  min-width: 0;
+  width: 100%;
+  color: var(--ui-text);
+  background: var(--ui-panel-2);
+  border: 1px solid var(--ui-line);
+}
+.plugin-panel-mount { display: contents; }
+.plugin-panel {
+  box-sizing: border-box;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line);
+  padding: 8px;
+  z-index: var(--ui-z-float);
+}
+.plugin-panel-window {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  box-shadow: var(--ui-shadow-2);
+}
+.plugin-panel-window .plugin-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.plugin-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.plugin-panel-title { min-width: 0; }
+.plugin-panel-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+/* Fullscreen plugin panels reuse the settings card: scrim, title, left nav, and body. */
+.plugin-fullscreen {
+  z-index: var(--ui-z-modal);
+}
+.plugin-panel-fullscreen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.plugin-panel-fullscreen .plugin-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+/* A plugin page covers the board. The painting chrome stays mounted underneath. */
+html[data-plugin-page="1"] .hcp-shell.room-screen {
+  visibility: hidden;
+}
+.plugin-page {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-modal);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+}
+.plugin-page-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.plugin-page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 14px;
+  cursor: pointer;
+}
+.plugin-page-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.plugin-page .plugin-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px;
+}
+/* Small plugin popup uses the color-palette float: transparent dismiss layer, dark panel, short rise. */
+.plugin-popup {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-ring);
+  pointer-events: none;
+}
+.plugin-popup-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  background: transparent;
+}
+.plugin-popup-panel {
+  position: absolute;
+  pointer-events: auto;
+  min-width: 180px;
+  max-width: 280px;
+  padding: 10px 12px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 2px solid var(--ui-line-strong);
+  box-shadow: var(--ui-shadow-3);
+  transition:
+    opacity var(--ui-dur-fast) var(--ui-ease),
+    transform var(--ui-dur-fast) var(--ui-ease);
+}
+.plugin-popup-panel.is-enter {
+  opacity: 0;
+  transform: translate3d(0, 2px, 0);
+}
+.plugin-popup-panel .plugin-panel-head {
+  cursor: default;
+  margin-bottom: 8px;
+}
+.plugin-task-bar {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line);
+  z-index: 6;
+}
+.plugin-command:disabled,
+.canvas-corner.is-disabled { opacity: 0.45; }

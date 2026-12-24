@@ -11,6 +11,12 @@
 mod bind {
     use wasm_bindgen::prelude::*;
 
+    #[wasm_bindgen(inline_js = "export function hcp_plugin_shell(request) { const hook = globalThis.__hcpPluginShell; return hook ? hook(request) : '{\"ok\":false,\"error\":\"宿主未连接\"}'; }")]
+    extern "C" {
+        /// Shell hook installed by the plugin worker. Missing hook fails the request.
+        fn hcp_plugin_shell(request: &str) -> String;
+    }
+
     /// Applies one gallery command. `allow_cross` is the shell feature flag.
     #[wasm_bindgen]
     pub fn gallery_apply(index_json: &str, command_json: &str, allow_cross: bool) -> String {
@@ -1007,6 +1013,149 @@ mod bind {
             return false;
         };
         session.invert_selection()
+    }
+
+    /// Checks a plugin package and returns the manifest JSON. Does not run plugin code.
+    #[wasm_bindgen]
+    pub fn plugin_inspect(bytes: &[u8]) -> String {
+        hcp_plugin_host::inspect_json(bytes)
+    }
+
+    /// Activates one plugin package inside this wasm instance.
+    #[wasm_bindgen]
+    pub fn plugin_activate(bytes: &[u8], granted_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::activate_json(bytes, granted_json)
+    }
+
+    /// Stops one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_deactivate(id: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::deactivate_json(id)
+    }
+
+    /// Lists commands registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_commands(id: &str) -> String {
+        hcp_plugin_host::commands_json(id)
+    }
+
+    /// Lists left-rail buttons registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_rails(id: &str) -> String {
+        hcp_plugin_host::rails_json(id)
+    }
+
+    /// Runs one plugin command. Document and dialog requests go back to the shell.
+    #[wasm_bindgen]
+    pub fn plugin_run(plugin_id: &str, command_id: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::run_json(plugin_id, command_id)
+    }
+
+    /// True when the command's enabled callback allows it to run.
+    #[wasm_bindgen]
+    pub fn plugin_command_enabled(plugin_id: &str, command_id: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::enabled_json(plugin_id, command_id)
+    }
+
+    /// Lists tools registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_tools(id: &str) -> String {
+        hcp_plugin_host::tools_json(id)
+    }
+
+    /// Lists importers and exporters registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_formats(id: &str) -> String {
+        hcp_plugin_host::formats_json(id)
+    }
+
+    /// Delivers one pointer sample to a plugin tool.
+    #[wasm_bindgen]
+    pub fn plugin_pointer(plugin_id: &str, tool_id: &str, sample_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::pointer_json(plugin_id, tool_id, sample_json)
+    }
+
+    /// Scores one importer against a file header.
+    #[wasm_bindgen]
+    pub fn plugin_probe(plugin_id: &str, importer_id: &str, header_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::probe_json(plugin_id, importer_id, header_json)
+    }
+
+    /// Runs one importer. `data_json` is a JSON array of bytes.
+    #[wasm_bindgen]
+    pub fn plugin_import(plugin_id: &str, importer_id: &str, data_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::import_json(plugin_id, importer_id, data_json)
+    }
+
+    /// Runs one exporter and returns the written bytes.
+    #[wasm_bindgen]
+    pub fn plugin_export(plugin_id: &str, exporter_id: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::export_json(plugin_id, exporter_id)
+    }
+
+    /// Delivers one stroke-sample batch. The caller does not wait on the painting thread.
+    #[wasm_bindgen]
+    pub fn plugin_samples(plugin_id: &str, batch_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::samples_json(plugin_id, batch_json)
+    }
+
+    /// Lists panels registered by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_panels(id: &str) -> String {
+        hcp_plugin_host::panels_json(id)
+    }
+
+    /// Delivers one panel control event.
+    #[wasm_bindgen]
+    pub fn plugin_panel_event(plugin_id: &str, panel_id: &str, event_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::panel_event_json(plugin_id, panel_id, event_json)
+    }
+
+    /// Delivers one subscribed event. The reply says whether `command.before` cancelled.
+    #[wasm_bindgen]
+    pub fn plugin_event(plugin_id: &str, name: &str, payload_json: &str) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::event_json(plugin_id, name, payload_json)
+    }
+
+    /// Runs one stored task item.
+    #[wasm_bindgen]
+    pub fn plugin_task_item(plugin_id: &str, index: u32) -> String {
+        hcp_plugin_host::set_shell(Some(wasm_plugin_shell));
+        hcp_plugin_host::task_item_json(plugin_id, index)
+    }
+
+    /// Returns brush packs contributed by one active plugin.
+    #[wasm_bindgen]
+    pub fn plugin_brushes(id: &str) -> String {
+        hcp_plugin_host::brushes_json(id)
+    }
+
+    /// Forwards one shell request to the worker script that installed `__hcpPluginShell`.
+    fn wasm_plugin_shell(request: &str) -> String {
+        hcp_plugin_shell(request)
+    }
+
+    /// Runs one plugin document request against the painting session.
+    #[wasm_bindgen]
+    pub fn core_plugin_doc(command_json: &str) -> String {
+        let Ok(mut guard) = CORE.lock() else {
+            return "{\"ok\":false,\"error\":\"bad_command\"}".to_string();
+        };
+        let Some(session) = guard.as_mut() else {
+            return "{\"ok\":false,\"error\":\"bad_command\"}".to_string();
+        };
+        session.plugin_doc(command_json)
     }
 
     /// Clears the document selection.
