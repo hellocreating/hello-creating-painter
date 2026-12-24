@@ -493,8 +493,8 @@ onBeforeUnmount(() => {
                 type="range"
                 class="brush-params-slider"
                 min="100"
-                max="1500"
-                step="10"
+                max="5000"
+                step="50"
                 aria-label="停笔毫秒"
               />
             </label>
