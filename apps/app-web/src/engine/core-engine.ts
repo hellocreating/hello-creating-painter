@@ -139,8 +139,20 @@ type LayerRow = {
 
 /** Layer filter preview payload forwarded to `Session::layer`. */
 export type LayerFilterPayload =
-  | { filter: "hsl"; hue: number; saturation: number; lightness: number }
-  | { filter: "colorBalance"; red: number; green: number; blue: number }
+  | { filter: "hsl"; hue: number; saturation: number; lightness: number; contrast: number }
+  | {
+      filter: "colorBalance";
+      shadowRed: number;
+      shadowGreen: number;
+      shadowBlue: number;
+      midRed: number;
+      midGreen: number;
+      midBlue: number;
+      highRed: number;
+      highGreen: number;
+      highBlue: number;
+      preserveLuma: boolean;
+    }
   | { filter: "blur"; radius: number }
   | {
       filter: "edge";
@@ -149,7 +161,44 @@ export type LayerFilterPayload =
       strength: number;
       hardness: number;
       color: [number, number, number, number];
-    };
+    }
+  | {
+      filter: "curves";
+      rgb: [number, number][];
+      red: [number, number][];
+      green: [number, number][];
+      blue: [number, number][];
+    }
+  | { filter: "gradientMap"; start: string; end: string; strength: number }
+  | { filter: "motionBlur"; angle: number; distance: number }
+  | {
+      filter: "perspectiveBlur";
+      amount: number;
+      centerRadius: number;
+      centerX: number;
+      centerY: number;
+    }
+  | {
+      filter: "gridLine";
+      mode: string;
+      width: number;
+      spacing: number;
+      hideGrid: boolean;
+      mono: boolean;
+    }
+  | { filter: "noise"; amount: number; color: boolean }
+  | { filter: "grain"; strength: number; color: boolean }
+  | { filter: "sharpen"; amount: number }
+  | { filter: "invert" }
+  | { filter: "chromatic"; strength: number; centerX: number; centerY: number }
+  | { filter: "findEdges"; strength: number }
+  | { filter: "lumaToAlpha" }
+  | { filter: "glow"; amount: number; spread: number }
+  | { filter: "halftone"; size: number; effect: string }
+  | { filter: "mosaic"; size: number }
+  | { filter: "oilPaint"; strength: number }
+  | { filter: "emboss"; strength: number }
+  | { filter: "glitch"; height: number; strength: number; colorShift: number };
 
 /**
  * Creates the default engine. Ink vendor is not imported on this path.

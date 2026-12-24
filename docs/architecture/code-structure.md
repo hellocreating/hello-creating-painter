@@ -105,7 +105,7 @@ Workspace 成员（`Cargo.toml`）：
 | Crate | 职责 | 主要源 |
 |-------|------|--------|
 | `hcp-animation` | 帧序、停留查找、插帧删帧时的赛璐璐下标 | `lib.rs` |
-| `hcp-document` | 图层、RGBA8、撤销、视图框、选区，以及可选动画赛璐璐 | `document.rs` `animation.rs` `blend.rs` `view.rs` `persist.rs` `selection.rs` `outline.rs` |
+| `hcp-document` | 图层、RGBA8、撤销、视图框、选区、图层滤镜像素，以及可选动画赛璐璐 | `document.rs` `filters.rs` `filter_pixels.rs` `animation.rs` `blend.rs` `view.rs` `persist.rs` `selection.rs` `outline.rs` |
 | `hcp-brush` | 会话；hokusai `.myb` dab；形状/填充/选区 | `session.rs` `presets.rs` `shape.rs` `fill.rs` … |
 | `hcp-brush-api` | 可替换笔刷引擎的 Rust trait 面 | `lib.rs` |
 | `hcp-file` | 内存编解码：`.hcpcan` / `.psd` / `.abcbru`；`.abccan` 只读 | `hcpcan.rs` `psd.rs` `abcbru.rs` `abccan.rs` |

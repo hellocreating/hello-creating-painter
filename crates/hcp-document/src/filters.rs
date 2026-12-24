@@ -2,10 +2,15 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Pure-Rust non-destructive previewable layer filters & color adjustments.
+//! Pure-Rust non-destructive previewable layer filters and color adjustments.
 //!
-//! Shared identically across all 7 platforms via `hcp-document` (`HSL`,
-//! `ColorBalance`, `GaussianBlur`, and `EdgeEffect` stroke/watercolor borders).
+//! Shared identically across all 7 platforms via `hcp-document`. The layer-filter
+//! list writes these ops; `EdgeEffect` stays available for the older edge path.
+
+#[path = "filter_pixels.rs"]
+mod filter_pixels;
+
+pub use filter_pixels::{GridLineMode, HalftoneEffect, ToneShift};
 
 /// Edge Fx rendering style (matching Huashijie Pro edge effects).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,14 +22,24 @@ pub enum EdgeMode {
 }
 
 /// Layer pixel adjustment or filter operation.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FilterOp {
-    /// Hue `-180..=180` deg, saturation `-100..=100`, lightness `-100..=100`.
-    Hsl { hue: f32, saturation: f32, lightness: f32 },
-    /// Per-channel midtone-weighted balance shifts (`-100..=100`).
-    ColorBalance { red: f32, green: f32, blue: f32 },
-    /// Fast 3-pass premultiplied separable box blur approximating Gaussian blur (`1..=40` px).
-    GaussianBlur { radius: u32 },
+    /// Hue `-180..=180` deg, saturation/lightness/contrast `-100..=100`.
+    Hsl {
+        hue: f32,
+        saturation: f32,
+        lightness: f32,
+        contrast: f32,
+    },
+    /// Shadows, midtones, and highlights, each `-100..=100` per channel.
+    ColorBalance {
+        shadows: ToneShift,
+        midtones: ToneShift,
+        highlights: ToneShift,
+        preserve_luma: bool,
+    },
+    /// Fast 3-pass premultiplied separable box blur. Radius `0..=250`, `0` is identity.
+    GaussianBlur { radius: f32 },
     /// Watercolor rim or outer stroke effect.
     EdgeEffect {
         mode: EdgeMode,
@@ -35,6 +50,75 @@ pub enum FilterOp {
         hardness: f32,
         color: [u8; 4],
     },
+    /// Per-channel curves. Each point is input/output `0..=255`.
+    Curves {
+        rgb: Vec<(u8, u8)>,
+        red: Vec<(u8, u8)>,
+        green: Vec<(u8, u8)>,
+        blue: Vec<(u8, u8)>,
+    },
+    /// Luma-to-gradient remap. `strength` is `0..=100`.
+    GradientMap {
+        start: [u8; 3],
+        end: [u8; 3],
+        strength: f32,
+    },
+    /// Directional blur. Angle `-180..=180`, distance `0..=999`.
+    MotionBlur { angle: f32, distance: u32 },
+    /// Radial zoom blur. Amount and center radius `0..=100`; center is `0..=1`.
+    PerspectiveBlur {
+        amount: f32,
+        center_radius: f32,
+        center_x: f32,
+        center_y: f32,
+    },
+    /// Grid overlay or extracted line art.
+    GridLine {
+        mode: GridLineMode,
+        width: u32,
+        spacing: u32,
+        hide_grid: bool,
+        mono: bool,
+    },
+    /// Dense per-pixel noise. Amount `0..=100`.
+    Noise { amount: f32, color: bool },
+    /// Sparse film grain. Strength `0..=100`. Separate from `Noise`.
+    Grain { strength: f32, color: bool },
+    /// Unsharp mask. Amount `0..=500`. Radius and threshold stay fixed.
+    Sharpen { amount: f32 },
+    /// Invert RGB, keep alpha.
+    Invert,
+    /// Radial channel offset. Strength `0..=100`; center is `0..=1`.
+    Chromatic {
+        strength: f32,
+        center_x: f32,
+        center_y: f32,
+    },
+    /// Edge image. Strength `0..=100`.
+    FindEdges { strength: f32 },
+    /// Rewrite alpha from luma.
+    LumaToAlpha,
+    /// Bright-pixel glow. Amount `0..=100`, spread `0..=250`.
+    Glow { amount: f32, spread: u32 },
+    /// Halftone dots. Size `3..=100`.
+    Halftone { size: u32, effect: HalftoneEffect },
+    /// Block average. Size `2..=200`.
+    Mosaic { size: u32 },
+    /// Oil-paint stylization. Strength `0..=10`.
+    OilPaint { strength: u32 },
+    /// Fixed-light emboss. Strength `0..=100`.
+    Emboss { strength: f32 },
+    /// Band shift. Height `1..=64`, strength and color shift `0..=100`.
+    Glitch {
+        height: u32,
+        strength: f32,
+        color_shift: f32,
+    },
+}
+
+/// True when this op rewrites alpha and must not commit on an alpha-locked layer.
+pub fn filter_rewrites_alpha(op: &FilterOp) -> bool {
+    matches!(op, FilterOp::LumaToAlpha)
 }
 
 /// Applies `op` reading from `src` and writing straight RGBA8 into `dst`.
@@ -57,8 +141,14 @@ pub fn apply_filter(
             hue,
             saturation,
             lightness,
-        } => apply_hsl(src, dst, hue, saturation, lightness),
-        FilterOp::ColorBalance { red, green, blue } => apply_color_balance(src, dst, red, green, blue),
+            contrast,
+        } => apply_hsl(src, dst, hue, saturation, lightness, contrast),
+        FilterOp::ColorBalance {
+            shadows,
+            midtones,
+            highlights,
+            preserve_luma,
+        } => apply_color_balance(src, dst, shadows, midtones, highlights, preserve_luma),
         FilterOp::GaussianBlur { radius } => apply_gaussian_blur(src, dst, width, height, radius),
         FilterOp::EdgeEffect {
             mode,
@@ -67,6 +157,62 @@ pub fn apply_filter(
             hardness,
             color,
         } => apply_edge_effect(src, dst, width, height, mode, edge_w, strength, hardness, color),
+        FilterOp::Curves { rgb, red, green, blue } => {
+            filter_pixels::apply_curves(src, dst, &rgb, &red, &green, &blue)
+        }
+        FilterOp::GradientMap { start, end, strength } => {
+            filter_pixels::apply_gradient_map(src, dst, start, end, strength)
+        }
+        FilterOp::MotionBlur { angle, distance } => {
+            filter_pixels::apply_motion_blur(src, dst, width, height, angle, distance)
+        }
+        FilterOp::PerspectiveBlur {
+            amount,
+            center_radius,
+            center_x,
+            center_y,
+        } => filter_pixels::apply_perspective_blur(
+            src,
+            dst,
+            width,
+            height,
+            amount,
+            center_radius,
+            center_x,
+            center_y,
+        ),
+        FilterOp::GridLine {
+            mode,
+            width: stroke,
+            spacing,
+            hide_grid,
+            mono,
+        } => filter_pixels::apply_grid_line(src, dst, width, height, mode, stroke, spacing, hide_grid, mono),
+        FilterOp::Noise { amount, color } => filter_pixels::apply_noise(src, dst, width, height, amount, color),
+        FilterOp::Grain { strength, color } => {
+            filter_pixels::apply_grain(src, dst, width, height, strength, color)
+        }
+        FilterOp::Sharpen { amount } => filter_pixels::apply_sharpen(src, dst, width, height, amount),
+        FilterOp::Invert => filter_pixels::apply_invert(src, dst),
+        FilterOp::Chromatic {
+            strength,
+            center_x,
+            center_y,
+        } => filter_pixels::apply_chromatic(src, dst, width, height, strength, center_x, center_y),
+        FilterOp::FindEdges { strength } => filter_pixels::apply_find_edges(src, dst, width, height, strength),
+        FilterOp::LumaToAlpha => filter_pixels::apply_luma_to_alpha(src, dst),
+        FilterOp::Glow { amount, spread } => filter_pixels::apply_glow(src, dst, width, height, amount, spread),
+        FilterOp::Halftone { size, effect } => {
+            filter_pixels::apply_halftone(src, dst, width, height, size, effect)
+        }
+        FilterOp::Mosaic { size } => filter_pixels::apply_mosaic(src, dst, width, height, size),
+        FilterOp::OilPaint { strength } => filter_pixels::apply_oil_paint(src, dst, width, height, strength),
+        FilterOp::Emboss { strength } => filter_pixels::apply_emboss(src, dst, width, height, strength),
+        FilterOp::Glitch {
+            height: band,
+            strength,
+            color_shift,
+        } => filter_pixels::apply_glitch(src, dst, width, height, band, strength, color_shift),
     }
 
     if let Some(sel) = selection {
@@ -89,6 +235,8 @@ pub fn apply_filter(
         }
     }
 
+    // Transparency lock keeps the original alpha for every filter, including
+    // brightness-to-alpha. That session may still open, but confirm stays unavailable.
     if alpha_lock {
         let count = (width as usize) * (height as usize);
         for i in 0..count {
@@ -103,10 +251,13 @@ pub fn apply_filter(
     }
 }
 
-fn apply_hsl(src: &[u8], dst: &mut [u8], hue_deg: f32, sat_pct: f32, light_pct: f32) {
+/// Hue, saturation, and lightness, then contrast around mid gray.
+fn apply_hsl(src: &[u8], dst: &mut [u8], hue_deg: f32, sat_pct: f32, light_pct: f32, contrast_pct: f32) {
     let dh = (hue_deg.clamp(-180.0, 180.0)) / 360.0;
     let ds = sat_pct.clamp(-100.0, 100.0) / 100.0;
     let dl = light_pct.clamp(-100.0, 100.0) / 100.0;
+    let contrast = contrast_pct.clamp(-100.0, 100.0);
+    let factor = 1.0 + contrast / 100.0;
     for (s_px, d_px) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
         let a = s_px[3];
         if a == 0 {
@@ -131,7 +282,12 @@ fn apply_hsl(src: &[u8], dst: &mut [u8], hue_deg: f32, sat_pct: f32, light_pct: 
             l * (1.0 + dl)
         }
         .clamp(0.0, 1.0);
-        let (r, g, b) = hsl_to_rgb(h, s, l);
+        let (mut r, mut g, mut b) = hsl_to_rgb(h, s, l);
+        if contrast != 0.0 {
+            r = ((r - 0.5) * factor + 0.5).clamp(0.0, 1.0);
+            g = ((g - 0.5) * factor + 0.5).clamp(0.0, 1.0);
+            b = ((b - 0.5) * factor + 0.5).clamp(0.0, 1.0);
+        }
         d_px[0] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
         d_px[1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
         d_px[2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -139,10 +295,25 @@ fn apply_hsl(src: &[u8], dst: &mut [u8], hue_deg: f32, sat_pct: f32, light_pct: 
     }
 }
 
-fn apply_color_balance(src: &[u8], dst: &mut [u8], red: f32, green: f32, blue: f32) {
-    let dr = red.clamp(-100.0, 100.0) / 100.0;
-    let dg = green.clamp(-100.0, 100.0) / 100.0;
-    let db = blue.clamp(-100.0, 100.0) / 100.0;
+/// Shadows / midtones / highlights color balance, optionally restoring original luma.
+fn apply_color_balance(
+    src: &[u8],
+    dst: &mut [u8],
+    shadows: ToneShift,
+    midtones: ToneShift,
+    highlights: ToneShift,
+    preserve_luma: bool,
+) {
+    let band = |shift: ToneShift| {
+        (
+            shift.red.clamp(-100.0, 100.0) / 100.0,
+            shift.green.clamp(-100.0, 100.0) / 100.0,
+            shift.blue.clamp(-100.0, 100.0) / 100.0,
+        )
+    };
+    let (sr, sg, sb) = band(shadows);
+    let (mr, mg, mb) = band(midtones);
+    let (hr, hg, hb) = band(highlights);
     for (s_px, d_px) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
         let a = s_px[3];
         if a == 0 {
@@ -152,12 +323,25 @@ fn apply_color_balance(src: &[u8], dst: &mut [u8], red: f32, green: f32, blue: f
         let r = f32::from(s_px[0]) / 255.0;
         let g = f32::from(s_px[1]) / 255.0;
         let b = f32::from(s_px[2]) / 255.0;
-        // Midtone bell weight keeps pure black/white grounded while shifting color casts smoothly.
         let lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        let weight = 1.0 - (2.0 * lum - 1.0).powi(2) * 0.55;
-        let nr = (r + dr * 0.5 * weight).clamp(0.0, 1.0);
-        let ng = (g + dg * 0.5 * weight).clamp(0.0, 1.0);
-        let nb = (b + db * 0.5 * weight).clamp(0.0, 1.0);
+        let shadow_w = (1.0 - lum).powi(2);
+        let high_w = lum.powi(2);
+        let mid_w = 1.0 - (2.0 * lum - 1.0).powi(2);
+        let dr = sr * shadow_w + mr * mid_w + hr * high_w;
+        let dg = sg * shadow_w + mg * mid_w + hg * high_w;
+        let db = sb * shadow_w + mb * mid_w + hb * high_w;
+        let mut nr = (r + dr * 0.5).clamp(0.0, 1.0);
+        let mut ng = (g + dg * 0.5).clamp(0.0, 1.0);
+        let mut nb = (b + db * 0.5).clamp(0.0, 1.0);
+        if preserve_luma {
+            let new_lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+            if new_lum > 1.0e-4 {
+                let scale = lum / new_lum;
+                nr = (nr * scale).clamp(0.0, 1.0);
+                ng = (ng * scale).clamp(0.0, 1.0);
+                nb = (nb * scale).clamp(0.0, 1.0);
+            }
+        }
         d_px[0] = (nr * 255.0).round() as u8;
         d_px[1] = (ng * 255.0).round() as u8;
         d_px[2] = (nb * 255.0).round() as u8;
@@ -165,10 +349,15 @@ fn apply_color_balance(src: &[u8], dst: &mut [u8], red: f32, green: f32, blue: f
     }
 }
 
+/// Premultiplied Gaussian approximation used by blur, sharpen, and glow.
+pub(crate) fn blur_straight_rgba(src: &[u8], dst: &mut [u8], width: u32, height: u32, radius: f32) {
+    apply_gaussian_blur(src, dst, width, height, radius);
+}
+
 /// Premultiplied 3-pass separable sliding-window box blur (O(W*H), independent of radius).
-fn apply_gaussian_blur(src: &[u8], dst: &mut [u8], width: u32, height: u32, radius: u32) {
-    let r = radius.min(40) as usize;
-    if r == 0 || width == 0 || height == 0 {
+fn apply_gaussian_blur(src: &[u8], dst: &mut [u8], width: u32, height: u32, radius: f32) {
+    let sigma = radius.clamp(0.0, 250.0);
+    if sigma <= 0.0 || width == 0 || height == 0 {
         dst.copy_from_slice(src);
         return;
     }
@@ -188,7 +377,7 @@ fn apply_gaussian_blur(src: &[u8], dst: &mut [u8], width: u32, height: u32, radi
     }
 
     // Split radius across 3 passes for smooth Gaussian approximation.
-    let passes = box_radii_for_gauss(r as f32);
+    let passes = box_radii_for_gauss(sigma);
     for rad in passes {
         if rad == 0 {
             continue;
@@ -526,6 +715,7 @@ mod tests {
                 hue: 120.0,
                 saturation: 0.0,
                 lightness: 0.0,
+                contrast: 0.0,
             },
             None,
             false,
@@ -542,7 +732,7 @@ mod tests {
         let center = (4 * w + 4) as usize * 4;
         src[center..center + 4].copy_from_slice(&[255, 255, 255, 255]);
         let mut dst = vec![0u8; src.len()];
-        apply_filter(&src, &mut dst, w, h, FilterOp::GaussianBlur { radius: 2 }, None, false);
+        apply_filter(&src, &mut dst, w, h, FilterOp::GaussianBlur { radius: 2.0 }, None, false);
         let neighbor = (4 * w + 5) as usize * 4;
         assert!(dst[neighbor + 3] > 0, "blur should spread alpha to neighbor");
         assert_eq!(dst[neighbor], 255, "premultiplied blur must keep white color without black fringe");
@@ -599,5 +789,163 @@ mod tests {
         );
         let rim_px = ((4 * w + 7) * 4) as usize;
         assert!(water[rim_px + 2] < water[center + 2], "watercolor rim must be darker than interior");
+    }
+
+    #[test]
+    fn contrast_spreads_gray_away_from_mid() {
+        let src = [80u8, 80, 80, 255, 180, 180, 180, 255];
+        let mut dst = [0u8; 8];
+        apply_filter(
+            &src,
+            &mut dst,
+            2,
+            1,
+            FilterOp::Hsl {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: 0.0,
+                contrast: 80.0,
+            },
+            None,
+            false,
+        );
+        assert!(dst[0] < 80, "dark gray should get darker");
+        assert!(dst[4] > 180, "light gray should get lighter");
+    }
+
+    #[test]
+    fn color_balance_shadows_shift_dark_pixels_more_than_highlights() {
+        let src = [20u8, 20, 20, 255, 230, 230, 230, 255];
+        let mut dst = [0u8; 8];
+        apply_filter(
+            &src,
+            &mut dst,
+            2,
+            1,
+            FilterOp::ColorBalance {
+                shadows: ToneShift {
+                    red: 80.0,
+                    green: 0.0,
+                    blue: 0.0,
+                },
+                midtones: ToneShift {
+                    red: 0.0,
+                    green: 0.0,
+                    blue: 0.0,
+                },
+                highlights: ToneShift {
+                    red: 0.0,
+                    green: 0.0,
+                    blue: 0.0,
+                },
+                preserve_luma: false,
+            },
+            None,
+            false,
+        );
+        let dark_delta = i32::from(dst[0]) - 20;
+        let light_delta = i32::from(dst[4]) - 230;
+        assert!(dark_delta > light_delta);
+        assert!(dark_delta > 0);
+    }
+
+    #[test]
+    fn invert_flips_rgb_and_keeps_alpha() {
+        let src = [10u8, 20, 30, 90];
+        let mut dst = [0u8; 4];
+        apply_filter(&src, &mut dst, 1, 1, FilterOp::Invert, None, false);
+        assert_eq!(dst, [245, 235, 225, 90]);
+    }
+
+    #[test]
+    fn mosaic_averages_a_two_pixel_block() {
+        let src = [0u8, 0, 0, 255, 100, 0, 0, 255];
+        let mut dst = [0u8; 8];
+        apply_filter(&src, &mut dst, 2, 1, FilterOp::Mosaic { size: 2 }, None, false);
+        assert_eq!(dst[0], dst[4]);
+        assert!(dst[0] > 0 && dst[0] < 100);
+    }
+
+    #[test]
+    fn luma_to_alpha_keeps_alpha_when_transparency_is_locked() {
+        let src = [0u8, 0, 0, 255];
+        let mut dst = [0u8; 4];
+        apply_filter(&src, &mut dst, 1, 1, FilterOp::LumaToAlpha, None, true);
+        assert_eq!(dst, src);
+    }
+
+    #[test]
+    fn luma_to_alpha_rewrites_alpha_when_transparency_is_unlocked() {
+        let src = [0u8, 0, 0, 255];
+        let mut dst = [0u8; 4];
+        apply_filter(&src, &mut dst, 1, 1, FilterOp::LumaToAlpha, None, false);
+        assert_eq!(dst[3], 0);
+    }
+
+    #[test]
+    fn glitch_defaults_leave_pixels_unchanged() {
+        let src = [12u8, 34, 56, 200, 78, 90, 12, 255];
+        let mut dst = [0u8; 8];
+        apply_filter(
+            &src,
+            &mut dst,
+            2,
+            1,
+            FilterOp::Glitch {
+                height: 1,
+                strength: 0.0,
+                color_shift: 0.0,
+            },
+            None,
+            false,
+        );
+        assert_eq!(dst, src);
+    }
+
+    #[test]
+    fn noise_and_grain_are_distinct_and_stable() {
+        let src = [120u8; 16];
+        let mut noise_a = [0u8; 16];
+        let mut noise_b = [0u8; 16];
+        let mut grain = [0u8; 16];
+        apply_filter(
+            &src,
+            &mut noise_a,
+            2,
+            2,
+            FilterOp::Noise {
+                amount: 40.0,
+                color: false,
+            },
+            None,
+            false,
+        );
+        apply_filter(
+            &src,
+            &mut noise_b,
+            2,
+            2,
+            FilterOp::Noise {
+                amount: 40.0,
+                color: false,
+            },
+            None,
+            false,
+        );
+        apply_filter(
+            &src,
+            &mut grain,
+            2,
+            2,
+            FilterOp::Grain {
+                strength: 40.0,
+                color: false,
+            },
+            None,
+            false,
+        );
+        assert_eq!(noise_a, noise_b);
+        assert_ne!(noise_a, src);
+        assert_ne!(grain, noise_a);
     }
 }
