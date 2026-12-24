@@ -148,7 +148,7 @@ function place(): void {
     } else {
       const anchorRect = laidOutRect(
         document.querySelector<HTMLElement>(
-          '#toolRailMount .tool-rail-group[data-group="brush"], #toolRailMount .tool-rail-group-main',
+          '[data-chrome-id="brush"] .chrome-btn, #toolRailMount .tool-rail-group[data-group="brush"], #toolRailMount .tool-rail-group-main',
         ),
       );
       if (anchorRect) {
