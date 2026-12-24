@@ -31,6 +31,20 @@ const menu = ref(false);
 const thumbs = ref<string[]>([]);
 const strip = ref<HTMLElement | null>(null);
 const scrubRail = ref<HTMLElement | null>(null);
+const hasMoreLeft = ref(false);
+const hasMoreRight = ref(false);
+
+/** Updates edge-shadow indicators based on horizontal scroll overflow. */
+function syncStripEdges(): void {
+  const el = strip.value;
+  if (!el) {
+    hasMoreLeft.value = false;
+    hasMoreRight.value = false;
+    return;
+  }
+  hasMoreLeft.value = el.scrollLeft > 2;
+  hasMoreRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+}
 const draggingFrame = ref<number | null>(null);
 const dropFrame = ref<{ index: number; after: boolean } | null>(null);
 let pressTimer = 0;
@@ -102,6 +116,7 @@ async function reloadThumbs(): Promise<void> {
   await nextTick();
   const current = strip.value?.querySelector<HTMLElement>(".is-current");
   current?.scrollIntoView({ inline: "center", block: "nearest" });
+  syncStripEdges();
 }
 
 /** Opens or closes settings. Opening it closes the frame menu. */
@@ -287,27 +302,32 @@ function moveSelectedFrame(delta: number): void {
         <div class="anim-scrub-thumb" :style="{ left: `${scrubPercent}%` }"></div>
       </div>
     </div>
-    <div ref="strip" class="anim-bar-strip" @wheel="onStripWheel">
-      <button
-        v-for="(thumb, frame) in thumbs"
-        :key="frame"
-        type="button"
-        class="anim-thumb"
-        :class="{
-          'is-current': frame === snap?.current,
-          'is-dragging': frame === draggingFrame,
-          'is-drop-before': dropFrame?.index === frame && !dropFrame.after,
-          'is-drop-after': dropFrame?.index === frame && dropFrame.after,
-        }"
-        @click="onThumb(frame)"
-        @pointerdown="onPressStart(frame, $event)"
-        @pointermove="onPressMove"
-        @pointerup="onPressEnd"
-        @pointercancel="onPressEnd"
-      >
-        <img v-if="thumb" :src="thumb" alt="" />
-        <span v-else>{{ frame + 1 }}</span>
-      </button>
+    <div
+      class="anim-bar-strip-wrap"
+      :class="{ 'has-more-left': hasMoreLeft, 'has-more-right': hasMoreRight }"
+    >
+      <div ref="strip" class="anim-bar-strip" @wheel="onStripWheel" @scroll="syncStripEdges">
+        <button
+          v-for="(thumb, frame) in thumbs"
+          :key="frame"
+          type="button"
+          class="anim-thumb"
+          :class="{
+            'is-current': frame === snap?.current,
+            'is-dragging': frame === draggingFrame,
+            'is-drop-before': dropFrame?.index === frame && !dropFrame.after,
+            'is-drop-after': dropFrame?.index === frame && dropFrame.after,
+          }"
+          @click="onThumb(frame)"
+          @pointerdown="onPressStart(frame, $event)"
+          @pointermove="onPressMove"
+          @pointerup="onPressEnd"
+          @pointercancel="onPressEnd"
+        >
+          <img v-if="thumb" :src="thumb" alt="" />
+          <span v-else>{{ frame + 1 }}</span>
+        </button>
+      </div>
     </div>
     <Transition name="anim-frame-pop">
       <div v-if="menu" class="anim-frame-menu" role="menu" aria-label="帧操作">
