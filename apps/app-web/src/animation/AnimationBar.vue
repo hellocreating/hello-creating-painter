@@ -178,6 +178,27 @@ function onPressEnd(): void {
   dragStartFrame = -1;
 }
 
+let scrubBusy = false;
+let scrubQueuedFrame: number | null = null;
+
+/** Serializes scrub frame changes so rapid dragging never floods the WASM worker. */
+function requestScrubFrame(target: number): void {
+  if (scrubBusy) {
+    scrubQueuedFrame = target;
+    return;
+  }
+  if (target === snap.value?.current) return;
+  scrubBusy = true;
+  void selectAnimationCell(target).finally(() => {
+    scrubBusy = false;
+    const next = scrubQueuedFrame;
+    scrubQueuedFrame = null;
+    if (next !== null && next !== snap.value?.current) {
+      requestScrubFrame(next);
+    }
+  });
+}
+
 /** Maps a pointer clientX along the top scrub rail to a frame index. */
 function scrubToClientX(clientX: number): void {
   const rail = scrubRail.value;
@@ -187,7 +208,7 @@ function scrubToClientX(clientX: number): void {
   if (!rect.width) return;
   const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
   const target = Math.round(ratio * (count - 1));
-  if (target !== snap.value?.current) void selectAnimationCell(target);
+  requestScrubFrame(target);
 }
 
 /** Handles touch/mouse scrubbing along the thin progress rail above the strip. */
