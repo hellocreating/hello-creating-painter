@@ -133,6 +133,16 @@ app = {
       return _shell({ op = "panel.open", id = tostring(id or "") })
     end,
   },
+  ui = {
+    keypad = function(opts)
+      opts = opts or {}
+      local payload = { op = "ui.keypad", integer = opts.integer and true or false }
+      if opts.value ~= nil then payload.value = opts.value end
+      if opts.min ~= nil then payload.min = opts.min end
+      if opts.max ~= nil then payload.max = opts.max end
+      return _shell(payload).value
+    end,
+  },
   audio = {
     play = function(bytes)
       _hcp_require("audio.output")

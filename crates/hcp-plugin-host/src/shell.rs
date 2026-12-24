@@ -334,6 +334,23 @@ impl MemoryShell {
                 ok(json!({}))
             }
             "ui.dialog" | "ui.alert" | "ui.confirm" => ok(json!({ "confirmed": self.dialog_ok, "values": {} })),
+            "ui.keypad" => {
+                // Headless tests echo the requested value, clamped like the web pad.
+                if !self.dialog_ok {
+                    return ok(json!({ "value": null }));
+                }
+                let mut next = value.get("value").and_then(Value::as_f64).unwrap_or(0.0);
+                if value.get("integer").and_then(Value::as_bool).unwrap_or(false) {
+                    next = next.round();
+                }
+                if let Some(min) = value.get("min").and_then(Value::as_f64) {
+                    next = next.max(min);
+                }
+                if let Some(max) = value.get("max").and_then(Value::as_f64) {
+                    next = next.min(max);
+                }
+                ok(json!({ "value": next }))
+            }
             "ui.choose_file" => self.choose_file(),
             "preferences.get" => {
                 let plugin = value.get("plugin").and_then(Value::as_str).unwrap_or("");
@@ -723,6 +740,7 @@ fn app_info() -> Value {
             "ui.fullscreen",
             "ui.page",
             "ui.popup",
+            "ui.keypad",
             "fs",
             "tasks",
             "events",
