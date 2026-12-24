@@ -9,7 +9,7 @@ SPDX-License-Identifier: MPL-2.0
  * Mobile animation bar: play on the left, settings and add-frame on the right,
  * frame thumbnails in the middle. Settings open as a sheet above the bar.
  */
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import AnimationSettings from "./AnimationSettings.vue";
 import {
   animationFrameStripVisible,
@@ -30,8 +30,39 @@ const settingsOpen = ref(false);
 const menu = ref(false);
 const thumbs = ref<string[]>([]);
 const strip = ref<HTMLElement | null>(null);
+const scrubRail = ref<HTMLElement | null>(null);
+const draggingFrame = ref<number | null>(null);
+const dropFrame = ref<{ index: number; after: boolean } | null>(null);
 let pressTimer = 0;
+let dragArmed = false;
+let dragStartX = 0;
+let dragStartFrame = -1;
 let stopListen: (() => void) | null = null;
+
+/** Current layer row in the snapshot for hold-duration display and editing. */
+const activeAnimLayer = computed(() => {
+  const s = snap.value;
+  if (!s?.animation) return null;
+  return s.layers.find((layer) => layer.id === s.active && layer.animated) ?? null;
+});
+
+/** Current cel hold count (minimum 1 frame). */
+const currentHold = computed(() => {
+  const layer = activeAnimLayer.value;
+  const s = snap.value;
+  if (!layer || !s) return 1;
+  const cel = layer.cels[s.current] ?? s.current;
+  const idx = layer.cels.indexOf(cel);
+  const raw = idx >= 0 ? layer.holds[idx] : 1;
+  return Math.max(1, raw || 1);
+});
+
+/** Normalized playhead progress in 0..100% for the top scrub rail. */
+const scrubPercent = computed(() => {
+  const count = snap.value?.frameCount ?? 1;
+  if (count <= 1) return 0;
+  return ((snap.value?.current ?? 0) / (count - 1)) * 100;
+});
 
 onMounted(() => {
   stopListen = onAnimationChange(() => {
@@ -87,6 +118,7 @@ function openFrameMenu(): void {
 
 /** First tap selects the frame. A second tap on the current frame opens the menu. */
 function onThumb(frame: number): void {
+  if (draggingFrame.value !== null) return;
   if (snap.value?.current === frame) {
     if (menu.value) menu.value = false;
     else openFrameMenu();
@@ -96,19 +128,99 @@ function onThumb(frame: number): void {
   void selectAnimationCell(frame);
 }
 
-/** Long press opens the frame menu. */
-function onPressStart(frame: number): void {
+/** Long press arms frame menu OR drag-to-reorder if the finger moves > 10px. */
+function onPressStart(frame: number, event: PointerEvent): void {
   window.clearTimeout(pressTimer);
+  dragArmed = false;
+  dragStartX = event.clientX;
+  dragStartFrame = frame;
   pressTimer = window.setTimeout(() => {
-    void selectAnimationCell(frame).then(() => {
-      openFrameMenu();
-    });
+    dragArmed = true;
+    void selectAnimationCell(frame);
   }, 450);
 }
 
-/** Cancels a pending long-press menu. */
+/** Updates drag drop indicator once a long-pressed thumbnail starts moving. */
+function onPressMove(event: PointerEvent): void {
+  if (!dragArmed) return;
+  const dx = Math.abs(event.clientX - dragStartX);
+  if (draggingFrame.value === null && dx > 10) {
+    draggingFrame.value = dragStartFrame;
+    menu.value = false;
+    settingsOpen.value = false;
+  }
+  if (draggingFrame.value === null || !strip.value) return;
+  event.preventDefault();
+  const els = strip.value.querySelectorAll<HTMLElement>(".anim-thumb");
+  for (let i = 0; i < els.length; i += 1) {
+    const rect = els[i]!.getBoundingClientRect();
+    if (event.clientX >= rect.left && event.clientX <= rect.right) {
+      dropFrame.value = { index: i, after: event.clientX > rect.left + rect.width / 2 };
+      return;
+    }
+  }
+}
+
+/** Completes either a drag reorder or opens the frame menu on stationary long press. */
 function onPressEnd(): void {
   window.clearTimeout(pressTimer);
+  if (draggingFrame.value !== null && dropFrame.value) {
+    const from = draggingFrame.value;
+    const rawTarget = dropFrame.value.after ? dropFrame.value.index + 1 : dropFrame.value.index;
+    const delta = rawTarget > from ? rawTarget - from - 1 : rawTarget - from;
+    if (delta !== 0) void runAnimation({ op: "move", delta });
+  } else if (dragArmed && dragStartFrame >= 0) {
+    openFrameMenu();
+  }
+  dragArmed = false;
+  draggingFrame.value = null;
+  dropFrame.value = null;
+  dragStartFrame = -1;
+}
+
+/** Maps a pointer clientX along the top scrub rail to a frame index. */
+function scrubToClientX(clientX: number): void {
+  const rail = scrubRail.value;
+  const count = snap.value?.frameCount ?? 0;
+  if (!rail || count <= 1) return;
+  const rect = rail.getBoundingClientRect();
+  if (!rect.width) return;
+  const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  const target = Math.round(ratio * (count - 1));
+  if (target !== snap.value?.current) void selectAnimationCell(target);
+}
+
+/** Handles touch/mouse scrubbing along the thin progress rail above the strip. */
+function onScrubDown(event: PointerEvent): void {
+  const rail = scrubRail.value;
+  if (!rail) return;
+  event.preventDefault();
+  event.stopPropagation();
+  try {
+    rail.setPointerCapture(event.pointerId);
+  } catch {
+    // Move events still arrive without capture fallback.
+  }
+  scrubToClientX(event.clientX);
+  const onMove = (move: PointerEvent): void => scrubToClientX(move.clientX);
+  const onUp = (): void => {
+    rail.removeEventListener("pointermove", onMove);
+    rail.removeEventListener("pointerup", onUp);
+    rail.removeEventListener("pointercancel", onUp);
+  };
+  rail.addEventListener("pointermove", onMove);
+  rail.addEventListener("pointerup", onUp);
+  rail.addEventListener("pointercancel", onUp);
+}
+
+/** Steps the active layer's current cel hold duration by delta frames. */
+function adjustHold(delta: number): void {
+  const layer = activeAnimLayer.value;
+  const s = snap.value;
+  if (!layer || !s) return;
+  const cel = layer.cels[s.current] ?? s.current;
+  const next = Math.max(1, currentHold.value + delta);
+  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: next });
 }
 
 /** Moves the selected frame one slot earlier or later and leaves the menu open. */
@@ -127,15 +239,38 @@ function moveSelectedFrame(delta: number): void {
         <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
       </div>
     </div>
+    <!-- Thin flipbook scrub rail above the thumbnail strip. -->
+    <div
+      v-if="(snap?.frameCount ?? 0) > 1"
+      ref="scrubRail"
+      class="anim-scrub-rail"
+      role="slider"
+      aria-label="帧进度预览"
+      :aria-valuemin="1"
+      :aria-valuemax="snap?.frameCount ?? 1"
+      :aria-valuenow="(snap?.current ?? 0) + 1"
+      @pointerdown="onScrubDown"
+    >
+      <div class="anim-scrub-track">
+        <div class="anim-scrub-fill" :style="{ width: `${scrubPercent}%` }"></div>
+        <div class="anim-scrub-thumb" :style="{ left: `${scrubPercent}%` }"></div>
+      </div>
+    </div>
     <div ref="strip" class="anim-bar-strip">
       <button
         v-for="(thumb, frame) in thumbs"
         :key="frame"
         type="button"
         class="anim-thumb"
-        :class="{ 'is-current': frame === snap?.current }"
+        :class="{
+          'is-current': frame === snap?.current,
+          'is-dragging': frame === draggingFrame,
+          'is-drop-before': dropFrame?.index === frame && !dropFrame.after,
+          'is-drop-after': dropFrame?.index === frame && dropFrame.after,
+        }"
         @click="onThumb(frame)"
-        @pointerdown="onPressStart(frame)"
+        @pointerdown="onPressStart(frame, $event)"
+        @pointermove="onPressMove"
         @pointerup="onPressEnd"
         @pointercancel="onPressEnd"
       >
@@ -145,6 +280,12 @@ function moveSelectedFrame(delta: number): void {
     </div>
     <Transition name="anim-frame-pop">
       <div v-if="menu" class="anim-frame-menu" role="menu" aria-label="帧操作">
+        <div v-if="activeAnimLayer" class="anim-frame-hold">
+          <span class="anim-frame-hold-label">停留</span>
+          <button type="button" role="menuitem" :disabled="currentHold <= 1" @click="adjustHold(-1)">−</button>
+          <span class="anim-frame-hold-val">{{ currentHold }}</span>
+          <button type="button" role="menuitem" @click="adjustHold(1)">+</button>
+        </div>
         <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
         <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
         <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>

@@ -19,6 +19,12 @@ import {
   type LayerTagColor,
 } from "@hcp/brush-api";
 import { iconHtml } from "../icons";
+import UiSwitch from "../ui/UiSwitch.vue";
+import {
+  animationSnapshot,
+  onAnimationChange,
+  runAnimation,
+} from "../animation/animation-state";
 import {
   LAYER_TAG_COLORS,
   type LayerOps,
@@ -104,6 +110,26 @@ const currentTagMeta = computed(
 );
 
 const isGroup = computed(() => props.view.kind === "group");
+const animSnap = ref(animationSnapshot());
+const stopAnimListen = onAnimationChange(() => {
+  animSnap.value = animationSnapshot();
+});
+onBeforeUnmount(() => {
+  stopAnimListen();
+});
+
+const animLayerRow = computed(() => {
+  const s = animSnap.value;
+  if (!s?.animation || isGroup.value) return null;
+  return s.layers.find((layer) => layer.id === props.view.id) ?? null;
+});
+
+/** Toggles whether this layer is static across all frames or animated per cel. */
+function toggleStaticLayer(isStatic: boolean): void {
+  const row = animLayerRow.value;
+  if (!row) return;
+  void runAnimation({ op: "animated", id: row.id, value: !isStatic });
+}
 /** Paint layers that are unlocked and backed by a preview session can open the filter list. */
 const canOpenFilters = computed(
   () => !isGroup.value && !props.view.locked && Boolean(props.ops?.filterBegin),
@@ -412,6 +438,15 @@ defineExpose({ panelEl });
       </div>
 
       <div class="layer-detail-divider" aria-hidden="true"></div>
+
+      <label v-if="animLayerRow" class="layer-detail-row layer-detail-static-row">
+        <span>静态层（背景/前景）</span>
+        <UiSwitch
+          :model-value="!animLayerRow.animated"
+          label="静态层开关"
+          @update:model-value="toggleStaticLayer"
+        />
+      </label>
 
       <!-- Full-width live opacity slider -->
       <label v-if="!isGroup" class="layer-detail-opacity-block">

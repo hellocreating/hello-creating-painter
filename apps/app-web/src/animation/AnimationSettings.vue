@@ -51,14 +51,14 @@ function setFps(value: number): void {
   void runAnimation({ op: "fps", value });
 }
 
-/** Saves one onion reach on both sides, keeping the current colors. */
-function setOnionReach(reach: number): void {
+/** Saves separate before/after onion reach while keeping saved tint colors. */
+function setOnionSideReach(side: "before" | "after", reach: number): void {
   const current = snap.value;
   if (!current) return;
   void runAnimation({
     op: "onion",
-    before: reach,
-    after: reach,
+    before: side === "before" ? reach : current.onionBefore,
+    after: side === "after" ? reach : current.onionAfter,
     prev: current.onionPrev,
     next: current.onionNext,
   });
@@ -105,30 +105,44 @@ function setOnionPreview(on: boolean): void {
     </div>
     <label class="anim-settings-row">
       <span>帧/秒</span>
-      <input type="range" min="1" max="60" :value="snap.fps" @input="setFps(Number(($event.target as HTMLInputElement).value))" />
-      <span>{{ snap.fps }}</span>
+      <input type="range" class="anim-range" min="1" max="60" :value="snap.fps" @input="setFps(Number(($event.target as HTMLInputElement).value))" />
+      <span class="anim-settings-val">{{ snap.fps }}</span>
     </label>
     <label class="anim-settings-row">
-      <span>洋葱皮层数</span>
+      <span>前洋葱皮层数</span>
       <input
         type="range"
+        class="anim-range"
         min="0"
         max="8"
-        :value="Math.max(snap.onionBefore, snap.onionAfter)"
-        @input="setOnionReach(Number(($event.target as HTMLInputElement).value))"
+        :value="snap.onionBefore"
+        @input="setOnionSideReach('before', Number(($event.target as HTMLInputElement).value))"
       />
-      <span>{{ Math.max(snap.onionBefore, snap.onionAfter) === 8 ? "最大" : Math.max(snap.onionBefore, snap.onionAfter) }}</span>
+      <span class="anim-settings-val">{{ snap.onionBefore === 8 ? "最大" : snap.onionBefore }}</span>
+    </label>
+    <label class="anim-settings-row">
+      <span>后洋葱皮层数</span>
+      <input
+        type="range"
+        class="anim-range"
+        min="0"
+        max="8"
+        :value="snap.onionAfter"
+        @input="setOnionSideReach('after', Number(($event.target as HTMLInputElement).value))"
+      />
+      <span class="anim-settings-val">{{ snap.onionAfter === 8 ? "最大" : snap.onionAfter }}</span>
     </label>
     <label class="anim-settings-row">
       <span>洋葱皮不透明度</span>
       <input
         type="range"
+        class="anim-range"
         min="0"
         max="100"
         :value="snap.onionOpacity ?? 70"
         @input="setOnionLook(Number(($event.target as HTMLInputElement).value), snap.onionBlend ?? false)"
       />
-      <span>{{ snap.onionOpacity ?? 70 }}%</span>
+      <span class="anim-settings-val">{{ snap.onionOpacity ?? 70 }}%</span>
     </label>
     <label class="anim-settings-row">
       <span>混合主帧</span>
