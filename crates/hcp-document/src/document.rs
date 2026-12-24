@@ -301,6 +301,17 @@ impl UndoStep {
     }
 }
 
+/// Metadata for one immutable cold undo chunk spilled outside RAM.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpillChunkMeta {
+    pub chunk_id: u32,
+    pub step_count: u32,
+    pub first_rev: u64,
+    pub last_rev: u64,
+}
+
+/// Low-watermark of hot in-RAM undo steps before requesting a cold chunk reload.
+pub(crate) const SPILL_LOW_WATERMARK: usize = 16;
 /// One still document. Index 0 is the bottom layer.
 pub struct Document {
     pub(crate) width: u32,
@@ -311,6 +322,13 @@ pub struct Document {
     pub(crate) next_id: u32,
     pub(crate) undo: Vec<UndoStep>,
     pub(crate) redo: Vec<UndoStep>,
+    /// Oldest undo steps evicted from RAM, awaiting durable cold-tier spill.
+    /// Never dropped silently: if storage is full, steps stay here until flushed.
+    pub(crate) pending_spill: Vec<UndoStep>,
+    /// Ordered stack of durably spilled cold undo chunks (oldest at index 0).
+    pub(crate) spilled_chunks: Vec<SpillChunkMeta>,
+    /// Monotonic id assigned to the next spilled chunk.
+    pub(crate) next_spill_id: u32,
     /// Authoritative revision of the current document state (`0` = initial open state).
     pub(crate) current_rev: u64,
     /// Monotonic counter assigned to the next forward edit.
@@ -354,6 +372,9 @@ impl Document {
             next_id: 1,
             undo: Vec::new(),
             redo: Vec::new(),
+            pending_spill: Vec::new(),
+            spilled_chunks: Vec::new(),
+            next_spill_id: 1,
             current_rev: 0,
             next_rev: 1,
             live: None,
@@ -2473,17 +2494,98 @@ impl Document {
             .sum()
     }
 
-    /// Drops the oldest undo steps, then the furthest redo steps, until history fits the caps.
+    /// Moves evicted oldest undo steps into `pending_spill` instead of discarding them.
+    /// Redo steps remain bounded only by `MAX_UNDO_BYTES` after undo has been spilled.
     fn trim_history(&mut self) {
         while self.undo.len() > MAX_UNDO {
-            self.undo.remove(0);
+            let evicted = self.undo.remove(0);
+            self.pending_spill.push(evicted);
         }
         while self.history_heap_bytes() > MAX_UNDO_BYTES && self.undo.len() > 1 {
-            self.undo.remove(0);
+            let evicted = self.undo.remove(0);
+            self.pending_spill.push(evicted);
         }
         while self.history_heap_bytes() > MAX_UNDO_BYTES && !self.redo.is_empty() {
             self.redo.remove(0);
         }
+    }
+
+    /// Number of undo steps waiting to be spilled to cold storage.
+    pub fn pending_spill_len(&self) -> usize {
+        self.pending_spill.len()
+    }
+
+    /// Total undo depth across hot RAM (`undo`), pending spill queue, and cold chunks.
+    pub fn total_undo_depth(&self) -> usize {
+        let cold: usize = self.spilled_chunks.iter().map(|c| c.step_count as usize).sum();
+        self.undo.len() + self.pending_spill.len() + cold
+    }
+
+    /// Number of durably spilled cold undo chunks registered on this document.
+    pub fn spilled_chunk_count(&self) -> usize {
+        self.spilled_chunks.len()
+    }
+
+    /// Chunk id to fetch and prepend when hot RAM undo drops to or below the low watermark.
+    pub fn needs_spill_load(&self) -> Option<u32> {
+        if self.pending_spill.is_empty()
+            && self.undo.len() <= SPILL_LOW_WATERMARK
+        {
+            return self.spilled_chunks.last().map(|c| c.chunk_id);
+        }
+        None
+    }
+
+    /// Encodes up to `max_steps` oldest steps from `pending_spill` as an immutable `HCPU` v1 chunk.
+    /// Steps stay in `pending_spill` until [`confirm_spill_chunk`](Self::confirm_spill_chunk) succeeds,
+    /// so a disk-full error never loses history.
+    pub fn peek_spill_chunk(&self, max_steps: usize) -> Option<(SpillChunkMeta, Vec<u8>)> {
+        if self.pending_spill.is_empty() || max_steps == 0 {
+            return None;
+        }
+        let take = self.pending_spill.len().min(max_steps);
+        let slice = &self.pending_spill[..take];
+        let chunk_id = self.next_spill_id;
+        let first_rev = slice.first().map_or(0, UndoStep::before_rev);
+        let last_rev = slice.last().map_or(0, UndoStep::before_rev);
+        let meta = SpillChunkMeta {
+            chunk_id,
+            step_count: take as u32,
+            first_rev,
+            last_rev,
+        };
+        let bytes = crate::persist::encode_spill_chunk(self.width, self.height, chunk_id, slice);
+        Some((meta, bytes))
+    }
+
+    /// Commits a durably written cold chunk and drains its steps from `pending_spill`.
+    pub fn confirm_spill_chunk(&mut self, meta: SpillChunkMeta) -> bool {
+        let count = meta.step_count as usize;
+        if count == 0 || count > self.pending_spill.len() || meta.chunk_id != self.next_spill_id {
+            return false;
+        }
+        self.pending_spill.drain(..count);
+        self.spilled_chunks.push(meta);
+        self.next_spill_id = self.next_spill_id.saturating_add(1);
+        true
+    }
+
+    /// Restores the newest cold chunk back to the bottom of `self.undo`.
+    pub fn restore_spill_chunk(&mut self, chunk_id: u32, bytes: &[u8]) -> Result<(), &'static str> {
+        let Some(last_meta) = self.spilled_chunks.last() else {
+            return Err("no spilled chunk");
+        };
+        if last_meta.chunk_id != chunk_id {
+            return Err("spill chunk order mismatch");
+        }
+        let (doc_w, doc_h, decoded_id, mut steps) = crate::persist::decode_spill_chunk(bytes)?;
+        if doc_w != self.width || doc_h != self.height || decoded_id != chunk_id {
+            return Err("spill chunk header mismatch");
+        }
+        self.spilled_chunks.pop();
+        steps.append(&mut self.undo);
+        self.undo = steps;
+        Ok(())
     }
 
     /// Pushes one undo step, compacts tiles that left the hot window, and enforces the caps.
