@@ -38,9 +38,9 @@ type SettingsCategory = { id: string; label: string; icon: string };
 /** Board-only entries need the bridge; the gallery gets app-wide settings only. */
 const props = defineProps<{ bridge?: BoardBridge; library?: GalleryLibrary; menuItem?: boolean }>();
 
-/** True on desktop UA so phone/tablet settings stay shorter. */
+/** True in dock chrome (desktop); false in float chrome (phone/tablet/touch-only). */
 const isDesktop = computed(
-  () => typeof document !== "undefined" && document.documentElement.dataset.platform === "desktop",
+  () => typeof document !== "undefined" && document.documentElement.dataset.chrome !== "float",
 );
 
 /** Registered categories; new settings areas append here. */
