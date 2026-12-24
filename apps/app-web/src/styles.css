@@ -6776,7 +6776,55 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
 .anim-timeline .anim-bar-action[aria-expanded="true"] {
   background: color-mix(in srgb, var(--ui-panel) 55%, transparent);
 }
-.anim-bar-strip { display: flex; gap: 10px; max-width: 100%; overflow-x: auto; overflow-y: hidden; justify-content: safe center; padding: 10px 8px 8px; scrollbar-width: thin; }
+.anim-bar-strip-wrap {
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.anim-bar-strip-wrap::before,
+.anim-bar-strip-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity var(--ui-dur-fast) var(--ui-ease);
+}
+
+.anim-bar-strip-wrap::before {
+  left: 0;
+  background: linear-gradient(to right, rgb(0 0 0 / 0.42), transparent);
+}
+
+.anim-bar-strip-wrap::after {
+  right: 0;
+  background: linear-gradient(to left, rgb(0 0 0 / 0.42), transparent);
+}
+
+.anim-bar-strip-wrap.has-more-left::before,
+.anim-bar-strip-wrap.has-more-right::after {
+  opacity: 1;
+}
+
+.anim-bar-strip {
+  display: flex;
+  gap: 10px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  justify-content: safe center;
+  padding: 10px 8px 8px;
+  scrollbar-width: none;
+}
+
+.anim-bar-strip::-webkit-scrollbar {
+  display: none;
+}
 .anim-bar .anim-thumb { flex: 0 0 auto; width: 52px; height: 52px; min-height: 52px; padding: 0; border: 0; border-radius: 10px; background: #fff; }
 /* Full ring. Beat `.room-screen button:focus { box-shadow: none }` so the stroke stays after a tap. */
 .room-screen .anim-bar .anim-thumb.is-current { box-shadow: 0 0 0 6px #3b82f6; }
