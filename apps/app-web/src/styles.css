@@ -5642,9 +5642,76 @@ html[data-handset="1"] .so-toolbar {
   color: var(--ui-muted);
 }
 
-.so-range {
-  width: 120px;
+.so-range,
+.so-precise input[type="range"],
+.anim-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 22px;
   margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.so-range,
+.so-precise input[type="range"] {
+  width: 120px;
+}
+
+.so-range::-webkit-slider-runnable-track,
+.so-precise input[type="range"]::-webkit-slider-runnable-track,
+.anim-range::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid var(--ui-line);
+  background: linear-gradient(
+    to right,
+    var(--ui-accent) var(--slider-pct, 0%),
+    var(--ui-panel-3) var(--slider-pct, 0%)
+  );
+  box-sizing: border-box;
+}
+
+.so-range::-webkit-slider-thumb,
+.so-precise input[type="range"]::-webkit-slider-thumb,
+.anim-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 20px;
+  margin-top: -7px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-paper);
+  border: 1px solid var(--ui-line-strong);
+  box-shadow: var(--ui-shadow-1);
+  box-sizing: border-box;
+}
+
+.so-range::-moz-range-track,
+.so-precise input[type="range"]::-moz-range-track,
+.anim-range::-moz-range-track {
+  height: 8px;
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid var(--ui-line);
+  background: linear-gradient(
+    to right,
+    var(--ui-accent) var(--slider-pct, 0%),
+    var(--ui-panel-3) var(--slider-pct, 0%)
+  );
+  box-sizing: border-box;
+}
+
+.so-range::-moz-range-thumb,
+.so-precise input[type="range"]::-moz-range-thumb,
+.anim-range::-moz-range-thumb {
+  width: 12px;
+  height: 20px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-paper);
+  border: 1px solid var(--ui-line-strong);
+  box-shadow: var(--ui-shadow-1);
+  box-sizing: border-box;
 }
 
 .so-num {
@@ -5652,10 +5719,12 @@ html[data-handset="1"] .so-toolbar {
   margin: 0;
   padding: 2px 4px;
   border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
   background: var(--ui-panel-2);
   color: var(--ui-text);
   font: inherit;
   font-size: var(--ui-font-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .so-menu {

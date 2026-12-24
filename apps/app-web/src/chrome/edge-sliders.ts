@@ -193,12 +193,23 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     return row;
   }
 
+  /** Updates the CSS fill percentage variable on a horizontal pill range input. */
+  function syncRangeFill(range: HTMLInputElement): void {
+    const min = Number(range.min || 0);
+    const max = Number(range.max || 100);
+    const val = Number(range.value || 0);
+    const pct = max > min ? clampSo(((val - min) / (max - min)) * 100, 0, 100) : 0;
+    range.style.setProperty("--slider-pct", `${pct.toFixed(1)}%`);
+  }
+
   /** Writes the current values into ranges, numbers, and float buttons. */
   function paintValues(): void {
     toolbar?.querySelectorAll<HTMLInputElement>("[data-so-range]").forEach((range) => {
       const kind = range.dataset.soRange === "opacity" ? "opacity" : "size";
-      if (document.activeElement === range) return;
-      range.value = kind === "size" ? String(Math.round(sizeToT(readSlot("size")) * 1000)) : formatSlot("opacity");
+      if (document.activeElement !== range) {
+        range.value = kind === "size" ? String(Math.round(sizeToT(readSlot("size")) * 1000)) : formatSlot("opacity");
+      }
+      syncRangeFill(range);
     });
     toolbar?.querySelectorAll<HTMLInputElement>("[data-so-num]").forEach((num) => {
       const kind = num.dataset.soNum === "opacity" ? "opacity" : "size";
@@ -227,10 +238,13 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       const num = precise.querySelector<HTMLInputElement>("[data-so-precise-num]");
       const label = precise.querySelector("[data-so-precise-label]");
       if (label) label.textContent = slotLabel(preciseKind);
-      if (range && document.activeElement !== range) {
-        range.value = preciseKind === "size"
-          ? String(Math.round(sizeToT(readSlot("size")) * 1000))
-          : formatSlot("opacity");
+      if (range) {
+        if (document.activeElement !== range) {
+          range.value = preciseKind === "size"
+            ? String(Math.round(sizeToT(readSlot("size")) * 1000))
+            : formatSlot("opacity");
+        }
+        syncRangeFill(range);
       }
       if (num && document.activeElement !== num) num.value = formatSlot(preciseKind);
     }
@@ -324,6 +338,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       });
       range.addEventListener("input", () => {
         applyRange(kind, range.value);
+        syncRangeFill(range);
         paintCard(kind);
       });
       range.addEventListener("change", () => {
@@ -411,6 +426,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     range?.addEventListener("input", () => {
       if (!preciseKind) return;
       applyRange(preciseKind, range.value);
+      syncRangeFill(range);
       paintCard(preciseKind);
     });
     range?.addEventListener("change", () => {
