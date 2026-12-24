@@ -6887,7 +6887,7 @@ html[data-chrome="float"][data-toolbar="top"] #dockLeft {
   border-right: 0;
   border-bottom: 1px solid var(--ui-line);
   border-radius: 0;
-  background: var(--ui-panel-glass);
+  background: var(--ui-panel-glass-dense);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   box-shadow: var(--ui-shadow-1);

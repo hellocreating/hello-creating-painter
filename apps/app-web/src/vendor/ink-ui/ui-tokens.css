@@ -56,6 +56,7 @@
   --ui-checker-bg: #ffffff;
   /* 浮窗玻璃（P1-4）：半透明面板 + backdrop-filter，降低对画布的遮挡。 */
   --ui-panel-glass: rgb(35 35 35 / 0.82);
+  --ui-panel-glass-dense: rgb(35 35 35 / 0.95);
   --ui-glass-blur: 12px;
   /* 压在图库缩略图上的半透明底（选中角标等） */
   --ui-scrim: rgb(0 0 0 / 0.55);
@@ -182,6 +183,7 @@
 
   /* 浮窗玻璃：浅色下同样半透明，模糊强度与暗色一致。 */
   --ui-panel-glass: rgb(247 247 247 / 0.84);
+  --ui-panel-glass-dense: rgb(247 247 247 / 0.95);
 
   --ui-paper: #ffffff;
   --ui-ink: #1a1a1a;
