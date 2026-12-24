@@ -6985,6 +6985,13 @@ html[data-chrome="float"][data-toolbar="top"] #dockLeft .chrome-row {
   flex: 0 0 auto;
 }
 
+/* Move the active tool blue stripe from left edge to top edge in top-toolbar mode. */
+html[data-chrome="float"][data-toolbar="top"] #dockLeft .tool-rail-btn.is-active,
+html[data-chrome="float"][data-toolbar="top"] #dockLeft .room-screen .tool-rail-btn.is-active:focus,
+html[data-chrome="float"][data-toolbar="top"] #dockLeft .room-screen .tool-rail-btn.is-active:focus-visible {
+  box-shadow: inset 0 3px 0 var(--ui-accent);
+}
+
 /* Keep the top-right cluster slim: Layers, Wrench, More (+ autosave dot). */
 html[data-chrome="float"][data-toolbar="top"] #studioCluster {
   top: 6px;
