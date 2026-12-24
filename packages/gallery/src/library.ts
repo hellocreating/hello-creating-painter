@@ -39,6 +39,8 @@ import {
   projectKey,
   projectViewKey,
   thumbKey,
+  undoChunkKey,
+  undoMetaKey,
   type BatchBlobOp,
   type GalleryByteStore,
   type StoredBytes,
@@ -50,6 +52,14 @@ import {
   type GalleryFolder,
   type LibraryIndex,
 } from "./types";
+
+/** Metadata for one immutable cold undo chunk (`HCPU` v1). */
+export type UndoChunkMeta = {
+  chunkId: number;
+  stepCount: number;
+  firstRev: number;
+  lastRev: number;
+};
 
 /** One parsed line from `doc/{id}/hcpcan` `ops.jsonl`. */
 export type HcpcanHistoryLine = {
@@ -1208,9 +1218,49 @@ export class GalleryLibrary {
     }
   }
 
-  /** Removes the project, legacy abccan, thumbnail, and draft for one document. */
-  private async deleteDocumentBytes(documentId: string): Promise<void> {
+  /** Writes one immutable cold undo chunk (`HCPU` v1) and updates `undo-meta`. */
+  async writeUndoChunk(docId: string, meta: UndoChunkMeta, bytes: Uint8Array): Promise<void> {
+    const existing = await this.readUndoMeta(docId);
+    const nextMeta = [...existing.filter((item) => item.chunkId !== meta.chunkId), meta].sort(
+      (a, b) => a.chunkId - b.chunkId,
+    );
+    const metaBytes = new TextEncoder().encode(JSON.stringify(nextMeta));
     await this.applyBlobBatch([
+      { op: "write", key: undoChunkKey(docId, meta.chunkId), bytes },
+      { op: "write", key: undoMetaKey(docId), bytes: metaBytes },
+    ]);
+  }
+
+  /** Reads one immutable cold undo chunk (`HCPU` v1). */
+  async readUndoChunk(docId: string, chunkId: number): Promise<Uint8Array | null> {
+    const stored = await this.readBlob(undoChunkKey(docId, chunkId));
+    return stored?.bytes ?? null;
+  }
+
+  /** Reads the spilled cold undo chunk metadata list for a document. */
+  async readUndoMeta(docId: string): Promise<UndoChunkMeta[]> {
+    const stored = await this.readBlob(undoMetaKey(docId));
+    if (!stored?.bytes.length) return [];
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(stored.bytes));
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(
+        (item): item is UndoChunkMeta =>
+          Boolean(item) &&
+          typeof item.chunkId === "number" &&
+          typeof item.stepCount === "number" &&
+          typeof item.firstRev === "number" &&
+          typeof item.lastRev === "number",
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  /** Removes the project, legacy abccan, thumbnail, draft, oplog, and cold undo chunks. */
+  private async deleteDocumentBytes(documentId: string): Promise<void> {
+    const chunks = await this.readUndoMeta(documentId);
+    const ops: Array<{ op: "write"; key: string; bytes: Uint8Array } | { op: "delete"; key: string }> = [
       { op: "delete", key: projectKey(documentId) },
       // RELEASE: remove abccan auto-purge before public launch
       { op: "delete", key: legacyAbccanKey(documentId) },
@@ -1220,7 +1270,12 @@ export class GalleryLibrary {
       { op: "delete", key: projectViewKey(documentId) },
       { op: "delete", key: oplogKey(documentId) },
       { op: "delete", key: oplogHeadKey(documentId) },
-    ]);
+      { op: "delete", key: undoMetaKey(documentId) },
+    ];
+    for (const chunk of chunks) {
+      ops.push({ op: "delete", key: undoChunkKey(documentId, chunk.chunkId) });
+    }
+    await this.applyBlobBatch(ops);
     this.oplogCache.delete(documentId);
   }
 

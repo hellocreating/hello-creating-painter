@@ -96,3 +96,13 @@ export function projectViewKey(documentId: string): string {
 export function draftViewKey(documentId: string): string {
   return `draft/${documentId}/view`;
 }
+
+/** Immutable cold undo chunk (`HCPU` v1) spilled out of RAM. */
+export function undoChunkKey(documentId: string, chunkId: number): string {
+  return `doc/${documentId}/undo/${chunkId}`;
+}
+
+/** JSON metadata index of spilled cold undo chunks for one document. */
+export function undoMetaKey(documentId: string): string {
+  return `doc/${documentId}/undo-meta`;
+}
