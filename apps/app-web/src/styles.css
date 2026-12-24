@@ -1869,7 +1869,7 @@ html[data-chrome="float"] {
     display: block;
   }
 
-  /* Sits under the 36px studio cluster at the canvas top-right. */
+  /* A3 minimal disc puck: primary fg disc with bg crescent peeking behind. */
   .mobile-palette-puck {
     position: absolute;
     top: calc(36px + 8px);
@@ -1878,58 +1878,57 @@ html[data-chrome="float"] {
     z-index: var(--ui-z-sheet);
     display: flex;
     align-items: center;
-    gap: 1px;
-    height: 46px;
-    padding: 0 2px 0 9px;
-    border: 1px solid var(--ui-line-strong);
-    border-radius: 8px;
-    background: var(--ui-panel-glass);
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
     color: var(--ui-text);
-    box-shadow: var(--ui-shadow-2);
-    backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-    -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+    box-shadow: none;
     cursor: pointer;
     touch-action: manipulation;
   }
 
-  .mobile-palette-puck:active {
-    background: color-mix(in srgb, var(--ui-panel-glass) 85%, var(--ui-panel));
-    box-shadow: inset 0 0 0 1px var(--ui-accent);
+  .mobile-palette-puck:active .mobile-palette-chip-fg {
+    transform: scale(0.94);
   }
 
-  .mobile-palette.is-open .mobile-palette-puck {
-    border-color: var(--ui-accent);
-    color: var(--ui-accent);
+  .mobile-palette.is-open .mobile-palette-chip-fg {
+    box-shadow: 0 0 0 2px var(--ui-accent), var(--ui-shadow-2);
   }
 
-  /* Split chip: foreground triangle over the background fill. */
+  /* Peeking background disc behind the main foreground disc. */
   .mobile-palette-chip {
     position: relative;
-    width: 26px;
-    height: 26px;
-    border: 1px solid var(--ui-line);
-    border-radius: 6px;
+    width: 30px;
+    height: 30px;
+    border: 2px solid var(--ui-paper);
+    border-radius: 50%;
     background: var(--chip-bg, var(--ui-checker-bg));
-    overflow: hidden;
+    box-shadow: 0 0 0 1px var(--ui-scrim), var(--ui-shadow-1);
+    transform: translate(3px, 2px);
+    overflow: visible;
+    box-sizing: border-box;
   }
 
   .mobile-palette-chip-fg {
     position: absolute;
-    inset: 0;
+    left: -8px;
+    top: -6px;
+    width: 34px;
+    height: 34px;
+    border: 2.5px solid var(--ui-paper);
+    border-radius: 50%;
     background: var(--chip-fg, var(--ui-text));
-    clip-path: polygon(0 0, 100% 0, 0 100%);
-  }
-
-  .mobile-palette-puck-caret {
-    font-size: var(--ui-icon-lg) !important;
-    line-height: 1;
-    opacity: .85;
+    box-shadow: 0 0 0 1px var(--ui-scrim), var(--ui-shadow-2);
+    box-sizing: border-box;
     transition: transform var(--ui-dur-fast) var(--ui-ease);
   }
 
-  .mobile-palette.is-open .mobile-palette-puck-caret {
-    transform: rotate(180deg);
-    opacity: 1;
+  .mobile-palette-puck-caret {
+    display: none;
   }
 
   /* Opens under the puck; expand motion owns show/hide (no display toggle). */
