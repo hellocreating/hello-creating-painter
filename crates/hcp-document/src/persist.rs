@@ -71,6 +71,67 @@ pub fn encode_draft(doc: &Document) -> Vec<u8> {
     encode_parts(doc, true)
 }
 
+/// Magic bytes for an immutable cold undo spill chunk (`HCPU` v1).
+const SPILL_MAGIC: &[u8; 4] = b"HCPU";
+/// Version byte of the cold undo spill chunk format.
+const SPILL_VERSION: u8 = 1;
+
+/// Encodes a slice of evicted undo steps into an immutable `HCPU` v1 cold chunk.
+pub(crate) fn encode_spill_chunk(
+    width: u32,
+    height: u32,
+    chunk_id: u32,
+    steps: &[UndoStep],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut pool = WritePool::default();
+    out.extend_from_slice(SPILL_MAGIC);
+    out.push(SPILL_VERSION);
+    write_u32(&mut out, width);
+    write_u32(&mut out, height);
+    write_u32(&mut out, chunk_id);
+    write_u32(&mut out, steps.len() as u32);
+    for step in steps {
+        write_step(&mut out, step, width, height, &mut pool);
+    }
+    out
+}
+
+/// Decodes an `HCPU` v1 cold chunk back into `(width, height, chunk_id, steps)`.
+pub(crate) fn decode_spill_chunk(
+    bytes: &[u8],
+) -> Result<(u32, u32, u32, Vec<UndoStep>), &'static str> {
+    let mut cur = Cursor::new(bytes);
+    let mut magic = [0u8; 4];
+    cur.read_exact(&mut magic)?;
+    if &magic != SPILL_MAGIC {
+        return Err("bad spill magic");
+    }
+    let version = cur.read_u8()?;
+    if version != SPILL_VERSION {
+        return Err("bad spill version");
+    }
+    let width = cur.read_u32()?;
+    let height = cur.read_u32()?;
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return Err("bad spill size");
+    }
+    let chunk_id = cur.read_u32()?;
+    let count = cur.read_u32()? as usize;
+    if count > MAX_READ_STEPS {
+        return Err("spill overflow");
+    }
+    let mut pool = ReadPool::default();
+    let mut steps = Vec::with_capacity(count.min(1024));
+    for _ in 0..count {
+        steps.push(read_step(&mut cur, width, height, VERSION, &mut pool)?);
+    }
+    if cur.remaining() != 0 {
+        return Err("spill trailing bytes");
+    }
+    Ok((width, height, chunk_id, steps))
+}
+
 /// Shared encoder. `with_undo` writes the full stacks; otherwise both counts are zero.
 fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     let mut out = Vec::new();

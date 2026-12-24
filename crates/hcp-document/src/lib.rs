@@ -20,7 +20,10 @@ mod undo_tiles;
 mod view;
 
 pub use blend::BlendMode;
-pub use document::{AnimationState, Composite, Document, ImportedLayer, LayerKind, LayerView, UndoKind};
+pub use document::{
+    AnimationState, Composite, Document, ImportedLayer, LayerKind, LayerView, SpillChunkMeta,
+    UndoKind,
+};
 pub use filters::{EdgeMode, FilterOp};
 pub use outline::mask_outline;
 pub use persist::PERSIST_UNDO_CAP;
