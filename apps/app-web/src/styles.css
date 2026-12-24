@@ -7034,6 +7034,12 @@ html[data-chrome="float"][data-toolbar="top"] .mobile-palette-puck {
   top: calc(48px + 8px);
 }
 
+/* Align tolerance bar vertically with the color puck in top-toolbar mode. */
+html[data-chrome="float"][data-toolbar="top"] .tolerance-bar {
+  top: calc(48px + 8px);
+  height: 46px;
+}
+
 html[data-chrome="float"][data-toolbar="top"] .mobile-palette-sheet {
   top: calc(48px + 8px + 46px + 6px);
 }
