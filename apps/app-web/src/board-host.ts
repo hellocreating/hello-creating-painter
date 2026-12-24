@@ -53,6 +53,12 @@ import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import {
+  hasDoubleTapBinding,
+  hasSwipeBinding,
+  touchGestureBindings,
+  type TouchGestureActionId,
+} from "./input/touch-gesture-map";
+import {
   createTileViewport,
   type TileFetchResult,
   type TileViewportHandle,
@@ -1805,6 +1811,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         clientY: change.clientY,
       });
     },
+    /** Runs the configured action for a customizable 2/3-finger gesture. */
+    shouldWaitForDoubleTap: (fingers) => hasDoubleTapBinding(fingers),
+    shouldRecognizeSwipe: (fingers, dir) => hasSwipeBinding(fingers, dir),
+    onGesture: (gestureId) => {
+      const action = touchGestureBindings[gestureId];
+      runTouchGestureAction(action);
+    },
     /** Two-finger tap undoes, three redoes, four hides or restores the chrome. */
     onTap(fingers): void {
       if (fingers === 2) performUndo();
@@ -1817,6 +1830,64 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       if (info.changed) noteView();
     },
   });
+
+  /** Dispatches a user-bound multi-finger gesture shortcut. */
+  function runTouchGestureAction(action: TouchGestureActionId): void {
+    switch (action) {
+      case "none":
+        return;
+      case "undo":
+        performUndo();
+        return;
+      case "redo":
+        performRedo();
+        return;
+      case "toggle-eraser":
+        toggleBrushEraser();
+        return;
+      case "eyedropper":
+        applyEntry("core.eyedropper");
+        return;
+      case "fit-canvas":
+        fit();
+        return;
+      case "toggle-ui":
+        setUiHidden(!uiHidden);
+        return;
+      case "clear-layer": {
+        const active = engine.activeLayerId();
+        if (!active) return;
+        engine.clearLayer(active);
+        afterEngine(() => {
+          noteEdit();
+          renderLayers();
+        });
+        return;
+      }
+      case "toggle-palette":
+        bridge.apis.mobilePalette?.toggle();
+        return;
+      case "toggle-layers":
+        if (bridge.apis.layerDrawer?.isOpen()) bridge.apis.layerDrawer.close();
+        else bridge.apis.layerDrawer?.open();
+        return;
+      case "brush-smaller": {
+        const current = engine.getParams().size;
+        applySize(String(Math.min(128, Math.max(1, Math.round((current / 1.18) * 100) / 100))));
+        return;
+      }
+      case "brush-larger": {
+        const current = engine.getParams().size;
+        applySize(String(Math.min(128, Math.max(1, Math.round((current * 1.18) * 100) / 100))));
+        return;
+      }
+      case "save":
+        void saveDocumentWithProgress("保存作品").catch((err) => {
+          notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
+        });
+        return;
+    }
+  }
 
   /**
    * Tool the rail is showing. View tools stay null so a hand or zoom drag
