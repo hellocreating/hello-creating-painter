@@ -35,6 +35,12 @@ export type {
 } from "./format";
 export { GalleryLibrary, type DocumentOpenState, type HcpcanHistoryLine } from "./library";
 export {
+  deletePlugin,
+  listPlugins,
+  savePlugin,
+  type StoredPlugin,
+} from "./plugin-store";
+export {
   DEFAULT_FOLDER_ID,
   LIBRARY_INDEX_VERSION,
   RECENT_LIMIT,

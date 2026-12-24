@@ -425,6 +425,16 @@ function writeStoredPresets(presets: BrushPreset[]): void {
   }
 }
 
+/** Removes presets a plugin installed. User imports and built-in presets stay. */
+export function removeBrushPresets(ids: string[]): void {
+  const drop = new Set(ids);
+  const brush = findGroup("brush");
+  if (brush) brush.entries = brush.entries.filter((entry) => !drop.has(entry.id));
+  for (let index = BRUSH_PRESETS.length - 1; index >= 0; index -= 1) {
+    if (drop.has(BRUSH_PRESETS[index].id)) BRUSH_PRESETS.splice(index, 1);
+  }
+}
+
 /** Presets the user imported (as opposed to the built-in `BRUSH_PRESETS`). */
 export function listCustomPresets(): BrushPreset[] {
   return readStoredPresets();

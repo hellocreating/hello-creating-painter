@@ -108,12 +108,35 @@ import {
 import { isStatusDebugEnabled } from "./util/debug";
 import { saveBlobAs, type SaveFileKind } from "./util/download";
 import { storeZip } from "./util/store-zip";
+
+/** Parses #rgb or #rrggbb into plugin colour channels. */
+function hexRgba(hex: string, opacity: number): [number, number, number, number] {
+  const text = hex.trim().replace("#", "");
+  const full = text.length === 3 ? text.split("").map((ch) => ch + ch).join("") : text;
+  const alpha = Math.max(0, Math.min(255, Math.round(opacity * 255)));
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [0, 0, 0, alpha];
+  return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16), alpha];
+}
 import {
   chordFromKeyboardEvent,
   chordFromMouseEvent,
   chordFromWheelEvent,
   findShortcut,
 } from "./input/shortcut-map";
+import { bindPluginBoard, bindPluginGallery, bindPluginPaint, pluginCall, pluginToolSnapshot } from "./plugins/plugin-bridge";
+import { bindPluginInput, cancelPluginPointer, setSamplePlugins } from "./plugins/plugin-input";
+import {
+  activePluginTool,
+  clearPluginTool,
+  pluginActiveIds,
+  pluginCommands,
+  pluginNames,
+  pluginSampleIds,
+  pluginExporters,
+  pluginShortcutFor,
+  selectPluginTool,
+} from "./plugins/plugin-state";
+import { bindPluginCommandGate, bindPluginEventIds, pluginCommandAfter, pluginCommandBefore, pluginEventSoon, runPluginCommand } from "./plugins/plugin-bridge";
 
 /** Tool shortcuts open one rail entry. Other tools stay unbound until the user sets a key. */
 const TOOL_BY_SHORTCUT: Record<string, string> = {
@@ -165,6 +188,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let packageDirty = false;
   /** Prevents double-tap on back / save while a blocking dialog is up. */
   let leaveOrSaveBusy = false;
+  /** Last layer and selection already announced to plugins. */
+  let pluginNotedLayer = "";
+  let pluginNotedSelection = "";
+  let pluginNotedTool = "";
 
   const statusDebug = isStatusDebugEnabled();
 
@@ -537,7 +564,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * History zip rewrite and selection overlay sync run on idle so pen-up
    * does not stall the next stroke on low-end phones.
    */
-  function noteEdit(): void {
+  function noteEdit(undo = false): void {
     packageDirty = true;
     layerPixelsDirty = true;
     historyNote = historyNote.then(() => recordCommittedEdit()).catch((err) => {
@@ -545,8 +572,40 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
     autosave.schedule();
     syncHistoryButtons();
+    // Events go to plugins after the edit. Delivery does not wait on the plugin.
+    pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo });
+    notePluginSite();
     // A stroke does not change the mask. Only the buttons need the new view.
     requestAnimationFrame(() => selectionOverlay?.followView());
+  }
+
+  /** Announces a layer or selection change only when that site actually changed. */
+  function notePluginSite(): void {
+    const layerId = engine.activeLayerId();
+    if (layerId !== pluginNotedLayer) {
+      pluginNotedLayer = layerId;
+      pluginEventSoon(pluginActiveIds.value, "layer.activated", { id: layerId });
+    }
+    const selectionKey = JSON.stringify(engine.selectionBounds?.() ?? null);
+    if (selectionKey !== pluginNotedSelection) {
+      pluginNotedSelection = selectionKey;
+      pluginEventSoon(pluginActiveIds.value, "selection.changed", { id: documentId });
+    }
+    notePluginTool();
+  }
+
+  /** Tells plugins when the selected canvas operation changes. */
+  function notePluginTool(): void {
+    const snap = pluginToolSnapshot(boardPluginStyle());
+    const key = [snap.id, snap.plugin, snap.pluginTool].join(":");
+    if (key === pluginNotedTool) return;
+    pluginNotedTool = key;
+    pluginEventSoon(pluginActiveIds.value, "tool.changed", {
+      id: snap.id,
+      kind: snap.kind,
+      plugin: snap.plugin,
+      pluginTool: snap.pluginTool,
+    });
   }
 
   onAnimationEdit(() => {
@@ -1301,6 +1360,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       return;
     }
     bridge.ui.colorPair = snap;
+    pluginEventSoon(pluginActiveIds.value, "color.foreground", { color: snap.foreground });
+    pluginEventSoon(pluginActiveIds.value, "color.background", { color: snap.background });
   }
 
   /** Pushes fg/bg into the brush engine and schedules a Vue colour sync. */
@@ -1406,10 +1467,72 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Applies a rail / flyout / library entry: engine params + immediate chrome.
    * Skips colour-pair object recreation, edge-slider reflow, and layer thumbnail work.
    */
+  /** True when a plugin tool currently owns the canvas. */
+  function activePluginToolSelected(): boolean {
+    return activePluginTool.value != null;
+  }
+
+  /** Current board colour and brush, in the plugin sample units. */
+  function boardPluginStyle() {
+    const params = engine.getParams();
+    const entry = findEntry(activeEntryId);
+    const selected = activePluginTool.value
+      ? "plugin"
+      : entry?.viewportTool || entry?.tool || params.tool;
+    return {
+      size: params.size,
+      color: hexRgba(params.color, params.opacity ?? 1),
+      color2: hexRgba(params.color2, params.opacity ?? 1),
+      erase: params.tool === "eraser",
+      width,
+      height,
+      name: params.presetId ?? params.tool,
+      opacity: params.opacity ?? 1,
+      tool: params.tool,
+      selected,
+      pluginTool: activePluginTool.value,
+      selectionMode: bridge.ui.selectionMode,
+    };
+  }
+
+  /** Gallery reads used while the board is open. */
+  function boardGalleryHooks() {
+    return {
+      folders: () => library.listFolders().map((folder) => ({ id: folder.id, name: folder.name })),
+      documents: (folder?: string | null) => {
+        const folderId = folder || library.getDocument(documentId)?.folderId || "";
+        return library.listDocuments(folderId).map((doc) => ({
+          id: doc.id,
+          title: doc.title,
+          folder: doc.folderId,
+        }));
+      },
+      thumbnail: async (id: string) => {
+        const doc = library.getDocument(id);
+        if (!doc) return [];
+        const url = await library.thumbObjectUrl(doc);
+        if (!url) return [];
+        const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+        URL.revokeObjectURL(url);
+        return Array.from(bytes);
+      },
+      create: async (docWidth: number, docHeight: number, title: string) => {
+        const folderId = library.getDocument(documentId)?.folderId || "";
+        const doc = await library.createDocument({ folderId, title, width: docWidth, height: docHeight });
+        return { id: doc.id, width: doc.width, height: doc.height, title: doc.title };
+      },
+    };
+  }
+
   function applyEntry(entryId: string): void {
     if (document.documentElement.dataset.layoutEdit === "1") return;
     if (filterEditsLocked()) return;
     quickShapeEdit?.commit();
+    if (activePluginToolSelected()) {
+      cancelPluginPointer();
+      clearPluginTool();
+      void (engine as { pluginDoc?: (command: object) => Promise<string> }).pluginDoc?.({ op: "strokeCancel" });
+    }
     const entry = findEntry(entryId);
     if (!entry) return;
     activeEntryId = entry.id;
@@ -1452,6 +1575,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setToolMenu(false);
     if (maskChanged) renderLayers({ thumbs: false });
     scheduleToolSwitchSync();
+    notePluginTool();
   }
 
   // Initial push: engine colours and the saved recent ring onto the bridge.
@@ -1745,6 +1869,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (dockRight) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
     syncHistoryButtons();
+    notePluginTool();
     renderLayers({ thumbs: false });
     if (statusEl) {
       const caps = engine.capabilities();
@@ -1773,6 +1898,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   let historyBurst = 0;
   let historyBurstQueued = false;
+  /** Command ids waiting for the undo/redo burst to finish. */
+  const pendingCommandAfter: string[] = [];
   /** Accumulated `.hcpcan` head moves to apply after the canvas catches up. */
   let historyLogDelta = 0;
   let historyChromeRaf = 0;
@@ -1794,7 +1921,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     historyBurstQueued = false;
     const delta = historyBurst;
     historyBurst = 0;
-    if (!delta) return;
+    const afterIds = pendingCommandAfter.splice(0);
+    if (!delta) {
+      for (const commandId of afterIds) pluginCommandAfter(commandId);
+      return;
+    }
 
     const runner = engine as { runHistory?: (steps: number) => number | Promise<number> };
     let moved = 0;
@@ -1807,14 +1938,21 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       while (moved < delta && engine.redo()) moved += 1;
     }
     // Filter sessions block undo, so a burst should not reach an open preview.
-    if (!moved) return;
+    if (!moved) {
+      for (const commandId of afterIds) pluginCommandAfter(commandId);
+      return;
+    }
 
     void refreshAnimation();
     syncHistoryButtons();
     historyLogDelta += moved;
+    // Undo and redo change the saved picture. Plugins hear that without waiting.
+    pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo: moved < 0 });
+    notePluginSite();
     if (!historyChromeRaf) {
       historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
     }
+    for (const commandId of afterIds) pluginCommandAfter(commandId);
   }
 
   /**
@@ -1862,17 +2000,27 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     selectionOverlay?.sync();
   }
 
-  /** Undo one step (coalesced with same-frame repeats). */
-  function performUndo(): void {
+  /** Undo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
+  function performUndo(alsoAfter?: string): void {
     if (filterEditsLocked()) return;
-    quickShapeEdit?.commit();
-    queueHistoryStep(-1);
+    void pluginCommandBefore("document.undo", pluginActiveIds.value).then((cancelled) => {
+      if (cancelled || filterEditsLocked()) return;
+      quickShapeEdit?.commit();
+      if (alsoAfter) pendingCommandAfter.push(alsoAfter);
+      pendingCommandAfter.push("document.undo");
+      queueHistoryStep(-1);
+    });
   }
 
-  /** Redo one step (coalesced with same-frame repeats). */
-  function performRedo(): void {
+  /** Redo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
+  function performRedo(alsoAfter?: string): void {
     if (filterEditsLocked()) return;
-    queueHistoryStep(1);
+    void pluginCommandBefore("document.redo", pluginActiveIds.value).then((cancelled) => {
+      if (cancelled || filterEditsLocked()) return;
+      if (alsoAfter) pendingCommandAfter.push(alsoAfter);
+      pendingCommandAfter.push("document.redo");
+      queueHistoryStep(1);
+    });
   }
 
   /**
@@ -2271,6 +2419,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   function applySelectionMode(mode: SelectionMode): void {
     bridge.ui.selectionMode = mode;
     storeSelectionMode(mode);
+    notePluginTool();
   }
 
   /**
@@ -2439,10 +2588,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * The gallery copy is left as it is.
    */
   async function exportDocumentFile(format: ExportFormat, currentFrameOnly = false, frame = 1): Promise<void> {
-    const animation = animationSnapshot();
-    const zipFrames = Boolean(animation?.animation) && (format === "png" || format === "jpg") && !currentFrameOnly;
     const stem = currentFrameOnly ? `${exportStem()}-frame-${frame}` : exportStem();
-    const kinds: Record<ExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
+    const kinds: Record<"png" | "jpg" | "hcpcan" | "psd", { fileName: string; kind: SaveFileKind; label: string }> = {
       png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
       jpg: { fileName: `${stem}.jpg`, kind: { description: "JPEG", mime: "image/jpeg", extension: ".jpg" }, label: "JPG" },
       hcpcan: {
@@ -2456,13 +2603,37 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         label: "PSD",
       },
     };
+    if (format.startsWith("plugin:")) {
+      const [, pluginId, exporterId] = format.split(":");
+      const exported = JSON.parse(
+        await pluginCall({
+          op: "export",
+          pluginId: pluginId ?? "",
+          exporterId: exporterId ?? "",
+          sab: new SharedArrayBuffer(8),
+        }),
+      ) as { ok?: boolean; bytes?: number[]; error?: string };
+      if (!exported.ok) throw new Error(exported.error || "插件导出失败");
+      const extension = pluginExporters().find((item) => item.id === exporterId)?.extensions[0] ?? "bin";
+      const blob = new Blob([new Uint8Array(exported.bytes ?? [])], { type: "application/octet-stream" });
+      const saved = await saveBlobAs(blob, `${stem}.${extension}`, {
+        description: extension.toUpperCase(),
+        mime: "application/octet-stream",
+        extension: `.${extension}`,
+      });
+      if (saved) notify(`已导出 .${extension}`, "success");
+      return;
+    }
+    const animation = animationSnapshot();
+    const zipFrames =
+      Boolean(animation?.animation) && (format === "png" || format === "jpg") && !currentFrameOnly;
     const spec = zipFrames
       ? {
           fileName: `${exportStem()}-frames.zip`,
           kind: { description: "ZIP", mime: "application/zip", extension: ".zip" },
           label: format === "jpg" ? "JPG 序列" : "PNG 序列",
         }
-      : kinds[format];
+      : kinds[format as "png" | "jpg" | "hcpcan" | "psd"];
     let blob: Blob;
     if (zipFrames) {
       blob = await exportAnimationFrameZip(format === "jpg" ? "jpg" : "png");
@@ -2920,7 +3091,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#exportBtn")?.addEventListener("click", () => {
     setStudioMoreOpen(false);
     const snap = animationSnapshot();
-    void openExportFormatDialog(snap?.animation ? { frame: snap.current + 1 } : undefined)
+    const extra = pluginExporters().map((format) => ({
+      id: `plugin:${format.pluginId}:${format.id}` as const,
+      label: format.extensions[0] ? `.${format.extensions[0]}` : format.id,
+      hint: "插件格式",
+    }));
+    void openExportFormatDialog(snap?.animation ? { frame: snap.current + 1 } : undefined, extra)
       .then((choice) => (choice ? exportDocumentFile(choice.format, choice.currentFrameOnly, choice.frame) : undefined))
       .catch((err) => {
         notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
@@ -3016,6 +3192,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Tool ids come from `TOOL_BY_SHORTCUT`.
    */
   function runShortcut(id: string, clientX: number, clientY: number): void {
+    void pluginCommandBefore(id, pluginActiveIds.value).then((cancelled) => {
+      if (!cancelled) runShortcutNow(id, clientX, clientY);
+    });
+  }
+
+  /** Runs one shortcut after `command.before` subscribers have answered. */
+  function runShortcutNow(id: string, clientX: number, clientY: number): void {
+    applyShortcutNow(id, clientX, clientY);
+    // Undo, redo, and save finish later and announce `command.after` themselves.
+    if (id !== "edit.undo" && id !== "edit.redo" && id !== "file.save") pluginCommandAfter(id);
+  }
+
+  /** Applies one shortcut. The caller announces `command.after` when the command is done. */
+  function applyShortcutNow(id: string, clientX: number, clientY: number): void {
     const toolEntry = TOOL_BY_SHORTCUT[id];
     if (toolEntry) {
       applyEntry(toolEntry);
@@ -3030,15 +3220,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         })
         .finally(() => {
           leaveOrSaveBusy = false;
+          pluginCommandAfter(id);
         });
       return;
     }
     if (id === "edit.undo") {
-      performUndo();
+      performUndo(id);
       return;
     }
     if (id === "edit.redo") {
-      performRedo();
+      performRedo(id);
       return;
     }
     if (id === "brush.smaller" || id === "brush.larger") {
@@ -3142,7 +3333,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const chord = chordFromKeyboardEvent(event);
     if (!chord) return;
     const action = findShortcut(chord);
-    if (!action || action.kind === "wheel") return;
+    if (!action) {
+      const pluginCommand = pluginShortcutFor(chord);
+      if (!pluginCommand || isTextTarget(event.target)) return;
+      event.preventDefault();
+      // `runPluginCommand` already asks `command.before`. Asking here would deliver it twice.
+      void runPluginCommand(pluginCommand.pluginId, pluginCommand.id);
+      return;
+    }
+    if (action.kind === "wheel") return;
     if (isTextTarget(event.target) && action.id !== "edit.undo" && action.id !== "edit.redo") return;
     if (action.id === "animation.prev" || action.id === "animation.next") {
       if (document.documentElement.dataset.chrome !== "dock" || !animationSnapshot()?.animation) return;
@@ -3207,6 +3406,44 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     bridge.apis.popup?.close();
     runShortcut(action.id, event.clientX, event.clientY);
   };
+
+  /** Redraws after a plugin command changed the painting worker document. */
+  const onPluginDocument = (event: Event) => {
+    const undo = Boolean((event as CustomEvent<{ undo?: boolean }>).detail?.undo);
+    const refresh = (engine as { refreshAfterPlugin?: () => Promise<void> }).refreshAfterPlugin;
+    void refresh?.call(engine).then(() => {
+      renderLayers({ thumbs: true });
+      noteEdit(undo);
+    });
+  };
+  window.addEventListener("hcp-plugin-document", onPluginDocument);
+  bindPluginBoard({
+    style: () => boardPluginStyle(),
+    selectTool: (pluginId, toolId) => {
+      selectPluginTool(pluginId, toolId);
+      notePluginTool();
+    },
+    documentMeta: () => ({
+      id: documentId,
+      title: docTitle,
+      modified: packageDirty,
+      pluginName: (pluginId) => pluginNames.value[pluginId] ?? pluginId,
+    }),
+  });
+  bindPluginCommandGate((commandId) => pluginCommandBefore(commandId, pluginActiveIds.value));
+  bindPluginEventIds(() => pluginActiveIds.value);
+  pluginNotedLayer = engine.activeLayerId();
+  pluginNotedSelection = JSON.stringify(engine.selectionBounds?.() ?? null);
+  pluginNotedTool = "";
+  notePluginTool();
+  pluginEventSoon(pluginActiveIds.value, "document.activated", { id: documentId });
+  bindPluginInput({
+    width,
+    height,
+    pressure: (sample) => sample.pressure ?? 0.5,
+  });
+  bindPluginGallery(boardGalleryHooks());
+  setSamplePlugins([...pluginSampleIds.value]);
 
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKeyUp);
@@ -3328,6 +3565,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     autosave.destroy();
     dropPersistBridge();
     for (const preview of sizePreviews) preview.destroy();
+    window.removeEventListener("hcp-plugin-document", onPluginDocument);
+    bindPluginPaint(null);
+    bindPluginBoard(null);
+    bindPluginCommandGate(null);
+    bindPluginEventIds(null);
+    bindPluginGallery(null);
+    bindPluginInput(null);
+    cancelPluginPointer();
+    clearPluginTool();
     engine.destroy();
   };
 }

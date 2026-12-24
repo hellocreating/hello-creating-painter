@@ -1,0 +1,339 @@
+-- SPDX-FileCopyrightText: 2026 baitang_bt
+--
+-- SPDX-License-Identifier: MPL-2.0
+
+-- HCP Lua plugin API bootstrap.
+-- Provides the exact same logical surface as the legacy bootstrap.py:
+--   plugin, app, Command, RailButton, Tool, Importer, Exporter, PointerSample
+
+local _commands = {}
+local _rails = {}
+local _tools = {}
+local _importers = {}
+local _exporters = {}
+local _panels = {}
+local _events = {}
+local _sample_handlers = {}
+local _task_items = {}
+local _preferences = {}
+local _plugin_data = {}
+
+local function _shell(payload)
+  local raw = _hcp_shell(_json_dumps(payload))
+  local result = _json_loads(raw)
+  if type(result) ~= "table" or not result.ok then
+    local msg = (type(result) == "table" and result.error) or "宿主调用失败"
+    error(msg, 2)
+  end
+  return result
+end
+
+function Command(spec)
+  return {
+    id = spec.id,
+    title = spec.title or spec.id,
+    group = spec.group or "plugin",
+    run = spec.run,
+    enabled = spec.enabled,
+    checked = spec.checked,
+    shortcut = spec.shortcut,
+  }
+end
+
+function RailButton(spec)
+  return {
+    id = spec.id,
+    title = spec.title or spec.id,
+    icon = spec.icon or "",
+    command = spec.command or "",
+  }
+end
+
+function Tool(spec)
+  return {
+    id = spec.id,
+    title = spec.title or spec.id,
+    icon = spec.icon or "",
+    on_pointer = spec.on_pointer,
+  }
+end
+
+function Importer(spec)
+  return {
+    id = spec.id,
+    extensions = spec.extensions or {},
+    probe = spec.probe,
+    load = spec.load,
+  }
+end
+
+function Exporter(spec)
+  return {
+    id = spec.id,
+    extensions = spec.extensions or {},
+    save = spec.save,
+  }
+end
+
+function PointerSample(data)
+  data = data or {}
+  local pressure = data.pressure
+  if pressure == nil then pressure = 0.5 end
+  return {
+    phase = data.phase or "move",
+    x = data.x or 0,
+    y = data.y or 0,
+    pressure = pressure,
+    speed = data.speed or 0,
+    tilt_x = data.tilt_x or 0,
+    tilt_y = data.tilt_y or 0,
+    time = data.time or 0,
+    pointer_type = data.pointer_type or "mouse",
+    eraser = data.eraser and true or false,
+  }
+end
+
+app = {
+  notify = function(message, level)
+    _shell({ op = "ui.notify", message = tostring(message or ""), level = level or "info" })
+  end,
+  log = function(message)
+    _hcp_log(tostring(message or ""))
+  end,
+  document = {
+    info = function()
+      _hcp_require("document.read")
+      return _shell({ op = "document.snapshot" })
+    end,
+    add_layer = function(name)
+      _hcp_require("document.write")
+      return _shell({ op = "layer.new", name = name or "Layer" })
+    end,
+    undo = function()
+      _hcp_require("document.write")
+      return _shell({ op = "document.undo" })
+    end,
+    redo = function()
+      _hcp_require("document.write")
+      return _shell({ op = "document.redo" })
+    end,
+    create = function(width, height)
+      _hcp_require("document.write")
+      return _shell({ op = "documents.create", width = width or 1024, height = height or 1024 })
+    end,
+  },
+  tools = {
+    select = function(id)
+      return _shell({ op = "tool.select", id = tostring(id or "") })
+    end,
+  },
+  panels = {
+    open = function(id)
+      _hcp_require("ui.panel")
+      return _shell({ op = "panel.open", id = tostring(id or "") })
+    end,
+  },
+  ui = {
+    keypad = function(opts)
+      opts = opts or {}
+      local payload = { op = "ui.keypad", integer = opts.integer and true or false }
+      if opts.value ~= nil then payload.value = opts.value end
+      if opts.min ~= nil then payload.min = opts.min end
+      if opts.max ~= nil then payload.max = opts.max end
+      return _shell(payload).value
+    end,
+  },
+  audio = {
+    play = function(bytes)
+      _hcp_require("audio.output")
+      return _shell({ op = "audio.play", bytes = bytes })
+    end,
+  },
+  net = {
+    fetch = function(url, options)
+      local host = tostring(url or ""):match("^https?://([^/:]+)") or ""
+      _hcp_require("network:" .. host)
+      return _shell({ op = "net.fetch", url = url, options = options or {} })
+    end,
+  },
+  tasks = {
+    map = function(items, fn)
+      _task_items = {}
+      for i = 1, #items do
+        local item = items[i]
+        _task_items[i - 1] = function() return fn(item, i - 1) end
+      end
+      return _shell({ op = "tasks.map", count = #items })
+    end,
+  },
+  files = {
+    read_package = function(path)
+      _hcp_require("files.read:package")
+      return _hcp_package_read(tostring(path or ""))
+    end,
+  },
+}
+
+function _hcp_make_plugin(id, version)
+  plugin = {
+    id = id,
+    version = version,
+    preferences = _preferences,
+    plugin_data = _plugin_data,
+    commands = {
+      register = function(cmd)
+        _commands[cmd.id] = cmd
+        _hcp_command_add(_json_dumps({
+          id = cmd.id,
+          title = cmd.title or cmd.id,
+          group = cmd.group or "plugin",
+          shortcut = cmd.shortcut,
+        }))
+      end,
+    },
+    rails = {
+      register = function(btn)
+        _rails[btn.id] = btn
+        _hcp_rail_add(_json_dumps({
+          id = btn.id,
+          title = btn.title or btn.id,
+          icon = btn.icon or "",
+          command = btn.command or "",
+        }))
+      end,
+    },
+    tools = {
+      register = function(tool)
+        _tools[tool.id] = tool
+        _hcp_tool_add(_json_dumps({
+          id = tool.id,
+          title = tool.title or tool.id,
+          icon = tool.icon or "",
+        }))
+      end,
+    },
+    formats = {
+      register_importer = function(imp)
+        _importers[imp.id] = imp
+        _hcp_format_add(_json_dumps({
+          id = imp.id,
+          kind = "import",
+          extensions = imp.extensions or {},
+        }))
+      end,
+      register_exporter = function(exp)
+        _exporters[exp.id] = exp
+        _hcp_format_add(_json_dumps({
+          id = exp.id,
+          kind = "export",
+          extensions = exp.extensions or {},
+        }))
+      end,
+    },
+    panels = {
+      register = function(panel)
+        _hcp_require("ui.panel")
+        _panels[panel.id] = panel
+        _hcp_panel_add(_json_dumps({
+          id = panel.id,
+          title = panel.title or panel.id,
+          location = panel.location or "right",
+        }))
+      end,
+    },
+    events = {
+      on = function(name, handler)
+        if not _events[name] then _events[name] = {} end
+        local list = _events[name]
+        list[#list + 1] = handler
+      end,
+    },
+    on_stroke_samples = function(handler)
+      _hcp_require("input.stroke")
+      _sample_handlers[#_sample_handlers + 1] = handler
+    end,
+  }
+end
+
+function _hcp_enabled(command_id)
+  local cmd = _commands[command_id]
+  if not cmd then return false end
+  if type(cmd.enabled) == "function" then
+    return cmd.enabled() and true or false
+  end
+  return true
+end
+
+function _hcp_run(command_id)
+  local cmd = _commands[command_id]
+  if not cmd then error("command not found: " .. tostring(command_id)) end
+  if type(cmd.run) == "function" then
+    cmd.run()
+  end
+end
+
+function _hcp_pointer(tool_id, sample_json)
+  local tool = _tools[tool_id]
+  if not tool then return end
+  if type(tool.on_pointer) == "function" then
+    tool.on_pointer(PointerSample(_json_loads(sample_json)))
+  end
+end
+
+function _hcp_probe(importer_id, header_json)
+  local imp = _importers[importer_id]
+  if not imp or type(imp.probe) ~= "function" then
+    _hcp_store("0")
+    return
+  end
+  local score = imp.probe(_json_loads(header_json))
+  _hcp_store(tostring(score or 0))
+end
+
+function _hcp_import(importer_id)
+  local imp = _importers[importer_id]
+  if not imp or type(imp.load) ~= "function" then return end
+  local raw = _shell({ op = "format.bytes" })
+  imp.load(raw.bytes or {})
+end
+
+function _hcp_export(exporter_id)
+  local exp = _exporters[exporter_id]
+  if not exp or type(exp.save) ~= "function" then
+    _hcp_store("[]")
+    return
+  end
+  local out = exp.save()
+  _hcp_store(_json_dumps(out or {}))
+end
+
+function _hcp_samples(batch_json)
+  local batch = _json_loads(batch_json)
+  for i = 1, #_sample_handlers do
+    _sample_handlers[i](batch)
+  end
+end
+
+function _hcp_panel_event(panel_id, event_json)
+  local panel = _panels[panel_id]
+  if not panel or type(panel.on_event) ~= "function" then return end
+  panel.on_event(_json_loads(event_json))
+end
+
+function _hcp_event(name, payload_json)
+  local list = _events[name]
+  if not list then return end
+  local payload = _json_loads(payload_json)
+  for i = 1, #list do
+    local res = list[i](payload)
+    if name == "command.before" and res == "cancel" then
+      _hcp_store("cancel")
+      return
+    end
+  end
+end
+
+function _hcp_task_item(index)
+  local fn = _task_items[index]
+  if type(fn) == "function" then fn() end
+end

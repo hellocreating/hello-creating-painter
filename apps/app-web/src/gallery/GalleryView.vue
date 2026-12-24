@@ -38,6 +38,9 @@ import {
 import { backgroundAdjustActive, endBackgroundAdjust } from "./gallery-background-adjust";
 import { backgroundPickActive, endBackgroundPick } from "./gallery-background-pick";
 import type { GalleryOpenRequest } from "./open-request";
+import { bindPluginGallery, pluginCall } from "../plugins/plugin-bridge";
+import { setSamplePlugins } from "../plugins/plugin-input";
+import { pluginFormats, pluginImportExtensions, pluginSampleIds, refreshPluginEntries } from "../plugins/plugin-state";
 
 const props = defineProps<{ library: GalleryLibrary }>();
 const emit = defineEmits<{ (e: "open-board", req: GalleryOpenRequest): void }>();
@@ -53,6 +56,11 @@ const thumbs = ref<Record<string, string>>({});
 /** Folder cover object URLs by folder id. */
 const covers = ref<Record<string, string>>({});
 const importInput = ref<HTMLInputElement | null>(null);
+/** Built-in formats first, then extensions claimed by enabled plugin importers. */
+const importAccept = computed(() => {
+  const extra = pluginImportExtensions().map((extension) => `.${extension}`);
+  return [".hcpcan", ".psd", "image/vnd.adobe.photoshop", "image/png", "image/jpeg", "image/webp", ...extra].join(",");
+});
 /** Blocks the click that ends a long-press from also opening the folder. */
 let suppressFolderClick = false;
 /** Blocks the click that ends a slide-select from toggling the last card. */
@@ -617,6 +625,14 @@ function onImportFile(): void {
       .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
     return;
   }
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const importer = pluginFormats.value.find(
+    (format) => format.kind === "importer" && format.extensions.includes(extension),
+  );
+  if (importer && !isPsdFile(file) && !isProjectFile(file) && !file.type.startsWith("image/")) {
+    void importPluginFile(file, folderId, importer.pluginId, importer.id);
+    return;
+  }
   if (isProjectFile(file)) {
     props.library
       .importHcpcanAsDocument({ folderId, file })
@@ -631,6 +647,44 @@ function onImportFile(): void {
     .importImageAsDocument({ folderId, file })
     .then(() => refresh())
     .catch((err) => notify(`导入失败：${err instanceof Error ? err.message : String(err)}`, "error"));
+}
+
+/** Probes a plugin format, then imports it as a new gallery document. */
+async function importPluginFile(file: File, folderId: string, pluginId: string, importerId: string): Promise<void> {
+  try {
+    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+    const header = JSON.stringify({
+      name: file.name,
+      extension: file.name.split(".").pop()?.toLowerCase() ?? "",
+      bytes: bytes.slice(0, 64),
+    });
+    const probed = JSON.parse(
+      await pluginCall({
+        op: "probe",
+        pluginId,
+        importerId,
+        header,
+        sab: new SharedArrayBuffer(8),
+      }),
+    ) as { ok?: boolean; score?: number; error?: string };
+    if (!probed.ok || (probed.score ?? 0) <= 0) {
+      notify("这个文件不是该插件格式", "error");
+      return;
+    }
+    const imported = JSON.parse(
+      await pluginCall({
+        op: "import",
+        pluginId,
+        importerId,
+        data: JSON.stringify(bytes),
+        sab: new SharedArrayBuffer(8),
+      }),
+    ) as { ok?: boolean; error?: string };
+    if (!imported.ok) throw new Error(imported.error || "导入失败");
+    await refresh();
+  } catch (err) {
+    notify(`导入失败：${err instanceof Error ? err.message : String(err)}`, "error");
+  }
 }
 
 /**
@@ -836,9 +890,42 @@ onMounted(() => {
   void refresh();
   void restoreGalleryBackground();
   window.addEventListener("keydown", onBackgroundPickKey);
+  bindPluginGallery({
+    folders: () => props.library.listFolders().map((folder) => ({ id: folder.id, name: folder.name })),
+    documents: (folder) => {
+      const folderId = folder || currentFolderId.value;
+      return props.library.listDocuments(folderId).map((doc) => ({
+        id: doc.id,
+        title: doc.title,
+        folder: doc.folderId,
+      }));
+    },
+    thumbnail: async (id) => {
+      const doc = props.library.getDocument(id);
+      if (!doc) return [];
+      const url = await props.library.thumbObjectUrl(doc);
+      if (!url) return [];
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      URL.revokeObjectURL(url);
+      return Array.from(bytes);
+    },
+    create: async (width, height, title) => {
+      const doc = await props.library.createDocument({
+        folderId: currentFolderId.value,
+        title,
+        width,
+        height,
+      });
+      return { id: doc.id, width: doc.width, height: doc.height, title: doc.title };
+    },
+  });
+  void refreshPluginEntries().then(() => {
+    setSamplePlugins([...pluginSampleIds.value]);
+  });
 });
 
 onBeforeUnmount(() => {
+  bindPluginGallery(null);
   window.removeEventListener("keydown", onBackgroundPickKey);
   endBackgroundPick();
   if (backgroundAdjustActive.value) void finishBackgroundAdjust();
@@ -881,7 +968,7 @@ defineExpose({ refresh });
           ref="importInput"
           type="file"
           class="hidden"
-          accept=".hcpcan,.psd,image/vnd.adobe.photoshop,image/png,image/jpeg,image/webp"
+          :accept="importAccept"
           @change="onImportFile"
         />
       </div>

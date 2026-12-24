@@ -4,7 +4,7 @@
 
 //! Compact binary snapshot of a [`Document`](super::Document), including full undo/redo.
 //!
-//! Format `HCPD` v8:
+//! Format `HCPD` v10:
 //! - Dimensions, paper, active layer, `next_id`, `mask_editing`, `current_rev`, `next_rev`.
 //! - Pointer-deduplicated 64×64 sparse-tile RGBA & A8 buffers (tag `4` back-references
 //!   shared `Arc<Vec<u8>>` instances across `layers` and `UndoStep::Structure`, so
@@ -36,8 +36,29 @@ const MAGIC: &[u8; 4] = b"HCPD";
 /// - 8: animation play mode, onion opacity, and onion blend.
 /// - 9: animation cels use the same sparse 64×64 tiles as paint layers, so a
 ///   draft no longer stores one raw full-frame buffer per cel and undo snapshot.
-/// All earlier versions (1..=8) still decode cleanly.
-const VERSION: u8 = 9;
+///   Plugin-branch files also used version byte 9 with raw cels and plugin JSON;
+///   the reader tells those apart by trying the main layout first.
+/// - 10: main's sparse animation cels, plus plugin document data after the
+///   animation block and the same data on each structure undo step.
+/// All earlier versions (1..=9) still decode cleanly.
+const VERSION: u8 = 10;
+
+/// Cel encoding and plugin-field presence for one snapshot.
+#[derive(Clone, Copy)]
+struct SnapshotLayout {
+    /// Paint animation cels use sparse 64×64 tiles.
+    sparse_cels: bool,
+    /// The snapshot and each structure undo step store plugin document JSON.
+    plugin_fields: bool,
+}
+
+/// Chooses the layout for a version byte. `plugin_v9` matters only for version 9.
+fn snapshot_layout(version: u8, plugin_v9: bool) -> SnapshotLayout {
+    SnapshotLayout {
+        sparse_cels: version >= 10 || (version == 9 && !plugin_v9),
+        plugin_fields: version >= 10 || (version == 9 && plugin_v9),
+    }
+}
 /// Edge length (in pixels) of one sparse tile in `HCPD` v4+.
 const SPARSE_TILE: u32 = 64;
 /// Maximum persisted undo/redo depth (matches in-memory safety ceiling so normal works keep all steps).
@@ -75,10 +96,15 @@ pub fn encode_draft(doc: &Document) -> Vec<u8> {
 
 /// Shared encoder. `with_undo` writes the full stacks; otherwise both counts are zero.
 fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
+    encode_layout(doc, with_undo, VERSION, snapshot_layout(VERSION, false))
+}
+
+/// Encodes one snapshot with an explicit version and layout. Production writes use [`VERSION`].
+fn encode_layout(doc: &Document, with_undo: bool, version: u8, layout: SnapshotLayout) -> Vec<u8> {
     let mut out = Vec::new();
     let mut pool = WritePool::default();
     out.extend_from_slice(MAGIC);
-    out.push(VERSION);
+    out.push(version);
     write_u32(&mut out, doc.width);
     write_u32(&mut out, doc.height);
     out.extend_from_slice(&doc.paper);
@@ -93,21 +119,52 @@ fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     }
     write_optional_mask_arc(&mut out, doc.selection.as_ref(), doc.width, doc.height, &mut pool);
     if with_undo {
-        write_steps(&mut out, &doc.undo, doc.width, doc.height, &mut pool);
-        write_steps(&mut out, &doc.redo, doc.width, doc.height, &mut pool);
+        write_steps(&mut out, &doc.undo, doc.width, doc.height, layout, &mut pool);
+        write_steps(&mut out, &doc.redo, doc.width, doc.height, layout, &mut pool);
     } else {
         write_u32(&mut out, 0);
         write_u32(&mut out, 0);
     }
-    write_animation(&mut out, doc);
+    write_animation(&mut out, doc, layout);
+    if layout.plugin_fields {
+        write_bytes(&mut out, doc.plugin_data.as_bytes());
+    }
     out
 }
 
-/// Replaces `doc` with the contents of an `HCPD` v1–v8 blob.
+/// Reads plugin data from a snapshot without keeping the decoded document.
+pub fn plugin_data_json_from_snapshot(bytes: &[u8]) -> Option<String> {
+    let mut doc = Document::new(1, 1, [0, 0, 0, 0]).ok()?;
+    decode(&mut doc, bytes).ok()?;
+    Some(doc.plugin_data)
+}
+
+/// Replaces `doc` with the contents of an `HCPD` v1–v10 blob.
+///
+/// Version byte 9 is shared by two layouts. The reader first tries main's v9
+/// layout: sparse paint cels, no plugin fields, and the whole file consumed.
+/// Only if that fails does it try the old plugin-branch v9 layout: raw cels,
+/// plugin JSON after the animation block, and plugin JSON on each structure
+/// undo step. A failed attempt leaves `doc` unchanged.
 pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     if doc.live.is_some() {
         return Err("stroke open");
     }
+    if bytes.len() < 5 || &bytes[0..4] != MAGIC {
+        return Err("bad magic");
+    }
+    let version = bytes[4];
+    if version == 9 {
+        if decode_snapshot(doc, bytes, snapshot_layout(9, false)).is_ok() {
+            return Ok(());
+        }
+        return decode_snapshot(doc, bytes, snapshot_layout(9, true));
+    }
+    decode_snapshot(doc, bytes, snapshot_layout(version, false))
+}
+
+/// Parses one snapshot using `layout`. On error, `doc` is left as it was.
+fn decode_snapshot(doc: &mut Document, bytes: &[u8], layout: SnapshotLayout) -> Result<(), &'static str> {
     let mut cur = Cursor::new(bytes);
     let mut magic = [0u8; 4];
     cur.read_exact(&mut magic)?;
@@ -115,7 +172,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if !(1..=9).contains(&version) {
+    if !(1..=10).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -152,12 +209,18 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     } else {
         None
     };
-    let undo = read_steps(&mut cur, width, height, version, &mut pool)?;
-    let redo = read_steps(&mut cur, width, height, version, &mut pool)?;
+    let undo = read_steps(&mut cur, width, height, version, layout, &mut pool)?;
+    let redo = read_steps(&mut cur, width, height, version, layout, &mut pool)?;
     let animation = if version >= 7 {
-        read_animation(&mut cur, &mut layers, width, height, version)?
+        read_animation(&mut cur, &mut layers, width, height, version, layout)?
     } else {
         None
+    };
+    let plugin_data = if layout.plugin_fields {
+        let bytes = read_bytes(&mut cur)?;
+        String::from_utf8(bytes).map_err(|_| "bad plugin data")?
+    } else {
+        "{}".to_string()
     };
     if cur.remaining() != 0 {
         return Err("trailing bytes");
@@ -185,6 +248,10 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
     doc.live = None;
     doc.animation = animation;
     doc.onion_on = false;
+    doc.plugin_data = plugin_data;
+    doc.plugin_txn_depth = 0;
+    doc.plugin_txn_before = None;
+    doc.plugin_txn_suppress = false;
     doc.load_frame_display();
     Ok(())
 }
@@ -195,13 +262,14 @@ fn write_steps(
     steps: &[UndoStep],
     width: u32,
     height: u32,
+    layout: SnapshotLayout,
     pool: &mut WritePool,
 ) {
     let start = steps.len().saturating_sub(PERSIST_UNDO_CAP);
     let slice = &steps[start..];
     write_u32(out, slice.len() as u32);
     for step in slice {
-        write_step(out, step, width, height, pool);
+        write_step(out, step, width, height, layout, pool);
     }
 }
 
@@ -211,6 +279,7 @@ fn write_step(
     step: &UndoStep,
     width: u32,
     height: u32,
+    layout: SnapshotLayout,
     pool: &mut WritePool,
 ) {
     match step {
@@ -323,6 +392,7 @@ fn write_step(
             before_rev,
             label,
             animation,
+            plugin_data,
         } => {
             out.push(1);
             write_u64(out, *before_rev);
@@ -332,7 +402,10 @@ fn write_step(
             for layer in layers {
                 write_layer(out, layer, width, height, pool);
             }
-            write_animation_parts(out, animation.as_ref(), layers, width, height);
+            write_animation_parts(out, animation.as_ref(), layers, width, height, layout.sparse_cels);
+            if layout.plugin_fields {
+                write_bytes(out, plugin_data.as_bytes());
+            }
         }
         UndoStep::Selection {
             before,
@@ -353,6 +426,7 @@ fn read_steps(
     width: u32,
     height: u32,
     version: u8,
+    layout: SnapshotLayout,
     pool: &mut ReadPool,
 ) -> Result<Vec<UndoStep>, &'static str> {
     let count = cur.read_u32()? as usize;
@@ -361,7 +435,7 @@ fn read_steps(
     }
     let mut steps = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
-        steps.push(read_step(cur, width, height, version, pool)?);
+        steps.push(read_step(cur, width, height, version, layout, pool)?);
     }
     Ok(steps)
 }
@@ -372,6 +446,7 @@ fn read_step(
     width: u32,
     height: u32,
     version: u8,
+    layout: SnapshotLayout,
     pool: &mut ReadPool,
 ) -> Result<UndoStep, &'static str> {
     let tag = cur.read_u8()?;
@@ -568,9 +643,15 @@ fn read_step(
                 return Err("bad structure active");
             }
             let animation = if version >= 7 {
-                read_animation(cur, &mut layers, width, height, version)?
+                read_animation(cur, &mut layers, width, height, version, layout)?
             } else {
                 None
+            };
+            let plugin_data = if layout.plugin_fields {
+                let bytes = read_bytes(cur)?;
+                String::from_utf8(bytes).map_err(|_| "bad plugin data")?
+            } else {
+                "{}".to_string()
             };
             Ok(UndoStep::Structure {
                 layers,
@@ -578,6 +659,7 @@ fn read_step(
                 before_rev,
                 label,
                 animation,
+                plugin_data,
             })
         }
         2 => {
@@ -1040,24 +1122,26 @@ fn read_cel_undo(cur: &mut Cursor<'_>, version: u8) -> Result<(u32, bool), &'sta
 }
 
 /// Appends the animation block. Still documents write a zero flag.
-fn write_animation(out: &mut Vec<u8>, doc: &crate::document::Document) {
+fn write_animation(out: &mut Vec<u8>, doc: &crate::document::Document, layout: SnapshotLayout) {
     write_animation_parts(
         out,
         doc.animation.as_ref(),
         &doc.layers,
         doc.width,
         doc.height,
+        layout.sparse_cels,
     );
 }
 
 /// Writes one animation header plus each layer's cels.
-/// Paint cels are sparse tiles (v9). Non-paint rows keep a raw byte payload.
+/// Sparse paint cels match main v9 and v10. Raw frames are the older layout.
 fn write_animation_parts(
     out: &mut Vec<u8>,
     animation: Option<&crate::document::AnimationState>,
     layers: &[Layer],
     width: u32,
     height: u32,
+    sparse_cels: bool,
 ) {
     let Some(anim) = animation else {
         out.push(0);
@@ -1098,7 +1182,7 @@ fn write_animation_parts(
         let px_expected = (width as usize) * (height as usize) * 4;
         for (frame, pixels) in cels {
             write_u32(out, frame);
-            if layer.kind == crate::document::LayerKind::Paint && pixels.len() == px_expected {
+            if sparse_cels && layer.kind == crate::document::LayerKind::Paint && pixels.len() == px_expected {
                 // Sparse tiles keep blank and lightly painted cels far smaller than a raw frame.
                 let _ = write_paint_pixels(out, pixels, width, height);
             } else {
@@ -1149,13 +1233,15 @@ fn read_sparse_cel(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Vec<
     }
 }
 
-/// Reads the animation block and installs cels on `layers`. v9 paint cels are sparse tiles; earlier versions store raw frames.
+/// Reads the animation block and installs cels on `layers`.
+/// Sparse paint cels are used for main v9 and for v10. Plugin-branch v9 and earlier versions store raw frames.
 fn read_animation(
     cur: &mut Cursor<'_>,
     layers: &mut [Layer],
     width: u32,
     height: u32,
     version: u8,
+    layout: SnapshotLayout,
 ) -> Result<Option<crate::document::AnimationState>, &'static str> {
     if cur.read_u8()? == 0 {
         return Ok(None);
@@ -1199,7 +1285,7 @@ fn read_animation(
         layer.cels.clear();
         for _ in 0..cel_count {
             let frame = cur.read_u32()?;
-            let bytes = if version >= 9 && layer.kind == LayerKind::Paint {
+            let bytes = if layout.sparse_cels && layer.kind == LayerKind::Paint {
                 read_sparse_cel(cur, width, height)?
             } else {
                 let raw = read_bytes(cur)?;
@@ -1620,6 +1706,99 @@ mod tests {
         restored.import_state(&blob).expect("v3 dense must decode");
         assert_eq!(restored.layer_pixel("layer-1", 69, 69), Some([7, 8, 9, 255]));
         assert_eq!(restored.layer_pixel("layer-1", 0, 0), Some([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn plugin_data_round_trip_and_legacy_files_open() {
+        let mut doc = Document::new(4, 4, [255, 255, 255, 255]).unwrap();
+        assert!(doc.set_plugin_data_json(r#"{"org.example.hello":{"note":"kept"}}"#));
+        let blob = doc.export_state();
+        assert_eq!(blob[4], 10);
+        let mut restored = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        restored.import_state(&blob).unwrap();
+        assert!(restored.plugin_data_json().contains("kept"));
+
+        let mut fresh = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        fresh.import_state(&Document::new(4, 4, [255, 255, 255, 255]).unwrap().export_state()).unwrap();
+        assert_eq!(fresh.plugin_data_json(), "{}");
+    }
+
+    /// Structure undo stores plugin JSON on the v10 snapshot, and undoing restores it.
+    #[test]
+    fn v10_structure_undo_keeps_plugin_data() {
+        let mut doc = Document::new(4, 4, [255, 255, 255, 255]).unwrap();
+        assert!(doc.set_plugin_data_json(r#"{"org.example.hello":{"note":"before"}}"#));
+        doc.add_layer("extra");
+        assert!(doc.set_plugin_data_json(r#"{"org.example.hello":{"note":"after"}}"#));
+        let blob = doc.export_state();
+        let mut restored = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        restored.import_state(&blob).unwrap();
+        assert!(restored.plugin_data_json().contains("after"));
+        assert_eq!(restored.layers().len(), 2);
+        assert_eq!(restored.undo(), Some(UndoKind::Structure));
+        assert_eq!(restored.layers().len(), 1);
+        assert!(restored.plugin_data_json().contains("before"));
+    }
+
+    /// Main v9 files use sparse cels and have no plugin fields.
+    #[test]
+    fn main_v9_still_and_animation_open_without_plugin_data() {
+        let mut still = Document::new(8, 8, [255, 255, 255, 255]).unwrap();
+        let still_id = still.active_id().to_string();
+        assert!(still.begin_stroke());
+        still.poke(&still_id, 2, 2, [10, 20, 30, 255]);
+        assert!(still.end_stroke());
+        let still_blob = encode_layout(&still, true, 9, snapshot_layout(9, false));
+        assert_eq!(still_blob[4], 9);
+        let mut opened = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        opened.import_state(&still_blob).unwrap();
+        assert_eq!(opened.layer_pixel(&still_id, 2, 2), Some([10, 20, 30, 255]));
+        assert_eq!(opened.plugin_data_json(), "{}");
+
+        let mut anim = Document::new_animation(8, 8, [255, 255, 255]).unwrap();
+        let paint = anim.active_id().to_string();
+        assert!(anim.begin_stroke());
+        anim.poke(&paint, 3, 3, [9, 8, 7, 255]);
+        assert!(anim.end_stroke());
+        assert!(anim.duplicate_frame());
+        let anim_blob = encode_layout(&anim, true, 9, snapshot_layout(9, false));
+        let mut opened_anim = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        opened_anim.import_state(&anim_blob).unwrap();
+        assert!(opened_anim.is_animation());
+        assert!(opened_anim.set_frame(0));
+        assert_eq!(opened_anim.layer_pixel(&paint, 3, 3), Some([9, 8, 7, 255]));
+        assert_eq!(opened_anim.plugin_data_json(), "{}");
+    }
+
+    /// Old plugin-branch v9 files share version byte 9 with main, so the reader
+    /// falls back to raw cels and plugin JSON only after the main layout fails.
+    #[test]
+    fn plugin_branch_v9_opens_only_after_main_layout_fails() {
+        let mut doc = Document::new_animation(8, 8, [255, 255, 255]).unwrap();
+        let paint = doc.active_id().to_string();
+        assert!(doc.set_plugin_data_json(r#"{"org.example.hello":{"note":"legacy"}}"#));
+        assert!(doc.begin_stroke());
+        doc.poke(&paint, 1, 1, [4, 5, 6, 255]);
+        assert!(doc.end_stroke());
+        assert!(doc.duplicate_frame());
+        doc.add_layer("later");
+        assert!(doc.set_plugin_data_json(r#"{"org.example.hello":{"note":"now"}}"#));
+        let blob = encode_layout(&doc, true, 9, snapshot_layout(9, true));
+        assert_eq!(blob[4], 9);
+
+        let mut rejected = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        assert!(
+            decode_snapshot(&mut rejected, &blob, snapshot_layout(9, false)).is_err(),
+            "plugin-branch v9 must not decode as main v9"
+        );
+
+        let mut opened = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        opened.import_state(&blob).unwrap();
+        assert!(opened.plugin_data_json().contains("now"));
+        assert!(opened.set_frame(0));
+        assert_eq!(opened.layer_pixel(&paint, 1, 1), Some([4, 5, 6, 255]));
+        assert_eq!(opened.undo(), Some(UndoKind::Structure));
+        assert!(opened.plugin_data_json().contains("legacy"));
     }
 
     #[test]
