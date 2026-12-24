@@ -1199,6 +1199,12 @@ class CoreBrushEngine implements WebBrushEngine {
     this.present();
   }
 
+  /** Restores the preview snapshot on screen without ending the filter session. */
+  showLayerFilterOriginal(): void {
+    this.command({ op: "filterShowOriginal" });
+    this.present();
+  }
+
   /** Cancels the active filter preview and restores original pixels. */
   cancelLayerFilter(): void {
     this.command({ op: "filterCancel" });
@@ -2461,6 +2467,7 @@ function recordedLayerOp(op: string): boolean {
     op !== "opacityPreview" &&
     op !== "filterBegin" &&
     op !== "filterPreview" &&
+    op !== "filterShowOriginal" &&
     op !== "filterCancel"
   );
 }

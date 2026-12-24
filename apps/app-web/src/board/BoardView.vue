@@ -17,6 +17,8 @@ import BrushLibrary from "../tools/BrushLibrary.vue";
 import BrushParamsPanel from "../tools/BrushParamsPanel.vue";
 import LayerStrip from "../layers/LayerStrip.vue";
 import MobileLayers from "../layers/MobileLayers.vue";
+import FilterListPopover from "../layers/FilterListPopover.vue";
+import FilterParamBar from "../layers/FilterParamBar.vue";
 import ChromeShelf from "../chrome/ChromeShelf.vue";
 import ColorPairSwatches from "../color/ColorPairSwatches.vue";
 import ColorPickerPanel from "../color/ColorPickerPanel.vue";
@@ -525,5 +527,23 @@ defineExpose({ rootEl });
     <BrushLibrary :bridge="bridge" />
     <BrushParamsPanel :bridge="bridge" />
     <PopupPalette :bridge="bridge" />
+    <FilterListPopover
+      :open="bridge.ui.filterUi.listOpen"
+      @close="bridge.actions.filters?.closeList()"
+      @pick="(id) => bridge.actions.filters?.pick(id)"
+    />
+    <FilterParamBar
+      v-if="bridge.ui.filterUi.activeId && bridge.ui.filterUi.params"
+      :filter-id="bridge.ui.filterUi.activeId"
+      :preview-on="bridge.ui.filterUi.previewOn"
+      :session-open="bridge.ui.filterUi.sessionOpen"
+      :confirm-enabled="bridge.ui.filterUi.confirmEnabled"
+      :params="bridge.ui.filterUi.params"
+      @change="(values) => bridge.actions.filters?.setValues(values)"
+      @preview="(on) => bridge.actions.filters?.setPreview(on)"
+      @layers="bridge.actions.filters?.openLayers()"
+      @close="bridge.actions.filters?.cancel()"
+      @confirm="bridge.actions.filters?.confirm()"
+    />
   </div>
 </template>
