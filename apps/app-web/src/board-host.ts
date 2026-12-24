@@ -1952,7 +1952,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (!historyChromeRaf) {
       historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
     }
-    }
     for (const commandId of afterIds) pluginCommandAfter(commandId);
   }
 
