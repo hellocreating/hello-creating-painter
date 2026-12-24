@@ -228,10 +228,10 @@ onBeforeUnmount(() => {
               <h3 class="settings-section-title">自定义布局</h3>
               <p class="settings-section-text">
                 <template v-if="bridge && !isDesktop && bridge.ui.toolbarPlacement === 'top'">
-                  调整顶部工具栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持可见。
+                  调整顶部工具栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮可自由排序，但不能收进收纳。
                 </template>
                 <template v-else>
-                  调整左侧边栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持在原位。进入调整后，画布左上、左下、右下三个角可以填入撤销、重做或切换橡皮/笔。没填的角在绘画时不显示。
+                  调整左侧边栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮可自由排序，但不能收进收纳。进入调整后，画布左上、左下、右下三个角可以填入撤销、重做或切换橡皮/笔。没填的角在绘画时不显示。
                 </template>
               </p>
               <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
