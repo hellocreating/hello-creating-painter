@@ -33,16 +33,36 @@ function storageError(error: unknown): Error {
 
 let cachedDb: Promise<IDBDatabase> | null = null;
 
-/** Opens the `hcp` database once and reuses the live handle across transactions. */
+/**
+ * Opens the `hcp` database once and reuses the live handle across transactions.
+ * If another branch already upgraded the shared browser DB past `DB_VERSION`,
+ * reopen without a version so the existing stores stay readable instead of
+ * failing boot with `VersionError`.
+ */
 function openDb(): Promise<IDBDatabase> {
   if (cachedDb) return cachedDb;
-  cachedDb = new Promise<IDBDatabase>((resolve, reject) => {
+  cachedDb = openDbAt(DB_VERSION)
+    .catch((error) => {
+      if (error instanceof DOMException && error.name === "VersionError") {
+        return openDbAt(undefined);
+      }
+      throw error;
+    })
+    .catch((error) => {
+      cachedDb = null;
+      throw storageError(error);
+    });
+  return cachedDb;
+}
+
+/** One `indexedDB.open` attempt; omitted `version` adopts the browser's current DB version. */
+function openDbAt(version: number | undefined): Promise<IDBDatabase> {
+  return new Promise<IDBDatabase>((resolve, reject) => {
     let request: IDBOpenDBRequest;
     try {
-      request = indexedDB.open(DB_NAME, DB_VERSION);
+      request = version === undefined ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
     } catch (error) {
-      cachedDb = null;
-      reject(storageError(error));
+      reject(error);
       return;
     }
     request.onupgradeneeded = () => {
@@ -62,12 +82,8 @@ function openDb(): Promise<IDBDatabase> {
       };
       resolve(db);
     };
-    request.onerror = () => {
-      cachedDb = null;
-      reject(storageError(request.error));
-    };
+    request.onerror = () => reject(request.error);
   });
-  return cachedDb;
 }
 
 /** Runs one read-write or readonly transaction and surfaces quota errors. */
