@@ -1718,10 +1718,29 @@ impl Session {
             "parent": self.document.undo_parent_rev(),
             "nextRev": self.document.next_rev(),
             "undoDepth": self.document.undo_depth(),
+            "totalUndoDepth": self.document.total_undo_depth(),
             "redoDepth": self.document.redo_depth(),
-            "undoLabel": self.document.peek_undo_label().unwrap_or("")
+            "undoLabel": self.document.peek_undo_label().unwrap_or(""),
+            "pendingSpillSteps": self.document.pending_spill_len(),
+            "spilledChunks": self.document.spilled_chunk_count(),
+            "needsSpillLoad": self.document.needs_spill_load()
         })
         .to_string()
+    }
+
+    /// Encodes up to `max_steps` oldest pending-spill steps into `(meta, hcpu_bytes)`.
+    pub fn peek_spill_chunk(&self, max_steps: usize) -> Option<(hcp_document::SpillChunkMeta, Vec<u8>)> {
+        self.document.peek_spill_chunk(max_steps)
+    }
+
+    /// Marks a previously peeked cold undo chunk as durably stored and frees its RAM.
+    pub fn confirm_spill_chunk(&mut self, meta: hcp_document::SpillChunkMeta) -> bool {
+        self.document.confirm_spill_chunk(meta)
+    }
+
+    /// Restores a durably stored cold undo chunk back to the bottom of the hot undo stack.
+    pub fn restore_spill_chunk(&mut self, chunk_id: u32, bytes: &[u8]) -> Result<(), &'static str> {
+        self.document.restore_spill_chunk(chunk_id, bytes)
     }
 
     /// Undoes the last stroke or layer edit.
