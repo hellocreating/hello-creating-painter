@@ -2254,30 +2254,30 @@ html[data-chrome="float"] {
   }
 
   .mobile-palette-sheet .krita-channel-stack {
-    gap: 10px;
+    gap: 0;
   }
 
   .mobile-palette-sheet .krita-channel {
-    height: 22px;
-    border-radius: 0;
-    background-size: 100% 4px;
+    height: 16px;
+    border-radius: 999px;
+    background-size: 100% 5px;
     background-repeat: no-repeat;
     background-position: center left;
   }
 
   .mobile-palette-sheet .krita-channel::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 2px;
+    height: 5px;
+    border-radius: 999px;
     background: transparent;
   }
 
   .mobile-palette-sheet .krita-channel::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 16px;
-    height: 16px;
-    margin-top: -6px;
-    border: 2px solid var(--ui-paper);
+    width: 15px;
+    height: 15px;
+    margin-top: -5px;
+    border: 1.5px solid var(--ui-paper);
     border-radius: 50%;
     background: var(--channel-thumb, var(--ui-channel-thumb));
     box-shadow: 0 0 0 1px var(--ui-scrim);
@@ -2285,19 +2285,110 @@ html[data-chrome="float"] {
   }
 
   .mobile-palette-sheet .krita-channel::-moz-range-track {
-    height: 4px;
-    border-radius: 2px;
+    height: 5px;
+    border-radius: 999px;
     background: transparent;
   }
 
   .mobile-palette-sheet .krita-channel::-moz-range-thumb {
-    width: 16px;
-    height: 16px;
-    border: 2px solid var(--ui-paper);
+    width: 15px;
+    height: 15px;
+    border: 1.5px solid var(--ui-paper);
     border-radius: 50%;
     background: var(--channel-thumb, var(--ui-channel-thumb));
     box-shadow: 0 0 0 1px var(--ui-scrim);
     box-sizing: border-box;
+  }
+
+  /* Phone landscape: expand the palette sheet leftward and split into two
+     columns — color field/wheel on the left, swatches & channel sliders on
+     the right — so every colour parameter stays visible without clipping. */
+  @media (max-height: 520px) {
+    .mobile-palette-sheet {
+      top: calc(36px + 8px + 46px + 4px);
+      width: min(560px, calc(100% - 76px));
+      max-height: calc(100dvh - 102px);
+      overflow-y: auto;
+      padding: var(--ui-space-2) var(--ui-space-3);
+      display: grid;
+      grid-template-columns: minmax(210px, 1.05fr) minmax(200px, 1fr);
+      grid-template-rows: auto auto auto minmax(0, 1fr);
+      column-gap: var(--ui-space-3);
+      row-gap: var(--ui-space-2);
+      align-items: start;
+    }
+
+    .mobile-palette-head {
+      grid-column: 1 / -1;
+      grid-row: 1;
+    }
+
+    .mobile-palette-hero {
+      grid-column: 2;
+      grid-row: 2;
+      grid-template-columns: 56px minmax(0, 1fr);
+      gap: 6px;
+    }
+
+    .mobile-palette-hero-pair .color-pair {
+      width: 56px;
+      height: 56px;
+    }
+
+    .mobile-palette-hero-pair .color-pair-slot {
+      width: 38px;
+      height: 38px;
+    }
+
+    .mobile-palette-hero-pair .color-pair-slot[data-slot="bg"] {
+      left: 16px;
+      top: 16px;
+    }
+
+    .mobile-palette-complement,
+    .mobile-palette-history {
+      height: 24px;
+      min-height: 24px;
+    }
+
+    #mobileColorPickerMount,
+    #mobileColorPickerMount .color-picker-root,
+    #mobileColorPickerMount [data-mode-body],
+    #mobileColorPickerMount .krita-picker {
+      display: contents;
+    }
+
+    #mobileColorPickerMount .krita-picker-field,
+    #mobileColorPickerMount .color-wheel-wrap,
+    #mobileColorPickerMount .color-triangle-wrap {
+      grid-column: 1;
+      grid-row: 2 / 5;
+      min-width: 0;
+    }
+
+    #mobileColorPickerMount .color-sv-area {
+      max-height: calc(100dvh - 180px);
+      min-height: 112px;
+    }
+
+    #mobileColorPickerMount .color-swatch-preview {
+      grid-column: 2;
+      grid-row: 3;
+      align-self: start;
+      margin: 0;
+    }
+
+    #mobileColorPickerMount .krita-picker-channels,
+    #mobileColorPickerMount .color-sliders {
+      grid-column: 2;
+      grid-row: 4;
+      margin-top: 0;
+      min-width: 0;
+    }
+
+    .mobile-palette-sheet .krita-channel-stack {
+      gap: 0;
+    }
   }
 
   /* Sheet is a fixed overlay; JS anchors it under #cornerLayersBtn. */
@@ -3138,6 +3229,20 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
 
 .ui-dialog.ui-dialog-canvas-size {
   width: min(760px, 100%);
+  max-height: calc(100dvh - 2 * var(--ui-space-5));
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.ui-dialog.ui-dialog-canvas-size .canvas-size {
+  flex: 1 1 auto;
+  min-height: min(280px, 100%);
+  overflow-y: auto;
+}
+
+.ui-dialog.ui-dialog-canvas-size .ui-dialog-actions {
+  flex: 0 0 auto;
 }
 
 .canvas-size {
@@ -3296,7 +3401,7 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
 .canvas-size-lock,
 .canvas-size-scale {
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control);
+  border-radius: var(--ui-radius-card);
   background: var(--ui-panel-2);
   color: var(--ui-text);
   font: inherit;
@@ -3360,6 +3465,38 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
   }
 }
 
+/* Short viewports (phone landscape): keep the canvas-size dialog scrollable
+   inside the viewport so the bottom Cancel/Create buttons stay reachable. */
+@media (max-height: 520px) {
+  .ui-dialog-backdrop {
+    padding: var(--ui-space-2) var(--ui-space-4);
+  }
+
+  .ui-dialog.ui-dialog-canvas-size {
+    max-height: calc(100dvh - 2 * var(--ui-space-2));
+    padding: var(--ui-space-3) var(--ui-space-4);
+  }
+
+  .ui-dialog.ui-dialog-canvas-size .ui-dialog-title {
+    margin-bottom: var(--ui-space-2);
+  }
+
+  .ui-dialog.ui-dialog-canvas-size .canvas-size {
+    min-height: 0;
+    margin-bottom: var(--ui-space-3);
+    gap: var(--ui-space-3);
+  }
+
+  .ui-dialog.ui-dialog-canvas-size .canvas-size-nav-btn {
+    padding: 6px 10px;
+  }
+
+  .ui-dialog.ui-dialog-canvas-size .canvas-size-card {
+    min-height: 68px;
+    padding: 8px 10px;
+  }
+}
+
 .ui-dialog-title {
   margin: 0 0 var(--ui-space-3);
   font-size: var(--ui-font-lg);
@@ -3391,7 +3528,7 @@ html[data-chrome="float"] .gallery-bg-pick-bar {
   min-height: var(--ui-hit-touch);
   padding: 0 var(--ui-space-3);
   border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-control);
+  border-radius: var(--ui-radius-card);
   background: var(--ui-panel-2);
   color: var(--ui-text);
   font-family: inherit;
@@ -3619,7 +3756,7 @@ html .ui-dialog.ui-dialog-unsaved-draft .ui-dialog-btn {
   min-height: var(--ui-hit-touch);
   padding: 0 var(--ui-space-4);
   border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-control);
+  border-radius: var(--ui-radius-card);
   background: var(--ui-panel-2);
   color: var(--ui-text);
   font-family: inherit;
@@ -6712,4 +6849,227 @@ html[data-handset="1"] .anim-bar {
 @media (prefers-reduced-motion: reduce) {
   .anim-timeline-fold-enter-active,
   .anim-timeline-fold-leave-active { transition: none; }
+}
+
+/* ── Settings segmented control (layout / direction pickers) ─────────────── */
+.settings-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  margin-bottom: var(--ui-space-4);
+}
+
+/* ── Procreate-style vertical double sliders (top-toolbar mode only) ─────── */
+.so-rail-sliders {
+  display: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-float {
+  display: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"] #dockLeft {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: auto;
+  z-index: var(--ui-z-sheet);
+  width: auto;
+  height: 48px;
+  max-height: 48px;
+  min-height: 48px;
+  padding: 0 132px 0 128px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  border-right: 0;
+  border-bottom: 1px solid var(--ui-line);
+  border-radius: 0;
+  background: var(--ui-panel-glass);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  box-shadow: var(--ui-shadow-1);
+  overflow: visible;
+  transform: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"][data-toolbar-dir="ltr"] #dockLeft {
+  justify-content: flex-start;
+}
+
+html[data-chrome="float"][data-toolbar="top"] #dockLeft #toolRailMount,
+html[data-chrome="float"][data-toolbar="top"] #dockLeft #chromeShelfMount {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: visible;
+}
+
+html[data-chrome="float"][data-toolbar="top"] #dockLeft .tool-rail {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+}
+
+html[data-chrome="float"][data-toolbar="top"] #dockLeft .chrome-rail {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"][data-toolbar-dir="rtl"] #dockLeft .chrome-rail {
+  flex-direction: row-reverse;
+}
+
+html[data-chrome="float"][data-toolbar="top"] #dockLeft .chrome-row {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+}
+
+/* Keep the top-right cluster slim: Layers, Wrench, More (+ autosave dot). */
+html[data-chrome="float"][data-toolbar="top"] #studioCluster {
+  top: 6px;
+  right: 8px;
+  z-index: calc(var(--ui-z-sheet) + 1);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"] #studioCluster .studio-cluster-sep {
+  display: none;
+}
+
+/* Move undo/redo to the top-left corner in top-toolbar mode. */
+html[data-chrome="float"][data-toolbar="top"] .studio-history-group {
+  position: fixed;
+  top: 6px;
+  left: 8px;
+  z-index: calc(var(--ui-z-sheet) + 1);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Hide redundant tl corner undo button when undo/redo live in the top-left bar. */
+html[data-chrome="float"][data-toolbar="top"] [data-corner="tl"] {
+  display: none;
+}
+
+/* Color puck anchors just below the top bar right cluster. */
+html[data-chrome="float"][data-toolbar="top"] .mobile-palette-puck {
+  top: calc(48px + 8px);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .mobile-palette-sheet {
+  top: calc(48px + 8px + 46px + 6px);
+}
+
+/* Procreate-inspired left vertical double big sliders (size + opacity). */
+html[data-chrome="float"][data-toolbar="top"] .so-rail-sliders {
+  position: fixed;
+  left: 8px;
+  top: calc(50% + 16px);
+  transform: translateY(-50%);
+  z-index: var(--ui-z-sheet);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 36px;
+  padding: 12px 4px;
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  background: var(--ui-panel-glass);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  box-shadow: var(--ui-shadow-2);
+  touch-action: none;
+  user-select: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-sliders.is-disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-slider {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  cursor: pointer;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-track {
+  position: relative;
+  width: 10px;
+  height: min(132px, 24dvh);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-panel-3);
+  border: 1px solid var(--ui-line);
+  overflow: visible;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent);
+  opacity: 0.85;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-thumb {
+  position: absolute;
+  left: 50%;
+  width: 20px;
+  height: 12px;
+  transform: translate(-50%, 50%);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-paper);
+  border: 1px solid var(--ui-line-strong);
+  box-shadow: var(--ui-shadow-1);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-value {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact phone-landscape tuning so both sliders sit comfortably inside 393px height. */
+@media (max-height: 520px) {
+  html[data-chrome="float"][data-toolbar="top"] .so-rail-sliders {
+    gap: 8px;
+    padding: 8px 4px;
+  }
+
+  html[data-chrome="float"][data-toolbar="top"] .so-rail-track {
+    height: min(92px, 24dvh);
+  }
+}
+
+/* Portrait handset: keep top bar tool region scrollable without overlapping corners. */
+html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
+  padding: 0 124px 0 124px;
+  overflow-x: auto;
+  justify-content: flex-start;
 }

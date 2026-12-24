@@ -450,18 +450,33 @@ function onDragStart(id: ChromeItemId, event: DragEvent): void {
   if (event.currentTarget instanceof HTMLElement) setScaledDragImage(event, event.currentTarget);
 }
 
+/** True when float chrome is in Procreate-style horizontal top-toolbar mode. */
+function isTopToolbar(): boolean {
+  const root = document.documentElement;
+  return root.dataset.chrome === "float" && root.dataset.toolbar === "top";
+}
+
+/** True when horizontal top-toolbar items flow right-to-left. */
+function isTopRtl(): boolean {
+  return isTopToolbar() && document.documentElement.dataset.toolbarDir === "rtl";
+}
+
 /**
  * Tracks the hovered row half as the insertion point. Rail rows stack
- * vertically, the shelf grid flows horizontally; rects and client coords
- * are both visual px, so the ratio ignores the shell scale.
+ * vertically in left mode and horizontally in top mode; rects and client
+ * coords are both visual px, so the ratio ignores the shell scale.
  */
 function onRowDragOver(id: ChromeItemId, shelved: boolean, event: DragEvent): void {
   if (!editing.value || !draggingId.value) return;
   event.preventDefault();
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const after = shelved
-    ? event.clientX > rect.left + rect.width / 2
-    : event.clientY > rect.top + rect.height / 2;
+  let after: boolean;
+  if (shelved || isTopToolbar()) {
+    const pastMid = event.clientX > rect.left + rect.width / 2;
+    after = !shelved && isTopRtl() ? !pastMid : pastMid;
+  } else {
+    after = event.clientY > rect.top + rect.height / 2;
+  }
   dropTarget.value = { id, after };
 }
 
@@ -559,12 +574,27 @@ function beginTouchDrag(event: PointerEvent): void {
  * elementFromPoint hits the real chrome rows underneath.
  */
 function updateTouchDropTarget(x: number, y: number): void {
-  const ghost = touchDrag?.ghost ?? null;
-  if (ghost) ghost.style.visibility = "hidden";
-  const el = document.elementFromPoint(x, y);
-  if (ghost) ghost.style.visibility = "";
-  if (!(el instanceof Element)) {
-    dropTarget.value = null;
+  const rows = document.querySelectorAll<HTMLElement>(".chrome-row[data-chrome-id]");
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.classList.contains("chrome-drag-ghost")) continue;
+    const rect = row.getBoundingClientRect();
+    if (!containsPoint(rect, x, y)) continue;
+    const id = row.dataset.chromeId;
+    if (!id || !isChromeId(id)) continue;
+    if (id === touchDrag?.id) {
+      dropTarget.value = null;
+      return;
+    }
+    const shelved = row.classList.contains("is-shelved");
+    let after: boolean;
+    if (shelved || isTopToolbar()) {
+      const pastMid = x > rect.left + rect.width / 2;
+      after = !shelved && isTopRtl() ? !pastMid : pastMid;
+    } else {
+      after = y > rect.top + rect.height / 2;
+    }
+    dropTarget.value = { id, after };
     return;
   }
   const row = el.closest(".chrome-row[data-chrome-id]");

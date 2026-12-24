@@ -56,6 +56,7 @@ const PREVIEW_LINEAR_PX = 72;
 export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle {
   const toolbar = document.getElementById("soToolbar");
   const floatRoot = document.getElementById("soFloat");
+  const railRoot = document.getElementById("soRailSliders");
   const precise = document.getElementById("soPrecise");
   let card: HTMLDivElement | null = null;
   let dragging = false;
@@ -208,6 +209,19 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       const kind = node.closest<HTMLElement>("[data-so]")?.dataset.so === "opacity" ? "opacity" : "size";
       node.textContent = formatSlot(kind);
     });
+    railRoot?.querySelectorAll<HTMLElement>("[data-so-rail]").forEach((slider) => {
+      const kind: SoSlot = slider.dataset.soRail === "opacity" ? "opacity" : "size";
+      const t = kind === "size" ? sizeToT(readSlot("size")) : readSlot("opacity");
+      const clamped = clampSo(t, 0, 1);
+      const pct = `${(clamped * 100).toFixed(1)}%`;
+      const fill = slider.querySelector<HTMLElement>("[data-so-rail-fill]");
+      const thumb = slider.querySelector<HTMLElement>("[data-so-rail-thumb]");
+      const val = slider.querySelector<HTMLElement>("[data-so-rail-value]");
+      if (fill) fill.style.height = pct;
+      if (thumb) thumb.style.bottom = pct;
+      if (val) val.textContent = kind === "size" ? formatSlot("size") : `${formatSlot("opacity")}%`;
+      slider.setAttribute("aria-valuenow", formatSlot(kind));
+    });
     if (precise && preciseKind && !precise.hidden) {
       const range = precise.querySelector<HTMLInputElement>("[data-so-precise-range]");
       const num = precise.querySelector<HTMLInputElement>("[data-so-precise-num]");
@@ -227,6 +241,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     const on = enabled();
     toolbar?.classList.toggle("is-disabled", !on);
     floatRoot?.classList.toggle("is-disabled", !on);
+    railRoot?.classList.toggle("is-disabled", !on);
     toolbar?.querySelectorAll<HTMLInputElement>("input").forEach((el) => {
       el.disabled = !on;
     });
@@ -497,9 +512,56 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     paintValues();
   }
 
+  /** Procreate-style vertical big slider: tap to jump and drag vertically. */
+  function onRailSliderDown(event: PointerEvent): void {
+    if (!enabled() || document.documentElement.dataset.layoutEdit === "1") return;
+    const slider = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-so-rail]");
+    const kind = slider?.dataset.soRail;
+    if (!slider || (kind !== "size" && kind !== "opacity")) return;
+    const track = slider.querySelector<HTMLElement>(".so-rail-track") ?? slider;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragging(true);
+    try {
+      slider.setPointerCapture(event.pointerId);
+    } catch {
+      // Window listeners are not needed when capture falls back on the element.
+    }
+
+    /** Maps a pointer clientY to normalized 0..1 from bottom to top of the track. */
+    const applyClientY = (clientY: number): void => {
+      const rect = track.getBoundingClientRect();
+      if (!rect.height) return;
+      const t = clampSo((rect.bottom - clientY) / rect.height, 0, 1);
+      if (kind === "size") writeSlot("size", tToSize(t));
+      else writeSlot("opacity", t);
+      paintValues();
+      paintCard(kind);
+    };
+
+    showCard(kind, slider);
+    applyClientY(event.clientY);
+
+    const onMove = (move: PointerEvent): void => {
+      applyClientY(move.clientY);
+    };
+    const onUp = (): void => {
+      slider.removeEventListener("pointermove", onMove);
+      slider.removeEventListener("pointerup", onUp);
+      slider.removeEventListener("pointercancel", onUp);
+      setDragging(false);
+      hideCard();
+      paintValues();
+    };
+    slider.addEventListener("pointermove", onMove);
+    slider.addEventListener("pointerup", onUp);
+    slider.addEventListener("pointercancel", onUp);
+  }
+
   renderToolbar();
   wirePrecise();
   floatRoot?.addEventListener("pointerdown", onVirtualDown);
+  railRoot?.addEventListener("pointerdown", onRailSliderDown);
   document.addEventListener("pointerdown", onDocPointerDown);
   window.addEventListener("keydown", onKey);
   place();
