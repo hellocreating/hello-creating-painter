@@ -76,6 +76,9 @@ import {
   core_undo_label,
   core_history_state,
   core_bump_next_rev,
+  core_peek_spill_chunk,
+  core_confirm_spill_chunk,
+  core_restore_spill_chunk,
   file_hcpcan_read_document_bytes,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
@@ -119,8 +122,21 @@ export type HistoryState = {
   parent: number;
   nextRev: number;
   undoDepth: number;
+  totalUndoDepth: number;
   redoDepth: number;
   undoLabel: string;
+  pendingSpillSteps: number;
+  spilledChunks: number;
+  needsSpillLoad: number | null;
+};
+
+/** One encoded cold undo spill chunk returned by `peekSpillChunk`. */
+export type PackedSpillChunk = {
+  chunkId: number;
+  stepCount: number;
+  firstRev: number;
+  lastRev: number;
+  bytes: Uint8Array;
 };
 
 type LayerRow = {
@@ -982,6 +998,49 @@ class CoreBrushEngine implements WebBrushEngine {
       return;
     }
     core_bump_next_rev(minNext);
+  }
+
+  /** Encodes up to `maxSteps` oldest pending-spill steps as an `HCPU` v1 chunk. */
+  async peekSpillChunk(maxSteps = 128): Promise<PackedSpillChunk | null> {
+    const packed = this.remote
+      ? ((await this.post({ op: "peekSpillChunk", maxSteps })) as Uint8Array)
+      : new Uint8Array(core_peek_spill_chunk(maxSteps));
+    if (!packed || packed.byteLength <= 24) return null;
+    const view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
+    return {
+      chunkId: view.getUint32(0, true),
+      stepCount: view.getUint32(4, true),
+      firstRev: Number(view.getBigUint64(8, true)),
+      lastRev: Number(view.getBigUint64(16, true)),
+      bytes: packed.slice(24),
+    };
+  }
+
+  /** Confirms a cold undo chunk has been durably written, draining it from RAM. */
+  async confirmSpillChunk(chunk: Omit<PackedSpillChunk, "bytes">): Promise<boolean> {
+    if (this.remote) {
+      return Boolean(
+        await this.post({
+          op: "confirmSpillChunk",
+          chunkId: chunk.chunkId,
+          stepCount: chunk.stepCount,
+          firstRev: chunk.firstRev,
+          lastRev: chunk.lastRev,
+        }),
+      );
+    }
+    return core_confirm_spill_chunk(chunk.chunkId, chunk.stepCount, chunk.firstRev, chunk.lastRev);
+  }
+
+  /** Restores a durably stored `HCPU` v1 cold chunk back to the bottom of the hot undo stack. */
+  async restoreSpillChunk(chunkId: number, bytes: Uint8Array): Promise<boolean> {
+    if (this.remote) {
+      const copy = new Uint8Array(bytes);
+      return Boolean(
+        await this.post({ op: "restoreSpillChunk", chunkId, bytes: copy }, [copy.buffer]),
+      );
+    }
+    return core_restore_spill_chunk(chunkId, bytes);
   }
 
   /**
@@ -2445,16 +2504,33 @@ class CoreBrushEngine implements WebBrushEngine {
 function parseHistoryState(raw: string): HistoryState {
   try {
     const parsed = JSON.parse(raw) as Partial<HistoryState>;
+    const undoDepth = Number(parsed.undoDepth) || 0;
     return {
       rev: Number(parsed.rev) || 0,
       parent: Number(parsed.parent) || 0,
       nextRev: Number(parsed.nextRev) || 1,
-      undoDepth: Number(parsed.undoDepth) || 0,
+      undoDepth,
+      totalUndoDepth: Number(parsed.totalUndoDepth) || undoDepth,
       redoDepth: Number(parsed.redoDepth) || 0,
       undoLabel: typeof parsed.undoLabel === "string" ? parsed.undoLabel : "",
+      pendingSpillSteps: Number(parsed.pendingSpillSteps) || 0,
+      spilledChunks: Number(parsed.spilledChunks) || 0,
+      needsSpillLoad:
+        typeof parsed.needsSpillLoad === "number" ? parsed.needsSpillLoad : null,
     };
   } catch {
-    return { rev: 0, parent: 0, nextRev: 1, undoDepth: 0, redoDepth: 0, undoLabel: "" };
+    return {
+      rev: 0,
+      parent: 0,
+      nextRev: 1,
+      undoDepth: 0,
+      totalUndoDepth: 0,
+      redoDepth: 0,
+      undoLabel: "",
+      pendingSpillSteps: 0,
+      spilledChunks: 0,
+      needsSpillLoad: null,
+    };
   }
 }
 
