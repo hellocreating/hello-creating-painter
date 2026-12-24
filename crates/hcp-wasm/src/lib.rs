@@ -617,16 +617,76 @@ mod bind {
             .unwrap_or_default()
     }
 
-    /// JSON `{ rev, nextRev, undoDepth, redoDepth, undoLabel }` of the document history cursor.
+    /// JSON `{ rev, nextRev, undoDepth, totalUndoDepth, redoDepth, undoLabel, pendingSpillSteps, spilledChunks, needsSpillLoad }` of the document history cursor.
     #[wasm_bindgen]
     pub fn core_history_state() -> String {
         CORE.lock()
             .ok()
             .and_then(|guard| guard.as_ref().map(|session| session.history_state_json()))
             .unwrap_or_else(|| {
-                "{\"rev\":0,\"nextRev\":1,\"undoDepth\":0,\"redoDepth\":0,\"undoLabel\":\"\"}"
+                "{\"rev\":0,\"nextRev\":1,\"undoDepth\":0,\"totalUndoDepth\":0,\"redoDepth\":0,\"undoLabel\":\"\",\"pendingSpillSteps\":0,\"spilledChunks\":0,\"needsSpillLoad\":null}"
                     .to_string()
             })
+    }
+
+    /// Encodes up to `max_steps` oldest pending-spill steps as a packed `HCPU` v1 buffer:
+    /// `[chunk_id:u32_le][step_count:u32_le][first_rev:u64_le][last_rev:u64_le][hcpu_bytes...]`.
+    /// Empty when nothing is waiting to spill.
+    #[wasm_bindgen]
+    pub fn core_peek_spill_chunk(max_steps: u32) -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let Some((meta, bytes)) = session.peek_spill_chunk(max_steps as usize) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(24 + bytes.len());
+        out.extend_from_slice(&meta.chunk_id.to_le_bytes());
+        out.extend_from_slice(&meta.step_count.to_le_bytes());
+        out.extend_from_slice(&meta.first_rev.to_le_bytes());
+        out.extend_from_slice(&meta.last_rev.to_le_bytes());
+        out.extend_from_slice(&bytes);
+        out
+    }
+
+    /// Confirms that a cold undo chunk has been durably written, draining it from RAM.
+    #[wasm_bindgen]
+    pub fn core_confirm_spill_chunk(
+        chunk_id: u32,
+        step_count: u32,
+        first_rev: f64,
+        last_rev: f64,
+    ) -> bool {
+        if !first_rev.is_finite() || !last_rev.is_finite() || first_rev < 0.0 || last_rev < 0.0 {
+            return false;
+        }
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.confirm_spill_chunk(hcp_document::SpillChunkMeta {
+            chunk_id,
+            step_count,
+            first_rev: first_rev.trunc() as u64,
+            last_rev: last_rev.trunc() as u64,
+        })
+    }
+
+    /// Restores a durably stored `HCPU` v1 cold chunk back to the bottom of the hot undo stack.
+    #[wasm_bindgen]
+    pub fn core_restore_spill_chunk(chunk_id: u32, bytes: &[u8]) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.restore_spill_chunk(chunk_id, bytes).is_ok()
     }
 
     /// Ensures future forward edits allocate revisions strictly at or above `min_next`.
