@@ -15,6 +15,7 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import PressureSettings from "../canvas/PressureSettings.vue";
 import ShortcutSettings from "./ShortcutSettings.vue";
+import TouchGestureSettings from "./TouchGestureSettings.vue";
 import { iconHtml } from "../icons";
 import ThemeToggle from "./ThemeToggle.vue";
 import UiSwitch from "./UiSwitch.vue";
@@ -50,6 +51,7 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
     list.push({ id: "layout", label: "布局", icon: "tune" });
     list.push({ id: "canvas", label: "画布", icon: "screen_rotation" });
     if (isDesktop.value) list.push({ id: "shortcuts", label: "快捷键", icon: "keyboard" });
+    else list.push({ id: "gestures", label: "手势", icon: "touch_app" });
   }
   list.push({ id: "appearance", label: "外观", icon: "contrast" });
   if (!props.bridge) list.push({ id: "app", label: "应用", icon: "download" });
@@ -238,6 +240,7 @@ onBeforeUnmount(() => {
               <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
             </section>
             <ShortcutSettings v-else-if="active === 'shortcuts'" :bridge="bridge" />
+            <TouchGestureSettings v-else-if="active === 'gestures'" />
             <section v-else-if="active === 'canvas'" class="settings-section">
               <h3 class="settings-section-title">角度吸附</h3>
               <p class="settings-section-text">
