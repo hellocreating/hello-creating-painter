@@ -1964,6 +1964,7 @@ impl Session {
                 let label = command.get("label").and_then(Value::as_str).unwrap_or("图层滤镜");
                 self.document.commit_filter_preview(label)
             }
+            "filterShowOriginal" => self.document.show_filter_original(),
             "filterCancel" => self.document.cancel_filter_preview(),
             "filterApply" => {
                 let Some(filter_op) = parse_filter_op(&command) else {
@@ -2643,6 +2644,7 @@ fn parse_rgba_field(value: Option<&Value>) -> [u8; 4] {
     ]
 }
 
+/// Reads a layer-filter payload from a `Session::layer` command.
 fn parse_filter_op(command: &Value) -> Option<FilterOp> {
     let kind = command.get("filter").and_then(Value::as_str)?;
     match kind {

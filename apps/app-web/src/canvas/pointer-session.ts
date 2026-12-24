@@ -123,6 +123,12 @@ export type CanvasPointerDeps = {
   quickShapeEditing?(): boolean;
   /** Commits a shape that is waiting after pen-up. */
   commitQuickShape?(): void;
+  /** True while a filter preview owns the layer, so a dab must not start. */
+  paintBlocked?(): boolean;
+  /** True when the open filter lets the user drag a canvas center. */
+  filterCenterActive?(): boolean;
+  /** Writes a dragged center in document 0..1 coordinates. */
+  moveFilterCenter?(x: number, y: number): void;
 };
 
 export type CanvasPointerHandle = {
@@ -234,6 +240,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    * Remaining movement must not start a stroke.
    */
   let sizeDragSpentId: number | null = null;
+  /** Pointer currently dragging a filter center, or null. */
+  let filterCenterPointer: number | null = null;
   /**
    * Ring buffer of recent numeric samples to dedupe `pointerrawupdate` vs `pointermove`
    * without allocating per-sample strings at 120–240 Hz.
@@ -814,6 +822,18 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
 
+    // A filter session keeps pan and zoom, and may drag that filter's own center.
+    if (deps.paintBlocked?.()) {
+      if (event.button === 0 && deps.filterCenterActive?.()) {
+        event.preventDefault();
+        const sample = sampleFromEvent(event);
+        deps.moveFilterCenter?.(sample.x, sample.y);
+        filterCenterPointer = event.pointerId;
+        capturePointer(event.currentTarget, event.pointerId);
+      }
+      return;
+    }
+
     // Box select is a screen rectangle. Its corners become a document-space
     // mask on release, so the outline turns with the canvas afterwards.
     if (event.button === 0 && engine.getParams().tool === "selectRect" && engine.selectViewRect) {
@@ -924,6 +944,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const height = Math.abs(event.clientY - zoomDrag.y);
       if (width >= 4 || height >= 4) zoomDrag.moved = true;
       if (zoomDrag.moved) paintZoomMarquee(zoomDrag.x, zoomDrag.y, event.clientX, event.clientY);
+      return true;
+    }
+    if (filterCenterPointer === event.pointerId) {
+      const sample = sampleFromEvent(event);
+      deps.moveFilterCenter?.(sample.x, sample.y);
       return true;
     }
     if (panPointerId === event.pointerId) {
@@ -1112,6 +1137,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
       finishZoomDrag(event);
+      return;
+    }
+    if (filterCenterPointer === event.pointerId) {
+      filterCenterPointer = null;
       return;
     }
     if (panPointerId === event.pointerId) {

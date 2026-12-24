@@ -1151,6 +1151,20 @@ impl Document {
         true
     }
 
+    /// Restores the preview snapshot onto the layer without ending the session.
+    pub fn show_filter_original(&mut self) -> bool {
+        let Some(preview) = self.filter_preview.as_ref() else {
+            return false;
+        };
+        let index = preview.index;
+        let pixels = Arc::clone(&preview.pixels);
+        let Some(layer) = self.layers.get_mut(index) else {
+            return false;
+        };
+        layer.pixels = pixels;
+        true
+    }
+
     /// Cancels any active filter preview and restores the original layer pixels.
     pub fn cancel_filter_preview(&mut self) -> bool {
         let Some(preview) = self.filter_preview.take() else {
@@ -3298,6 +3312,24 @@ mod tests {
         assert!(document.commit_filter_preview("HSL 调整"));
         assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
         assert!(document.undo().is_some());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
+
+        // Showing the original keeps the session; a later preview still starts from the snapshot.
+        assert!(document.begin_filter_preview(&id));
+        assert!(document.update_filter_preview(FilterOp::Hsl {
+            hue: 120.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        }));
+        assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
+        assert!(document.show_filter_original());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
+        assert!(document.update_filter_preview(FilterOp::Hsl {
+            hue: 120.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        }));
+        assert!(document.cancel_filter_preview());
         assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
     }
 

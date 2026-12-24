@@ -62,6 +62,15 @@ import {
 import { createCanvasViewport } from "./canvas/viewport";
 import type { LayerAction, LayerFilterPayload, LayerView } from "./layers/layer-types";
 import {
+  defaultParamState,
+  filterConfirmAllowed,
+  filterEntry,
+  filterHasCenter,
+  payloadForFilter,
+  type FilterId,
+  type FilterParamState,
+} from "./layers/filter-catalog";
+import {
   BRUSH_PRESETS,
   findEntry,
   findGroupByEntry,
@@ -248,10 +257,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     paperAlpha?(): Promise<number>;
     beginLayerFilter?(id: string): Promise<boolean>;
     previewLayerFilter?(payload: LayerFilterPayload): void;
+    showLayerFilterOriginal?(): void;
     commitLayerFilter?(label: string): void;
     cancelLayerFilter?(): void;
   };
   const tiledCore = engine as TiledCoreEngine;
+  /** Latest parameter state for the open filter. Declared before history and key handlers read them. */
+  let filterParams: FilterParamState | null = null;
+  let filterPreviewRaf = 0;
   /** Shared off-main `.hcpcan` zipper used by both manual save and autosave. */
   let persistBridge: PersistBridge | null = null;
   let persistInitAttempted = false;
@@ -900,6 +913,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Runs a layer command against the active layer. */
   function runLayerAction(action: LayerAction): void {
+    if (filterEditsLocked()) return;
     const active = engine.activeLayerId();
     switch (action) {
       case "add":
@@ -953,15 +967,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Layer intents shared by the dock strip and the mobile drawer strip. */
   bridge.actions.layers = {
     select: (id, keepOpen) => {
+      const filterFrom = bridge.ui.filterUi.activeId ? bridge.ui.filterUi.layerId : "";
       engine.setActiveLayer(id);
       afterEngine(() => {
         renderLayers();
         // Preview taps keep a transient mobile drawer open for the second tap
         // that reveals the layer menu; row taps close it as before.
         if (!keepOpen) bridge.apis.layerDrawer?.notifySelection();
+        if (filterFrom && id !== filterFrom) void retargetFilterLayer(id, filterFrom);
       });
     },
     toggleVisible: (id) => {
+      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       engine.setLayerVisible(id, !layer.visible);
@@ -971,6 +988,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleLock: (id) => {
+      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       engine.setLayerLocked(id, !layer.locked);
@@ -980,6 +998,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleAlphaLock: (id) => {
+      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer || !tiledCore.setLayerAlphaLock) return;
       tiledCore.setLayerAlphaLock(id, !layer.alphaLock);
@@ -989,6 +1008,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleClipping: (id) => {
+      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer || !tiledCore.setLayerClipping) return;
       tiledCore.setLayerClipping(id, !layer.clipping);
@@ -998,6 +1018,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleReference: (id) => {
+      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer || !tiledCore.setLayerReference) return;
       tiledCore.setLayerReference(id, !layer.reference);
@@ -1007,6 +1028,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     setTagColor: (id, tag) => {
+      if (filterEditsLocked()) return;
       if (!tiledCore.setLayerTagColor) return;
       tiledCore.setLayerTagColor(id, tag);
       afterEngine(() => {
@@ -1015,6 +1037,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     rename: (id, name) => {
+      if (filterEditsLocked()) return;
       engine.renameLayer(id, name);
       afterEngine(() => {
         noteEdit();
@@ -1022,9 +1045,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     opacityPreview: (id, percent) => {
+      if (filterEditsLocked()) return;
       tiledCore.previewLayerOpacity?.(id, percent / 100);
     },
     opacityCommit: (id, percent) => {
+      if (filterEditsLocked()) return;
       engine.setLayerOpacity(id, percent / 100);
       afterEngine(() => {
         noteEdit();
@@ -1032,6 +1057,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     duplicate: (id) => {
+      if (filterEditsLocked()) return;
       if (!tiledCore.duplicateLayer) return;
       tiledCore.duplicateLayer(id);
       afterEngine(() => {
@@ -1041,6 +1067,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     fill: (id) => {
+      if (filterEditsLocked()) return;
       if (!tiledCore.fillLayer) return;
       tiledCore.fillLayer(id, engine.getParams().color || "#000000");
       afterEngine(() => {
@@ -1050,6 +1077,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     flip: (id, axis) => {
+      if (filterEditsLocked()) return;
       if (!tiledCore.flipLayer) return;
       tiledCore.flipLayer(id, axis);
       afterEngine(() => {
@@ -1059,6 +1087,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     invert: (id) => {
+      if (filterEditsLocked()) return;
       if (!tiledCore.invertLayer) return;
       tiledCore.invertLayer(id);
       afterEngine(() => {
@@ -1068,6 +1097,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     selectAlpha: (id) => {
+      if (filterEditsLocked()) return;
       if (!tiledCore.selectLayerAlpha) return;
       void tiledCore.selectLayerAlpha(id).then((ok) => {
         if (!ok) {
@@ -1080,6 +1110,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     mergeSelected: (ids) => {
+      if (filterEditsLocked()) return;
       if (!tiledCore.mergeSelectedLayers) return;
       tiledCore.mergeSelectedLayers(ids);
       afterEngine(() => {
@@ -1088,6 +1119,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     stampVisible: () => {
+      if (filterEditsLocked()) return;
       if (!tiledCore.stampVisibleLayers) return;
       tiledCore.stampVisibleLayers();
       afterEngine(() => {
@@ -1097,6 +1129,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     deleteHidden: () => {
+      if (filterEditsLocked()) return;
       if (!tiledCore.deleteHiddenLayers) return;
       tiledCore.deleteHiddenLayers();
       afterEngine(() => {
@@ -1104,23 +1137,32 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         renderLayers();
       });
     },
-    filterBegin: (id) => tiledCore.beginLayerFilter?.(id) ?? Promise.resolve(false),
-    filterPreview: (payload) => {
-      tiledCore.previewLayerFilter?.(payload);
-    },
-    filterCommit: (label) => {
-      if (!tiledCore.commitLayerFilter) return;
-      tiledCore.commitLayerFilter(label);
-      afterEngine(() => {
-        layerPixelsDirty = true;
-        noteEdit();
-        renderLayers();
-      });
-    },
-    filterCancel: () => {
-      tiledCore.cancelLayerFilter?.();
-    },
+    // Stub has no preview pipeline, so the properties row stays hidden.
+    ...(typeof tiledCore.beginLayerFilter === "function"
+      ? {
+          filterBegin: (id: string) => tiledCore.beginLayerFilter?.(id) ?? Promise.resolve(false),
+          filterPreview: (payload: LayerFilterPayload) => {
+            tiledCore.previewLayerFilter?.(payload);
+          },
+          filterShowOriginal: () => {
+            tiledCore.showLayerFilterOriginal?.();
+          },
+          filterCommit: (label: string) => {
+            if (!tiledCore.commitLayerFilter) return;
+            tiledCore.commitLayerFilter(label);
+            afterEngine(() => {
+              layerPixelsDirty = true;
+              noteEdit();
+              renderLayers();
+            });
+          },
+          filterCancel: () => {
+            tiledCore.cancelLayerFilter?.();
+          },
+        }
+      : {}),
     createGroup: () => {
+      if (filterEditsLocked()) return;
       engine.createGroup?.();
       afterEngine(() => {
         noteEdit();
@@ -1128,6 +1170,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     wrapInGroup: (id) => {
+      if (filterEditsLocked()) return;
       // Wrap means: new group on top, the layer becomes its only child.
       const layered = engine as typeof engine & {
         applyLayer?: (body: { op: string; [key: string]: unknown }) => Promise<{ ok: boolean; active: string }>;
@@ -1148,6 +1191,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       })();
     },
     unparent: (id) => {
+      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       if (layer.kind === "group") {
@@ -1162,6 +1206,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     blend: (id, mode) => {
+      if (filterEditsLocked()) return;
       engine.setLayerBlend?.(id, mode);
       afterEngine(() => {
         noteEdit();
@@ -1169,6 +1214,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleMask: (id) => {
+      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       const enabled = !layer.maskEnabled;
@@ -1183,6 +1229,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleMaskEditing: (id) => {
+      if (filterEditsLocked()) return;
       engine.setActiveLayer(id);
       const next = !isMaskEditing();
       engine.setMaskEditing?.(next);
@@ -1197,6 +1244,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     // simply get a strip that only accepts tap commands.
     move: engine.insertLayer
       ? (ids, parentId, index) => {
+          if (filterEditsLocked()) return;
           const ok =
             ids.length > 1
               ? engine.moveLayers?.(ids, parentId, index)
@@ -1478,6 +1526,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   function applyEntry(entryId: string): void {
     if (document.documentElement.dataset.layoutEdit === "1") return;
+    if (filterEditsLocked()) return;
     quickShapeEdit?.commit();
     if (activePluginToolSelected()) {
       cancelPluginPointer();
@@ -1538,6 +1587,173 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (document.documentElement.dataset.chrome === "float") bridge.apis.layerDrawer?.open(true);
     else revealRightDock("#dockRightBottom");
   }
+
+  /** True while a filter parameter bar is open, so other edits stay blocked. */
+  function filterEditsLocked(): boolean {
+    return Boolean(bridge.ui.filterUi.activeId);
+  }
+
+  /** Alpha lock of the layer the filter session is previewing. */
+  function filterLayerAlphaLock(): boolean {
+    const id = bridge.ui.filterUi.layerId;
+    return Boolean(engine.listLayers().find((layer) => layer.id === id)?.alphaLock);
+  }
+
+  /** Recomputes whether the check button may write pixels. */
+  function syncFilterConfirm(): void {
+    const id = bridge.ui.filterUi.activeId;
+    const params = bridge.ui.filterUi.params;
+    bridge.ui.filterUi.confirmEnabled = Boolean(
+      id &&
+        params &&
+        filterConfirmAllowed(id, params, {
+          sessionOpen: bridge.ui.filterUi.sessionOpen,
+          alphaLock: filterLayerAlphaLock(),
+        }),
+    );
+  }
+
+  /** Clears filter chrome. `cancelEngine` restores pixels when the session is still open. */
+  function dismissFilterUi(cancelEngine: boolean): void {
+    if (filterPreviewRaf) {
+      cancelAnimationFrame(filterPreviewRaf);
+      filterPreviewRaf = 0;
+    }
+    if (cancelEngine && bridge.ui.filterUi.sessionOpen) {
+      tiledCore.cancelLayerFilter?.();
+    }
+    filterParams = null;
+    bridge.ui.filterUi = {
+      listOpen: false,
+      layerId: "",
+      activeId: null,
+      previewOn: true,
+      sessionOpen: false,
+      confirmEnabled: false,
+      params: null,
+    };
+    document.documentElement.removeAttribute("data-filter-bar");
+  }
+
+  /** Pushes the current parameters into the live preview, or restores the snapshot. */
+  function flushFilterPreview(): void {
+    filterPreviewRaf = 0;
+    const id = bridge.ui.filterUi.activeId;
+    const params = filterParams;
+    if (!id || !params || !bridge.ui.filterUi.sessionOpen || !bridge.ui.filterUi.previewOn) return;
+    const payload = payloadForFilter(id, params);
+    if (!payload) {
+      tiledCore.showLayerFilterOriginal?.();
+      return;
+    }
+    tiledCore.previewLayerFilter?.(payload);
+  }
+
+  /** Opens the filter list for one paint layer. */
+  function openFilterList(layerId: string): void {
+    dismissFilterUi(true);
+    bridge.ui.filterUi = {
+      listOpen: true,
+      layerId,
+      activeId: null,
+      previewOn: true,
+      sessionOpen: false,
+      confirmEnabled: false,
+      params: null,
+    };
+  }
+
+  /**
+   * Moves the open filter onto `nextId`.
+   * The previous layer is restored; a locked layer or group keeps the old session.
+   */
+  async function retargetFilterLayer(nextId: string, previousId: string): Promise<void> {
+    const next = engine.listLayers().find((layer) => layer.id === nextId);
+    if (!next || next.kind !== "paint" || next.locked) {
+      engine.setActiveLayer(previousId);
+      afterEngine(() => renderLayers());
+      return;
+    }
+    if (bridge.ui.filterUi.sessionOpen) tiledCore.cancelLayerFilter?.();
+    bridge.ui.filterUi.layerId = nextId;
+    const ok = (await tiledCore.beginLayerFilter?.(nextId)) ?? false;
+    bridge.ui.filterUi.sessionOpen = ok;
+    syncFilterConfirm();
+    if (ok && bridge.ui.filterUi.previewOn) flushFilterPreview();
+    else if (ok) tiledCore.showLayerFilterOriginal?.();
+  }
+
+  /** Writes a dragged canvas center into the open filter parameters. */
+  function moveFilterCenter(sampleX: number, sampleY: number): void {
+    if (!filterParams || !bridge.ui.filterUi.activeId) return;
+    filterParams = {
+      ...filterParams,
+      centerX: Math.min(1, Math.max(0, sampleX)),
+      centerY: Math.min(1, Math.max(0, sampleY)),
+    };
+    bridge.ui.filterUi.params = filterParams;
+  }
+
+  bridge.actions.filters = {
+    openList: (layerId) => openFilterList(layerId),
+    closeList: () => dismissFilterUi(true),
+    pick: async (id: FilterId) => {
+      const layerId = bridge.ui.filterUi.layerId;
+      filterParams = defaultParamState(id);
+      bridge.ui.filterUi.listOpen = false;
+      bridge.ui.filterUi.activeId = id;
+      bridge.ui.filterUi.previewOn = true;
+      bridge.ui.filterUi.params = filterParams;
+      document.documentElement.setAttribute("data-filter-bar", "open");
+      if (!layerId) {
+        bridge.ui.filterUi.sessionOpen = false;
+        syncFilterConfirm();
+        return;
+      }
+      const ok = (await tiledCore.beginLayerFilter?.(layerId)) ?? false;
+      bridge.ui.filterUi.sessionOpen = ok;
+      syncFilterConfirm();
+      if (!ok) return;
+      flushFilterPreview();
+    },
+    setValues: (values) => {
+      filterParams = values;
+      bridge.ui.filterUi.params = values;
+      syncFilterConfirm();
+      if (!bridge.ui.filterUi.previewOn || !bridge.ui.filterUi.sessionOpen) return;
+      if (filterPreviewRaf) return;
+      filterPreviewRaf = requestAnimationFrame(flushFilterPreview);
+    },
+    setPreview: (on) => {
+      bridge.ui.filterUi.previewOn = on;
+      if (!bridge.ui.filterUi.sessionOpen) return;
+      if (on) flushFilterPreview();
+      else tiledCore.showLayerFilterOriginal?.();
+    },
+    openLayers: () => openLayersSurface(),
+    confirm: () => {
+      const id = bridge.ui.filterUi.activeId;
+      if (!id || !bridge.ui.filterUi.confirmEnabled || !filterParams) return;
+      if (filterPreviewRaf) {
+        cancelAnimationFrame(filterPreviewRaf);
+        filterPreviewRaf = 0;
+      }
+      // Confirm writes the effect even when the preview toggle is showing the original.
+      const payload = payloadForFilter(id, filterParams);
+      if (payload) tiledCore.previewLayerFilter?.(payload);
+      const label = filterEntry(id).label;
+      afterEngine(() => {
+        tiledCore.commitLayerFilter?.(label);
+        dismissFilterUi(false);
+        afterEngine(() => {
+          layerPixelsDirty = true;
+          noteEdit();
+          renderLayers();
+        });
+      });
+    },
+    cancel: () => dismissFilterUi(true),
+  };
 
   /** Scrolls a right-dock section into view, opening the dock when it is folded. */
   function revealRightDock(selector: string): void {
@@ -1721,16 +1937,21 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     } else {
       while (moved < delta && engine.redo()) moved += 1;
     }
-    if (moved) {
-      void refreshAnimation();
-      syncHistoryButtons();
-      historyLogDelta += moved;
-      // Undo and redo change the saved picture. Plugins hear that without waiting.
-      pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo: moved < 0 });
-      notePluginSite();
-      if (!historyChromeRaf) {
-        historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
-      }
+    // Filter sessions block undo, so a burst should not reach an open preview.
+    if (!moved) {
+      for (const commandId of afterIds) pluginCommandAfter(commandId);
+      return;
+    }
+
+    void refreshAnimation();
+    syncHistoryButtons();
+    historyLogDelta += moved;
+    // Undo and redo change the saved picture. Plugins hear that without waiting.
+    pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo: moved < 0 });
+    notePluginSite();
+    if (!historyChromeRaf) {
+      historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
+    }
     }
     for (const commandId of afterIds) pluginCommandAfter(commandId);
   }
@@ -1782,8 +2003,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Undo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
   function performUndo(alsoAfter?: string): void {
+    if (filterEditsLocked()) return;
     void pluginCommandBefore("document.undo", pluginActiveIds.value).then((cancelled) => {
-      if (cancelled) return;
+      if (cancelled || filterEditsLocked()) return;
       quickShapeEdit?.commit();
       if (alsoAfter) pendingCommandAfter.push(alsoAfter);
       pendingCommandAfter.push("document.undo");
@@ -1793,8 +2015,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Redo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
   function performRedo(alsoAfter?: string): void {
+    if (filterEditsLocked()) return;
     void pluginCommandBefore("document.redo", pluginActiveIds.value).then((cancelled) => {
-      if (cancelled) return;
+      if (cancelled || filterEditsLocked()) return;
       if (alsoAfter) pendingCommandAfter.push(alsoAfter);
       pendingCommandAfter.push("document.redo");
       queueHistoryStep(1);
@@ -1999,6 +2222,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     onQuickShapePending: () => quickShapeEdit?.showPending(),
     quickShapeEditing: () => quickShapeEdit?.isEditing() ?? false,
     commitQuickShape: () => quickShapeEdit?.commit(),
+    paintBlocked: () => Boolean(bridge.ui.filterUi.activeId),
+    filterCenterActive: () => {
+      const id = bridge.ui.filterUi.activeId;
+      return Boolean(id && filterHasCenter(id));
+    },
+    moveFilterCenter: (x, y) => moveFilterCenter(x, y),
   });
 
   quickShapeEdit = createQuickShapeEdit({
@@ -2225,6 +2454,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */
   function applySize(raw: string): void {
+    if (filterEditsLocked()) return;
     const parsed = Number(raw);
     const size = Number.isFinite(parsed) ? Math.min(128, Math.max(1, Math.round(parsed))) : 1;
     const current = engine.getParams().size;
@@ -3092,6 +3322,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       event.preventDefault();
       return;
     }
+    if (event.key === "Escape" && bridge.ui.filterUi.listOpen && !bridge.ui.filterUi.activeId) {
+      event.preventDefault();
+      dismissFilterUi(true);
+      return;
+    }
+    if (filterEditsLocked() && event.key === "Escape") {
+      event.preventDefault();
+      return;
+    }
     const chord = chordFromKeyboardEvent(event);
     if (!chord) return;
     const action = findShortcut(chord);
@@ -3110,6 +3349,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     if (action.kind === "hold") {
       if (!event.repeat) beginPanHold(event.code);
+      event.preventDefault();
+      return;
+    }
+    if (filterEditsLocked() && action.id !== "view.zoomIn" && action.id !== "view.zoomOut") {
       event.preventDefault();
       return;
     }

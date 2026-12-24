@@ -504,9 +504,16 @@ function openDetail(id: string, anchor?: { x: number; y: number }): void {
 /** Hides the properties popover and forgets which layer owned it. */
 function closeDetail(): void {
   if (detailId.value == null) return;
-  detailComp.value?.cancelActiveFilter();
   detailId.value = null;
   detailAnchor.value = null;
+}
+
+/** Closes the properties panel and opens the board filter list for that layer. */
+function onOpenFilters(): void {
+  const id = detailId.value;
+  closeDetail();
+  if (!id) return;
+  props.bridge.actions.filters?.openList(id);
 }
 
 /**
@@ -920,6 +927,7 @@ onBeforeUnmount(() => {
           @close="closeDetail"
           @rename="renameInPlace($event, detailView.id)"
           @resize="onDetailResize"
+          @open-filters="onOpenFilters"
         />
       </Transition>
     </Teleport>
