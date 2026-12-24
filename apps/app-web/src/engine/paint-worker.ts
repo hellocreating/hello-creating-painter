@@ -59,6 +59,9 @@ import init, {
   core_undo_label,
   core_history_state,
   core_bump_next_rev,
+  core_peek_spill_chunk,
+  core_confirm_spill_chunk,
+  core_restore_spill_chunk,
   file_hcpcan_read_document_bytes,
   view_command,
 } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
@@ -147,6 +150,9 @@ export type WorkerRequest =
   | { id: number; op: "history"; delta: number }
   | { id: number; op: "historyState" }
   | { id: number; op: "bumpNextRev"; minNext: number }
+  | { id: number; op: "peekSpillChunk"; maxSteps: number }
+  | { id: number; op: "confirmSpillChunk"; chunkId: number; stepCount: number; firstRev: number; lastRev: number }
+  | { id: number; op: "restoreSpillChunk"; chunkId: number; bytes: Uint8Array }
   | { id: number; op: "exportPsd" }
   | { id: number; op: "documentExportDraft" };
 
@@ -343,6 +349,22 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_history_state() };
       case "bumpNextRev":
         return { id: msg.id, ok: true, result: core_bump_next_rev(msg.minNext) };
+      case "peekSpillChunk": {
+        const copy = Uint8Array.from(core_peek_spill_chunk(msg.maxSteps));
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
+      case "confirmSpillChunk":
+        return {
+          id: msg.id,
+          ok: true,
+          result: core_confirm_spill_chunk(msg.chunkId, msg.stepCount, msg.firstRev, msg.lastRev),
+        };
+      case "restoreSpillChunk":
+        return {
+          id: msg.id,
+          ok: true,
+          result: core_restore_spill_chunk(msg.chunkId, msg.bytes),
+        };
       case "history": {
         let moved = 0;
         if (msg.delta < 0) {
