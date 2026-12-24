@@ -9,7 +9,8 @@
 import { openDialog } from "../ui/dialog";
 import { mountUiSwitch } from "../ui/ui-switch";
 
-export type ExportFormat = "png" | "jpg" | "hcpcan" | "psd";
+export type StillExportFormat = "png" | "jpg" | "hcpcan" | "psd";
+export type ExportFormat = StillExportFormat | "gif" | "mp4" | "png-zip";
 
 export type ExportChoice = {
   format: ExportFormat;
@@ -18,11 +19,14 @@ export type ExportChoice = {
   frame: number;
 };
 
-const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
+const FORMATS: { id: ExportFormat; label: string; hint: string; animationOnly?: boolean }[] = [
   { id: "png", label: "PNG", hint: "合成图，保留透明" },
   { id: "jpg", label: "JPG", hint: "合成图，文件更小" },
   { id: "hcpcan", label: "HCPCAN", hint: "工程文件，含图层" },
   { id: "psd", label: "PSD", hint: "Photoshop 可读的分层文件" },
+  { id: "gif", label: "GIF", hint: "循环动图，保留透明", animationOnly: true },
+  { id: "mp4", label: "MP4", hint: "视频文件，兼容性好", animationOnly: true },
+  { id: "png-zip", label: "序列帧 ZIP", hint: "逐帧 PNG 打包下载", animationOnly: true },
 ];
 
 /**
@@ -65,6 +69,7 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
   }
 
   for (const info of FORMATS) {
+    if (info.animationOnly && !animation) continue;
     const label = document.createElement("label");
     label.className = "timelapse-radio";
     const input = document.createElement("input");

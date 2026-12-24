@@ -7030,6 +7030,76 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-value {
   font-size: 10px;
   font-weight: 600;
   line-height: 1;
+/* ── Animation scrub rail, drag reorder, hold controls, & unified sliders ── */
+.anim-scrub-rail {
+  display: flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.anim-scrub-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-panel-3);
+}
+
+.anim-scrub-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent);
+}
+
+.anim-scrub-thumb {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--ui-paper);
+  border: 1.5px solid var(--ui-accent);
+  box-shadow: var(--ui-shadow-1);
+}
+
+.anim-thumb.is-dragging {
+  opacity: 0.55;
+  transform: scale(0.95);
+}
+
+.anim-thumb.is-drop-before {
+  box-shadow: -3px 0 0 0 var(--ui-accent);
+}
+
+.anim-thumb.is-drop-after {
+  box-shadow: 3px 0 0 0 var(--ui-accent);
+}
+
+.anim-frame-hold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  border-right: 1px solid var(--ui-line);
+}
+
+.anim-frame-hold-label,
+.anim-frame-hold-val {
+  font-size: var(--ui-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.anim-settings-val {
+  min-width: 34px;
+  text-align: right;
+  font-size: var(--ui-font-xs);
   color: var(--ui-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -7107,6 +7177,48 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
 
 .gesture-row,
 .gesture-swipe-cell {
+.anim-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.anim-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-panel-3);
+}
+
+.anim-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  border: 1.5px solid var(--ui-paper);
+  box-shadow: var(--ui-shadow-1);
+}
+
+.anim-range::-moz-range-track {
+  height: 4px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-panel-3);
+}
+
+.anim-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  border: 1.5px solid var(--ui-paper);
+  box-shadow: var(--ui-shadow-1);
+}
+
+.layer-detail-static-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -7182,4 +7294,7 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
 
 .gesture-swipe-cell .gesture-select {
   max-width: none;
+  padding: 6px 2px;
+  font-size: var(--ui-font-xs);
+  color: var(--ui-text);
 }
