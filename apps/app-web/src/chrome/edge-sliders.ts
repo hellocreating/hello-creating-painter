@@ -616,13 +616,18 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     }, 3000);
   }
 
-  /** Procreate-style vertical big slider: tap to jump and drag vertically with mark snapping. */
+  /** Procreate-style vertical big slider: tap thumb to toggle mark, drag vertically with snap. */
   function onRailSliderDown(event: PointerEvent): void {
     if (!enabled() || document.documentElement.dataset.layoutEdit === "1") return;
-    const slider = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-so-rail]");
+    const rawTarget = event.target as HTMLElement | null;
+    const slider = rawTarget?.closest<HTMLElement>("[data-so-rail]");
     const kind = slider?.dataset.soRail;
     if (!slider || (kind !== "size" && kind !== "opacity")) return;
     const track = slider.querySelector<HTMLElement>(".so-rail-track") ?? slider;
+    const startedOnThumb = Boolean(rawTarget?.closest("[data-so-rail-thumb]"));
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let moved = false;
     event.preventDefault();
     event.stopPropagation();
     setDragging(true);
@@ -651,10 +656,17 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     };
 
     showCard(kind, slider);
-    applyClientY(event.clientY);
+    if (!startedOnThumb) {
+      applyClientY(event.clientY);
+    }
 
     const onMove = (move: PointerEvent): void => {
-      applyClientY(move.clientY);
+      if (Math.hypot(move.clientX - startX, move.clientY - startY) >= SO_TAP_PX) {
+        moved = true;
+      }
+      if (!startedOnThumb || moved) {
+        applyClientY(move.clientY);
+      }
     };
     const onUp = (): void => {
       slider.removeEventListener("pointermove", onMove);
@@ -662,8 +674,17 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       slider.removeEventListener("pointercancel", onUp);
       setDragging(false);
       hideCard();
+      if (startedOnThumb && !moved) {
+        const brushId = options.getActiveBrushId?.() || "__default__";
+        const curVal = readSlot(kind);
+        if (findMatchingMark(brushId, kind, curVal) !== null) {
+          removeMark(brushId, kind, curVal);
+        } else {
+          addMark(brushId, kind, curVal);
+        }
+        hideMarkPop();
+      }
       paintValues();
-      showMarkPop(kind, slider);
     };
     slider.addEventListener("pointermove", onMove);
     slider.addEventListener("pointerup", onUp);
