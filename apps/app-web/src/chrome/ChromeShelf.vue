@@ -24,7 +24,6 @@ import {
   onAnimationChange,
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
-import { onSymmetryChange, symmetrySnapshot, toggleSymmetry } from "../canvas/symmetry-state";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -43,7 +42,8 @@ type ChromeItemId =
   | "selection"
   | "view"
   | "animation"
-  | "symmetry";
+  | "undo"
+  | "redo";
 
 type ChromeKind = "widget" | "tool";
 
@@ -71,11 +71,12 @@ const ITEMS: ChromeItem[] = [
   { id: "color", label: "调色", icon: "palette", kind: "widget" },
   { id: "layers", label: "图层", icon: "layers", kind: "widget" },
   { id: "animation", label: "动画", icon: "animation", kind: "widget" },
-  { id: "symmetry", label: "轴对称", icon: "symmetry", kind: "widget" },
+  { id: "undo", label: "撤销", icon: "undo", kind: "widget" },
+  { id: "redo", label: "重做", icon: "redo", kind: "widget" },
 ];
 
 const DEFAULT_ORDER: ChromeItemId[] = ITEMS.map((item) => item.id);
-const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation", "symmetry"];
+const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation", "undo", "redo"];
 
 /** True when this id cannot be placed inside the shelf menu. */
 function isNonShelvable(id: ChromeItemId): boolean {
@@ -103,13 +104,14 @@ function sanitize(raw: unknown): LayoutState {
     }
   }
   const animationIsNew = !savedOrder.includes("animation");
+  const undoIsNew = !savedOrder.includes("undo");
+  const redoIsNew = !savedOrder.includes("redo");
   const brushMissing = !savedOrder.includes("brush") || !savedOrder.includes("eraser");
   if (brushMissing) {
     // Older saved orders predated movable brush/eraser; prepend them cleanly.
     const rest = order.filter((id) => !NON_SHELVABLE.has(id));
     order.splice(0, order.length, "brush", "eraser", ...rest);
   }
-  const symmetryIsNew = !savedOrder.includes("symmetry");
   for (const id of DEFAULT_ORDER) {
     if (!order.includes(id)) order.push(id);
   }
@@ -120,10 +122,10 @@ function sanitize(raw: unknown): LayoutState {
       shelved.push(id);
     }
   }
-  // Older layouts never listed 动画. Put that new button in the shelf.
+  // Older layouts never listed 动画 / 撤销 / 重做. Put those new buttons in the shelf.
   if (animationIsNew && !shelved.includes("animation")) shelved.push("animation");
-  // Older layouts never listed 轴对称. Put that new button in the shelf.
-  if (symmetryIsNew && !shelved.includes("symmetry")) shelved.push("symmetry");
+  if (undoIsNew && !shelved.includes("undo")) shelved.push("undo");
+  if (redoIsNew && !shelved.includes("redo")) shelved.push("redo");
   return { order, shelved };
 }
 
@@ -166,9 +168,7 @@ function dropPos(id: ChromeItemId): "before" | "after" | null {
 
 const animationOn = ref(Boolean(animationSnapshot()?.animation));
 const frameStripOn = ref(animationFrameStripVisible());
-const symmetryOn = ref(symmetrySnapshot().enabled);
 let stopAnimationListen: (() => void) | null = null;
-let stopSymmetryListen: (() => void) | null = null;
 
 /** The animation button is only useful after the painting has a timeline. */
 function itemAvailable(id: ChromeItemId): boolean {
@@ -219,7 +219,6 @@ function shelvedButtonHtml(item: ChromeItem): string {
 /** Highlights the tool button that owns the active entry. */
 function isItemActive(item: ChromeItem): boolean {
   if (item.id === "animation") return frameStripOn.value;
-  if (item.id === "symmetry") return symmetryOn.value;
   if (item.kind !== "tool") return false;
   const group = findGroup(item.id);
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
@@ -230,9 +229,7 @@ function isItemActive(item: ChromeItem): boolean {
  * Animation and layers stay highlighted inside the shelf, but they do not light the shelf button.
  */
 const shelfHoldsActive = computed(() =>
-  shelfItems.value.some(
-    (id) => id !== "animation" && id !== "layers" && id !== "symmetry" && isItemActive(itemOf(id)),
-  ),
+  shelfItems.value.some((id) => id !== "animation" && id !== "layers" && isItemActive(itemOf(id))),
 );
 
 /** True when a second tap opens the tool-rail flyout (multi-entry groups). */
@@ -284,7 +281,8 @@ function activate(item: ChromeItem, event: MouseEvent): void {
     else if (item.id === "color") props.bridge.actions.chrome?.openColor();
     else if (item.id === "layers") props.bridge.actions.chrome?.openLayers();
     else if (item.id === "animation") setAnimationFrameStripVisible(!animationFrameStripVisible());
-    else if (item.id === "symmetry") toggleSymmetry();
+    else if (item.id === "undo") document.getElementById("undoBtn")?.click();
+    else if (item.id === "redo") document.getElementById("redoBtn")?.click();
     return;
   }
   const group = findGroup(item.id);
@@ -455,14 +453,10 @@ onMounted(() => {
     animationOn.value = Boolean(animationSnapshot()?.animation);
     frameStripOn.value = animationFrameStripVisible();
   });
-  stopSymmetryListen = onSymmetryChange((next) => {
-    symmetryOn.value = next.enabled;
-  });
 });
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointerDown, true);
   stopAnimationListen?.();
-  stopSymmetryListen?.();
   cleanupTouchDrag();
 });
 
@@ -619,21 +613,24 @@ function beginTouchDrag(event: PointerEvent): void {
   }
 }
 
+/** True when a viewport point lies inside a rectangle. */
+function containsPoint(rect: DOMRect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
 /**
- * Resolves the drop indicator under the finger. Hides the ghost briefly so
- * elementFromPoint hits the real chrome rows underneath.
+ * Resolves the drop indicator under the finger from button rectangles.
+ * The floating drag ghost is ignored. A point on the dragged button cancels
+ * the move. A point on the shelf padding, and not on a button, shelves the
+ * item at the end.
  */
 function updateTouchDropTarget(x: number, y: number): void {
-  const ghost = touchDrag?.ghost ?? null;
-  if (ghost) ghost.style.visibility = "hidden";
-  const el = document.elementFromPoint(x, y);
-  if (ghost) ghost.style.visibility = "";
   const rows = document.querySelectorAll<HTMLElement>(".chrome-row[data-chrome-id]");
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     if (row.classList.contains("chrome-drag-ghost")) continue;
     const rect = row.getBoundingClientRect();
-    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue;
+    if (!containsPoint(rect, x, y)) continue;
     const id = row.dataset.chromeId;
     if (!id || !isChromeId(id)) continue;
     if (id === touchDrag?.id) {
@@ -651,26 +648,11 @@ function updateTouchDropTarget(x: number, y: number): void {
     dropTarget.value = { id, after };
     return;
   }
-  if (el instanceof Element) {
-    const row = el.closest(".chrome-row[data-chrome-id]");
-    if (row instanceof HTMLElement) {
-      const id = row.dataset.chromeId;
-      if (id && isChromeId(id) && id !== touchDrag?.id) {
-        const shelved = row.classList.contains("is-shelved");
-        const rect = row.getBoundingClientRect();
-        const after = shelved
-          ? x > rect.left + rect.width / 2
-          : y > rect.top + rect.height / 2;
-        dropTarget.value = { id, after };
-        return;
-      }
-    }
-    if (el.closest("[data-chrome-shelf='1']") || el.closest(".chrome-shelf")) {
-      dropTarget.value = "shelf-btn";
-      return;
-    }
-  }
-  dropTarget.value = null;
+  const shelf = document.querySelector<HTMLElement>(".chrome-shelf");
+  const shelfBtn = document.querySelector<HTMLElement>("[data-chrome-shelf='1']");
+  const onShelf = Boolean(shelf && containsPoint(shelf.getBoundingClientRect(), x, y));
+  const onShelfBtn = Boolean(shelfBtn && containsPoint(shelfBtn.getBoundingClientRect(), x, y));
+  dropTarget.value = onShelf || onShelfBtn ? "shelf-btn" : null;
 }
 
 function onTouchDragMove(event: PointerEvent): void {
