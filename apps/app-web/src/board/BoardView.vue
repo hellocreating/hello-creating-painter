@@ -221,6 +221,13 @@ function placeLayoutEditBar(): void {
   const scale = shellScale();
   bar.style.left = `${(rect.left + rect.width / 2) / scale}px`;
   bar.style.top = `${(rect.top + LAYOUT_EDIT_TIP_GAP_PX) / scale}px`;
+  const isTopToolbar = document.documentElement.dataset.toolbar === "top";
+  if (isTopToolbar) {
+    const dockLeft = document.getElementById("dockLeft");
+    const dockBottom = dockLeft ? dockLeft.getBoundingClientRect().bottom : rect.top + 48;
+    bar.style.top = `${(dockBottom + LAYOUT_EDIT_TIP_GAP_PX) / scale}px`;
+    return;
+  }
   const cluster = document.getElementById("studioCluster");
   if (!cluster) return;
   const barRect = bar.getBoundingClientRect();

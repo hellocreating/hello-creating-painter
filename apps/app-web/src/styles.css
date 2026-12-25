@@ -7302,6 +7302,11 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-value {
   }
 }
 
+/* Keep the layout-edit hint bar cleanly below the top toolbar. */
+html[data-chrome="float"][data-toolbar="top"] .layout-edit-bar {
+  top: 56px;
+}
+
 /* Portrait handset: keep top bar tool region scrollable without overlapping corners. */
 html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   padding: 0 124px 0 124px;

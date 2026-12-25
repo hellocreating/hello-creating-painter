@@ -202,30 +202,6 @@ onBeforeUnmount(() => {
                     @click="setToolbarPlacement('top')"
                   >顶部工具栏</button>
                 </div>
-                <template v-if="bridge.ui.toolbarPlacement === 'top'">
-                  <h3 class="settings-section-title">工具排布方向</h3>
-                  <p class="settings-section-text">
-                    设置顶部工具栏中自定义工具按钮的排列方向。
-                  </p>
-                  <div class="settings-segmented" role="radiogroup" aria-label="工具排布方向">
-                    <button
-                      type="button"
-                      role="radio"
-                      class="ui-btn"
-                      :class="{ 'is-primary': bridge.ui.topToolbarDirection === 'ltr' }"
-                      :aria-checked="bridge.ui.topToolbarDirection === 'ltr'"
-                      @click="setTopToolbarDirection('ltr')"
-                    >从左往右</button>
-                    <button
-                      type="button"
-                      role="radio"
-                      class="ui-btn"
-                      :class="{ 'is-primary': bridge.ui.topToolbarDirection === 'rtl' }"
-                      :aria-checked="bridge.ui.topToolbarDirection === 'rtl'"
-                      @click="setTopToolbarDirection('rtl')"
-                    >从右往左</button>
-                  </div>
-                </template>
               </template>
               <h3 class="settings-section-title">自定义布局</h3>
               <p class="settings-section-text">
