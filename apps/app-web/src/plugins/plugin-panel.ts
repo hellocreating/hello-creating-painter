@@ -3,17 +3,25 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Shows one plugin panel as a floating window, a modal, a settings card, a board page, or a small popup.
- * Panels open only from that plugin's command. The right dock gets no plugin button.
- * Sliders and dropdowns report as soon as they change. Refresh keeps a field the user is dragging.
+ * Renders one plugin panel in one of four shared HCP chrome modes:
+ * - `window` (default, also `side` / `bottom`): draggable & resizable floating card with bounds memory.
+ * - `page` (also `fullscreen`): full-viewport page with back button, optional side tabs, and dialog-shell focus trap.
+ * - `popup`: button-anchored flyout with smart edge flipping and popover expand motion.
+ * - `modal`: centered dialog reusing `ui/dialog.ts` directly (single title and single close lifecycle).
  */
 
-import { openDialog } from "../ui/dialog";
-import { confirmAction } from "../ui/confirm";
 import { iconHtml } from "../icons";
-import { shellScale } from "../shell-scale";
-import { readPluginValues, renderPluginTree } from "./plugin-ui";
-import { bindFloatingWindow } from "./plugin-window";
+import { confirmAction } from "../ui/confirm";
+import { openDialog, type DialogHandle } from "../ui/dialog";
+import { attachDialogShell, type DialogShell } from "../ui/dialog-shell";
+import { mountExpandOpen, setExpandOpen } from "../ui/expand-motion";
+import {
+  extractPageTabs,
+  readPluginValues,
+  renderPluginTree,
+  type ExtractedPageTabs,
+} from "./plugin-ui";
+import { bindFloatingWindow, placeAnchoredPopup } from "./plugin-window";
 
 type PanelEventSender = (pluginId: string, panelId: string, event: string) => Promise<void>;
 let sendPanelEvent: PanelEventSender | null = null;
@@ -23,249 +31,443 @@ export function bindPanelEventSender(sender: PanelEventSender | null): void {
   sendPanelEvent = sender;
 }
 
-type PanelRequest = {
+export type PanelRequest = {
   plugin: string;
   pluginName: string;
   id: string;
   title: string;
   location: string;
   tree: unknown;
+  width?: number;
+  height?: number;
+  minWidth?: number;
+  minHeight?: number;
+  resizable?: boolean;
+  rememberBounds?: boolean;
 };
+
+type PanelMode = "window" | "page" | "popup" | "modal";
 
 type OpenPanel = {
   plugin: string;
   id: string;
+  mode: PanelMode;
   root: HTMLElement;
   host: HTMLElement;
+  body: HTMLElement;
   values: Record<string, unknown>;
   dispose: (() => void) | null;
+  dialogHandle?: DialogHandle;
+  pageTabs?: { id: string; activeId: string; nav: HTMLElement } | null;
 };
 
 let openPanel: OpenPanel | null = null;
 let liveFrame = 0;
 let liveSend: (() => void) | null = null;
-/** Button rectangle captured when a rail or corner click starts a command. */
+/** Button rectangle captured when a rail, corner, or menu click starts a command. */
 let popupAnchor: DOMRect | null = null;
 
 /**
  * Remembers the button that should anchor the next plugin popup.
- * Pass null when the command did not start from a rail or corner button.
+ * Pass null when the command did not start from a specific button.
  */
 export function notePluginPopupAnchor(anchor: HTMLElement | null): void {
   popupAnchor = anchor ? anchor.getBoundingClientRect() : null;
 }
 
-/**
- * Opens one panel. A later open from the same plugin replaces the previous one.
- * Fullscreen panels use the settings card. A page covers the board. A popup sits by its button.
- * Opening the same popup again closes it.
- */
+/** Normalizes panel location aliases onto the four supported chrome modes. */
+function normalizeMode(location: string): PanelMode {
+  if (location === "modal") return "modal";
+  if (location === "popup") return "popup";
+  if (location === "page" || location === "fullscreen") return "page";
+  return "window";
+}
+
+/** Builds the display title shown in window headers and dialog bars. */
+function panelTitleText(request: PanelRequest): string {
+  return request.title ? `${request.pluginName} · ${request.title}` : request.pluginName;
+}
+
+/** Opens one panel, replacing any previously open panel from the same plugin (or toggling an identical popup). */
 export function openPluginPanel(request: PanelRequest): void {
-  const location = normalizeLocation(request.location);
-  if (
-    location === "popup" &&
-    openPanel &&
-    openPanel.plugin === request.plugin &&
-    openPanel.id === request.id &&
-    openPanel.host.classList.contains("plugin-popup")
-  ) {
+  const mode = normalizeMode(request.location);
+  if (mode === "popup" && openPanel && openPanel.mode === "popup" && openPanel.plugin === request.plugin && openPanel.id === request.id) {
     closePluginPanel(request.plugin);
     return;
   }
   closePluginPanel(request.plugin);
-  const root = document.createElement("section");
-  root.className = `plugin-panel plugin-panel-${location === "side" || location === "bottom" ? "window" : location}`;
-  root.dataset.pluginPanel = request.plugin;
-  root.setAttribute("role", location === "fullscreen" || location === "page" ? "dialog" : "region");
-  if (location === "fullscreen") {
-    root.classList.add("settings-dialog");
-    root.setAttribute("aria-modal", "true");
-  }
-  if (location === "page") {
-    root.classList.add("plugin-page");
-    root.setAttribute("aria-modal", "true");
-  }
-  const head = document.createElement("header");
-  head.className =
-    location === "fullscreen" ? "settings-head" : location === "page" ? "plugin-page-head" : "plugin-panel-head";
-  const title = document.createElement("span");
-  title.className =
-    location === "fullscreen" ? "settings-title" : location === "page" ? "plugin-page-title" : "plugin-panel-title";
-  title.textContent = `${request.pluginName} · ${request.title}`;
-  const body = document.createElement("div");
-  body.className = location === "fullscreen" ? "plugin-dialog-body settings-body" : "plugin-dialog-body";
-  const values: Record<string, unknown> = {};
-  renderPluginTree(request.tree, body, values);
-  bindPanelControls(request, body, values);
-  if (location === "page") {
-    const back = document.createElement("button");
-    back.type = "button";
-    back.className = "plugin-page-back";
-    back.setAttribute("aria-label", "返回");
-    const backIcon = document.createElement("span");
-    backIcon.innerHTML = iconHtml("arrow_back");
-    const backLabel = document.createElement("span");
-    backLabel.textContent = "返回";
-    back.append(backIcon, backLabel);
-    back.addEventListener("click", () => closePluginPanel(request.plugin));
-    head.append(back, title);
-    root.append(head, body);
-  } else if (location === "popup") {
-    head.append(title);
-    root.append(head, body);
-  } else {
-    const close = document.createElement("button");
-    close.type = "button";
-    if (location === "fullscreen") {
-      close.className = "ui-btn is-icon";
-      close.setAttribute("aria-label", "关闭");
-      close.innerHTML = iconHtml("close");
-    } else {
-      close.className = "ui-btn";
-      close.textContent = "关闭";
-    }
-    close.addEventListener("click", () => closePluginPanel(request.plugin));
-    head.append(title, close);
-  }
-  if (location === "fullscreen") {
-    const main = document.createElement("div");
-    main.className = "settings-main";
-    const nav = document.createElement("nav");
-    nav.className = "settings-nav";
-    nav.setAttribute("aria-label", "面板分类");
-    const navItem = document.createElement("button");
-    navItem.type = "button";
-    navItem.className = "settings-nav-item is-active";
-    const navIcon = document.createElement("span");
-    navIcon.innerHTML = iconHtml("tune");
-    const navLabel = document.createElement("span");
-    navLabel.textContent = request.title;
-    navItem.append(navIcon, navLabel);
-    nav.append(navItem);
-    main.append(nav, body);
-    root.append(head, main);
-  } else if (location !== "page" && location !== "popup") {
-    root.append(head, body);
-  }
 
-  let host: HTMLElement = root;
-  let dispose: (() => void) | null = null;
-  if (location === "modal") {
-    openDialog({ title: title.textContent ?? request.title, body: root, buttons: [{ label: "关闭", value: "close" }] });
-  } else if (location === "fullscreen") {
-    host = document.createElement("div");
-    host.className = "plugin-fullscreen settings-backdrop";
-    host.append(root);
-    host.addEventListener("click", (event) => {
-      if (event.target === host) closePluginPanel(request.plugin);
-    });
-    document.body.append(host);
-    dispose = bindFullscreenClose(request.plugin);
-  } else if (location === "page") {
-    document.documentElement.dataset.pluginPage = "1";
-    document.body.append(root);
-    dispose = bindFullscreenClose(request.plugin);
-  } else if (location === "popup") {
-    host = document.createElement("div");
-    host.className = "plugin-popup";
-    const backdrop = document.createElement("div");
-    backdrop.className = "plugin-popup-backdrop";
-    backdrop.addEventListener("click", () => closePluginPanel(request.plugin));
-    root.classList.add("plugin-popup-panel", "is-enter");
-    host.append(backdrop, root);
-    document.body.append(host);
-    placePluginPopup(root, popupAnchor);
-    window.requestAnimationFrame(() => root.classList.remove("is-enter"));
-    dispose = bindFullscreenClose(request.plugin);
-  } else {
-    const handle = document.createElement("div");
+  if (mode === "modal") {
+    openModalPanel(request);
+    return;
+  }
+  if (mode === "page") {
+    openPagePanel(request);
+    return;
+  }
+  if (mode === "popup") {
+    openPopupPanel(request);
+    return;
+  }
+  openFloatingPanel(request);
+}
+
+/** Opens a centered modal dialog using `openDialog` directly without nested headers. */
+function openModalPanel(request: PanelRequest): void {
+  const values: Record<string, unknown> = {};
+  const body = document.createElement("div");
+  body.className = "plugin-dialog-body";
+  renderPluginTree(request.tree, body, values, (controlId, tabId) => {
+    void sendLivePanelEvent(request, body, values, controlId, tabId);
+  });
+  bindPanelControls(request, body, values);
+
+  const handle = openDialog({
+    title: panelTitleText(request),
+    body,
+    buttons: [{ label: "关闭", value: "close" }],
+    className: "plugin-modal-dialog",
+  });
+  const entry: OpenPanel = {
+    plugin: request.plugin,
+    id: request.id,
+    mode: "modal",
+    root: handle.dialog,
+    host: handle.dialog,
+    body,
+    values,
+    dispose: null,
+    dialogHandle: handle,
+  };
+  openPanel = entry;
+  void handle.result.then(() => {
+    if (openPanel === entry) openPanel = null;
+  });
+}
+
+/** Opens a draggable, resizable floating window card with bounds persistence and popover motion. */
+function openFloatingPanel(request: PanelRequest): void {
+  const root = document.createElement("section");
+  root.className = "plugin-panel plugin-panel-window";
+  root.dataset.pluginPanel = request.plugin;
+  root.setAttribute("role", "region");
+  root.setAttribute("aria-label", panelTitleText(request));
+
+  const head = document.createElement("header");
+  head.className = "plugin-panel-head";
+  const title = document.createElement("span");
+  title.className = "plugin-panel-title";
+  title.textContent = panelTitleText(request);
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "ui-btn is-icon plugin-panel-close";
+  close.setAttribute("aria-label", "关闭");
+  close.innerHTML = iconHtml("close");
+  close.addEventListener("click", () => closePluginPanel(request.plugin));
+  head.append(title, close);
+
+  const body = document.createElement("div");
+  body.className = "plugin-dialog-body";
+  const values: Record<string, unknown> = {};
+  renderPluginTree(request.tree, body, values, (controlId, tabId) => {
+    void sendLivePanelEvent(request, body, values, controlId, tabId);
+  });
+  bindPanelControls(request, body, values);
+
+  root.append(head, body);
+
+  const canResize = request.resizable !== false;
+  let handle: HTMLElement | null = null;
+  if (canResize) {
+    handle = document.createElement("div");
     handle.className = "plugin-panel-resize";
     handle.setAttribute("aria-hidden", "true");
     root.append(handle);
-    document.body.append(root);
-    dispose = bindFloatingWindow(root, head, handle);
   }
-  openPanel = { plugin: request.plugin, id: request.id, root, host, values, dispose };
+
+  document.body.append(root);
+  mountExpandOpen(root, "popover");
+
+  const disposeWindow = bindFloatingWindow(root, head, handle, {
+    storageKey: request.rememberBounds === false ? undefined : `${request.plugin}:${request.id}`,
+    defaultWidth: request.width,
+    defaultHeight: request.height,
+    minWidth: request.minWidth,
+    minHeight: request.minHeight,
+    resizable: canResize,
+  });
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape") return;
+    if (!root.contains(document.activeElement)) return;
+    event.preventDefault();
+    closePluginPanel(request.plugin);
+  };
+  root.addEventListener("keydown", onKey);
+
+  openPanel = {
+    plugin: request.plugin,
+    id: request.id,
+    mode: "window",
+    root,
+    host: root,
+    body,
+    values,
+    dispose: () => {
+      root.removeEventListener("keydown", onKey);
+      disposeWindow();
+    },
+  };
+}
+
+/** Opens a full-viewport page window reusing `SettingsDialog` header/nav/body classes. */
+function openPagePanel(request: PanelRequest): void {
+  const root = document.createElement("section");
+  root.className = "plugin-page";
+  root.dataset.pluginPanel = request.plugin;
+  root.setAttribute("role", "dialog");
+  root.setAttribute("aria-modal", "true");
+  root.setAttribute("aria-label", panelTitleText(request));
+
+  const head = document.createElement("header");
+  head.className = "settings-head plugin-page-head";
+  const back = document.createElement("button");
+  back.type = "button";
+  back.className = "plugin-page-back";
+  back.setAttribute("aria-label", "返回");
+  const backIcon = document.createElement("span");
+  backIcon.innerHTML = iconHtml("arrow_back");
+  const backLabel = document.createElement("span");
+  backLabel.textContent = "返回";
+  back.append(backIcon, backLabel);
+  back.addEventListener("click", () => closePluginPanel(request.plugin));
+
+  const title = document.createElement("span");
+  title.className = "settings-title plugin-page-title";
+  title.textContent = panelTitleText(request);
+  head.append(back, title);
+
+  const body = document.createElement("div");
+  body.className = "settings-body plugin-dialog-body";
+  const values: Record<string, unknown> = {};
+  const extracted = extractPageTabs(request.tree);
+  let pageTabs: OpenPanel["pageTabs"] = null;
+
+  if (extracted) {
+    const main = document.createElement("div");
+    main.className = "settings-main plugin-page-main";
+    const nav = document.createElement("nav");
+    nav.className = "settings-nav plugin-page-nav";
+    nav.setAttribute("aria-label", "页面分类");
+    pageTabs = { id: extracted.id, activeId: extracted.activeId, nav };
+    renderPageTabs(request, extracted, nav, body, values, pageTabs);
+    main.append(nav, body);
+    root.append(head, main);
+  } else {
+    renderPluginTree(request.tree, body, values, (controlId, tabId) => {
+      void sendLivePanelEvent(request, body, values, controlId, tabId);
+    });
+    root.append(head, body);
+  }
+  bindPanelControls(request, body, values);
+
+  document.documentElement.dataset.pluginPage = "1";
+  document.body.append(root);
+  mountExpandOpen(root, "modal");
+
+  const shell: DialogShell = attachDialogShell({
+    dialog: root,
+    onDismiss: () => closePluginPanel(request.plugin),
+  });
+
+  openPanel = {
+    plugin: request.plugin,
+    id: request.id,
+    mode: "page",
+    root,
+    host: root,
+    body,
+    values,
+    pageTabs,
+    dispose: () => {
+      shell.release();
+      delete document.documentElement.dataset.pluginPage;
+    },
+  };
+}
+
+/** Populates the full-page side nav from top-level `tabs` and switches body content smoothly. */
+function renderPageTabs(
+  request: PanelRequest,
+  extracted: ExtractedPageTabs,
+  nav: HTMLElement,
+  body: HTMLElement,
+  values: Record<string, unknown>,
+  state: NonNullable<OpenPanel["pageTabs"]>,
+): void {
+  const buttons = new Map<string, HTMLButtonElement>();
+
+  /** Activates one page tab and renders its child controls inside the shared settings body. */
+  function activateTab(tabId: string, notifyHost: boolean): void {
+    const spec = extracted.tabs.find((tab) => tab.id === tabId) ?? extracted.tabs[0];
+    if (!spec) return;
+    state.activeId = spec.id;
+    if (extracted.id) values[extracted.id] = spec.id;
+    for (const [id, btn] of buttons.entries()) {
+      const selected = id === spec.id;
+      btn.classList.toggle("is-active", selected);
+      btn.setAttribute("aria-selected", selected ? "true" : "false");
+    }
+    body.replaceChildren();
+    for (const child of spec.children ?? []) {
+      renderPluginTree(child, body, values, (controlId, nextTabId) => {
+        void sendLivePanelEvent(request, body, values, controlId, nextTabId);
+      });
+    }
+    if (notifyHost && extracted.id) {
+      void sendLivePanelEvent(request, body, values, extracted.id, spec.id);
+    }
+  }
+
+  nav.replaceChildren();
+  for (const tab of extracted.tabs) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "settings-nav-item";
+    item.setAttribute("role", "tab");
+    if (tab.icon) {
+      const icon = document.createElement("span");
+      icon.innerHTML = iconHtml(tab.icon);
+      item.append(icon);
+    }
+    const label = document.createElement("span");
+    label.textContent = tab.label;
+    item.append(label);
+    item.addEventListener("click", () => activateTab(tab.id, true));
+    buttons.set(tab.id, item);
+    nav.append(item);
+  }
+  activateTab(state.activeId, false);
+}
+
+/** Opens a small button-anchored popover with smart edge placement and expand-motion enter/leave. */
+function openPopupPanel(request: PanelRequest): void {
+  const host = document.createElement("div");
+  host.className = "plugin-popup";
+
+  const backdrop = document.createElement("div");
+  backdrop.className = "plugin-popup-backdrop";
+  backdrop.addEventListener("click", () => closePluginPanel(request.plugin));
+
+  const root = document.createElement("section");
+  root.className = "plugin-panel plugin-popup-panel";
+  root.dataset.pluginPanel = request.plugin;
+  root.setAttribute("role", "dialog");
+  root.setAttribute("aria-label", panelTitleText(request));
+
+  const head = document.createElement("header");
+  head.className = "plugin-panel-head plugin-popup-head";
+  const title = document.createElement("span");
+  title.className = "plugin-panel-title";
+  title.textContent = panelTitleText(request);
+  head.append(title);
+
+  const body = document.createElement("div");
+  body.className = "plugin-dialog-body";
+  const values: Record<string, unknown> = {};
+  renderPluginTree(request.tree, body, values, (controlId, tabId) => {
+    void sendLivePanelEvent(request, body, values, controlId, tabId);
+  });
+  bindPanelControls(request, body, values);
+
+  root.append(head, body);
+  host.append(backdrop, root);
+  document.body.append(host);
+
+  const anchorSnapshot = popupAnchor;
+  placeAnchoredPopup(root, anchorSnapshot);
+  mountExpandOpen(root, "popover");
+
+  const onResize = () => placeAnchoredPopup(root, anchorSnapshot);
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    closePluginPanel(request.plugin);
+  };
+  window.addEventListener("resize", onResize);
+  window.addEventListener("keydown", onKey);
+
+  openPanel = {
+    plugin: request.plugin,
+    id: request.id,
+    mode: "popup",
+    root,
+    host,
+    body,
+    values,
+    dispose: () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("keydown", onKey);
+    },
+  };
 }
 
 /**
- * Rebuilds an already open panel. A closed panel stays closed.
- * A field the user is editing keeps its value and focus.
+ * Rebuilds an already open panel while preserving focus and value on the field being edited.
+ * A closed panel stays closed.
  */
 export function refreshPluginPanel(request: PanelRequest): void {
-  if (!openPanel || openPanel.plugin !== request.plugin || openPanel.id !== request.id) return;
-  const body = openPanel.root.querySelector<HTMLElement>(".plugin-dialog-body");
-  if (!body) return;
+  const current = openPanel;
+  if (!current || current.plugin !== request.plugin || current.id !== request.id) return;
   const active = document.activeElement;
   const keepId =
-    active instanceof HTMLElement && body.contains(active) ? (active.dataset.pluginField ?? "") : "";
-  const keepValue = keepId ? openPanel.values[keepId] : undefined;
-  body.replaceChildren();
-  renderPluginTree(request.tree, body, openPanel.values);
-  if (keepId) restorePanelField(body, keepId, keepValue);
+    active instanceof HTMLElement && current.body.contains(active) ? (active.dataset.pluginField ?? "") : "";
+  const keepValue = keepId ? current.values[keepId] : undefined;
+
+  if (current.mode === "page" && current.pageTabs) {
+    const extracted = extractPageTabs(request.tree);
+    if (extracted) {
+      renderPageTabs(request, extracted, current.pageTabs.nav, current.body, current.values, current.pageTabs);
+      if (keepId) restorePanelField(current.body, keepId, keepValue);
+      return;
+    }
+  }
+
+  current.body.replaceChildren();
+  renderPluginTree(request.tree, current.body, current.values, (controlId, tabId) => {
+    void sendLivePanelEvent(request, current.body, current.values, controlId, tabId);
+  });
+  if (keepId) restorePanelField(current.body, keepId, keepValue);
 }
 
-/** Closes the panel owned by one plugin, or every panel when the id is omitted. */
+/** Closes the active panel (or only when owned by `pluginId`), running its leave motion before removal. */
 export function closePluginPanel(pluginId?: string): void {
   if (!openPanel) return;
   if (pluginId && openPanel.plugin !== pluginId) return;
-  openPanel.dispose?.();
-  openPanel.host.remove();
+  const closing = openPanel;
   openPanel = null;
-  delete document.documentElement.dataset.pluginPage;
-}
+  closing.dispose?.();
 
-/** Maps a plugin location to a host presentation. Side and bottom are floating windows. */
-function normalizeLocation(location: string): "window" | "modal" | "fullscreen" | "page" | "popup" | "side" | "bottom" {
-  if (location === "fullscreen" || location === "modal" || location === "page" || location === "popup") return location;
-  if (location === "bottom") return "bottom";
-  return "side";
-}
-
-/**
- * Places a small popup beside the button that opened it, clamped to the window.
- * Without a button, the popup sits at the upper right of the board.
- */
-function placePluginPopup(panel: HTMLElement, anchor: DOMRect | null): void {
-  const margin = 12;
-  const gap = 8;
-  const inv = 1 / shellScale();
-  const width = panel.offsetWidth || 220;
-  const height = panel.offsetHeight || 120;
-  const viewW = window.innerWidth * inv;
-  const viewH = window.innerHeight * inv;
-  let left = viewW - width - margin;
-  let top = margin + 48;
-  if (anchor) {
-    left = anchor.right * inv + gap;
-    top = anchor.top * inv;
-    if (left + width > viewW - margin) left = anchor.left * inv - width - gap;
+  if (closing.mode === "modal") {
+    closing.dialogHandle?.trigger("close");
+    return;
   }
-  left = Math.max(margin, Math.min(viewW - width - margin, left));
-  top = Math.max(margin, Math.min(viewH - height - margin, top));
-  panel.style.left = `${left}px`;
-  panel.style.top = `${top}px`;
+
+  const kind = closing.mode === "page" ? "modal" : "popover";
+  setExpandOpen(closing.root, false, kind, {
+    afterClosed: () => {
+      closing.host.remove();
+    },
+  });
 }
 
-/** Closes a fullscreen popup on Escape. */
-function bindFullscreenClose(pluginId: string): () => void {
-  /** Leaves the fullscreen popup when the user presses Escape. */
-  function onKey(event: KeyboardEvent): void {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    closePluginPanel(pluginId);
-  }
-  window.addEventListener("keydown", onKey);
-  return () => window.removeEventListener("keydown", onKey);
-}
-
-/** Listens for buttons and for slider or dropdown changes. */
+/** Listens for buttons, sliders, and form changes inside a panel body. */
 function bindPanelControls(request: PanelRequest, body: HTMLElement, values: Record<string, unknown>): void {
   body.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement | null)?.closest("button");
-    if (!button || !body.contains(button)) return;
+    if (!button || !body.contains(button) || button.getAttribute("role") === "tab") return;
     const controlId = button.dataset.pluginField ?? "";
-    void onPanelButton(request, body, values, controlId, button.classList.contains("is-danger") || button.dataset.tone === "danger");
+    const isDanger = button.classList.contains("is-danger") || button.dataset.tone === "danger";
+    void onPanelButton(request, body, values, controlId, isDanger);
   });
   body.addEventListener("input", (event) => {
     const field = event.target;
@@ -300,18 +502,20 @@ function queueLivePanelEvent(
   });
 }
 
-/** Sends the current field values without waiting for a button. */
+/** Sends current field values immediately to the plugin host. */
 async function sendLivePanelEvent(
   request: PanelRequest,
   body: HTMLElement,
   values: Record<string, unknown>,
   controlId: string,
+  overrideValue?: unknown,
 ): Promise<void> {
   readPluginValues(body, values);
+  if (controlId && overrideValue !== undefined) values[controlId] = overrideValue;
   await sendPanelEvent?.(request.plugin, request.id, JSON.stringify({ id: controlId, values }));
 }
 
-/** Sends one panel button back to the plugin. Danger buttons ask first. */
+/** Sends one panel button press to the plugin; danger buttons prompt for confirmation first. */
 async function onPanelButton(
   request: PanelRequest,
   body: HTMLElement,
@@ -327,7 +531,7 @@ async function onPanelButton(
   await sendPanelEvent?.(request.plugin, request.id, JSON.stringify({ id: controlId, values }));
 }
 
-/** Puts focus and the in-progress value back onto a rebuilt field. */
+/** Restores focus and in-progress value onto a rebuilt field after refresh. */
 function restorePanelField(body: HTMLElement, id: string, value: unknown): void {
   const field = body.querySelector<HTMLElement>(`[data-plugin-field="${CSS.escape(id)}"]`);
   if (!field) return;

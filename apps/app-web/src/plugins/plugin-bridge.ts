@@ -20,7 +20,13 @@ import {
   writePluginAudio,
 } from "./plugin-audio";
 import { choosePluginFile, pluginStorageFits, readPluginFile, writePluginFile } from "./plugin-files";
-import { bindPanelEventSender, notePluginPopupAnchor, openPluginPanel, refreshPluginPanel } from "./plugin-panel";
+import {
+  bindPanelEventSender,
+  closePluginPanel,
+  notePluginPopupAnchor,
+  openPluginPanel,
+  refreshPluginPanel,
+} from "./plugin-panel";
 import { showPluginDialog } from "./plugin-ui";
 import type { PluginWorkerRequest, PluginWorkerResponse } from "./plugin-worker";
 
@@ -299,6 +305,10 @@ async function serveShell(raw: string): Promise<string> {
     sample?: Record<string, unknown>;
     width?: number;
     height?: number;
+    minWidth?: number;
+    minHeight?: number;
+    resizable?: boolean;
+    rememberBounds?: boolean;
     folder?: string | null;
     maxSize?: number;
     url?: string;
@@ -348,11 +358,21 @@ async function serveShell(raw: string): Promise<string> {
       pluginName: meta?.pluginName?.(request.plugin ?? "") || request.plugin || "插件",
       id: request.id ?? "",
       title: request.title ?? "",
-      location: request.location ?? "side",
+      location: request.location ?? "window",
       tree: request.tree,
+      width: request.width,
+      height: request.height,
+      minWidth: request.minWidth,
+      minHeight: request.minHeight,
+      resizable: request.resizable,
+      rememberBounds: request.rememberBounds,
     };
     if (op === "panel.refresh") refreshPluginPanel(panel);
     else openPluginPanel(panel);
+    return JSON.stringify({ ok: true });
+  }
+  if (op === "panel.close") {
+    closePluginPanel(request.plugin ?? "");
     return JSON.stringify({ ok: true });
   }
   if (op === "fs.read" || op === "fs.write") {

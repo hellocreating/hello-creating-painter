@@ -387,6 +387,13 @@ impl MemoryShell {
                 self.opened_panel = value.get("id").and_then(Value::as_str).unwrap_or("").to_string();
                 ok(json!({}))
             }
+            "panel.close" => {
+                let target = value.get("id").and_then(Value::as_str).unwrap_or("");
+                if target.is_empty() || self.opened_panel == target {
+                    self.opened_panel.clear();
+                }
+                ok(json!({}))
+            }
             "task.begin" => {
                 self.task_title = value.get("title").and_then(Value::as_str).unwrap_or("").to_string();
                 ok(json!({ "cancelled": self.task_cancel }))
