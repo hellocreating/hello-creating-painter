@@ -2122,7 +2122,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         return;
       case "toggle-layers":
         if (bridge.apis.layerDrawer?.isOpen()) bridge.apis.layerDrawer.close();
-        else bridge.apis.layerDrawer?.open();
+        else bridge.apis.layerDrawer?.open(document.querySelector<HTMLElement>("#layersBtn") ?? document.body);
         return;
       case "brush-smaller": {
         const current = engine.getParams().size;
