@@ -331,6 +331,290 @@ button.color-pair-slot.is-active {
   accent-color: var(--ui-accent);
 }
 
+/* Axis symmetry sits under the studio cluster. Other corner bars push it down. */
+.symmetry-bar,
+.symmetry-fold {
+  display: flex;
+  position: absolute;
+  top: calc(36px + 8px);
+  right: 8px;
+  z-index: var(--ui-z-sheet);
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 8px;
+  background: var(--ui-panel-glass);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  font-size: 12px;
+  user-select: none;
+}
+
+.symmetry-bar.has-count {
+  flex-wrap: nowrap;
+  padding: 4px 6px;
+}
+
+.symmetry-count-wrap {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transform: translateX(8px);
+  pointer-events: none;
+  transition:
+    max-width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.symmetry-count-wrap.is-open {
+  max-width: 170px;
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.symmetry-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px !important;
+  background: rgba(38, 40, 44, 0.92);
+  color: #f0f2f5;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.symmetry-fold:hover {
+  background: rgba(58, 62, 70, 0.96);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.symmetry-fold:active {
+  background: rgba(47, 125, 246, 0.95);
+  border-color: rgba(47, 125, 246, 1);
+  color: #ffffff;
+  transform: scale(0.95);
+}
+
+.symmetry-fold:focus-visible {
+  outline: 2px solid #4f8cff;
+  outline-offset: 2px;
+}
+
+.symmetry-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.symmetry-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px !important;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.symmetry-bar-btn:hover {
+  background: var(--ui-wash);
+}
+
+.symmetry-bar-btn.is-active {
+  border-radius: 6px !important;
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+.symmetry-count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0 4px 2px;
+}
+
+.symmetry-count input {
+  flex: 1;
+}
+
+.symmetry-count-value {
+  min-width: 1.4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#dockCenter:has(.selection-tool-bar) .symmetry-bar,
+#dockCenter:has(.selection-tool-bar) .symmetry-fold,
+#dockCenter:has(.filled-bar.is-on) .symmetry-bar,
+#dockCenter:has(.filled-bar.is-on) .symmetry-fold {
+  top: calc(36px + 8px + 36px + 8px);
+}
+
+html[data-chrome="float"] .symmetry-bar,
+html[data-chrome="float"] .symmetry-fold {
+  top: calc(36px + 8px);
+  right: calc(8px + var(--float-puck-w) + 8px);
+  min-height: 46px;
+}
+
+html[data-chrome="float"] .symmetry-fold {
+  width: 46px;
+  height: 46px;
+}
+
+@media (max-width: 640px) {
+  .symmetry-bar,
+  .symmetry-fold,
+  html[data-chrome="float"] .symmetry-bar,
+  html[data-chrome="float"] .symmetry-fold {
+    right: 8px;
+  }
+
+  #dockCenter:has(.tolerance-bar.is-on) .symmetry-bar,
+  #dockCenter:has(.tolerance-bar.is-on) .symmetry-fold,
+  #dockCenter:has(.selection-tool-bar) .symmetry-bar,
+  #dockCenter:has(.selection-tool-bar) .symmetry-fold,
+  #dockCenter:has(.filled-bar.is-on) .symmetry-bar,
+  #dockCenter:has(.filled-bar.is-on) .symmetry-fold {
+    top: calc(36px + 8px + 36px + 8px);
+  }
+}
+
+.symmetry-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.symmetry-guides {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.symmetry-guides line {
+  stroke: color-mix(in srgb, var(--ui-accent) 80%, white);
+  stroke-width: 1.25;
+  stroke-dasharray: 6 5;
+  vector-effect: non-scaling-stroke;
+}
+
+.symmetry-handle {
+  /* Hollow ring: paper shows through, the accent stroke stays readable on white. */
+  fill: #fff;
+  stroke: var(--ui-accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.symmetry-readout {
+  /* Dark type with a white halo so the degree label stays readable on white paper. */
+  fill: #1c1c1c;
+  stroke: #fff;
+  stroke-width: 3px;
+  paint-order: stroke fill;
+  font-family: inherit;
+}
+
+/* Two-state pill switch. The checkbox stays in the layout, fully transparent. */
+.ui-switch {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 46px;
+  height: 28px;
+  vertical-align: middle;
+}
+
+.ui-switch input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.ui-switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #d8d8dc;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #000 8%, transparent);
+  transition: background 140ms ease;
+  pointer-events: none;
+}
+
+.ui-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.22);
+  transition: transform 140ms ease;
+}
+
+.ui-switch input:checked + .ui-switch-track {
+  background: var(--ui-accent);
+}
+
+.ui-switch input:checked + .ui-switch-track::after {
+  transform: translateX(18px);
+}
+
+.ui-switch input:focus-visible + .ui-switch-track {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.ui-switch input:disabled {
+  cursor: default;
+}
+
+.ui-switch input:disabled + .ui-switch-track {
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-switch-track,
+  .ui-switch-track::after {
+    transition: none;
+  }
+}
+
 /* 粗细滑块：4px 轨道 + accent 拇指（§3.4 的默认几何，交给 UA 绘制） */
 .brush-size-row input[type="range"] {
   accent-color: var(--ui-accent);
@@ -1908,6 +2192,8 @@ html[data-chrome="dock"][data-filter-bar="open"] #collabWorkspace[data-dock-righ
 .tolerance-bar,
 .selection-tool-bar,
 .filled-bar,
+.symmetry-bar,
+.symmetry-fold,
 .canvas-corner,
 .mobile-panel-rail,
 .mobile-corner-left,
@@ -1925,6 +2211,8 @@ html[data-chrome="dock"][data-filter-bar="open"] #collabWorkspace[data-dock-righ
 .hcp-shell[data-ui-hidden="true"] .tolerance-bar,
 .hcp-shell[data-ui-hidden="true"] .selection-tool-bar,
 .hcp-shell[data-ui-hidden="true"] .filled-bar,
+.hcp-shell[data-ui-hidden="true"] .symmetry-bar,
+.hcp-shell[data-ui-hidden="true"] .symmetry-fold,
 .hcp-shell[data-ui-hidden="true"] .canvas-corner,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
 .hcp-shell[data-ui-hidden="true"] .mobile-corner-left,

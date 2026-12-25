@@ -293,6 +293,18 @@ export interface BrushEngine {
   endStroke(sample?: PointerSample): void;
   cancelStroke(): void;
   /**
+   * Optional: mirror or rotate later paint copies around a session axis.
+   * Centre is normalized 0..1. Angle 0 is a vertical axis, in radians.
+   */
+  setSymmetry?(settings: {
+    enabled: boolean;
+    mode: "axis" | "radial";
+    cx: number;
+    cy: number;
+    angle: number;
+    count: number;
+  }): void;
+  /**
    * Optional: after a freehand brush/eraser stroke pauses, ask the core to
    * redraw it as a recognized shape. The shell does not classify.
    * `perfect` snaps ellipses, rectangles, and triangles. Holds leave it false

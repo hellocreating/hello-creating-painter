@@ -37,6 +37,7 @@ import {
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
 import SelectionBar from "./SelectionBar.vue";
+import SymmetryBar from "./SymmetryBar.vue";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -378,6 +379,7 @@ defineExpose({ rootEl });
           </div>
           <MobilePalette :bridge="bridge" />
           <SelectionBar :bridge="bridge" />
+          <SymmetryBar />
           <label class="filled-bar" :class="{ 'is-on': showFilled }">
             <input id="filledInput" type="checkbox" checked />
             <span>矩形 / 圆形填充</span>

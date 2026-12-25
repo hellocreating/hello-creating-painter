@@ -25,7 +25,8 @@ use crate::presets::{preset_grain_spec, preset_taper_floor, willow_leaf_style};
 use crate::willow::{self, LeafPoint};
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
-use crate::{flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
+use crate::symmetry::{mapped_rect_bounds, paint_mapped_box, SymmetryMode, SymmetrySettings};
+use crate::{flood_fill, paint_line, paint_linear_gradient};
 
 /// Which edge of a pointer gesture this sample is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +159,8 @@ struct StrokeRuntime {
     active_preset_id: String,
     /// User/package-registered grain maps (`grain_id` or `"preset:<preset_id>"`).
     custom_grains: HashMap<String, Arc<GrainMap>>,
+    /// Independent dab state for each symmetry copy. Index 0 is copy 1.
+    copy_states: Vec<BrushState>,
 }
 
 impl StrokeRuntime {
@@ -189,6 +192,7 @@ impl StrokeRuntime {
             painted_any: false,
             active_preset_id: "classic/pen".to_string(),
             custom_grains: HashMap::new(),
+            copy_states: Vec::new(),
         }
     }
 
@@ -240,6 +244,7 @@ impl StrokeRuntime {
         self.radius_inputs_base = brush.get(hokusai::BrushSetting::Radius).inputs.clone();
         self.brush = brush;
         self.brush_state = BrushState::default();
+        self.copy_states.clear();
         self.feel.reset();
         self.style = None;
         self.hardness_override = None;
@@ -265,6 +270,21 @@ impl StrokeRuntime {
         self.style = Some(style);
     }
 
+    /// Resets the primary dab state and every symmetry copy.
+    fn reset_dab_states(&mut self) {
+        self.brush_state.reset();
+        for state in &mut self.copy_states {
+            state.reset();
+        }
+    }
+
+    /// Makes sure there is one brush state per extra symmetry copy.
+    fn ensure_copy_states(&mut self, extra: usize) {
+        if self.copy_states.len() < extra {
+            self.copy_states.resize_with(extra, BrushState::default);
+        }
+    }
+
     /// Runs hokusai for one filtered pixel-space sample with the atomic batch already open.
     fn dab_px(&mut self, sample: &Sample, x: f32, y: f32, pressure: f32, dtime: f64) {
         self.sync_style(sample);
@@ -278,6 +298,83 @@ impl StrokeRuntime {
             sample.ytilt,
             dtime,
         );
+    }
+
+    /// Dabs the original point, then each enabled symmetry copy with its own brush state.
+    fn dab_symmetric(
+        &mut self,
+        symmetry: SymmetrySettings,
+        _width: u32,
+        _height: u32,
+        sample: &Sample,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        dtime: f64,
+    ) {
+        self.dab_px(sample, x, y, pressure, dtime);
+        let copies = symmetry.copy_count();
+        if copies <= 1 {
+            return;
+        }
+        self.ensure_copy_states(copies - 1);
+        for index in 1..copies {
+            let (mx, my) = symmetry.map_point(index, x, y);
+            let (xtilt, ytilt) = symmetry.map_tilt(index, sample.xtilt, sample.ytilt);
+            let state = &mut self.copy_states[index - 1];
+            self.brush.stroke_to(
+                state,
+                &mut self.surface,
+                mx,
+                my,
+                pressure.clamp(0.0, 1.0),
+                xtilt,
+                ytilt,
+                dtime,
+            );
+        }
+    }
+
+    /// Flushes tracking lag on the original brush state and every symmetry copy.
+    fn finish_dab_states(&mut self, copies: usize) {
+        self.brush
+            .finish_stroke(&mut self.brush_state, &mut self.surface);
+        self.ensure_copy_states(copies.saturating_sub(1));
+        for state in self.copy_states.iter_mut().take(copies.saturating_sub(1)) {
+            self.brush.finish_stroke(state, &mut self.surface);
+        }
+    }
+
+    /// Stamps a tap on the original point and each symmetry copy.
+    fn stamp_symmetric(
+        &mut self,
+        symmetry: SymmetrySettings,
+        sample: &Sample,
+        x: f32,
+        y: f32,
+        pressure: f32,
+    ) {
+        self.sync_style(sample);
+        self.brush.stamp_dot(
+            &mut self.brush_state,
+            &mut self.surface,
+            x,
+            y,
+            pressure,
+            sample.xtilt,
+            sample.ytilt,
+        );
+        let copies = symmetry.copy_count();
+        if copies <= 1 {
+            return;
+        }
+        self.ensure_copy_states(copies - 1);
+        for index in 1..copies {
+            let (mx, my) = symmetry.map_point(index, x, y);
+            let (xtilt, ytilt) = symmetry.map_tilt(index, sample.xtilt, sample.ytilt);
+            let state = &mut self.copy_states[index - 1];
+            self.brush.stamp_dot(state, &mut self.surface, mx, my, pressure, xtilt, ytilt);
+        }
     }
 
     /// Notes dirty tiles touched since the last flush into the stroke bounds.
@@ -373,6 +470,8 @@ pub struct Session {
     willow_sample: Option<Sample>,
     /// True while `stroke_many` is collecting willow samples for one redraw.
     willow_batch: bool,
+    /// Mirror or rotational copies applied to paint tools.
+    symmetry: SymmetrySettings,
 }
 
 impl Session {
@@ -465,6 +564,8 @@ impl Session {
 
     /// Shared session shell around an already built document.
     fn from_document(document: Document) -> Result<Self, &'static str> {
+        let cx = document.width() as f32 * 0.5;
+        let cy = document.height() as f32 * 0.5;
         Ok(Self {
             document,
             last: None,
@@ -483,7 +584,59 @@ impl Session {
             willow_path: Vec::new(),
             willow_sample: None,
             willow_batch: false,
+            symmetry: SymmetrySettings {
+                cx,
+                cy,
+                ..SymmetrySettings::default()
+            },
         })
+    }
+
+    /// Updates mirror / radial copies. Centre is normalized 0..1.
+    pub fn set_symmetry(
+        &mut self,
+        enabled: bool,
+        radial: bool,
+        cx: f32,
+        cy: f32,
+        angle: f32,
+        count: u8,
+    ) {
+        let (width, height) = self.size();
+        self.symmetry = SymmetrySettings::from_shell(
+            enabled,
+            if radial {
+                SymmetryMode::Radial
+            } else {
+                SymmetryMode::Axis
+            },
+            cx,
+            cy,
+            angle,
+            count,
+            width,
+            height,
+        );
+        self.stroke
+            .ensure_copy_states(self.symmetry.copy_count().saturating_sub(1));
+    }
+
+    /// Applies a JSON object from the shell. Unknown fields are ignored.
+    pub fn set_symmetry_json(&mut self, raw: &str) -> bool {
+        let Ok(value) = serde_json::from_str::<Value>(raw) else {
+            return false;
+        };
+        let enabled = value.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+        let radial = value
+            .get("mode")
+            .and_then(Value::as_str)
+            .is_some_and(|mode| mode == "radial");
+        let cx = value.get("cx").and_then(Value::as_f64).unwrap_or(0.5) as f32;
+        let cy = value.get("cy").and_then(Value::as_f64).unwrap_or(0.5) as f32;
+        let angle = value.get("angle").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        let count = value.get("count").and_then(Value::as_u64).unwrap_or(6) as u8;
+        self.set_symmetry(enabled, radial, cx, cy, angle, count);
+        true
     }
 
     /// Sets the fill and magic-wand tolerance. Values outside 1..=255 are clamped.
@@ -820,7 +973,7 @@ impl Session {
         }
         let sources = self.quick_samples.clone();
         let (width, height) = self.size();
-        self.stroke.brush_state.reset();
+        self.stroke.reset_dab_states();
         self.stroke.feel.reset();
         self.stroke.painted_any = false;
         self.stroke.style = None;
@@ -844,13 +997,22 @@ impl Session {
                     .feel
                     .move_to(point.x, point.y, pressure, sample.diameter, dt)
             };
-            self.stroke
-                .dab_px(&dab, filtered.x, filtered.y, filtered.pressure, filtered.dtime);
+            let symmetry = self.symmetry;
+            let (width, height) = self.size();
+            self.stroke.dab_symmetric(
+                symmetry,
+                width,
+                height,
+                &dab,
+                filtered.x,
+                filtered.y,
+                filtered.pressure,
+                filtered.dtime,
+            );
         }
         self.stroke.surface.end_atomic();
-        self.stroke
-            .brush
-            .finish_stroke(&mut self.stroke.brush_state, &mut self.stroke.surface);
+        let copies = self.symmetry.copy_count();
+        self.stroke.finish_dab_states(copies);
         self.flush_surface();
         self.last = Some((sample.x, sample.y));
         true
@@ -936,7 +1098,7 @@ impl Session {
         self.willow_batch = false;
         self.reports.clear();
         self.stroke.surface.clear();
-        self.stroke.brush_state.reset();
+        self.stroke.reset_dab_states();
         self.stroke.feel.reset();
         self.stroke.painted_any = false;
         self.stroke.style = None;
@@ -944,6 +1106,7 @@ impl Session {
         self.document.cancel_stroke();
     }
 
+    /// Starts a stroke or a one-shot tool. Paint tools later copy through the session axis.
     fn begin(&mut self, sample: Sample) -> bool {
         self.document.cancel_stroke();
         self.last = None;
@@ -1036,7 +1199,7 @@ impl Session {
         self.stroke.surface.clear();
         self.stroke.bounds = None;
         self.stroke.style = None;
-        self.stroke.brush_state.reset();
+        self.stroke.reset_dab_states();
         self.stroke.feel.reset();
         self.stroke.painted_any = false;
         let erasing = sample.erase || matches!(sample.tool, Tool::Eraser);
@@ -1074,13 +1237,24 @@ impl Session {
         let begin_dt = sample.dtime.max(5.001);
         let pt = self.stroke.feel.begin(x_px, y_px, raw_p, begin_dt);
         self.stroke.surface.begin_atomic();
-        self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
+        let symmetry = self.symmetry;
+        self.stroke.dab_symmetric(
+            symmetry,
+            width,
+            height,
+            &sample,
+            pt.x,
+            pt.y,
+            pt.pressure,
+            pt.dtime,
+        );
         self.stroke.surface.end_atomic();
         self.last = Some((sample.x, sample.y));
         self.quick_samples.push(sample);
         true
     }
 
+    /// Continues the open stroke. Brush moves dab every symmetry copy.
     fn move_to(&mut self, sample: Sample) -> bool {
         if self.shape.is_some() {
             self.draw_shape(sample.x, sample.y);
@@ -1131,7 +1305,17 @@ impl Session {
                 .feel
                 .move_to(x_px, y_px, raw_p, sample.diameter, dt);
             self.stroke.surface.begin_atomic();
-            self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
+            let symmetry = self.symmetry;
+            self.stroke.dab_symmetric(
+                symmetry,
+                width,
+                height,
+                &sample,
+                pt.x,
+                pt.y,
+                pt.pressure,
+                pt.dtime,
+            );
             self.stroke.surface.end_atomic();
         }
         self.last = Some((sample.x, sample.y));
@@ -1147,6 +1331,7 @@ impl Session {
             )
     }
 
+    /// Ends the open stroke. Symmetry copies commit in the same undo step.
     fn finish(&mut self, sample: Sample) -> bool {
         if self.shape.is_some() {
             self.finish_shape(sample);
@@ -1181,7 +1366,7 @@ impl Session {
             // The preview is already on the layer. Commit it as one stroke.
             self.flush_pending_brush();
             self.stroke.surface.clear();
-            self.stroke.brush_state.reset();
+            self.stroke.reset_dab_states();
             self.stroke.feel.reset();
             self.stroke.painted_any = false;
             self.stroke.style = None;
@@ -1217,8 +1402,19 @@ impl Session {
                 .feel
                 .finish_steps(x_px, y_px, end_p, sample.diameter, dt);
             self.stroke.surface.begin_atomic();
+            let symmetry = self.symmetry;
+            let (width, height) = self.size();
             for pt in steps {
-                self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
+                self.stroke.dab_symmetric(
+                    symmetry,
+                    width,
+                    height,
+                    &sample,
+                    pt.x,
+                    pt.y,
+                    pt.pressure,
+                    pt.dtime,
+                );
             }
             self.stroke.surface.end_atomic();
             self.finish_brush_stroke(&sample);
@@ -1321,19 +1517,29 @@ impl Session {
         }
         let path = self.willow_path.clone();
         let grain = self.leaf_grain(style);
+        let copies = self.symmetry.copy_count();
+        let symmetry = self.symmetry;
         let painted = if self.document.writes_mask() {
             let reveal = false;
-            let mut touched = None;
+            let mut touched: Option<DirtyRect> = None;
             self.document.paint_mask_unclipped(|mask, w, h| {
-                touched = willow::paint_leaf_mask(
-                    mask,
-                    w,
-                    h,
-                    &path,
-                    style,
-                    grain.as_ref(),
-                    reveal,
-                );
+                for index in 0..copies {
+                    let mapped = map_leaf_path(symmetry, index, &path);
+                    if let Some(rect) = willow::paint_leaf_mask(
+                        mask,
+                        w,
+                        h,
+                        &mapped,
+                        style,
+                        grain.as_ref(),
+                        reveal,
+                    ) {
+                        touched = Some(match touched {
+                            Some(existing) => existing.union(rect),
+                            None => rect,
+                        });
+                    }
+                }
             });
             if let Some(rect) = touched {
                 self.document
@@ -1341,18 +1547,26 @@ impl Session {
             }
             touched
         } else {
-            let mut touched = None;
+            let mut touched: Option<DirtyRect> = None;
             self.document.paint_unclipped(|pixels, w, h| {
-                touched = willow::paint_leaf_color(
-                    pixels,
-                    w,
-                    h,
-                    &path,
-                    sample.color,
-                    style,
-                    grain.as_ref(),
-                    erase,
-                );
+                for index in 0..copies {
+                    let mapped = map_leaf_path(symmetry, index, &path);
+                    if let Some(rect) = willow::paint_leaf_color(
+                        pixels,
+                        w,
+                        h,
+                        &mapped,
+                        sample.color,
+                        style,
+                        grain.as_ref(),
+                        erase,
+                    ) {
+                        touched = Some(match touched {
+                            Some(existing) => existing.union(rect),
+                            None => rect,
+                        });
+                    }
+                }
             });
             if let Some(rect) = touched {
                 self.document
@@ -1427,29 +1641,21 @@ impl Session {
     fn finish_brush_stroke(&mut self, sample: &Sample) {
         self.flush_pending_brush();
         self.stroke.surface.begin_atomic();
-        self.stroke
-            .brush
-            .finish_stroke(&mut self.stroke.brush_state, &mut self.stroke.surface);
+        let copies = self.symmetry.copy_count();
+        self.stroke.finish_dab_states(copies);
         self.stroke.surface.end_atomic();
         self.flush_surface();
         if !self.stroke.painted_any {
             let (tap_x, tap_y, tap_p) = self.stroke.feel.tap_origin();
-            self.stroke.sync_style(sample);
+            let symmetry = self.symmetry;
             self.stroke.surface.begin_atomic();
-            self.stroke.brush.stamp_dot(
-                &mut self.stroke.brush_state,
-                &mut self.stroke.surface,
-                tap_x,
-                tap_y,
-                tap_p,
-                sample.xtilt,
-                sample.ytilt,
-            );
+            self.stroke
+                .stamp_symmetric(symmetry, sample, tap_x, tap_y, tap_p);
             self.stroke.surface.end_atomic();
             self.flush_surface();
         }
         self.stroke.surface.clear();
-        self.stroke.brush_state.reset();
+        self.stroke.reset_dab_states();
         self.stroke.feel.reset();
         self.stroke.painted_any = false;
         self.stroke.style = None;
@@ -1565,15 +1771,34 @@ impl Session {
 
         // Gradient fills the whole document by definition; preview only the axis
         // line while dragging and paint the full ramp on pen-up.
-        let bounds = if matches!(tool, Tool::Gradient) {
-            shape_dirty_rect(x1, y1, x2, y2, 2.0, doc_w, doc_h)
+        let pad = if matches!(tool, Tool::Gradient) {
+            2.0
         } else {
-            shape_dirty_rect(x1, y1, x2, y2, diameter, doc_w, doc_h)
+            diameter
         };
+        let mut bounds = shape_dirty_rect(x1, y1, x2, y2, pad, doc_w, doc_h);
+        let copies = if matches!(tool, Tool::Gradient) {
+            1
+        } else {
+            self.symmetry.copy_count()
+        };
+        for index in 1..copies {
+            if let Some((x, y, w, h)) =
+                mapped_rect_bounds(self.symmetry, index, x1, y1, x2, y2, pad, doc_w, doc_h)
+            {
+                bounds = bounds.union(DirtyRect {
+                    x,
+                    y,
+                    width: w,
+                    height: h,
+                });
+            }
+        }
         if bounds.is_empty() {
             return;
         }
         let saved = self.save_shape_base(bounds);
+        let symmetry = self.symmetry;
         self.document.paint_bounded(
             Some((bounds.x, bounds.y, bounds.width, bounds.height)),
             |pixels, width, height| match tool {
@@ -1582,14 +1807,21 @@ impl Session {
                     paint_line(pixels, width, height, x1, y1, x2, y2, 2.0, color, false)
                 }
                 Tool::Line => {
-                    paint_line(pixels, width, height, x1, y1, x2, y2, diameter, color, erase)
+                    for index in 0..copies {
+                        let (ax, ay) = symmetry.map_point(index, x1, y1);
+                        let (bx, by) = symmetry.map_point(index, x2, y2);
+                        paint_line(pixels, width, height, ax, ay, bx, by, diameter, color, erase);
+                    }
                 }
-                Tool::Rect => paint_rect(
-                    pixels, width, height, x1, y1, x2, y2, diameter, color, filled, erase,
-                ),
-                Tool::Ellipse => paint_ellipse(
-                    pixels, width, height, x1, y1, x2, y2, diameter, color, filled, erase,
-                ),
+                Tool::Rect | Tool::Ellipse => {
+                    let ellipse = matches!(tool, Tool::Ellipse);
+                    for index in 0..copies {
+                        paint_mapped_box(
+                            pixels, width, height, symmetry, index, ellipse, x1, y1, x2, y2,
+                            diameter, color, filled, erase,
+                        );
+                    }
+                }
                 _ => {}
             },
         );
@@ -2266,6 +2498,16 @@ impl Session {
     }
 }
 
+/// Maps a willow path onto symmetry copy `index`. Index 0 is the original path.
+fn map_leaf_path(settings: SymmetrySettings, index: usize, path: &[LeafPoint]) -> Vec<LeafPoint> {
+    path.iter()
+        .map(|point| {
+            let (x, y) = settings.map_point(index, point.x, point.y);
+            LeafPoint { x, y }
+        })
+        .collect()
+}
+
 /// Document rectangle covered by a shape stroke, including half the stroke width.
 fn shape_dirty_rect(x1: f32, y1: f32, x2: f32, y2: f32, diameter: f32, width: u32, height: u32) -> DirtyRect {
     let pad = (diameter.max(1.0) * 0.5).ceil() + 1.0;
@@ -2686,5 +2928,74 @@ mod quick_shape_session_tests {
         assert_eq!(session.undo_depth(), 1);
         assert!(session.undo());
         assert_eq!(session.frame(), before);
+    }
+}
+
+#[cfg(test)]
+mod symmetry_session_tests {
+    use super::*;
+
+    /// One brush sample in normalized coordinates.
+    fn dab(phase: Phase, x: f32, y: f32) -> Sample {
+        Sample {
+            phase,
+            x,
+            y,
+            pressure: 0.9,
+            diameter: 10.0,
+            color: [20, 20, 20, 255],
+            color2: [255, 255, 255, 255],
+            erase: false,
+            tool: Tool::Brush,
+            filled: false,
+            dtime: if matches!(phase, Phase::Begin) { 6.0 } else { 0.016 },
+            xtilt: 0.0,
+            ytilt: 0.0,
+        }
+    }
+
+    /// True when a document pixel is darker than the white paper.
+    fn ink_at(session: &Session, x: u32, y: u32) -> bool {
+        let frame = session.frame();
+        let (width, _) = session.size();
+        let i = ((y * width + x) * 4) as usize;
+        frame[i] < 200 && frame[i + 1] < 200 && frame[i + 2] < 200
+    }
+
+    #[test]
+    fn axis_stroke_paints_both_sides_and_undoes_once() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        session.set_symmetry(true, false, 0.5, 0.5, 0.0, 6);
+        let before = session.frame();
+        assert!(session.stroke(dab(Phase::Begin, 0.25, 0.50)));
+        assert!(session.stroke(dab(Phase::Move, 0.28, 0.50)));
+        assert!(session.stroke(dab(Phase::End, 0.30, 0.50)));
+        assert!(ink_at(&session, 32, 64), "original stroke should land on the left");
+        assert!(ink_at(&session, 96, 64), "mirror copy should land on the right");
+        assert_eq!(session.undo_depth(), 1);
+        assert!(session.undo());
+        assert_eq!(session.frame(), before);
+    }
+
+    #[test]
+    fn disabled_symmetry_keeps_a_single_stroke() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        assert!(session.stroke(dab(Phase::Begin, 0.25, 0.50)));
+        assert!(session.stroke(dab(Phase::End, 0.28, 0.50)));
+        assert!(ink_at(&session, 32, 64));
+        assert!(!ink_at(&session, 96, 64));
+    }
+
+    #[test]
+    fn radial_stroke_paints_rotated_copies() {
+        let mut session = Session::open(128, 128, [255, 255, 255]).unwrap();
+        session.set_symmetry(true, true, 0.5, 0.5, 0.0, 4);
+        assert!(session.stroke(dab(Phase::Begin, 0.75, 0.50)));
+        assert!(session.stroke(dab(Phase::End, 0.78, 0.50)));
+        assert!(ink_at(&session, 96, 64), "original copy");
+        assert!(ink_at(&session, 64, 96), "90 degree copy");
+        assert!(ink_at(&session, 32, 64), "180 degree copy");
+        assert!(ink_at(&session, 64, 32), "270 degree copy");
+        assert_eq!(session.undo_depth(), 1);
     }
 }

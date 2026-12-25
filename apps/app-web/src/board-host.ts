@@ -53,6 +53,12 @@ import {
 } from "./animation/animation-state";
 import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-shape-edit";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
+import { createSymmetryOverlay, type SymmetryOverlayHandle } from "./canvas/symmetry-overlay";
+import {
+  engineSymmetry,
+  onSymmetryChange,
+  resetSymmetry,
+} from "./canvas/symmetry-state";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import {
   applyToolbarLayout,
@@ -296,6 +302,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const brushCursor = createBrushCursor(stage);
   /** Marching ants + invert/clear chrome. Declared before the viewport so onChange can reach it. */
   let selectionOverlay: SelectionOverlayHandle | null = null;
+  /** Dashed axis and edit handles. Declared before the viewport so scale changes can redraw them. */
+  let symmetryOverlay: SymmetryOverlayHandle | null = null;
+  let stopSymmetryListen: (() => void) | null = null;
 
   // View math is in Rust. This shell only writes the CSS transform. The engine stays 1:1.
   const viewport = createCanvasViewport({
@@ -313,6 +322,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       }
       brushCursor.setScale(state.scale);
       selectionOverlay?.followView();
+      symmetryOverlay?.sync();
     },
   });
 
@@ -2113,6 +2123,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       return Boolean(id && filterHasCenter(id));
     },
     moveFilterCenter: (x, y) => moveFilterCenter(x, y),
+    symmetryBeginDrag: (sample) => symmetryOverlay?.beginDrag(sample, viewport.state().scale) ?? false,
+    symmetryDrag: (sample) => symmetryOverlay?.drag(sample),
+    symmetryEndDrag: () => symmetryOverlay?.endDrag(),
   });
 
   quickShapeEdit = createQuickShapeEdit({
@@ -2133,6 +2146,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
   });
   selectionOverlay.sync();
+
+  resetSymmetry();
+  symmetryOverlay = createSymmetryOverlay({
+    surface,
+    getSize: () => ({ width: canvas.width, height: canvas.height }),
+    getScale: () => viewport.state().scale,
+  });
+  /** Pushes the session axis into the engine and redraws the dashed guides. */
+  const pushSymmetry = (): void => {
+    engine.setSymmetry?.(engineSymmetry());
+    symmetryOverlay?.sync();
+  };
+  stopSymmetryListen = onSymmetryChange(() => pushSymmetry());
+  pushSymmetry();
 
   /** Wheel settles into one draft write instead of a save per tick. */
   let wheelSettle = 0;
@@ -3326,6 +3353,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     canvasPointer?.destroy();
     quickShapeEdit?.destroy();
     selectionOverlay?.destroy();
+    stopSymmetryListen?.();
+    stopSymmetryListen = null;
+    symmetryOverlay?.destroy();
+    symmetryOverlay = null;
+    resetSymmetry();
     unmountDocks();
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("keyup", onKeyUp);

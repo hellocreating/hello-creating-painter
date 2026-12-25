@@ -52,6 +52,7 @@ import {
   core_paper_hex,
   core_set_brush,
   core_set_feel,
+  core_set_symmetry,
   core_set_tolerance,
   core_set_sample_all_layers,
   core_set_selection_mode,
@@ -114,7 +115,19 @@ export type RecordedStroke = {
   seed: number;
   layerId: string;
   samples: RecordedSample[];
+  /** Symmetry that was active when this stroke was painted. Missing on older logs. */
+  symmetry?: {
+    enabled: boolean;
+    mode: "axis" | "radial";
+    cx: number;
+    cy: number;
+    angle: number;
+    count: number;
+  };
 };
+
+/** Session symmetry sent to the paint core. Centre is normalized 0..1. */
+export type SymmetrySettings = NonNullable<RecordedStroke["symmetry"]>;
 
 /** Document history cursor shared with the gallery oplog. */
 export type HistoryState = {
@@ -246,6 +259,15 @@ class CoreBrushEngine implements WebBrushEngine {
   private strokeSeed = 0;
   private strokeLayerId = "";
   private finishedStroke: RecordedStroke | null = null;
+  /** Last symmetry pushed into the session. Reapplied after every open. */
+  private symmetry: SymmetrySettings = {
+    enabled: false,
+    mode: "axis",
+    cx: 0.5,
+    cy: 0.5,
+    angle: 0,
+    count: 6,
+  };
   private layerRecords: object[] = [];
   /** Main-thread fallback: one dab/upload per frame. Remote brush skips this wait. */
   private presentFrame: number | null = null;
@@ -324,6 +346,7 @@ class CoreBrushEngine implements WebBrushEngine {
       this.appliedSampleAllLayers = null;
       this.pushSampleMode();
       this.appliedSelectionMode = "replace";
+      this.pushSymmetry();
       if (!options.deferInitialFrame) this.present();
     }
   }
@@ -348,6 +371,7 @@ class CoreBrushEngine implements WebBrushEngine {
     this.appliedSampleAllLayers = null;
     await this.pushSampleMode(true);
     this.appliedSelectionMode = "replace";
+    await this.pushSymmetry(true);
     if (this.feelApplied) await this.pushFeel(true);
     await this.refreshLayerCache();
     await this.refreshUndoLabel();
@@ -388,6 +412,7 @@ class CoreBrushEngine implements WebBrushEngine {
     this.appliedSampleAllLayers = null;
     this.pushSampleMode();
     this.appliedSelectionMode = "replace";
+    this.pushSymmetry();
     if (this.feelApplied) void this.pushFeel();
     if (!deferInitialFrame) this.present();
   }
@@ -432,6 +457,36 @@ class CoreBrushEngine implements WebBrushEngine {
         startTaper,
         endTaper,
       }).then(() => undefined);
+    return direct ? send() : this.enqueue(send);
+  }
+
+  /**
+   * Stores mirror / radial copies for later strokes and pushes them to the session.
+   * Centre is normalized. A new document starts with symmetry off, so open paths call this again.
+   */
+  setSymmetry(settings: SymmetrySettings): void {
+    this.symmetry = {
+      enabled: settings.enabled === true,
+      mode: settings.mode === "radial" ? "radial" : "axis",
+      cx: Number.isFinite(settings.cx) ? settings.cx : 0.5,
+      cy: Number.isFinite(settings.cy) ? settings.cy : 0.5,
+      angle: Number.isFinite(settings.angle) ? settings.angle : 0,
+      count: Math.min(12, Math.max(2, Math.round(settings.count) || 6)),
+    };
+    void this.pushSymmetry();
+  }
+
+  /**
+   * Sends the current symmetry JSON to the paint session.
+   * `direct` skips the stroke queue during boot.
+   */
+  private pushSymmetry(direct = false): Promise<void> {
+    const json = JSON.stringify(this.symmetry);
+    if (!this.remote) {
+      core_set_symmetry(json);
+      return Promise.resolve();
+    }
+    const send = (): Promise<void> => this.post({ op: "setSymmetry", json }).then(() => undefined);
     return direct ? send() : this.enqueue(send);
   }
 
@@ -2014,6 +2069,7 @@ class CoreBrushEngine implements WebBrushEngine {
       seed: this.strokeSeed,
       layerId: this.strokeLayerId,
       samples: this.openSamples,
+      symmetry: { ...this.symmetry },
     };
     this.openSamples = null;
   }
