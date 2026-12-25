@@ -12,6 +12,7 @@
  */
 
 import { shellScale } from "../shell-scale";
+import { bindNumericKeypad, isNumericKeypadTarget } from "../ui/numeric-keypad";
 import { mountUiSwitch } from "../ui/ui-switch";
 import {
   clampSo,
@@ -189,6 +190,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       num.max = "100";
       num.step = "1";
     }
+    bindNumericKeypad(num);
     row.append(label, range, num);
     return row;
   }
@@ -381,6 +383,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
   function wirePrecise(): void {
     const range = precise?.querySelector<HTMLInputElement>("[data-so-precise-range]");
     const num = precise?.querySelector<HTMLInputElement>("[data-so-precise-num]");
+    if (num) bindNumericKeypad(num);
     range?.addEventListener("pointerdown", () => {
       setDragging(true);
       if (preciseKind && range) showCard(preciseKind, range);
@@ -477,7 +480,13 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       if (pop) pop.hidden = true;
       btn?.setAttribute("aria-expanded", "false");
     }
-    if (preciseKind && precise && !precise.contains(target) && !(target instanceof Element && target.closest(".so-virtual"))) {
+    if (
+      preciseKind &&
+      precise &&
+      !precise.contains(target) &&
+      !isNumericKeypadTarget(target) &&
+      !(target instanceof Element && target.closest(".so-virtual"))
+    ) {
       closePrecise();
     }
   }
