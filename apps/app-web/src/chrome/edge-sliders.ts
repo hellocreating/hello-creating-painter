@@ -12,7 +12,6 @@
  */
 
 import { shellScale } from "../shell-scale";
-import { mountUiSwitch } from "../ui/ui-switch";
 import {
   clampSo,
   readSoSlots,
@@ -323,7 +322,6 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     menu.querySelectorAll<HTMLInputElement>("[data-so-toggle]").forEach((box) => {
       const kind = box.dataset.soToggle === "opacity" ? "opacity" : "size";
       box.checked = slots.includes(kind);
-      mountUiSwitch(box);
     });
     btn?.addEventListener("click", (event) => {
       event.stopPropagation();
