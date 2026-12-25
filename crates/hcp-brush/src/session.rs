@@ -863,7 +863,12 @@ impl Session {
         self.stroke.style = None;
         let erasing = sample.erase || matches!(sample.tool, Tool::Eraser);
         if self.document.writes_mask() {
-            let Some(mask) = self.document.stroke_base_mask_shared().cloned() else {
+            let Some(mask) = self
+                .document
+                .stroke_base_mask_shared()
+                .cloned()
+                .or_else(|| self.document.active_layer_mask_arc())
+            else {
                 return false;
             };
             self.stroke
@@ -877,7 +882,12 @@ impl Session {
         } else {
             let active = self.stroke.active_preset_id.clone();
             self.stroke.bind_grain_for(&active);
-            let Some(pixels) = self.document.stroke_base_pixels_shared().cloned() else {
+            let Some(pixels) = self
+                .document
+                .stroke_base_pixels_shared()
+                .cloned()
+                .or_else(|| self.document.active_layer_pixels_arc())
+            else {
                 return false;
             };
             self.stroke
@@ -902,10 +912,16 @@ impl Session {
     /// the buffer is shared; a fresh layer copy would not be visible here.
     #[cfg(test)]
     pub fn stroke_base_sharing(&self) -> usize {
-        let Some(base) = self.document.stroke_base_pixels_shared() else {
-            return 0;
-        };
-        std::sync::Arc::strong_count(base)
+        if let Some(base) = self.document.stroke_base_pixels_shared() {
+            return std::sync::Arc::strong_count(base);
+        }
+        if self.last.is_some() && self.painting_brush {
+            if let Some(active) = self.document.active_layer_pixels_arc() {
+                // Subtract 1 for the temporary `active` handle we just cloned.
+                return std::sync::Arc::strong_count(&active).saturating_sub(1);
+            }
+        }
+        0
     }
 
     /// Test-only: pending dirty tile count on the open surface.
@@ -1024,12 +1040,12 @@ impl Session {
             && willow_leaf_style(&self.stroke.active_preset_id).is_some()
     }
 
-    /// Starts a brush stroke, in the layer color buffer or in its mask.
+    /// Starts a brush stroke in O(1) via sparse tile CoW, without cloning the full layer.
     fn begin_brush(&mut self, sample: Sample) -> bool {
         if self.willow_leaf_active(&sample) {
             return self.begin_willow(sample);
         }
-        if !self.document.begin_stroke() {
+        if !self.document.begin_stroke_sparse() {
             return false;
         }
         let (width, height) = self.size();
@@ -1043,7 +1059,7 @@ impl Session {
         if self.document.writes_mask() {
             // Mask strokes ride the same dab pipeline as color strokes, so a
             // soft brush yields a soft mask edge instead of a hard disk.
-            let Some(mask) = self.document.stroke_base_mask_shared().cloned() else {
+            let Some(mask) = self.document.active_layer_mask_arc() else {
                 self.document.cancel_stroke();
                 return false;
             };
@@ -1057,7 +1073,7 @@ impl Session {
         } else {
             let active = self.stroke.active_preset_id.clone();
             self.stroke.bind_grain_for(&active);
-            let Some(pixels) = self.document.stroke_base_pixels_shared().cloned() else {
+            let Some(pixels) = self.document.active_layer_pixels_arc() else {
                 self.document.cancel_stroke();
                 return false;
             };
@@ -1465,10 +1481,22 @@ impl Session {
         }
     }
 
-    /// Writes dirty tiles into the open layer (or mask) and reports rectangles.
+    /// Writes dirty tiles into the open layer (or mask) in-place after lazily
+    /// backing up only the touched 64×64 tiles, then reports rectangles.
     fn flush_surface(&mut self) {
+        let pending_rects = self.stroke.surface.peek_dirty_rects();
+        if pending_rects.is_empty() {
+            return;
+        }
+        // Release the tile surface's Arc handle so `Arc::make_mut` mutates the
+        // active layer buffer in-place with zero full-canvas allocation.
+        self.stroke.surface.detach_base();
         let rects: Vec<DirtyRect> = match self.stroke.surface.target() {
             crate::surface::SurfaceTarget::Color => {
+                for rect in &pending_rects {
+                    self.document
+                        .backup_color_rect(rect.x, rect.y, rect.width, rect.height);
+                }
                 let mut painted = Vec::new();
                 self.document.paint_unclipped(|pixels, w, _h| {
                     painted = self.stroke.surface.flush_color_into(pixels, w);
@@ -1478,9 +1506,16 @@ impl Session {
                     self.document
                         .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
                 }
+                if let Some(pixels) = self.document.active_layer_pixels_arc() {
+                    self.stroke.surface.reattach_base(pixels);
+                }
                 painted
             }
             crate::surface::SurfaceTarget::Mask => {
+                for rect in &pending_rects {
+                    self.document
+                        .backup_mask_rect(rect.x, rect.y, rect.width, rect.height);
+                }
                 let mut painted = Vec::new();
                 self.document.paint_mask_unclipped(|mask, w, _h| {
                     painted = self.stroke.surface.flush_mask_into(mask, w);
@@ -1489,9 +1524,16 @@ impl Session {
                     self.document
                         .clip_open_mask(Some((rect.x, rect.y, rect.width, rect.height)));
                 }
+                if let Some(mask) = self.document.active_layer_mask_arc() {
+                    self.stroke.surface.reattach_base(mask);
+                }
                 painted
             }
             crate::surface::SurfaceTarget::Erase => {
+                for rect in &pending_rects {
+                    self.document
+                        .backup_color_rect(rect.x, rect.y, rect.width, rect.height);
+                }
                 let mut painted = Vec::new();
                 self.document.paint_unclipped(|pixels, w, _h| {
                     painted = self.stroke.surface.flush_erase_into(pixels, w);

@@ -168,6 +168,13 @@ export type WorkerResponse =
  */
 function presentDirty(includeSelection = false): { rects: number[]; pixels: Uint8Array; selection?: string } {
   const rects = Array.from(core_dirty_rects());
+  if (rects.length === 4) {
+    // Fast path for the common single dirty band: transfer directly without a second copy.
+    const pixels = new Uint8Array(core_frame_rect(rects[0]!, rects[1]!, rects[2]!, rects[3]!));
+    return includeSelection
+      ? { rects, pixels, selection: core_selection_info() }
+      : { rects, pixels };
+  }
   const parts: Uint8Array[] = [];
   let total = 0;
   for (let i = 0; i + 3 < rects.length; i += 4) {
@@ -321,10 +328,25 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       case "strokeBatch": {
         const painted = core_stroke_batch(msg.phases, msg.coords, msg.colors, msg.tools, msg.flags);
         const presented = presentDirty(false);
+        let ended = false;
+        for (let i = 0; i < msg.phases.length; i += 1) {
+          if (msg.phases[i] === 2) {
+            ended = true;
+            break;
+          }
+        }
+        const result = ended
+          ? {
+              painted,
+              ...presented,
+              undoLabel: core_undo_label(),
+              historyState: core_history_state(),
+            }
+          : { painted, ...presented };
         return {
           id: msg.id,
           ok: true,
-          result: { painted, ...presented },
+          result,
           transfer: [ownedBuffer(presented.pixels)],
         };
       }

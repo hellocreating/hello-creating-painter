@@ -17,6 +17,7 @@ import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
 import { sizeToT, tToSize } from "../chrome/so-bars";
 import type { CanvasViewportHandle } from "./viewport";
+import type { WetOverlayHandle } from "./wet-overlay";
 
 /** Strokes that should fade chrome they are about to draw through. */
 const PAINT_DODGE_TOOLS = new Set<BrushTool>([
@@ -114,6 +115,8 @@ export type CanvasPointerDeps = {
   onQuickShapePending?(): void;
   /** True while the edit handles own the canvas pointer. */
   quickShapeEditing?(): boolean;
+  /** Optional disposable zero-latency wet ink overlay aligned over `canvas`. */
+  wetOverlay?: WetOverlayHandle | null;
   /** Commits a shape that is waiting after pen-up. */
   commitQuickShape?(): void;
 };
@@ -356,8 +359,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   /** Feeds every coalesced sample into the open stroke, in order. */
   function drawSamples(samples: PointerSample[]): void {
     if (samples.length === 0) return;
-    engine.beginStroke(samples[0]);
-    for (let i = 1; i < samples.length; i += 1) engine.addSample(samples[i]);
+    const params = engine.getParams();
+    deps.wetOverlay?.begin(samples[0]!, params);
+    engine.beginStroke(samples[0]!);
+    for (let i = 1; i < samples.length; i += 1) {
+      deps.wetOverlay?.move(samples[i]!, params);
+      engine.addSample(samples[i]!);
+    }
     quickMoved = samples.length > 1;
     quickLastSample = samples[samples.length - 1] ?? null;
   }
@@ -748,6 +756,49 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     endSizeDrag(true);
   }
 
+  /** True when a pointer event carries real stylus pressure (off the 0.5 center value). */
+  function isActivePressurePen(event: PointerEvent): boolean {
+    if (event.pointerType !== "pen") return false;
+    const p = event.pressure;
+    return Number.isFinite(p) && p > 0 && Math.abs(p - 0.5) > 0.002;
+  }
+
+  /**
+   * Commits any unfinished `armed` or active stroke before a rapid next `pointerdown`
+   * so overlapping tablet events never silently overwrite and drop short strokes.
+   */
+  function flushPendingStrokeBeforeDown(): void {
+    if (armed) {
+      const press = armed;
+      window.clearTimeout(press.timer);
+      armed = null;
+      if (press.picking) {
+        engine.setParams({ tool: press.tool });
+      } else if (press.samples.length > 0) {
+        const samples = press.samples;
+        const last = samples[samples.length - 1]!;
+        drawing = true;
+        if (samples.length > 1) drawSamples(samples);
+        else engine.beginStroke(last);
+        engine.endStroke(last);
+        drawing = false;
+        deps.commitEdit();
+      }
+    }
+    if (activePointerId != null && drawing) {
+      if (quickHoldTimer) {
+        window.clearTimeout(quickHoldTimer);
+        quickHoldTimer = 0;
+      }
+      engine.endStroke(quickLastSample ?? undefined);
+      resetSeenSamples();
+      resetQuickShape();
+      activePointerId = null;
+      drawing = false;
+      deps.commitEdit();
+    }
+  }
+
   /** Drops a pending long-press without sampling or painting. */
   function clearArmed(): void {
     if (!armed) return;
@@ -844,10 +895,15 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     // Tablets (esp. iPadOS) cancel the pointer for scroll/zoom unless the down
     // is marked handled — touch-action alone is not always enough with capture.
     event.preventDefault();
+    flushPendingStrokeBeforeDown();
     capturePointer(event.currentTarget, event.pointerId);
     const tool = engine.getParams().tool;
     resetQuickShape();
-    if (LONG_PRESS_PICK_TOOLS.has(tool) && feelSettings.longPressEyedropper) {
+    const allowLongPress =
+      LONG_PRESS_PICK_TOOLS.has(tool) &&
+      feelSettings.longPressEyedropper &&
+      (feelSettings.penLongPressEyedropper || !isActivePressurePen(event));
+    if (allowLongPress) {
       // Delay the stroke so a still hold can sample colour instead of dotting.
       const sample = downSample;
       const pointerId = event.pointerId;
@@ -879,6 +935,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       engine.setSelectionMode?.(effectiveSelectionMode(event));
     }
     if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
+    deps.wetOverlay?.begin(downSample, engine.getParams());
     engine.beginStroke(downSample);
     trackPaintDodge(event);
   }
@@ -942,7 +999,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const tip = coalesced[coalesced.length - 1] ?? event;
       const moved = Math.hypot(tip.clientX - armed.x, tip.clientY - armed.y);
       const slop = event.pointerType === "pen" ? HOLD_PICK_SLOP_PEN : HOLD_PICK_SLOP;
-      if (moved < slop) {
+      const penPressureActive =
+        !feelSettings.penLongPressEyedropper && isActivePressurePen(tip);
+      if (moved < slop && !penPressureActive) {
         // Keep the samples that a later hold or a short tap should use.
         armed.samples.push(...incoming);
         return;
@@ -998,7 +1057,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       trackPaintDodge(event);
       return;
     }
-    for (const sample of freshSamples(samplesFromEvent(event))) engine.addSample(sample);
+    const activeParams = engine.getParams();
+    for (const sample of freshSamples(samplesFromEvent(event))) {
+      deps.wetOverlay?.move(sample, activeParams);
+      engine.addSample(sample);
+    }
     quickMoved = true;
     quickLastSample = sampleFromEvent(event);
     quickClientX = event.clientX;
@@ -1153,6 +1216,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       clearPaintDodge();
       return;
     }
+    deps.wetOverlay?.end();
     engine.endStroke(upSample);
     resetSeenSamples();
     resetQuickShape();
@@ -1221,7 +1285,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         zoomDrag = null;
         clearZoomMarquee();
       }
-      if (activePointerId != null) engine.cancelStroke();
+      if (activePointerId != null) {
+        deps.wetOverlay?.clear();
+        engine.cancelStroke();
+      }
       resetSeenSamples();
       activePointerId = null;
       drawing = false;

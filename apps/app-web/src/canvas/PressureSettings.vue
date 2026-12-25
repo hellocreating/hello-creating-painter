@@ -463,6 +463,18 @@ onBeforeUnmount(() => {
         />
       </div>
 
+      <div v-if="feel.longPressEyedropper" class="pressure-row feel-toggle-row">
+        <div class="feel-toggle-copy">
+          <span class="pressure-label">允许使用压感笔来长按取色</span>
+          <span class="feel-slider-note">关闭时压感笔落笔零死区；手指（压感保持中心值）仍可长按取色</span>
+        </div>
+        <UiSwitch
+          :model-value="feel.penLongPressEyedropper"
+          label="允许使用压感笔来长按取色开关"
+          @update:model-value="(value) => (feel.penLongPressEyedropper = value)"
+        />
+      </div>
+
       <div class="pressure-row feel-toggle-row">
         <div class="feel-toggle-copy">
           <span class="pressure-label">停笔成型</span>

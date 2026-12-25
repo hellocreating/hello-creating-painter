@@ -89,7 +89,7 @@ import { animationPlaybackBlocksPaint } from "../animation/animation-state";
 import type { TileFetchResult, TileViewportHandle } from "../canvas/tile-viewport";
 
 /** Move samples one batch can carry before it flushes mid-frame. */
-const MOVE_CAPACITY = 256;
+const MOVE_CAPACITY = 1024;
 
 /** Engine-private stroke entry that carries the `HCPD` undo blob. */
 type CoreHistoryStroke = { kind: "core-history-v1"; data: string };
@@ -201,7 +201,13 @@ export async function createCoreBrushEngine(options: WebBrushEngineOptions): Pro
 
 type LayerAnswer = { ok: boolean; active: string; layers: LayerRow[] };
 
-type Presented = { rects?: number[]; pixels?: Uint8Array; selection?: string };
+type Presented = {
+  rects?: number[];
+  pixels?: Uint8Array;
+  selection?: string;
+  undoLabel?: string;
+  historyState?: string;
+};
 
 class CoreBrushEngine implements WebBrushEngine {
   readonly id = "core";
@@ -230,6 +236,10 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Onion preview must use a full composite, not tile uploads. */
   private onionPreview = false;
   private undoLabel = "";
+  /** Latest historyState piggybacked on a `strokeBatch` containing `Phase::End`. */
+  private cachedHistoryRaw: string | null = null;
+  /** Optional listener invoked immediately after authoritative brush pixels blit. */
+  private onBrushBlit: (() => void) | null = null;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -378,8 +388,14 @@ class CoreBrushEngine implements WebBrushEngine {
     return core_paper_alpha();
   }
 
+  /** Registers a callback invoked right after authoritative brush pixels blit to canvas. */
+  setBrushBlitListener(handler: (() => void) | null): void {
+    this.onBrushBlit = handler;
+  }
+
   /** Remembers the worker undo name so the toolbar does not read the empty main Session. */
   private async refreshUndoLabel(): Promise<void> {
+    this.cachedHistoryRaw = null;
     this.undoLabel = String((await this.post({ op: "undoLabel" })) ?? "");
   }
 
@@ -723,6 +739,21 @@ class CoreBrushEngine implements WebBrushEngine {
     this.lastStrokePressure = brushPressure(sample, false, 0.5);
     this.brushFrom = null;
     this.beginRecord(sample);
+    if (this.remote && this.usingBrush) {
+      this.cachedHistoryRaw = null;
+      this.queueBrushSample(0, sample, this.lastStrokePressure, 5.001);
+      this.painting = true;
+      this.brushFrom = {
+        x: sample.x * this.width,
+        y: sample.y * this.height,
+        pressure: this.lastStrokePressure,
+        tiltX: tiltUnit(sample.tiltX),
+        tiltY: tiltUnit(sample.tiltY),
+        time: this.lastMs,
+      };
+      this.kickRemoteBrushBatch();
+      return;
+    }
     this.painting = this.send(0, sample);
     if (this.painting && this.usingBrush) {
       this.brushFrom = {
@@ -812,21 +843,28 @@ class CoreBrushEngine implements WebBrushEngine {
     const last = sample ?? { x: 0, y: 0 };
     if (this.painting) {
       if (this.usingBrush) {
-        this.flushBrushMoves();
         const now = last.time ?? performance.now();
         const fromTime = this.brushFrom?.time ?? this.lastMs;
         const endDt = Math.max(0.001, Math.min(0.05, (now - fromTime) / 1000));
         const endPressure = brushPressure(last, true, this.lastStrokePressure);
-        this.sendCore(
-          2,
-          last.x,
-          last.y,
-          endPressure,
-          tiltUnit(last.tiltX),
-          tiltUnit(last.tiltY),
-          endDt,
-        );
-        this.flushPresent();
+        if (this.remote) {
+          // Pack Phase::End into the same batch lane so rapid strokes coalesce
+          // without per-stroke round-trip waterfalls or separate undoLabel RPCs.
+          this.queueBrushSample(2, last, endPressure, endDt);
+          this.kickRemoteBrushBatch();
+        } else {
+          this.flushBrushMoves();
+          this.sendCore(
+            2,
+            last.x,
+            last.y,
+            endPressure,
+            tiltUnit(last.tiltX),
+            tiltUnit(last.tiltY),
+            endDt,
+          );
+          this.flushPresent();
+        }
       } else {
         // Drop any stale un-sent shape preview; Phase::End repaints the exact final endpoint.
         this.pendingShapeMove = null;
@@ -991,6 +1029,11 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Reads the document revision cursor from the session that owns the undo stack. */
   async historyState(): Promise<HistoryState> {
+    if (this.remote && this.cachedHistoryRaw !== null) {
+      const raw = this.cachedHistoryRaw;
+      this.cachedHistoryRaw = null;
+      return parseHistoryState(raw);
+    }
     const raw = this.remote
       ? String((await this.post({ op: "historyState" })) ?? "")
       : core_history_state();
@@ -2068,6 +2111,31 @@ class CoreBrushEngine implements WebBrushEngine {
           };
   }
 
+  /** Appends one `Begin`/`Move`/`End` sample into the shared typed-array batch lanes. */
+  private queueBrushSample(phase: number, sample: PointerSample, pressure: number, dtime: number): void {
+    if (this.moveCount >= MOVE_CAPACITY) this.flushBrushMoves();
+    const i = this.moveCount;
+    const o = i * 7;
+    this.moveCoords[o] = sample.x;
+    this.moveCoords[o + 1] = sample.y;
+    this.moveCoords[o + 2] = pressure;
+    this.moveCoords[o + 3] = this.params.size;
+    this.moveCoords[o + 4] = dtime;
+    this.moveCoords[o + 5] = tiltUnit(sample.tiltX);
+    this.moveCoords[o + 6] = tiltUnit(sample.tiltY);
+    this.movePhases[i] = phase;
+    const [red, green, blue, alpha] = this.rgba();
+    this.moveColors[i * 4] = red;
+    this.moveColors[i * 4 + 1] = green;
+    this.moveColors[i * 4 + 2] = blue;
+    this.moveColors[i * 4 + 3] = alpha;
+    this.moveTools[i] = toolCode(this.params.tool);
+    const erase = this.params.tool === "eraser";
+    this.moveFlags[i] = (erase ? 1 : 0) | (this.params.filled ? 2 : 0);
+    this.moveCount = i + 1;
+    this.lastQueued = phase === 1 ? { x: sample.x, y: sample.y, time: sample.time ?? performance.now() } : null;
+  }
+
   /**
    * Appends one move sample to the batch lanes.
    *
@@ -2081,29 +2149,10 @@ class CoreBrushEngine implements WebBrushEngine {
     if (this.lastQueued && this.lastQueued.x === sample.x && this.lastQueued.y === sample.y) {
       return;
     }
-    if (this.moveCount >= MOVE_CAPACITY) this.flushBrushMoves();
-    const i = this.moveCount;
-    const o = i * 7;
     const pressure = brushPressure(sample, false, this.lastStrokePressure);
     this.lastStrokePressure = pressure;
-    this.moveCoords[o] = sample.x;
-    this.moveCoords[o + 1] = sample.y;
-    this.moveCoords[o + 2] = pressure;
-    this.moveCoords[o + 3] = this.params.size;
-    this.moveCoords[o + 4] = Math.max(0, (now - from) / 1000) || 0.0001;
-    this.moveCoords[o + 5] = tiltUnit(sample.tiltX);
-    this.moveCoords[o + 6] = tiltUnit(sample.tiltY);
-    this.movePhases[i] = 1;
-    const [red, green, blue, alpha] = this.rgba();
-    this.moveColors[i * 4] = red;
-    this.moveColors[i * 4 + 1] = green;
-    this.moveColors[i * 4 + 2] = blue;
-    this.moveColors[i * 4 + 3] = alpha;
-    this.moveTools[i] = toolCode(this.params.tool);
-    const erase = this.params.tool === "eraser";
-    this.moveFlags[i] = (erase ? 1 : 0) | (this.params.filled ? 2 : 0);
-    this.moveCount = i + 1;
-    this.lastQueued = { x: sample.x, y: sample.y, time: now };
+    const dtime = Math.max(0, (now - from) / 1000) || 0.0001;
+    this.queueBrushSample(1, sample, pressure, dtime);
     this.lastMs = now;
     this.brushFrom = {
       x: sample.x * this.width,
@@ -2140,15 +2189,25 @@ class CoreBrushEngine implements WebBrushEngine {
       this.brushBatchBusy = true;
       void this.enqueue(async () => {
         try {
-          const presented = (await this.post({
-            op: "strokeBatch",
-            phases,
-            coords,
-            colors,
-            tools,
-            flags,
-          })) as Presented;
+          const presented = (await this.post(
+            {
+              op: "strokeBatch",
+              phases,
+              coords,
+              colors,
+              tools,
+              flags,
+            },
+            [phases.buffer, coords.buffer, colors.buffer, tools.buffer, flags.buffer],
+          )) as Presented;
+          if (typeof presented.undoLabel === "string") {
+            this.undoLabel = presented.undoLabel;
+          }
+          if (typeof presented.historyState === "string") {
+            this.cachedHistoryRaw = presented.historyState;
+          }
           this.queueBlit(presented);
+          this.onBrushBlit?.();
         } finally {
           this.brushBatchBusy = false;
           this.kickRemoteBrushBatch();
