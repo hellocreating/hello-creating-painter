@@ -42,6 +42,13 @@ npm run build && npm run smoke:boot   # 生产包启动冒烟（无「启动失�
 
 PR / `main` 上会跑 [Quality](.github/workflows/quality.yml)。在 `mount*` 等长生命周期初始化里，把会被早路径用到的 `let`/`const` 写在函数体靠前位置，避免真机上的 TDZ。Agent 约定见 `.cursor/rules/hcp-web-quality.mdc`。
 
+## 社区
+
+- **QQ 群**：`1124572641`
+- **Bilibili**：https://space.bilibili.com/649928479
+- **Discord**：https://discord.gg/zV5DrbAV7 （尚未搭好，筹备中）
+- **GitHub**：https://github.com/hellocreating/hello-creating-painter
+
 ## 贡献
 
 欢迎开 PR。**在提交里加上 `Signed-off-by`（`git commit -s`）表示两件事：同意 [`DCO`](DCO)，并且接受 [`RELICENSE.md`](RELICENSE.md) 中的换证授权。** 只需要这一行。换证授权不转让版权。细则见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。从 `main` 拉 `feature/…`，经 PR 合入。
