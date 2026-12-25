@@ -46,15 +46,15 @@ const DEFAULT_FEEL: FeelSettingsState = {
   endTaper: 25,
   longPressEyedropper: true,
   quickShape: true,
-  quickShapeHoldMs: 650,
+  quickShapeHoldMs: 3000,
   angleSnap: true,
 };
 
-/** Keeps the hold delay inside 100–1500ms so old saves stay usable. */
+/** Keeps the hold delay inside 100–5000ms (default 3000ms, 画世界 Pro style). */
 function clampHoldMs(value: unknown, fallback: number): number {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
-  return Math.min(1500, Math.max(100, Math.round(n)));
+  return Math.min(5000, Math.max(100, Math.round(n)));
 }
 
 /** Clamps a slider percentage into `0..=100`. */

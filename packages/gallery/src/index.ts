@@ -33,7 +33,12 @@ export type {
   AbccanPackageV0,
   AbccanPackageV1,
 } from "./format";
-export { GalleryLibrary, type DocumentOpenState, type HcpcanHistoryLine } from "./library";
+export {
+  GalleryLibrary,
+  type DocumentOpenState,
+  type HcpcanHistoryLine,
+  type UndoChunkMeta,
+} from "./library";
 export {
   DEFAULT_FOLDER_ID,
   LIBRARY_INDEX_VERSION,
