@@ -9,6 +9,8 @@
 //! older cold steps) shrinks a typical stroke's undo footprint from megabytes
 //! down to a few hundred bytes or kilobytes.
 
+use std::collections::HashMap;
+
 use crate::document::PixelRect;
 
 /// Edge length of one sparse undo tile in pixels (matches `HCPD` v4+ layer tiles).
@@ -131,6 +133,58 @@ impl SparseRgbaPatch {
         }
     }
 
+    /// Captures changed tiles directly from sparse per-tile pre-stroke backups (`O(touched tiles)`).
+    pub(crate) fn capture_from_backups(
+        now: &[u8],
+        backups: &HashMap<(u32, u32), Vec<u8>>,
+        doc_w: u32,
+        doc_h: u32,
+    ) -> Option<Self> {
+        let expected = (doc_w as usize) * (doc_h as usize) * 4;
+        if doc_w == 0 || doc_h == 0 || now.len() != expected || backups.is_empty() {
+            return None;
+        }
+        let tiles_x = doc_w.div_ceil(UNDO_TILE);
+        let mut keys: Vec<(u32, u32)> = backups.keys().copied().collect();
+        keys.sort_unstable_by_key(|&(tx, ty)| ty * tiles_x + tx);
+        let mut tiles = Vec::new();
+        for (tx, ty) in keys {
+            let Some(prev_tile) = backups.get(&(tx, ty)) else {
+                continue;
+            };
+            let x0 = (tx * UNDO_TILE) as usize;
+            let y0 = (ty * UNDO_TILE) as usize;
+            if x0 >= doc_w as usize || y0 >= doc_h as usize {
+                continue;
+            }
+            let tw = ((doc_w as usize) - x0).min(UNDO_TILE as usize);
+            let th = ((doc_h as usize) - y0).min(UNDO_TILE as usize);
+            if prev_tile.len() != tw * th * 4 {
+                continue;
+            }
+            let row_bytes = tw * 4;
+            let mut differs = false;
+            for row in 0..th {
+                let start = ((y0 + row) * (doc_w as usize) + x0) * 4;
+                let tile_start = row * row_bytes;
+                if now[start..start + row_bytes] != prev_tile[tile_start..tile_start + row_bytes] {
+                    differs = true;
+                    break;
+                }
+            }
+            if !differs {
+                continue;
+            }
+            let entry = classify_rgba_tile(prev_tile, tw, 0, 0, tw, th);
+            tiles.push((ty * tiles_x + tx, entry));
+        }
+        if tiles.is_empty() {
+            None
+        } else {
+            Some(Self { tiles })
+        }
+    }
+
     /// Swaps every recorded tile with `layer_pixels` in place (used for both undo and redo).
     pub(crate) fn swap_with_layer(&mut self, layer_pixels: &mut [u8], doc_w: u32, doc_h: u32) {
         let expected = (doc_w as usize) * (doc_h as usize) * 4;
@@ -213,6 +267,57 @@ impl SparseA8Patch {
                 let entry = classify_a8_tile(prev, doc_w as usize, x0, y0, tw, th);
                 tiles.push((ty * tiles_x + tx, entry));
             }
+        }
+        if tiles.is_empty() {
+            None
+        } else {
+            Some(Self { tiles })
+        }
+    }
+
+    /// Captures changed mask tiles directly from sparse per-tile pre-stroke backups.
+    pub(crate) fn capture_from_backups(
+        now: &[u8],
+        backups: &HashMap<(u32, u32), Vec<u8>>,
+        doc_w: u32,
+        doc_h: u32,
+    ) -> Option<Self> {
+        let expected = (doc_w as usize) * (doc_h as usize);
+        if doc_w == 0 || doc_h == 0 || now.len() != expected || backups.is_empty() {
+            return None;
+        }
+        let tiles_x = doc_w.div_ceil(UNDO_TILE);
+        let mut keys: Vec<(u32, u32)> = backups.keys().copied().collect();
+        keys.sort_unstable_by_key(|&(tx, ty)| ty * tiles_x + tx);
+        let mut tiles = Vec::new();
+        for (tx, ty) in keys {
+            let Some(prev_tile) = backups.get(&(tx, ty)) else {
+                continue;
+            };
+            let x0 = (tx * UNDO_TILE) as usize;
+            let y0 = (ty * UNDO_TILE) as usize;
+            if x0 >= doc_w as usize || y0 >= doc_h as usize {
+                continue;
+            }
+            let tw = ((doc_w as usize) - x0).min(UNDO_TILE as usize);
+            let th = ((doc_h as usize) - y0).min(UNDO_TILE as usize);
+            if prev_tile.len() != tw * th {
+                continue;
+            }
+            let mut differs = false;
+            for row in 0..th {
+                let start = (y0 + row) * (doc_w as usize) + x0;
+                let tile_start = row * tw;
+                if now[start..start + tw] != prev_tile[tile_start..tile_start + tw] {
+                    differs = true;
+                    break;
+                }
+            }
+            if !differs {
+                continue;
+            }
+            let entry = classify_a8_tile(prev_tile, tw, 0, 0, tw, th);
+            tiles.push((ty * tiles_x + tx, entry));
         }
         if tiles.is_empty() {
             None

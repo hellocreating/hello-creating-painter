@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 插件 API 设计（草案 v0.1）
 
-> **状态：** 设计草案，尚未实现。目标阶段 **P5（Pyawa 插件宿主）**。
+> **状态：** 设计草案，尚未实现。目标阶段 **P5（Lua 插件宿主）**。
 > **上位文档：** [`docs/开发方针.md`](../开发方针.md) §8（插件体系）与 §12（D4 / D12）。本文只细化插件 API，不改变已冻结项。
 > **读者：** 核心开发者、壳开发者、插件示例作者、未来的 API 评审人。
 > **原则：** 本文用「必须 / 应该 / 可以」区分约束强度；标「建议」或「待定」的内容表示仍需拍板，不应据此写实现。
@@ -40,25 +40,25 @@ SPDX-License-Identifier: MPL-2.0
 
 ## 0. 一页结论
 
-1. **插件 API 不是笔刷引擎 API。** `hcp-brush-api` / `packages/brush-api` 是宿主与笔刷实现之间的接口；本文定义的是 **Pyawa 插件**与 HCP 核心之间的公开接口。两者不能混为一谈，也不能让插件直接继承 `BrushEngine`。
+1. **插件 API 不是笔刷引擎 API。** `hcp-brush-api` / `packages/brush-api` 是宿主与笔刷实现之间的接口；本文定义的是 **Lua 插件**与 HCP 核心之间的公开接口。两者不能混为一谈，也不能让插件直接继承 `BrushEngine`。
 2. **一个宿主，三端一致。** `hcp-plugin-host` 编进同一 Rust 核心；桌面/移动走原生，Web 走 WASM。插件包、清单、扩展点 ID、权限声明、Python API 全部一致；**不提供 JS 插件运行时**（D12）。
 3. **插件只发命令，不直接改像素。** 文档状态由核心拥有；插件的每次写入都是一条可撤销命令，事务边界由宿主提供。v0 不向 Python 暴露原始像素缓冲区。
 4. **能力默认关闭。** 清单声明权限，用户在安装时授权；文件、网络、图库、剪贴板、嵌入外部程序都必须在调用时经过宿主能力代理。没有「注册即授权」的旁路。
 5. **UI 是声明式的。** 插件返回控件树，壳负责渲染；插件不能注入 HTML/CSS/JS，也不能直接操作 DOM 或原生控件。
 6. **扩展点是通用小接口，先少后多。** v0 开放：命令、面板、工具（受限）、导入/导出、笔刷预设。不设「协作 / 批处理」等产品特化扩展点；大功能由社区用小接口组装。替换笔刷引擎不属于脚本插件。
-7. **API 有版本、有预算、有故障隔离。** 回调有软/硬时间预算；超时按 Pyawa 的中断语义处理；插件崩溃不得带崩宿主。
+7. **API 有版本、有预算、有故障隔离。** 回调有软/硬时间预算；超时按 Lua 宿主的中断/指令计数钩子处理；插件崩溃不得带崩宿主。
 
 ### 0.1 本文新增的提案（需拍板）
 
 | # | 提案 | 影响 |
 |---|------|------|
 | A1 | 插件包格式为 zip，后缀建议 `.hcp-plugin`；开发期可直接加载目录 | 分发、安装 UI、签名 |
-| A2 | v0 只提供 `hcp.net.fetch`（HTTP/HTTPS + 域名白名单），**不注册 Pyawa 原始 `net` 域** | 安全边界 |
+| A2 | v0 只提供 `hcp.net.fetch`（HTTP/HTTPS + 域名白名单），**不注册原始网络 socket 能力** | 安全边界 |
 | A3 | v0 工具插件只能通过宿主笔刷/矢量图元作画，**不能读像素** | 性能与安全 |
 | A4 | 面板 UI 使用 HCP 自有的声明式控件树，不使用 HTML | 三端一致、XSS |
 | A5 | 插件文档数据统一放在 `.hcpcan` 的 `plugin_data[plugin_id]` 中（manifest 或独立成员），宿主原样保留 | 往返兼容 |
 | A6 | 长时间任务统一用 `hcp.tasks.map()` 的宿主驱动模型，插件不拥有线程/事件循环 | 响应性与取消 |
-| A7 | 笔刷引擎替换**不属于** Pyawa 插件 API；未来如需，走受信任的原生/WASM 模块通道 | 与方针 §5 的边界 |
+| A7 | 笔刷引擎替换**不属于** Lua 插件 API；未来如需，走受信任的原生/WASM 模块通道 | 与方针 §5 的边界 |
 
 ---
 
@@ -78,9 +78,9 @@ SPDX-License-Identifier: MPL-2.0
 
 ### 1.2 非目标（v0 明确不做）
 
-- 不做任意原生代码/动态库加载。插件是 Pyawa 脚本，不是 `cdylib`。
+- 不做任意原生代码/动态库加载。插件是 Lua 脚本，不是 `cdylib`。
 - 不做 JS/TS 插件，也不向页面暴露 `window.hcp`。Web 只是同一 WASM 宿主的壳。
-- **P5 不嵌入 Lua**；清单 v0 只实现 Pyawa。预留 `runtime: lua`，加第二语言须共用本文扩展点与权限（大纲阶段 G）。
+- **P5 仅嵌入 Lua**；清单 v0 只实现 `runtime: lua`。未来如需加第二语言须共用本文扩展点与权限（大纲阶段 G）。
 - 不做任意 HTML/CSS/iframe、DOM 访问、原生窗口句柄。
 - 不默认开放文件系统、网络、进程、终端、剪贴板。
 - **不特化垂直产品功能**：不为联机、批处理等单开专用扩展点或 `hcp-collab-*` 一类业务 crate。这类能力若社区要做，用文档命令、事件、网络、面板等小接口组装。
@@ -107,7 +107,7 @@ SPDX-License-Identifier: MPL-2.0
 
 ### 2.1 为什么不直接暴露 Rust 对象
 
-Pyawa 的边界规则要求「跨 ABI 只传裸数据与不透明句柄」，Python 层不应看到宿主指针。因此：
+沙箱边界要求「跨宿主只传裸数据与不透明句柄」，Lua 层不应看到宿主指针。因此：
 
 - `Document` / `Layer` / `Frame` 在 Python 里是**代理对象**，内部只有一个 `int` 句柄 + 代际号（generation）。
 - 所有操作回到宿主校验：对象是否存在、是否属于当前插件实例、文档是否已关闭、权限是否仍授予。
@@ -124,7 +124,7 @@ Pyawa 的边界规则要求「跨 ABI 只传裸数据与不透明句柄」，Pyt
 │ 插件包 .hcp-plugin                            │
 │  plugin.json + main.py + 资源 + i18n          │
 └──────────────────────┬───────────────────────┘
-                       │  Pyawa 实例（沙箱、每插件一个）
+                       │  Lua 实例（沙箱、每插件一个）
 ┌──────────────────────▼───────────────────────┐
 │ hcp-plugin-host（在 Rust 核心里，Web=WASM）   │
 │  · 清单校验 / 生命周期                        │
@@ -145,7 +145,7 @@ Pyawa 的边界规则要求「跨 ABI 只传裸数据与不透明句柄」，Pyt
 
 | 层 | 负责 | 禁止 |
 |----|------|------|
-| 插件（Pyawa） | 业务逻辑、面板内容、命令、格式适配、笔刷预设数据 | 直接改像素、直接写文件、注入 UI、创建线程/进程 |
+| 插件（Lua） | 业务逻辑、面板内容、命令、格式适配、笔刷预设数据 | 直接改像素、直接写文件、注入 UI、创建线程/进程 |
 | `hcp-plugin-host` | 加载、授权、注册表、调度、预算、隔离、审计 | 依赖某个壳的 UI 框架；把权限判断下放给壳 |
 | 核心域（document/brush/gallery/file/animation） | 文档与像素权威、命令执行、撤销、格式读写 | 依赖插件具体实现；把插件私有状态写进核心模型 |
 | 壳（Web/桌面/移动） | 渲染声明式 UI、系统对话框、文件选择器、通知 | 自己判断插件权限；自己实现一套插件 API |
@@ -157,26 +157,26 @@ Pyawa 的边界规则要求「跨 ABI 只传裸数据与不透明句柄」，Pyt
 | 名称 | 消费者 | 机制 | 状态 |
 |------|--------|------|------|
 | **笔刷引擎契约** | 笔刷实现者（core / stub） | TS `BrushEngine` / Rust `BrushEngine` trait，由宿主工厂创建 | 已有；属于内部/集成边界 |
-| **插件 API** | Pyawa 插件作者 | `hcp.*` 宿主函数 + 扩展点注册 + 权限代理 | 本文；P5 实现 |
+| **插件 API** | Lua 插件作者 | `hcp.*` 宿主函数 + 扩展点注册 + 权限代理 | 本文；P5 实现 |
 
 **硬规则：** 插件不能实现 `BrushEngine`，也不能拿到引擎实例。插件想扩展笔刷，v0 只允许**数据型笔刷预设**（`.abcbru`）；真正的引擎替换走未来的受信任模块通道（A7）。
 
-### 3.3 Pyawa 嵌入要点
+### 3.3 Lua 嵌入要点
 
-HCP 宿主按 Pyawa 的参考宿主约定工作，不另造解释器：
+HCP 宿主使用沙箱化的 Lua 解释器（禁用 `io` / `os` / `debug` 等危险标准库），不另造解释器：
 
 | 事项 | HCP 做法 |
 |------|----------|
 | 创建/销毁 | 填 `pa_host`（ABI 版本/能力）→ `pa_create`；插件停用/超时后 `pa_destroy`；诊断实例也要销毁 |
 | 宿主 API | `hcp.*` 以宿主函数注册（`pa_register` + 内联签名）；参数/返回值只走虚拟栈上的裸数据 |
 | 外部能力 | 每个插件实例单独注册 `fs`（按权限根）、`clock`/`random`/`env`（安全值）；**不注册** `proc`/`tty`/`ipc`/原始 `net` |
-| 授权 | HCP 自己的权限代理在每次 `hcp.*` 调用前校验；Pyawa 能力域只负责「这个能力对象能做什么」 |
+| 授权 | HCP 自己的权限代理在每次 `hcp.*` 调用前校验；Lua 沙箱只负责「这个实例能访问哪些全局函数」 |
 | 内存 | 每实例设置内存上限；超限在脚本侧表现为可捕获的 `MemoryError` |
 | 超时 | 宿主看门狗按 §5.3 预算计时；到点 `pa_interrupt`；超时后实例标记为中断，HCP 销毁并重建 |
 | 并发 | 同一实例同一时刻只允许一个宿主线程进入；插件之间独立实例，不共享能力表/句柄表 |
 | 回调 | 插件注册的 Python 函数由宿主以内部函数句柄保存；宿主调用时只传裸数据，不把 VM 对象塞进参数 |
 
-> 说明：Pyawa 的能力层本身**没有「权限不足」这一错误类别**（宿主拒绝时返回真实机器错误）。因此 HCP 的 `hcp.errors.PermissionDenied` 只是公开 API 层的语义；标准库 `open()` 等仍按 Pyawa 的 `OSError`/`PermissionError` 呈现，二者不要混用。
+> 说明：HCP 的 `hcp.errors.PermissionDenied` 是公开 API 层的权限拒绝语义。Lua 沙箱默认禁用 `io` 标准库，文件访问统一经宿主能力代理完成。
 
 ---
 
@@ -293,7 +293,7 @@ installed(disabled) ──enable──► enabled ──activate──► active
 |------|------|
 | `installed` | 包已解压/登记，未启用；不执行任何代码 |
 | `enabled` | 用户已授权，等待激活 |
-| `active` | Pyawa 实例已创建，`activate(ctx)` 成功，注册表已冻结 |
+| `active` | Lua 实例已创建，`activate(ctx)` 成功，注册表已冻结 |
 | `disabled(error)` | 激活失败、超时或连续崩溃；保留数据，等待用户重试 |
 
 v0 激活时机：应用启动后、图库可用时，按 `activation: ["on_startup"]` 依次激活。懒激活（`on_command` / `on_document_open`）在 P5 之后加。
@@ -332,7 +332,7 @@ def deactivate():
 
 ### 5.3 执行模型（硬约束）
 
-1. **一个插件一个 Pyawa 实例**；实例之间全局变量、能力表、句柄表互不可见。
+1. **一个插件一个 Lua 实例**；实例之间全局变量、能力表、句柄表互不可见。
 2. **同一实例同一时刻只允许一个宿主线程进入**；所有回调串行执行。插件不能创建线程/进程（`_thread`、`proc`、`ipc` 不注册）。
 3. **回调由宿主事件循环调用**，不是插件自己起循环。插件不得阻塞等待 UI 或其它插件。
 4. **禁止重入**：命令/面板事件/工具事件/事件订阅回调之间不嵌套执行；宿主排队，回调返回后再派发下一个。
@@ -346,7 +346,7 @@ def deactivate():
 | 事件订阅回调 | 16 ms | 100 ms | 文档变更等 |
 | 格式导入/导出单个 chunk | 50 ms | 500 ms | 大文件分块 |
 
-6. **超时的处理**：宿主用 Pyawa 的中断语义终止当前调用。按 Pyawa 参考宿主的要求，超时后的实例处于中断状态，**应销毁并重建**；HCP 的策略是：标记插件 `disabled(error)`，保留用户数据，提示可重新启用。
+6. **超时的处理**：宿主通过指令计数/中断钩子终止当前调用。超时后的实例标记插件 `disabled(error)`，保留用户数据，提示可重新启用。
 7. **异常隔离**：插件异常在宿主边界被捕获，写日志；面向用户的回调可显示带插件名的 toast。连续 3 次未处理异常（60 秒窗口）→ 自动禁用。
 8. **开发期热重载**：仅开发构建可用；先 `deactivate`，销毁实例，再加载新包。插件不得依赖模块级全局在重载后仍存在。
 
@@ -371,7 +371,7 @@ task.on_done(lambda results: hcp.ui.notify(f"导出完成：{len(results)} 个")
 - 取消由宿主 UI 或 `task.cancel()` 触发；正在执行的 `fn` 如果超时会被中断。
 - `Task` 只在当前插件实例内有效；插件停用/文档关闭时自动取消。
 - `fn` 抛异常 → 任务停止，已完成的 item 保留；`Task` 进入 `failed`，错误给 `on_error`。
-- 需要并发 I/O 时，由宿主在能力层做；插件侧仍然是串行回调（Pyawa 实例单线程）。
+- 需要并发 I/O 时，由宿主在能力层做；插件侧仍然是串行回调（Lua 实例单线程）。
 
 ---
 
@@ -387,7 +387,7 @@ task.on_done(lambda results: hcp.ui.notify(f"导出完成：{len(results)} 个")
 
 ### 6.2 权限注册表（v0 建议）
 
-| 权限 ID | 作用 | 风险 | 映射到 Pyawa |
+| 权限 ID | 作用 | 风险 | 映射到宿主能力 |
 |---------|------|------|--------------|
 | `app.info` | 读版本、平台、语言（默认授予） | 低 | 宿主常量 |
 | `document.read` | 读文档元数据、图层列表、选区、缩略图 | 中 | `hcp.doc` 只读 |
@@ -399,8 +399,8 @@ task.on_done(lambda results: hcp.ui.notify(f"导出完成：{len(results)} 个")
 | `gallery.write` | 建夹、移动、删除、恢复 | 高 | `hcp.gallery` 写 |
 | `animation.read` | 读帧/时间轴（preview） | 中 | 动画只读 |
 | `animation.write` | 改帧/关键帧（preview） | 高 | 动画写 |
-| `files.read:<scope>` | 读文件作用域：`package/**`（自身包资源）、`plugin-data/**`（自身数据区）、`exports/**`（导出结果）、`library/**`（图库）、`user-selected`（一次性选择） | 中/高 | Pyawa `fs` 根能力 |
-| `files.write:<scope>` | 写文件作用域：`plugin-data/**`（自身缓存）、`exports/**`（导出目录）、`user-selected`（另存为） | 中/高 | Pyawa `fs` 根能力 |
+| `files.read:<scope>` | 读文件作用域：`package/**`（自身包资源）、`plugin-data/**`（自身数据区）、`exports/**`（导出结果）、`library/**`（图库）、`user-selected`（一次性选择） | 中/高 | 宿主 `fs` 根能力 |
+| `files.write:<scope>` | 写文件作用域：`plugin-data/**`（自身缓存）、`exports/**`（导出目录）、`user-selected`（另存为） | 中/高 | 宿主 `fs` 根能力 |
 | `network:<hosts>` | HTTP(S) 访问指定域名，如 `api.example.com` | 高 | `hcp.net.fetch` 白名单 |
 | `clipboard.read` / `clipboard.write` | 剪贴板 | 中/高 | 宿主实现 |
 | `ui.panel` | 注册面板 | 低 | 声明式 UI |
@@ -412,9 +412,9 @@ task.on_done(lambda results: hcp.ui.notify(f"导出完成：{len(results)} 个")
 
 1. **插件私有区默认可用**：`package/**` 只读、`plugin-data/**` 可写，二者视为插件自身资源，安装时自动授予（仍受作用域与配额约束，安装界面不单独提示）。`hcp.storage` 是 `plugin-data` 上的键值便利层，配额独立；它们都不对应任意文件路径。
 2. **`files.*:user-selected`** 只能由宿主文件选择器/保存对话框产生一次性句柄；插件拿不到绝对路径，也不能把句柄转交别的插件。
-3. **网络只走 `hcp.net.fetch`**（A2）：v0 不注册 Pyawa 原始 `net` 域，避免插件用 socket 绕过域名白名单。Web 端仍受 CORS 与同源策略约束。
+3. **网络只走 `hcp.net.fetch`**（A2）：v0 不注册原始 socket 能力，避免插件绕过域名白名单。Web 端仍受 CORS 与同源策略约束。
 4. **不注册 `proc` / `tty` / `ipc`**：插件不能起进程、不能用终端、不能创建共享内存或线程。`clock` / `random` 可提供安全值；`env` 只给受控常量。
-5. **`open()` 的失败语义**：如果插件直接用 Python 标准库 `open()`，应由 Pyawa 的 `fs` provider 返回真实的 `PermissionError` / `FileNotFoundError`，而不是 HCP 自定义异常。HCP 的 `hcp.errors.PermissionDenied` 只用于 `hcp.*` 公开函数。
+5. **文件访问失败语义**：Lua 沙箱默认禁用 `io` 标准库，插件须通过 `hcp.*` 文件 API 访问受限作用域；权限不足统一返回 `hcp.errors.PermissionDenied`。
 6. **权限变更即重审**：插件升级新增权限时，必须重新弹出授权；不能静默继承。
 
 ### 6.3 信任等级
@@ -423,7 +423,7 @@ task.on_done(lambda results: hcp.ui.notify(f"导出完成：{len(results)} 个")
 |------|------|------|------|
 | `sandboxed` | 默认，所有本地安装插件 | 完全按清单 | 安装界面显示「未验证」 |
 | `trusted` | 官方/首批示例，仍走同一 API | 完全按清单 | 只影响提示文案；不绕过权限 |
-| `engine` | 原生/WASM 笔刷/渲染模块 | 不走 Pyawa | P5 不开放；单独 ABI 与代码审查 |
+| `engine` | 原生/WASM 笔刷/渲染模块 | 不走 Lua | P5 不开放；单独 ABI 与代码审查 |
 
 ### 6.4 威胁模型
 
@@ -434,7 +434,7 @@ task.on_done(lambda results: hcp.ui.notify(f"导出完成：{len(results)} 个")
 | 资源耗尽 | 死循环、开巨量句柄、灌满存储 | 回调预算、每实例内存配额、存储配额、句柄上限、任务可取消 |
 | UI 欺骗 | 插件画一个「输入密码」的假界面 | 禁止 HTML/CSS；面板带插件名；系统级确认框由壳渲染 |
 | 供应链 | 包被替换、升级塞新权限 | 本地期显示未验证；未来签名 + 哈希；权限 diff 重审 |
-| 沙箱逃逸 | 通过 `ctypes` / `proc` / 原始 socket 逃逸 | Pyawa 能力层默认封闭；不注册危险域；禁止原生扩展 |
+| 沙箱逃逸 | 通过危险标准库或原生扩展逃逸 | 禁用 `io` / `os` / `debug` / `loadlib`；不注册危险域；禁止原生扩展 |
 | 文档损坏 | 插件写坏 `.hcpcan` | 插件只能经命令/导出 API；保存由核心 `hcp-file` 权威执行；事务异常回滚 |
 
 ---
@@ -467,7 +467,7 @@ hcp.<area>.<point>@<major>
 | `hcp.animation.frame-action@1` | 帧操作 | preview | `animation.write` |
 | `hcp.animation.export@1` | GIF/序列帧导出 | preview | `document.export` |
 | `hcp.gallery.action@1` | 图库动作（通用；非「批处理产品」专用） | v1 | `gallery.read/write` |
-| `hcp.engine@1` | 替换笔刷引擎 | **不属于 Pyawa** | 受信任模块（A7） |
+| `hcp.engine@1` | 替换笔刷引擎 | **不属于 Lua** | 受信任模块（A7） |
 
 ### 7.3 命令 `hcp.command@1`
 
@@ -768,7 +768,7 @@ class QuotaExceeded(HcpError): ...
 ```
 
 - 插件不应捕获 `Cancelled` 后继续执行；应向上抛或干净退出。
-- `PermissionDenied` 只在 `hcp.*` 调用出现；标准库 `open()` 仍按 Pyawa 的 `OSError` 语义。
+- `PermissionDenied` 在受限 `hcp.*` 调用未授权时出现。
 - 错误消息会写日志；面向用户的消息由插件自己决定（`hcp.ui.notify`）。
 
 ### 8.6 存储
@@ -901,7 +901,7 @@ def on_panel_event(panel_id, event):
 
 | 维度 | 桌面 / 移动（原生） | Web（WASM） |
 |------|----------------------|-------------|
-| Pyawa 运行时 | 核心内嵌 | 核心编译为 WASM，跑在 Web Worker（建议） |
+| Lua 运行时 | 核心内嵌 | 核心编译为 WASM，跑在 Web Worker（建议） |
 | 插件文件 | 应用数据目录 / 用户选择 | IndexedDB / 文件选择器 |
 | `hcp.fs` | 操作系统能力根 | IndexedDB + File System Access（能力允许时） |
 | `hcp.net` | 宿主 HTTP 客户端 | `fetch`，受 CORS/同源限制 |
@@ -915,7 +915,7 @@ def on_panel_event(panel_id, event):
 硬约束：
 
 1. **同一插件包**，不按端拆 API；插件必须在 `activate` 里检查 `hcp.app.capabilities`，缺能力时用 `Unsupported` 降级。
-2. **Web 不得把 Pyawa 跑在主线程**；建议独立 Worker，宿主通过消息传递同步/异步调用。面板更新通过同一 Worker 回传。
+2. **Web 不得把 Lua 跑在主线程**；建议独立 Worker，宿主通过消息传递同步/异步调用。面板更新通过同一 Worker 回传。
 3. **Web 文件权限**：IndexedDB 是虚拟根；用户授权目录时按作用域映射；刷新后句柄可能失效，插件必须处理 `PermissionDenied`/重新选择。
 4. **Web 网络**：即使清单允许，CORS 仍可能失败；插件应把 `hcp.net.fetch` 的错误原样展示，不要假设桌面能通 Web 一定能通。
 5. **Web 内存**：大文档 + 插件同时存在时，宿主应限制插件堆内存并优先保证绘画；配额超限抛 `QuotaExceeded`。
@@ -946,7 +946,7 @@ def on_panel_event(panel_id, event):
 
 - 单一 IDL 源（建议 JSON/YAML）生成：Rust 注册表、Python `.pyi`、文档、契约测试。
 - CI 检查：IDL 与生成物一致；公开 API 无未登记函数；扩展点 ID 不重复。
-- `.pyi` 随 SDK 发布；插件作者有类型提示，Pyawa 运行时不强制类型检查。
+- Lua 类型声明随 SDK 发布；插件作者有类型提示，Lua 运行时不强制类型检查。
 - `preview` API 在日志里提示；插件若只用 stable，升级更安全。
 
 ### 11.4 废弃流程
@@ -964,11 +964,11 @@ def on_panel_event(panel_id, event):
 
 | 措施 | 说明 |
 |------|------|
-| Pyawa 沙箱 | 无原生代码、无指针逃逸；能力域默认不注册 |
+| Lua 沙箱 | 无原生代码、无指针逃逸；危险标准库默认不加载 |
 | 能力代理 | 每次调用校验权限与作用域；撤销即时生效 |
 | 句柄校验 | 实例内句柄表 + 代际号；关闭/删除后立即失效 |
 | 预算 | 回调软/硬时限；超时中断并禁用插件 |
-| 内存配额 | 每实例上限；超限在 Python 侧是可捕获的 `MemoryError`（按 Pyawa 语义） |
+| 内存配额 | 每实例上限；超限触发可捕获的宿主内存限制错误 |
 | 存储配额 | `hcp.storage` 与文档 `plugin_data` 分别限额 |
 | 网络配额 | 请求数/字节数/并发数限制 |
 | 句柄上限 | 同时打开的文件/流数量限制 |
@@ -1015,7 +1015,7 @@ def on_panel_event(panel_id, event):
 ```text
 crates/
   hcp-plugin-api/       # IDL、扩展点 ID、权限 ID、生成类型、契约测试
-  hcp-plugin-host/      # Pyawa 嵌入、生命周期、能力代理、调度、审计
+  hcp-plugin-host/      # Lua 嵌入、生命周期、能力代理、调度、审计
   hcp-document/         # 文档/图层/命令/撤销
   hcp-brush-api/        # 笔刷契约（非插件）
   hcp-brush/            # 默认（且唯一）笔刷：hokusai + .myb
@@ -1041,7 +1041,7 @@ UiBackend
 
 PlatformProvider
   storage_root()
-  fs_provider(scope)      # 交给 Pyawa 能力层
+  fs_provider(scope)      # 交给宿主能力层
   http_provider(hosts)    # 只给 hcp.net.fetch 用
   clock/random/env        # 安全只读
 ```
@@ -1214,7 +1214,7 @@ def safe_name(title):
 | 阶段 | 产出 | 完成判据 |
 |------|------|----------|
 | **P5.0 契约** | 本文定稿；IDL、清单 Schema、权限表、扩展点表 | 评审通过；IDL 能生成 `.pyi` 与 Rust 注册表骨架；示例清单通过校验 |
-| **P5.1 宿主骨架** | `hcp-plugin-host` 加载本地包；Pyawa 实例；清单校验；日志/通知 | 原生测试宿主能激活 Hello 插件；无权限调用被拒绝 |
+| **P5.1 宿主骨架** | `hcp-plugin-host` 加载本地包；Lua 实例；清单校验；日志/通知 | 原生测试宿主能激活 Hello 插件；无权限调用被拒绝 |
 | **P5.2 文档与面板** | `hcp.doc` / 图层 / 笔刷 / 颜色只读+写；事务；撤销；声明式面板 | 面板可改图层属性并撤销；异常回滚；句柄失效测试通过 |
 | **P5.3 任务与格式** | `hcp.tasks`、事件、图库只读、导入/导出流 | 批量导出示例可取消/进度；导入器可创建文档；权限矩阵通过 |
 | **P5.4 Web 对等** | WASM 宿主 + Worker；IndexedDB/文件选择；同一包跑通 | 原生与 Web 同一示例结果一致；权限拒绝一致；无主线程阻塞 |
@@ -1254,9 +1254,9 @@ def safe_name(title):
 | Q6 | 文档 `plugin_data` 格式 | JSON / 二进制 / 允许附件 | JSON（≤1 MB/插件/文档），附件走资源文件 |
 | Q7 | 插件签名与商店 | P5 后 / 同期 | 后置，但清单预留 `signature` |
 | Q8 | 是否需要额外通用钩子（如文档变更订阅粒度） | 现有事件够用 / 再加细事件 | 先用现有小接口组合；不够再加**通用**钩子，不按产品名开洞 |
-| Q9 | Pyawa 许可证 | 核对上游 LICENSE 后再分发 | 发布前必须澄清（方针 §8.2） |
+| Q9 | Lua 许可证 | MIT 许可，按归属要求标注即可 | 已无许可阻塞 |
 | Q10 | 预算具体数值 | 本文建议值 / 按实测调 | 先按 §5.3，P5.2 用真实插件压测后定稿 |
-| Q11 | 是否同时支持 Lua | P5 仅 Pyawa / 双运行时同期 | **已决（2026-12-16）：P5 仅 Pyawa**；宿主 API 与语言解耦，**Lua 为后置**（方针 D4 / 大纲阶段 G）。一包一种 runtime |
+| Q11 | 是否同时支持其他脚本语言 | P5 仅 Lua / 双运行时同期 | **已决（2026-12-24）：P5 改为仅 Lua**；宿主 API 与语言解耦，其他语言后置（方针 D4 / 大纲阶段 G）。一包一种 runtime |
 
 ---
 
@@ -1285,13 +1285,12 @@ def safe_name(title):
 
 ## 参考
 
-- 项目方针：[`docs/开发方针.md`](../开发方针.md) §5（可替换笔刷引擎）、§8（Pyawa 插件）、§12（D4/D12）。
+- 项目方针：[`docs/开发方针.md`](../开发方针.md) §5（可替换笔刷引擎）、§8（Lua 插件）、§12（D4/D12）。
 - 当前 MVP：[`docs/mvp-board.md`](../mvp-board.md)。
 - 笔刷引擎契约：[`packages/brush-api/src/index.ts`](../../packages/brush-api/src/index.ts)、[`packages/brush-api/README.md`](../../packages/brush-api/README.md)。
-- Pyawa：
-  - 仓库：<https://github.com/pyawa-lang/pyawa>
-  - 能力层：[`docs/SPEC-capabilities.md`](https://github.com/pyawa-lang/pyawa/blob/main/docs/SPEC-capabilities.md)
-  - 参考宿主：[`docs/REFERENCE-HOST.md`](https://github.com/pyawa-lang/pyawa/blob/main/docs/REFERENCE-HOST.md)
+- Lua：
+  - 官方站点：<https://www.lua.org/>
+  - 参考手册：<https://www.lua.org/manual/>
 
 ---
 

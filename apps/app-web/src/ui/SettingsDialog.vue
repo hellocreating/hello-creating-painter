@@ -16,8 +16,10 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import PressureSettings from "../canvas/PressureSettings.vue";
 import ShortcutSettings from "./ShortcutSettings.vue";
 import TouchGestureSettings from "./TouchGestureSettings.vue";
+import StorageSettings from "./StorageSettings.vue";
 import { iconHtml } from "../icons";
 import ThemeToggle from "./ThemeToggle.vue";
+import UiSwitch from "./UiSwitch.vue";
 import AccentSettings from "./AccentSettings.vue";
 import { rotationSnapSettings } from "../canvas/rotation-snap";
 import { promptPwaInstall, pwaInstall } from "../pwa-install";
@@ -53,6 +55,7 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
     else list.push({ id: "gestures", label: "手势", icon: "touch_app" });
   }
   list.push({ id: "appearance", label: "外观", icon: "contrast" });
+  list.push({ id: "storage", label: "存储管理", icon: "folder" });
   if (!props.bridge) list.push({ id: "app", label: "应用", icon: "download" });
   return list;
 });
@@ -223,13 +226,19 @@ onBeforeUnmount(() => {
               </p>
               <div class="pressure-row">
                 <span class="pressure-label">吸附到直角</span>
-                <el-switch
+                <UiSwitch
                   :model-value="rotationSnapSettings.enabled"
-                  size="small"
-                  aria-label="角度吸附开关"
-                  @change="(value: string | number | boolean) => (rotationSnapSettings.enabled = Boolean(value))"
+                  label="角度吸附开关"
+                  @update:model-value="(value) => (rotationSnapSettings.enabled = value)"
                 />
               </div>
+            </section>
+            <section v-else-if="active === 'storage'" class="settings-section">
+              <h3 class="settings-section-title">存储管理</h3>
+              <p class="settings-section-text">
+                管理从服务器按需下载到本地的字体缓存。删除全部已下载字体不会影响你自行导入的本地字体。
+              </p>
+              <StorageSettings />
             </section>
             <section v-else-if="active === 'app'" class="settings-section">
               <h3 class="settings-section-title">安装到设备</h3>

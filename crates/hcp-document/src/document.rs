@@ -4,14 +4,14 @@
 
 //! Layer stack and the undo log. Pixel bytes are straight RGBA8, row-major.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::blend::{blend_pixel, BlendMode};
 use crate::filters::{apply_filter, FilterOp};
 use crate::outline::mask_outline;
 use crate::selection::{combine_masks, SelectionMode};
-use crate::undo_tiles::{SparseA8Patch, SparseRgbaPatch, HOT_UNDO_WINDOW};
+use crate::undo_tiles::{SparseA8Patch, SparseRgbaPatch, HOT_UNDO_WINDOW, UNDO_TILE};
 
 /// Safety ceiling on in-memory undo steps. Sparse 64×64 tile patches + CoW layer
 /// buffers keep thousands of strokes within a few megabytes so normal sessions
@@ -21,6 +21,30 @@ pub(crate) const MAX_UNDO: usize = 8192;
 /// Safety ceiling on undo plus redo heap bytes. Oldest steps drop first when a
 /// session would otherwise keep more than this much history in memory.
 pub(crate) const MAX_UNDO_BYTES: usize = 192 * 1024 * 1024;
+
+/// Straight-alpha source-over. A transparent source leaves the destination unchanged.
+fn over_straight(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
+    let src_a = u32::from(src[3]);
+    if src_a == 0 {
+        return dst;
+    }
+    if src_a == 255 {
+        return src;
+    }
+    let dst_a = u32::from(dst[3]);
+    let inv = 255 - src_a;
+    let out_a = src_a + (dst_a * inv) / 255;
+    if out_a == 0 {
+        return [0, 0, 0, 0];
+    }
+    let mut out = [0u8; 4];
+    for channel in 0..3 {
+        let blended = u32::from(src[channel]) * src_a + (u32::from(dst[channel]) * dst_a * inv) / 255;
+        out[channel] = (blended / out_a) as u8;
+    }
+    out[3] = out_a as u8;
+    out
+}
 
 /// Turns an optional dirty rectangle into an exclusive pixel span inside the document.
 fn clip_span(bounds: Option<(u32, u32, u32, u32)>, width: u32, height: u32) -> (u32, u32, u32, u32) {
@@ -142,10 +166,16 @@ pub(crate) struct FilterPreview {
 
 pub(crate) struct StrokeBase {
     pub(crate) index: usize,
-    /// Snapshot shared with the tile surface, which seeds its tiles from it.
-    /// Sharing keeps pen-down at one full-frame copy instead of two.
-    pub(crate) pixels: Arc<Vec<u8>>,
+    /// Full pre-stroke snapshot when using `begin_stroke()` (shapes/fill/legacy);
+    /// `None` for O(1) sparse brush strokes started via `begin_stroke_sparse()`.
+    pub(crate) pixels: Option<Arc<Vec<u8>>>,
     pub(crate) mask: Option<Arc<Vec<u8>>>,
+    /// Sparse 64×64 RGBA tile backups captured lazily before first overwrite.
+    pub(crate) backup_tiles: HashMap<(u32, u32), Vec<u8>>,
+    /// Sparse 64×64 A8 mask tile backups captured lazily before first overwrite.
+    pub(crate) backup_mask_tiles: HashMap<(u32, u32), Vec<u8>>,
+    /// True when this stroke uses sparse tile backups instead of a full-layer clone.
+    pub(crate) sparse: bool,
     /// Union of the rectangles this stroke wrote, so the undo step can save just
     /// that region instead of the whole layer.
     pub(crate) touched: Option<PixelRect>,
@@ -301,6 +331,17 @@ impl UndoStep {
     }
 }
 
+/// Pixels copied from the active layer's selection. Lives only for this session.
+struct SelectionClipboard {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    doc_width: u32,
+    doc_height: u32,
+    rgba: Vec<u8>,
+}
+
 /// Metadata for one immutable cold undo chunk spilled outside RAM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpillChunkMeta {
@@ -312,6 +353,7 @@ pub struct SpillChunkMeta {
 
 /// Low-watermark of hot in-RAM undo steps before requesting a cold chunk reload.
 pub(crate) const SPILL_LOW_WATERMARK: usize = 16;
+
 /// One still document. Index 0 is the bottom layer.
 pub struct Document {
     pub(crate) width: u32,
@@ -347,6 +389,8 @@ pub struct Document {
     pub(crate) animation: Option<AnimationState>,
     /// Onion skin is a preview toggle and is not written into saved pixels.
     pub(crate) onion_on: bool,
+    /// Last selection copy or cut. Cleared when a saved document is restored.
+    selection_clipboard: Option<SelectionClipboard>,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -384,6 +428,7 @@ impl Document {
             opacity_preview: None,
             animation: None,
             onion_on: false,
+            selection_clipboard: None,
         };
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));
@@ -1109,20 +1154,6 @@ impl Document {
         true
     }
 
-    /// Restores the preview snapshot onto the layer without ending the session.
-    pub fn show_filter_original(&mut self) -> bool {
-        let Some(preview) = self.filter_preview.as_ref() else {
-            return false;
-        };
-        let index = preview.index;
-        let pixels = Arc::clone(&preview.pixels);
-        let Some(layer) = self.layers.get_mut(index) else {
-            return false;
-        };
-        layer.pixels = pixels;
-        true
-    }
-
     /// Cancels any active filter preview and restores the original layer pixels.
     pub fn cancel_filter_preview(&mut self) -> bool {
         let Some(preview) = self.filter_preview.take() else {
@@ -1382,14 +1413,155 @@ impl Document {
         }
         self.live = Some(StrokeBase {
             index: self.active,
-            pixels: base_pixels,
+            pixels: Some(base_pixels),
             mask: base_mask,
+            backup_tiles: HashMap::new(),
+            backup_mask_tiles: HashMap::new(),
+            sparse: false,
             touched: None,
             frame,
             owned_before,
             hold_pixels: if owned_before { None } else { Some(hold_pixels) },
         });
         true
+    }
+
+    /// Starts a brush/eraser stroke in O(1) without cloning the full layer buffer.
+    /// Only 64×64 tiles touched by the stroke are backed up lazily before overwrite.
+    pub fn begin_stroke_sparse(&mut self) -> bool {
+        self.cancel_filter_preview();
+        if self.live.is_some() {
+            return false;
+        }
+        if self.layers[self.active].locked || self.layers[self.active].kind != LayerKind::Paint {
+            return false;
+        }
+        let (frame, owned_before, hold_pixels) = self.begin_cel_edit(self.active);
+        self.live = Some(StrokeBase {
+            index: self.active,
+            pixels: None,
+            mask: None,
+            backup_tiles: HashMap::new(),
+            backup_mask_tiles: HashMap::new(),
+            sparse: true,
+            touched: None,
+            frame,
+            owned_before,
+            hold_pixels: if owned_before { None } else { Some(hold_pixels) },
+        });
+        true
+    }
+
+    /// Backs up every 64×64 RGBA tile intersecting `(x, y, width, height)` once before first write.
+    pub fn backup_color_rect(&mut self, x: u32, y: u32, width: u32, height: u32) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if !live.sparse {
+            return;
+        }
+        let Some(rect) = (PixelRect { x, y, width, height }).clip(self.width, self.height) else {
+            return;
+        };
+        let index = live.index;
+        let doc_w = self.width as usize;
+        let doc_h = self.height as usize;
+        let pixels = self.layers[index].pixels.as_slice();
+        let tx0 = rect.x / UNDO_TILE;
+        let ty0 = rect.y / UNDO_TILE;
+        let tx1 = (rect.x + rect.width).div_ceil(UNDO_TILE);
+        let ty1 = (rect.y + rect.height).div_ceil(UNDO_TILE);
+        for ty in ty0..ty1 {
+            let y0 = (ty * UNDO_TILE) as usize;
+            let th = (doc_h - y0).min(UNDO_TILE as usize);
+            for tx in tx0..tx1 {
+                if live.backup_tiles.contains_key(&(tx, ty)) {
+                    continue;
+                }
+                let x0 = (tx * UNDO_TILE) as usize;
+                let tw = (doc_w - x0).min(UNDO_TILE as usize);
+                let row_bytes = tw * 4;
+                let mut buf = vec![0u8; row_bytes * th];
+                for row in 0..th {
+                    let src = ((y0 + row) * doc_w + x0) * 4;
+                    let dst = row * row_bytes;
+                    if src + row_bytes <= pixels.len() {
+                        buf[dst..dst + row_bytes].copy_from_slice(&pixels[src..src + row_bytes]);
+                    }
+                }
+                live.backup_tiles.insert((tx, ty), buf);
+            }
+        }
+    }
+
+    /// Backs up every 64×64 A8 mask tile intersecting `(x, y, width, height)` once before first write.
+    pub fn backup_mask_rect(&mut self, x: u32, y: u32, width: u32, height: u32) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if !live.sparse {
+            return;
+        }
+        let Some(rect) = (PixelRect { x, y, width, height }).clip(self.width, self.height) else {
+            return;
+        };
+        let index = live.index;
+        let Some(mask_arc) = self.layers[index].mask.as_ref() else {
+            return;
+        };
+        let doc_w = self.width as usize;
+        let doc_h = self.height as usize;
+        let mask = mask_arc.as_slice();
+        let tx0 = rect.x / UNDO_TILE;
+        let ty0 = rect.y / UNDO_TILE;
+        let tx1 = (rect.x + rect.width).div_ceil(UNDO_TILE);
+        let ty1 = (rect.y + rect.height).div_ceil(UNDO_TILE);
+        for ty in ty0..ty1 {
+            let y0 = (ty * UNDO_TILE) as usize;
+            let th = (doc_h - y0).min(UNDO_TILE as usize);
+            for tx in tx0..tx1 {
+                if live.backup_mask_tiles.contains_key(&(tx, ty)) {
+                    continue;
+                }
+                let x0 = (tx * UNDO_TILE) as usize;
+                let tw = (doc_w - x0).min(UNDO_TILE as usize);
+                let mut buf = vec![0u8; tw * th];
+                for row in 0..th {
+                    let src = (y0 + row) * doc_w + x0;
+                    let dst = row * tw;
+                    if src + tw <= mask.len() {
+                        buf[dst..dst + tw].copy_from_slice(&mask[src..src + tw]);
+                    }
+                }
+                live.backup_mask_tiles.insert((tx, ty), buf);
+            }
+        }
+    }
+
+    /// Read-only view of the active layer's current RGBA buffer (zero-copy).
+    pub fn active_layer_pixels(&self) -> Option<&[u8]> {
+        self.layers.get(self.active).map(|layer| layer.pixels.as_slice())
+    }
+
+    /// Clones the `Arc` handle (O(1), no pixel copy) to the active layer's RGBA buffer.
+    pub fn active_layer_pixels_arc(&self) -> Option<Arc<Vec<u8>>> {
+        self.layers.get(self.active).map(|layer| Arc::clone(&layer.pixels))
+    }
+
+    /// Read-only view of the active layer's current A8 mask buffer (zero-copy).
+    pub fn active_layer_mask(&self) -> Option<&[u8]> {
+        self.layers
+            .get(self.active)
+            .and_then(|layer| layer.mask.as_deref())
+            .map(|mask| mask.as_slice())
+    }
+
+    /// Clones the `Arc` handle (O(1), no mask copy) to the active layer's A8 mask buffer.
+    pub fn active_layer_mask_arc(&self) -> Option<Arc<Vec<u8>>> {
+        self.layers
+            .get(self.active)
+            .and_then(|layer| layer.mask.as_ref())
+            .map(Arc::clone)
     }
 
     /// Records that the open stroke wrote `rect`, growing its undo region.
@@ -1563,16 +1735,61 @@ impl Document {
             return;
         };
         let index = live.index;
-        Arc::make_mut(&mut self.layers[index].pixels).clone_from(live.pixels.as_ref());
+        if live.sparse {
+            let doc_w = self.width as usize;
+            let doc_h = self.height as usize;
+            if !live.backup_tiles.is_empty() {
+                let pixels = Arc::make_mut(&mut self.layers[index].pixels);
+                for (&(tx, ty), saved) in &live.backup_tiles {
+                    let x0 = (tx * UNDO_TILE) as usize;
+                    let y0 = (ty * UNDO_TILE) as usize;
+                    let tw = (doc_w - x0).min(UNDO_TILE as usize);
+                    let th = (doc_h - y0).min(UNDO_TILE as usize);
+                    let row_bytes = tw * 4;
+                    for row in 0..th {
+                        let dst = ((y0 + row) * doc_w + x0) * 4;
+                        let src = row * row_bytes;
+                        if dst + row_bytes <= pixels.len() && src + row_bytes <= saved.len() {
+                            pixels[dst..dst + row_bytes].copy_from_slice(&saved[src..src + row_bytes]);
+                        }
+                    }
+                }
+            }
+            if !live.backup_mask_tiles.is_empty() {
+                if let Some(mask_arc) = self.layers[index].mask.as_mut() {
+                    let mask = Arc::make_mut(mask_arc);
+                    for (&(tx, ty), saved) in &live.backup_mask_tiles {
+                        let x0 = (tx * UNDO_TILE) as usize;
+                        let y0 = (ty * UNDO_TILE) as usize;
+                        let tw = (doc_w - x0).min(UNDO_TILE as usize);
+                        let th = (doc_h - y0).min(UNDO_TILE as usize);
+                        for row in 0..th {
+                            let dst = (y0 + row) * doc_w + x0;
+                            let src = row * tw;
+                            if dst + tw <= mask.len() && src + tw <= saved.len() {
+                                mask[dst..dst + tw].copy_from_slice(&saved[src..src + tw]);
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if let Some(ref base_pixels) = live.pixels {
+            Arc::make_mut(&mut self.layers[index].pixels).clone_from(base_pixels.as_ref());
+        }
         match (&mut self.layers[index].mask, live.mask.as_ref()) {
             (Some(dst), Some(src)) => Arc::make_mut(dst).clone_from(src.as_ref()),
             (dst, src) => *dst = src.map(|src| Arc::new(src.as_ref().clone())),
         }
     }
 
-    /// Borrow of the open stroke's undo snapshot pixels, if a stroke is open.
+    /// Borrow of the open stroke's undo snapshot pixels, if a full snapshot is open.
     pub fn stroke_base_pixels(&self) -> Option<&[u8]> {
-        self.live.as_ref().map(|live| live.pixels.as_slice())
+        self.live
+            .as_ref()
+            .and_then(|live| live.pixels.as_deref())
+            .map(|pixels| pixels.as_slice())
     }
 
     /// Borrow of the open stroke's undo snapshot mask, when the layer has one.
@@ -1585,7 +1802,7 @@ impl Document {
 
     /// Shared borrow of the stroke base pixels, so tile seeding costs no copy.
     pub fn stroke_base_pixels_shared(&self) -> Option<&Arc<Vec<u8>>> {
-        self.live.as_ref().map(|live| &live.pixels)
+        self.live.as_ref().and_then(|live| live.pixels.as_ref())
     }
 
     /// Shared borrow of the stroke base mask, when the layer has one.
@@ -1605,25 +1822,53 @@ impl Document {
             .touched
             .and_then(|rect| rect.clip(self.width, self.height))
             .unwrap_or_else(|| PixelRect::full(self.width, self.height));
-        let undo_base = before
-            .hold_pixels
-            .as_ref()
-            .unwrap_or(&before.pixels);
-        let rgba_patch = SparseRgbaPatch::capture(
-            self.layers[before.index].pixels.as_slice(),
-            undo_base.as_slice(),
-            self.width,
-            self.height,
-            rect,
-        );
-        let mask_patch = match (
-            self.layers[before.index].mask.as_deref(),
-            before.mask.as_deref(),
-        ) {
-            (Some(now), Some(prev)) => {
-                SparseA8Patch::capture(now.as_slice(), prev.as_slice(), self.width, self.height, rect)
-            }
-            _ => None,
+        let (rgba_patch, mask_patch) = if before.sparse {
+            let rgba = if let Some(ref hold) = before.hold_pixels {
+                SparseRgbaPatch::capture(
+                    self.layers[before.index].pixels.as_slice(),
+                    hold.as_slice(),
+                    self.width,
+                    self.height,
+                    rect,
+                )
+            } else {
+                SparseRgbaPatch::capture_from_backups(
+                    self.layers[before.index].pixels.as_slice(),
+                    &before.backup_tiles,
+                    self.width,
+                    self.height,
+                )
+            };
+            let mask = match self.layers[before.index].mask.as_deref() {
+                Some(now) => SparseA8Patch::capture_from_backups(
+                    now.as_slice(),
+                    &before.backup_mask_tiles,
+                    self.width,
+                    self.height,
+                ),
+                None => None,
+            };
+            (rgba, mask)
+        } else {
+            let base_pixels = before.pixels.as_ref().expect("full stroke has base pixels");
+            let undo_base = before.hold_pixels.as_ref().unwrap_or(base_pixels);
+            let rgba = SparseRgbaPatch::capture(
+                self.layers[before.index].pixels.as_slice(),
+                undo_base.as_slice(),
+                self.width,
+                self.height,
+                rect,
+            );
+            let mask = match (
+                self.layers[before.index].mask.as_deref(),
+                before.mask.as_deref(),
+            ) {
+                (Some(now), Some(prev)) => {
+                    SparseA8Patch::capture(now.as_slice(), prev.as_slice(), self.width, self.height, rect)
+                }
+                _ => None,
+            };
+            (rgba, mask)
         };
         if rgba_patch.is_none() && mask_patch.is_none() {
             // Nothing changed: restore shared CoW pointer so untouched strokes keep sharing.
@@ -1632,10 +1877,12 @@ impl Document {
                 self.layers[before.index].cels.remove(&before.frame);
                 self.layers[before.index].owns_current = false;
                 self.load_frame_display();
-            } else {
-                self.layers[before.index].pixels = before.pixels;
+            } else if !before.sparse {
+                if let Some(base_pixels) = before.pixels {
+                    self.layers[before.index].pixels = base_pixels;
+                }
+                self.layers[before.index].mask = before.mask;
             }
-            self.layers[before.index].mask = before.mask;
             return false;
         }
         let before_rev = self.advance_forward_rev();
@@ -1655,10 +1902,25 @@ impl Document {
 
     /// Drops the open stroke and restores the pixels from `begin_stroke`.
     pub fn cancel_stroke(&mut self) {
+        if self.live.as_ref().is_some_and(|live| live.sparse) {
+            self.restore_stroke_base();
+            let Some(before) = self.live.take() else {
+                return;
+            };
+            if let Some(hold) = before.hold_pixels {
+                self.layers[before.index].pixels = hold;
+                self.layers[before.index].cels.remove(&before.frame);
+                self.layers[before.index].owns_current = false;
+                self.load_frame_display();
+            }
+            return;
+        }
         let Some(before) = self.live.take() else {
             return;
         };
-        self.layers[before.index].pixels = before.pixels;
+        if let Some(base_pixels) = before.pixels {
+            self.layers[before.index].pixels = base_pixels;
+        }
         self.layers[before.index].mask = before.mask;
     }
 
@@ -2074,6 +2336,202 @@ impl Document {
             None => Some(vec![255u8; count]),
         };
         self.set_selection(next, "反选")
+    }
+
+    /// Copies the active paint layer inside the selection into the session clipboard.
+    /// Coverage scales alpha. The layer itself is unchanged.
+    pub fn copy_selection(&mut self) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        let index = self.active;
+        if self.layers.get(index).map(|layer| layer.kind) != Some(LayerKind::Paint) {
+            return false;
+        }
+        let Some((x, y, width, height)) = self.selection_bounds() else {
+            return false;
+        };
+        let Some(mask) = self.selection.clone() else {
+            return false;
+        };
+        self.ensure_current_cel(index);
+        let pixels = self.layers[index].pixels.as_slice();
+        let mut rgba = vec![0u8; (width as usize) * (height as usize) * 4];
+        for row in 0..height {
+            for col in 0..width {
+                let doc_i = ((y + row) * self.width + (x + col)) as usize;
+                let cov = mask.get(doc_i).copied().unwrap_or(0);
+                if cov == 0 {
+                    continue;
+                }
+                let src = doc_i * 4;
+                let dst = ((row * width + col) * 4) as usize;
+                rgba[dst] = pixels[src];
+                rgba[dst + 1] = pixels[src + 1];
+                rgba[dst + 2] = pixels[src + 2];
+                rgba[dst + 3] = ((u32::from(pixels[src + 3]) * u32::from(cov)) / 255) as u8;
+            }
+        }
+        self.selection_clipboard = Some(SelectionClipboard {
+            x,
+            y,
+            width,
+            height,
+            doc_width: self.width,
+            doc_height: self.height,
+            rgba,
+        });
+        true
+    }
+
+    /// Drops the session clipboard. A restored document must not paste pixels from the previous one.
+    pub(crate) fn clear_selection_clipboard(&mut self) {
+        self.selection_clipboard = None;
+    }
+
+    /// True when the session clipboard matches the current canvas size.
+    pub fn has_selection_clipboard(&self) -> bool {
+        self.selection_clipboard.as_ref().is_some_and(|clip| {
+            clip.doc_width == self.width && clip.doc_height == self.height && !clip.rgba.is_empty()
+        })
+    }
+
+    /// Copies the selection, then clears those pixels on the active layer.
+    /// The selection stays. Alpha lock leaves the pixels unchanged after the copy.
+    pub fn cut_selection(&mut self) -> bool {
+        let index = self.active;
+        let Some(layer) = self.layers.get(index) else {
+            return false;
+        };
+        if layer.kind != LayerKind::Paint || layer.locked {
+            return false;
+        }
+        if !self.copy_selection() {
+            return false;
+        }
+        let Some((x, y, width, height)) = self.selection_bounds() else {
+            return false;
+        };
+        let alpha_lock = self.layers[index].alpha_lock;
+        if alpha_lock {
+            return true;
+        }
+        let rect = PixelRect { x, y, width, height };
+        let (frame, owned_before, prev) = self.begin_cel_edit(index);
+        let mask = self.selection.clone();
+        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
+        for row in 0..height {
+            for col in 0..width {
+                let doc_i = ((y + row) * self.width + (x + col)) as usize;
+                let cov = mask
+                    .as_deref()
+                    .and_then(|mask| mask.get(doc_i).copied())
+                    .unwrap_or(0);
+                if cov == 0 {
+                    continue;
+                }
+                let at = doc_i * 4;
+                let keep = 255 - u32::from(cov);
+                if keep == 0 {
+                    pixels[at..at + 4].fill(0);
+                } else {
+                    pixels[at + 3] = ((u32::from(prev[at + 3]) * keep) / 255) as u8;
+                }
+            }
+        }
+        self.record_pixel_edit(index, rect, prev, frame, owned_before, "剪切选区");
+        true
+    }
+
+    /// Paints the session clipboard back at the coordinates it was copied from.
+    /// The paste is not clipped to the current selection.
+    pub fn paste_selection(&mut self) -> bool {
+        if self.live.is_some() || !self.has_selection_clipboard() {
+            return false;
+        }
+        let index = self.active;
+        let Some(layer) = self.layers.get(index) else {
+            return false;
+        };
+        if layer.kind != LayerKind::Paint || layer.locked {
+            return false;
+        }
+        let Some(clip) = self.selection_clipboard.as_ref() else {
+            return false;
+        };
+        let x = clip.x;
+        let y = clip.y;
+        let width = clip.width;
+        let height = clip.height;
+        let rgba = clip.rgba.clone();
+        let alpha_lock = layer.alpha_lock;
+        let rect = PixelRect { x, y, width, height };
+        let (frame, owned_before, prev) = self.begin_cel_edit(index);
+        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
+        for row in 0..height {
+            for col in 0..width {
+                let src = ((row * width + col) * 4) as usize;
+                let src_px = [
+                    rgba[src],
+                    rgba[src + 1],
+                    rgba[src + 2],
+                    rgba[src + 3],
+                ];
+                if src_px[3] == 0 {
+                    continue;
+                }
+                let doc_x = x + col;
+                let doc_y = y + row;
+                if doc_x >= self.width || doc_y >= self.height {
+                    continue;
+                }
+                let at = ((doc_y * self.width + doc_x) * 4) as usize;
+                let dst = [prev[at], prev[at + 1], prev[at + 2], prev[at + 3]];
+                if alpha_lock && dst[3] == 0 {
+                    continue;
+                }
+                let mut out = over_straight(dst, src_px);
+                if alpha_lock {
+                    out[3] = dst[3];
+                }
+                pixels[at..at + 4].copy_from_slice(&out);
+            }
+        }
+        self.record_pixel_edit(index, rect, prev, frame, owned_before, "粘贴选区");
+        true
+    }
+
+    /// Records a sparse undo step for a finished pixel edit, or drops a no-op edit.
+    fn record_pixel_edit(
+        &mut self,
+        index: usize,
+        rect: PixelRect,
+        prev: Arc<Vec<u8>>,
+        frame: u32,
+        owned_before: bool,
+        label: &str,
+    ) {
+        let Some(patch) = SparseRgbaPatch::capture(
+            self.layers[index].pixels.as_slice(),
+            prev.as_slice(),
+            self.width,
+            self.height,
+            rect,
+        ) else {
+            return;
+        };
+        let before_rev = self.advance_forward_rev();
+        self.push_undo(UndoStep::Tiles {
+            index,
+            rect,
+            rgba: Some(patch),
+            mask: None,
+            before_rev,
+            label: label.to_string(),
+            frame,
+            owned_before,
+        });
+        self.store_current_cel(index);
     }
 
     /// Stores a new selection mask and records one undo step when it actually changes.
@@ -2609,6 +3067,50 @@ impl Document {
         });
     }
 
+    /// Reads one pre-stroke RGBA pixel from either sparse tile backups or full snapshot.
+    fn stroke_base_rgba_at(&self, live: &StrokeBase, x: u32, y: u32) -> Option<[u8; 4]> {
+        if live.sparse {
+            let tx = x / UNDO_TILE;
+            let ty = y / UNDO_TILE;
+            let tile = live.backup_tiles.get(&(tx, ty))?;
+            let x0 = tx * UNDO_TILE;
+            let y0 = ty * UNDO_TILE;
+            let tw = (self.width - x0).min(UNDO_TILE) as usize;
+            let lx = (x - x0) as usize;
+            let ly = (y - y0) as usize;
+            let off = (ly * tw + lx) * 4;
+            if off + 4 <= tile.len() {
+                return Some([tile[off], tile[off + 1], tile[off + 2], tile[off + 3]]);
+            }
+            return None;
+        }
+        let base = live.pixels.as_ref()?;
+        let at = ((y * self.width + x) * 4) as usize;
+        if at + 4 <= base.len() {
+            Some([base[at], base[at + 1], base[at + 2], base[at + 3]])
+        } else {
+            None
+        }
+    }
+
+    /// Reads one pre-stroke A8 mask byte from either sparse tile backups or full snapshot.
+    fn stroke_base_mask_at(&self, live: &StrokeBase, x: u32, y: u32) -> Option<u8> {
+        if live.sparse {
+            let tx = x / UNDO_TILE;
+            let ty = y / UNDO_TILE;
+            let tile = live.backup_mask_tiles.get(&(tx, ty))?;
+            let x0 = tx * UNDO_TILE;
+            let y0 = ty * UNDO_TILE;
+            let tw = (self.width - x0).min(UNDO_TILE) as usize;
+            let lx = (x - x0) as usize;
+            let ly = (y - y0) as usize;
+            return tile.get(ly * tw + lx).copied();
+        }
+        let base = live.mask.as_ref()?;
+        let at = (y * self.width + x) as usize;
+        base.get(at).copied()
+    }
+
     /// After a paint callback, restores pixels outside the selection from the stroke base.
     /// `bounds` is an inclusive-start exclusive-end walk; `None` scans every pixel.
     fn clip_layer_to_selection(&mut self, index: usize, bounds: Option<(u32, u32, u32, u32)>) {
@@ -2623,34 +3125,41 @@ impl Document {
         }
         let (x0, y0, x1, y1) = clip_span(bounds, self.width, self.height);
         let width = self.width;
-        let base = Arc::clone(&live.pixels);
         let sel = Arc::clone(sel);
-        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let i = (y * width + x) as usize;
-                if i >= sel.len() {
-                    continue;
-                }
-                let coverage = sel[i];
-                if coverage == 255 {
-                    continue;
-                }
-                let at = i * 4;
-                if at + 4 > base.len() || at + 4 > pixels.len() {
-                    continue;
-                }
-                if coverage == 0 {
-                    pixels[at..at + 4].copy_from_slice(&base[at..at + 4]);
-                    continue;
-                }
-                for channel in 0..4 {
-                    let from = base[at + channel] as u32;
-                    let to = pixels[at + channel] as u32;
-                    pixels[at + channel] = ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
+        let mut pixels = std::mem::replace(&mut self.layers[index].pixels, Arc::new(Vec::new()));
+        {
+            let dst = Arc::make_mut(&mut pixels);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = (y * width + x) as usize;
+                    if i >= sel.len() {
+                        continue;
+                    }
+                    let coverage = sel[i];
+                    if coverage == 255 {
+                        continue;
+                    }
+                    let at = i * 4;
+                    if at + 4 > dst.len() {
+                        continue;
+                    }
+                    let Some(base_px) = self.stroke_base_rgba_at(live, x, y) else {
+                        continue;
+                    };
+                    if coverage == 0 {
+                        dst[at..at + 4].copy_from_slice(&base_px);
+                        continue;
+                    }
+                    for channel in 0..4 {
+                        let from = base_px[channel] as u32;
+                        let to = dst[at + channel] as u32;
+                        dst[at + channel] =
+                            ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
+                    }
                 }
             }
         }
+        self.layers[index].pixels = pixels;
     }
 
     /// When the open layer has `alpha_lock`, preserves each pixel's pre-stroke alpha.
@@ -2666,22 +3175,28 @@ impl Document {
         }
         let (x0, y0, x1, y1) = clip_span(bounds, self.width, self.height);
         let width = self.width;
-        let base = Arc::clone(&live.pixels);
-        let pixels = Arc::make_mut(&mut self.layers[index].pixels);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let at = ((y * width + x) * 4) as usize;
-                if at + 4 > base.len() || at + 4 > pixels.len() {
-                    continue;
-                }
-                let orig_a = base[at + 3];
-                if orig_a == 0 {
-                    pixels[at..at + 4].fill(0);
-                } else {
-                    pixels[at + 3] = orig_a;
+        let mut pixels = std::mem::replace(&mut self.layers[index].pixels, Arc::new(Vec::new()));
+        {
+            let dst = Arc::make_mut(&mut pixels);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let at = ((y * width + x) * 4) as usize;
+                    if at + 4 > dst.len() {
+                        continue;
+                    }
+                    let Some(base_px) = self.stroke_base_rgba_at(live, x, y) else {
+                        continue;
+                    };
+                    let orig_a = base_px[3];
+                    if orig_a == 0 {
+                        dst[at..at + 4].fill(0);
+                    } else {
+                        dst[at + 3] = orig_a;
+                    }
                 }
             }
         }
+        self.layers[index].pixels = pixels;
     }
 
     /// After a mask paint callback, restores mask bytes outside the selection.
@@ -2695,36 +3210,38 @@ impl Document {
         if live.index != index {
             return;
         }
-        let Some(base_mask) = live.mask.as_ref() else {
-            return;
-        };
         let sel = Arc::clone(sel);
-        let base_mask = Arc::clone(base_mask);
-        let Some(mask_arc) = self.layers[index].mask.as_mut() else {
+        let Some(mut mask_arc) = self.layers[index].mask.take() else {
             return;
         };
-        let mask = Arc::make_mut(mask_arc);
         let (x0, y0, x1, y1) = clip_span(bounds, self.width, self.height);
         let width = self.width;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let i = (y * width + x) as usize;
-                if i >= sel.len() || i >= base_mask.len() || i >= mask.len() {
-                    continue;
+        {
+            let mask = Arc::make_mut(&mut mask_arc);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = (y * width + x) as usize;
+                    if i >= sel.len() || i >= mask.len() {
+                        continue;
+                    }
+                    let coverage = sel[i];
+                    if coverage == 255 {
+                        continue;
+                    }
+                    let Some(base_m) = self.stroke_base_mask_at(live, x, y) else {
+                        continue;
+                    };
+                    if coverage == 0 {
+                        mask[i] = base_m;
+                        continue;
+                    }
+                    let from = base_m as u32;
+                    let to = mask[i] as u32;
+                    mask[i] = ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
                 }
-                let coverage = sel[i];
-                if coverage == 255 {
-                    continue;
-                }
-                if coverage == 0 {
-                    mask[i] = base_mask[i];
-                    continue;
-                }
-                let from = base_mask[i] as u32;
-                let to = mask[i] as u32;
-                mask[i] = ((from * (255 - coverage as u32) + to * coverage as u32) / 255) as u8;
             }
         }
+        self.layers[index].mask = Some(mask_arc);
     }
 
     fn apply_inverse(&mut self, step: UndoStep, into_redo: bool) -> UndoKind {
@@ -3304,24 +3821,6 @@ mod tests {
         assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
         assert!(document.undo().is_some());
         assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
-
-        // Showing the original keeps the session; a later preview still starts from the snapshot.
-        assert!(document.begin_filter_preview(&id));
-        assert!(document.update_filter_preview(FilterOp::Hsl {
-            hue: 120.0,
-            saturation: 0.0,
-            lightness: 0.0,
-        }));
-        assert!(document.layer_pixel(&id, 1, 1).unwrap()[1] > 180);
-        assert!(document.show_filter_original());
-        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
-        assert!(document.update_filter_preview(FilterOp::Hsl {
-            hue: 120.0,
-            saturation: 0.0,
-            lightness: 0.0,
-        }));
-        assert!(document.cancel_filter_preview());
-        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 0, 0, 255]));
     }
 
     #[test]
@@ -3340,5 +3839,43 @@ mod tests {
         assert!(document.set_visible(&white, false));
         assert_eq!(&document.composite().bytes[0..4], &[0, 0, 0, 0]);
         assert_eq!(document.composite_rect(0, 0, 2, 2)[3], 0);
+    }
+
+    #[test]
+    fn selection_copy_leaves_pixels_and_cut_paste_round_trip() {
+        let mut document = doc();
+        let id = document.active_id().to_string();
+        document.poke(&id, 1, 1, [200, 10, 10, 255]);
+        document.poke(&id, 2, 1, [10, 200, 10, 255]);
+        let mut mask = vec![0u8; 16];
+        mask[1 * 4 + 1] = 255;
+        mask[1 * 4 + 2] = 128;
+        assert!(document.replace_selection(mask));
+
+        assert!(document.copy_selection());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 10, 10, 255]));
+        assert_eq!(document.layer_pixel(&id, 2, 1), Some([10, 200, 10, 255]));
+        assert!(document.has_selection_clipboard());
+
+        assert!(document.cut_selection());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([0, 0, 0, 0]));
+        assert_eq!(document.layer_pixel(&id, 2, 1).unwrap()[3], 127);
+        assert!(document.has_selection());
+
+        assert!(document.undo().is_some());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 10, 10, 255]));
+        assert!(document.has_selection_clipboard());
+
+        assert!(document.cut_selection());
+        assert!(document.paste_selection());
+        assert_eq!(document.layer_pixel(&id, 1, 1), Some([200, 10, 10, 255]));
+        let partial = document.layer_pixel(&id, 2, 1).unwrap();
+        assert_eq!(partial[1], 200);
+        assert!(partial[3] > 180);
+
+        document.width = 8;
+        assert!(!document.has_selection_clipboard());
+        assert!(!document.paste_selection());
+        document.width = 4;
     }
 }

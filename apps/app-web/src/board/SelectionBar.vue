@@ -5,7 +5,7 @@ SPDX-License-Identifier: MPL-2.0
 -->
 <script setup lang="ts">
 /**
- * Selection-tool options: combine mode for the next gesture plus Select All.
+ * Selection-tool options: combine mode for the next gesture, Select All, and Cancel.
  * Visible only while a selection tool owns the rail; the in-canvas action bar
  * keeps invert / deselect for selections that outlive the selection tool.
  */
@@ -13,14 +13,15 @@ import { computed } from "vue";
 import type { SelectionMode } from "@hcp/brush-api";
 import type { BoardBridge } from "./board-ui";
 import { findEntry } from "../tools/tool-set";
+import { iconHtml } from "../icons";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
-const MODES: { id: SelectionMode; label: string; hint: string }[] = [
-  { id: "replace", label: "新选区", hint: "替换当前选区" },
-  { id: "add", label: "加选", hint: "加入当前选区（Shift）" },
-  { id: "subtract", label: "减选", hint: "从当前选区减去（Alt）" },
-  { id: "intersect", label: "交集", hint: "只保留重叠部分（Shift+Alt）" },
+const MODES: { id: SelectionMode; icon: string; hint: string }[] = [
+  { id: "replace", icon: "selection_replace", hint: "替换当前选区" },
+  { id: "add", icon: "selection_add", hint: "加入当前选区（Shift）" },
+  { id: "subtract", icon: "selection_subtract", hint: "从当前选区减去（Alt）" },
+  { id: "intersect", icon: "selection_intersect", hint: "只保留重叠部分（Shift+Alt）" },
 ];
 
 /** True only while one of the selection tools is active. */
@@ -39,6 +40,11 @@ function chooseMode(mode: SelectionMode): void {
 function selectAll(): void {
   props.bridge.actions.selectAll?.();
 }
+
+/** Clears the current selection. */
+function clearSelection(): void {
+  props.bridge.actions.clearSelection?.();
+}
 </script>
 
 <template>
@@ -55,9 +61,8 @@ function selectAll(): void {
         :data-tooltip="mode.hint"
         :data-selection-mode="mode.id"
         @click="chooseMode(mode.id)"
-      >
-        {{ mode.label }}
-      </button>
+        v-html="iconHtml(mode.icon)"
+      ></button>
     </div>
     <span class="selection-tool-sep" aria-hidden="true"></span>
     <button
@@ -69,6 +74,16 @@ function selectAll(): void {
       @click="selectAll"
     >
       全选
+    </button>
+    <button
+      type="button"
+      class="selection-tool-cmd"
+      data-selection-command="clear"
+      aria-label="取消选区"
+      data-tooltip="取消选区（⌘/Ctrl+D）"
+      @click="clearSelection"
+    >
+      取消
     </button>
   </div>
 </template>

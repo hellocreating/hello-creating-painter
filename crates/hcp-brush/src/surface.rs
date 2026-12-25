@@ -109,6 +109,8 @@ pub enum SurfaceTarget {
 /// untouched tile costs nothing even on a large canvas.
 pub struct LayerTileSurface {
     tiles: HashMap<(i32, i32), Box<TilePixels>>,
+    /// Recycled tile buffers to avoid heap churn across rapid strokes.
+    tile_pool: Vec<Box<TilePixels>>,
     /// Distinct dirty tiles in first-touch order; `dirty_set` guards duplicates.
     dirty: Vec<(i32, i32)>,
     dirty_set: HashSet<(i32, i32)>,
@@ -140,6 +142,7 @@ impl LayerTileSurface {
     pub fn new() -> Self {
         Self {
             tiles: HashMap::new(),
+            tile_pool: Vec::new(),
             dirty: Vec::new(),
             dirty_set: HashSet::new(),
             bounds: None,
@@ -209,7 +212,7 @@ impl LayerTileSurface {
     }
 
     fn begin(&mut self, source: Arc<Vec<u8>>, width: u32, height: u32, target: SurfaceTarget) {
-        self.tiles.clear();
+        self.recycle_tiles();
         self.dirty.clear();
         self.dirty_set.clear();
         self.bounds = None;
@@ -239,9 +242,10 @@ impl LayerTileSurface {
         };
     }
 
-    /// Drops stroke tiles after the document stroke ends or cancels.
+    /// Drops stroke tiles after the document stroke ends or cancels, recycling
+    /// up to 64 tile buffers into `tile_pool` for rapid consecutive strokes.
     pub fn clear(&mut self) {
-        self.tiles.clear();
+        self.recycle_tiles();
         self.dirty.clear();
         self.dirty_set.clear();
         self.bounds = None;
@@ -249,6 +253,49 @@ impl LayerTileSurface {
         self.width = 0;
         self.height = 0;
         self.base = Arc::new(Vec::new());
+    }
+
+    /// Moves live tiles into the reuse pool (capped at 64 tiles = ~1.5 MB).
+    fn recycle_tiles(&mut self) {
+        const MAX_POOL_TILES: usize = 64;
+        for (_, tile) in self.tiles.drain() {
+            if self.tile_pool.len() < MAX_POOL_TILES {
+                self.tile_pool.push(tile);
+            }
+        }
+    }
+
+    /// Temporarily releases the shared `base` Arc so the document can mutate its
+    /// active layer buffer in-place (`Arc::strong_count == 1`) without cloning.
+    pub fn detach_base(&mut self) {
+        self.base = Arc::new(Vec::new());
+    }
+
+    /// Re-attaches the layer buffer handle after an in-place flush (O(1)).
+    pub fn reattach_base(&mut self, source: Arc<Vec<u8>>) {
+        self.base = source;
+    }
+
+    /// Returns document-space rectangles covering every currently dirty tile
+    /// without draining the dirty set (used to lazily back up tiles before flush).
+    pub fn peek_dirty_rects(&self) -> Vec<DirtyRect> {
+        let ts = TILE_SIZE as i32;
+        let mut out = Vec::with_capacity(self.dirty.len());
+        for &(tx, ty) in &self.dirty {
+            let x0 = (tx * ts).max(0) as u32;
+            let y0 = (ty * ts).max(0) as u32;
+            let x1 = (((tx + 1) * ts).max(0) as u32).min(self.width);
+            let y1 = (((ty + 1) * ts).max(0) as u32).min(self.height);
+            if x1 > x0 && y1 > y0 {
+                out.push(DirtyRect {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                });
+            }
+        }
+        out
     }
 
     /// What this surface currently paints into.
@@ -479,10 +526,20 @@ impl TiledSurface for LayerTileSurface {
         let height = self.height;
         let base = &self.base;
         let seeded = self.target == SurfaceTarget::Color;
+        let pool = &mut self.tile_pool;
         self.tiles
             .entry((tx, ty))
             .or_insert_with(|| {
-                let mut tile = empty_tile();
+                let mut tile = if let Some(mut recycled) = pool.pop() {
+                    if !seeded {
+                        for row in recycled.iter_mut() {
+                            row.fill([0, 0, 0, 0]);
+                        }
+                    }
+                    recycled
+                } else {
+                    empty_tile()
+                };
                 if seeded {
                     seed_tile_from_base(&mut tile, tx, ty, base, bpp, width, height);
                 }

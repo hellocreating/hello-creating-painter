@@ -214,11 +214,6 @@ export const SVG_ANIMATION = lucideSvgHtml(
   `<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>`,
 );
 
-/** Vertical axis with mirrored chevrons, for the shelf symmetry button. */
-export const SVG_SYMMETRY = lucideSvgHtml(
-  `<path d="M12 3v18"/><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/>`,
-);
-
 /** Lucide film for timelapse. */
 export const SVG_MOVIE = lucideSvgHtml(
   `<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>`,
@@ -310,6 +305,18 @@ const SVG_ERROR = lucideSvgHtml(`<circle cx="12" cy="12" r="10"/><path d="m15 9-
 const SVG_INVERT = lucideSvgHtml(
   `<circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 0 20Z" fill="currentColor" stroke="none"/>`,
 );
+/** Lucide copy — two stacked rounded squares. */
+const SVG_COPY = lucideSvgHtml(
+  `<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`,
+);
+/** Lucide scissors — blades crossing between two finger rings. */
+const SVG_SCISSORS = lucideSvgHtml(
+  `<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>`,
+);
+/** Lucide clipboard-paste — clipboard with an arrow into the page. */
+const SVG_CLIPBOARD_PASTE = lucideSvgHtml(
+  `<path d="M12 14h8"/><path d="M16 4h2a2 2 0 0 1 2 2v2.37"/><path d="m17 17 3-3-3-3"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-.37"/><rect x="8" y="2" width="8" height="4" rx="1"/>`,
+);
 const SVG_DESELECT = lucideSvgHtml(
   `<path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/><path d="M21 19a2 2 0 0 1-2 2"/><path d="M5 21a2 2 0 0 1-2-2"/><path d="M9 3h1"/><path d="M9 21h1"/><path d="M14 3h1"/><path d="M14 21h1"/><path d="M3 9v1"/><path d="M21 9v1"/><path d="M3 14v1"/><path d="M21 14v1"/>`,
 );
@@ -361,7 +368,6 @@ const MATERIAL_SVG: Record<string, string> = {
   save: SVG_SAVE,
   tune: SVG_TUNE,
   animation: SVG_ANIMATION,
-  symmetry: SVG_SYMMETRY,
   movie: SVG_MOVIE,
   fullscreen: SVG_FULLSCREEN,
   fullscreen_exit: SVG_FULLSCREEN_EXIT,
@@ -380,6 +386,10 @@ const MATERIAL_SVG: Record<string, string> = {
   error: SVG_ERROR,
   invert_colors: SVG_INVERT,
   deselect: SVG_DESELECT,
+  selection_copy: SVG_COPY,
+  selection_cut: SVG_SCISSORS,
+  selection_paste: SVG_CLIPBOARD_PASTE,
+  selection_lasso: SVG_LASSO,
   block: SVG_BAN,
   refresh: SVG_REFRESH,
   gradient: SVG_GRADIENT,
@@ -414,6 +424,20 @@ const MATERIAL_SVG: Record<string, string> = {
     `<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>`,
   ),
   select_alpha: SVG_SELECT_RECT,
+  /** Lucide square — replace the selection with a new one. */
+  selection_replace: lucideSvgHtml(`<rect width="18" height="18" x="3" y="3" rx="2"/>`),
+  /** Lucide squares-unite — add the next gesture to the selection. */
+  selection_add: lucideSvgHtml(
+    `<path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3a1 1 0 0 0 1 1h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2v-3a1 1 0 0 0-1-1z"/>`,
+  ),
+  /** Lucide squares-subtract — remove the next gesture from the selection. */
+  selection_subtract: lucideSvgHtml(
+    `<path d="M10 22a2 2 0 0 1-2-2"/><path d="M16 22h-2"/><path d="M16 4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3a1 1 0 0 0 1-1v-5a2 2 0 0 1 2-2h5a1 1 0 0 0 1-1z"/><path d="M20 8a2 2 0 0 1 2 2"/><path d="M22 14v2"/><path d="M22 20a2 2 0 0 1-2 2"/>`,
+  ),
+  /** Lucide squares-intersect — keep only the overlap with the next gesture. */
+  selection_intersect: lucideSvgHtml(
+    `<path d="M10 22a2 2 0 0 1-2-2"/><path d="M14 2a2 2 0 0 1 2 2"/><path d="M16 22h-2"/><path d="M2 10V8"/><path d="M2 4a2 2 0 0 1 2-2"/><path d="M20 8a2 2 0 0 1 2 2"/><path d="M22 14v2"/><path d="M22 20a2 2 0 0 1-2 2"/><path d="M4 16a2 2 0 0 1-2-2"/><path d="M8 10a2 2 0 0 1 2-2h5a1 1 0 0 1 1 1v5a2 2 0 0 1-2 2H9a1 1 0 0 1-1-1z"/><path d="M8 2h2"/>`,
+  ),
   fill_layer: SVG_PAINT_BUCKET,
   stamp_visible: lucideSvgHtml(
     `<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="M12 12v6"/><path d="M9 15h6"/>`,

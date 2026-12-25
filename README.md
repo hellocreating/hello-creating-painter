@@ -46,12 +46,12 @@ PR / `main` 上会跑 [Quality](.github/workflows/quality.yml)。在 `mount*` �
 
 - **QQ 群**：`1124572641`
 - **Bilibili**：https://space.bilibili.com/649928479
-- **Discord**：https://discord.gg/zV5DrbAV7 （尚未搭好，筹备中）
-- **GitHub**：https://github.com/hellocreating/hello-creating-painter
+- **Discord**：https://discord.gg/zV5DrbAV7（尚未搭好，筹备中）
+- **GitHub Issues**：https://github.com/hellocreating/hello-creating-painter/issues
 
 ## 贡献
 
-欢迎开 PR。**在提交里加上 `Signed-off-by`（`git commit -s`）表示两件事：同意 [`DCO`](DCO)，并且接受 [`RELICENSE.md`](RELICENSE.md) 中的换证授权。** 只需要这一行。换证授权不转让版权。细则见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。从 `main` 拉 `feature/…`，经 PR 合入。
+欢迎开 PR。请先读 [`CONTRIBUTING.md`](CONTRIBUTING.md)：提交须带 `Signed-off-by`（`git commit -s`），即同意 [`DCO`](DCO)（Developer Certificate of Origin 1.1）。从 `main` 拉 `feature/…`，经 PR 合入。
 
 ## 许可证
 

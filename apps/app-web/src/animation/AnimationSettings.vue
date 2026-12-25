@@ -11,6 +11,7 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { onMounted, onUnmounted, ref } from "vue";
 import { animationSnapshot, onAnimationChange, runAnimation, type AnimationSnapshot } from "./animation-state";
+import UiSwitch from "../ui/UiSwitch.vue";
 
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 let stopListen: (() => void) | null = null;
@@ -182,15 +183,19 @@ function setOnionPreview(on: boolean): void {
     </label>
     <label class="anim-settings-row">
       <span>混合主帧</span>
-      <input
-        type="checkbox"
-        :checked="snap.onionBlend ?? false"
-        @change="setOnionLook(snap.onionOpacity ?? 70, ($event.target as HTMLInputElement).checked)"
+      <UiSwitch
+        :model-value="snap.onionBlend ?? false"
+        label="混合主帧"
+        @update:model-value="(on) => setOnionLook(snap?.onionOpacity ?? 70, on)"
       />
     </label>
     <label class="anim-settings-row">
       <span>洋葱皮</span>
-      <input type="checkbox" :checked="snap.onionOn" @change="setOnionPreview(($event.target as HTMLInputElement).checked)" />
+      <UiSwitch
+        :model-value="snap.onionOn"
+        label="洋葱皮"
+        @update:model-value="setOnionPreview"
+      />
     </label>
     <label class="anim-settings-row">
       <span>前一帧颜色</span>

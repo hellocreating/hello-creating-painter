@@ -320,18 +320,6 @@ mod bind {
         true
     }
 
-    /// Applies session symmetry from a JSON object. Centre is normalized 0..1.
-    #[wasm_bindgen]
-    pub fn core_set_symmetry(json: &str) -> bool {
-        let Ok(mut guard) = CORE.lock() else {
-            return false;
-        };
-        let Some(session) = guard.as_mut() else {
-            return false;
-        };
-        session.set_symmetry_json(json)
-    }
-
     /// Sets the shared fill and magic-wand tolerance (clamped to 1..=255).
     #[wasm_bindgen]
     pub fn core_set_tolerance(value: u8) -> bool {
@@ -735,24 +723,6 @@ mod bind {
         CORE.lock().ok().and_then(|guard| guard.as_ref().map(|session| session.frame())).unwrap_or_default()
     }
 
-    /// Current-frame composite without onion skin, for PNG and JPG export.
-    #[wasm_bindgen]
-    pub fn core_export_composite() -> Vec<u8> {
-        CORE.lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().map(|session| session.export_composite()))
-            .unwrap_or_default()
-    }
-
-    /// One animation frame without onion skin. Empty when the frame is out of range.
-    #[wasm_bindgen]
-    pub fn core_export_frame_at(frame: u32) -> Vec<u8> {
-        CORE.lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().map(|session| session.export_frame_at(frame)))
-            .unwrap_or_default()
-    }
-
     /// Returns one source-over rectangle as straight RGBA, clipped to the document.
     #[wasm_bindgen]
     pub fn core_frame_rect(x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {
@@ -1091,5 +1061,53 @@ mod bind {
             return false;
         };
         session.clear_selection()
+    }
+
+    /// Copies the active layer's selected pixels into the session clipboard.
+    #[wasm_bindgen]
+    pub fn core_selection_copy() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.copy_selection()
+    }
+
+    /// Copies the selection, then clears those pixels on the active layer.
+    #[wasm_bindgen]
+    pub fn core_selection_cut() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.cut_selection()
+    }
+
+    /// Pastes the session clipboard onto the active layer.
+    #[wasm_bindgen]
+    pub fn core_selection_paste() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.paste_selection()
+    }
+
+    /// True when a copied selection can be pasted onto the current canvas.
+    #[wasm_bindgen]
+    pub fn core_selection_clipboard() -> bool {
+        let Ok(guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_ref() else {
+            return false;
+        };
+        session.has_selection_clipboard()
     }
 }

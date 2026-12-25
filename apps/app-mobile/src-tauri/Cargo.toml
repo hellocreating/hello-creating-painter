@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 baitang_bt
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "hcp-mobile"
+version = "0.1.0"
+description = "HCP Mobile shell (Tauri v2 wrapping apps/app-web)"
+authors = ["baitang_bt"]
+edition = "2021"
+license = "MPL-2.0"
+
+[workspace]
+
+[lib]
+name = "hcp_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

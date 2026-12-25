@@ -15,22 +15,25 @@ SPDX-License-Identifier: MPL-2.0
   with Huashijie-style thin circular channel thumbs on ColorPickerSurface.
 -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { watchChrome } from "../platform";
 import { iconHtml } from "../icons";
+import { shellScale } from "../shell-scale";
 import { complementHex } from "./color-math";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
   type ColorPickerMode,
 } from "./color-settings";
-import type { BoardBridge } from "../board/board-ui";
+import type { BoardBridge, MobilePaletteSide } from "../board/board-ui";
 import ColorPairSwatches from "./ColorPairSwatches.vue";
 import ColorPickerPanel from "./ColorPickerPanel.vue";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
 const open = ref(false);
+/** Right is the puck. Left is the rail colour button, beside the tool rail. */
+const side = ref<MobilePaletteSide>("right");
 const puckEl = ref<HTMLButtonElement>();
 const sheetEl = ref<HTMLElement>();
 
@@ -38,18 +41,65 @@ const snap = computed(() => props.bridge.ui.colorPair);
 /** Complementary of the active slot colour (Sketchbook-style chip). */
 const complement = computed(() => complementHex(snap.value.activeColor));
 
-/** Applies a new open state, paints aria, and tells the controller. */
-function setOpen(next: boolean): void {
-  if (open.value === next) return;
-  open.value = next;
-  props.bridge.hooks.onMobilePaletteChange?.(next);
+/** Gap between the tool rail and a left-side palette sheet. */
+const RAIL_GAP_PX = 8;
+
+/**
+ * Places a left-side sheet just to the right of the tool rail, vertically
+ * centered on the rail and clamped inside the canvas column. Right-side
+ * sheets keep the stylesheet anchor under the puck.
+ */
+function placeSheet(): void {
+  const sheet = sheetEl.value;
+  if (!sheet) return;
+  if (side.value !== "left" || !open.value) {
+    sheet.style.left = "";
+    sheet.style.top = "";
+    sheet.style.right = "";
+    return;
+  }
+  const dock = document.getElementById("dockLeft");
+  const host = sheet.offsetParent instanceof HTMLElement ? sheet.offsetParent : sheet.parentElement;
+  if (!dock || !host) return;
+  const scale = shellScale();
+  const dockRect = dock.getBoundingClientRect();
+  const hostRect = host.getBoundingClientRect();
+  const sheetRect = sheet.getBoundingClientRect();
+  const margin = 8;
+  let left = (dockRect.right - hostRect.left) / scale + RAIL_GAP_PX;
+  const maxLeft = (hostRect.width / scale) - (sheetRect.width / scale) - margin;
+  if (left > maxLeft) left = Math.max(margin, maxLeft);
+  let top = (dockRect.top + dockRect.height / 2 - sheetRect.height / 2 - hostRect.top) / scale;
+  const maxTop = (hostRect.height / scale) - (sheetRect.height / scale) - margin;
+  top = Math.min(Math.max(margin, top), Math.max(margin, maxTop));
+  sheet.style.right = "auto";
+  sheet.style.left = `${Math.round(left)}px`;
+  sheet.style.top = `${Math.round(top)}px`;
 }
 
-/** Puck tap toggles the sheet and never bubbles into the canvas gestures. */
+/** Applies a new open state, paints aria, and tells the controller. */
+function setOpen(next: boolean, nextSide: MobilePaletteSide = side.value): void {
+  const sideChanged = side.value !== nextSide;
+  side.value = nextSide;
+  if (open.value === next && !sideChanged) return;
+  const opened = open.value !== next;
+  open.value = next;
+  if (opened) props.bridge.hooks.onMobilePaletteChange?.(next);
+  if (next) void nextTick(placeSheet);
+  else placeSheet();
+}
+
+/** Puck tap toggles the sheet on the right and never bubbles into the canvas gestures. */
 function onPuckClick(event: MouseEvent): void {
   event.preventDefault();
   event.stopPropagation();
-  setOpen(!open.value);
+  if (open.value && side.value === "right") setOpen(false);
+  else setOpen(true, "right");
+}
+
+/** Keeps a left-side sheet beside the rail after the window or rail size changes. */
+function onViewportChange(): void {
+  if (open.value) placeSheet();
 }
 
 /** Mode select mirrors bridge.ui.pickerMode; changes go through the action. */
@@ -70,11 +120,17 @@ function onPickComplement(): void {
   props.bridge.actions.color?.commit(hex);
 }
 
-/** Any tap outside the sheet and puck collapses the floater. */
+/**
+ * Any tap outside the sheet and puck collapses the floater. The rail colour
+ * button is excluded so its own click can close a left-side sheet.
+ */
 const onDocPointerDown = (event: PointerEvent): void => {
   if (!open.value) return;
-  const target = event.target as Node | null;
-  if (target && (sheetEl.value?.contains(target) || puckEl.value?.contains(target))) return;
+  const target = event.target;
+  if (!(target instanceof Node)) return;
+  if (sheetEl.value?.contains(target) || puckEl.value?.contains(target)) return;
+  const el = target instanceof Element ? target : target.parentElement;
+  if (el?.closest('[data-chrome-id="color"]')) return;
   setOpen(false);
 };
 
@@ -92,28 +148,34 @@ let unwatchChrome: (() => void) | null = null;
 onMounted(() => {
   document.addEventListener("pointerdown", onDocPointerDown, true);
   document.addEventListener("keydown", onDocKey, true);
+  window.addEventListener("resize", onViewportChange);
   // Widening back to the side docks hides this sheet; drop the open state.
   unwatchChrome = watchChrome((chrome) => {
     if (chrome === "dock") setOpen(false);
   });
   props.bridge.apis.mobilePalette = {
-    open: () => setOpen(true),
+    open: (nextSide = "right") => setOpen(true, nextSide),
     close: () => setOpen(false),
-    toggle: () => setOpen(!open.value),
+    toggle: () => {
+      if (open.value) setOpen(false);
+      else setOpen(true, "right");
+    },
     isOpen: () => open.value,
+    side: () => side.value,
   };
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointerDown, true);
   document.removeEventListener("keydown", onDocKey, true);
+  window.removeEventListener("resize", onViewportChange);
   unwatchChrome?.();
   props.bridge.apis.mobilePalette = undefined;
 });
 </script>
 
 <template>
-  <div id="mobilePalette" class="mobile-palette" :class="{ 'is-open': open }">
+  <div id="mobilePalette" class="mobile-palette" :class="{ 'is-open': open, 'is-left': side === 'left' }">
     <div
       id="mobilePaletteSheet"
       ref="sheetEl"

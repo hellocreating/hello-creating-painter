@@ -76,6 +76,8 @@ const panelStyle = ref<{
   maxHeight: "calc(100svh - 64px)",
 });
 
+/** Cap shared by dock and float. Wider windows do not stretch the stroke previews. */
+const LIBRARY_MAX_WIDTH_PX = 396;
 const PLACE_GAP_PX = 8;
 const PLACE_DOCK_GAP_PX = 16;
 const TOUCH_DRAG_SLOP_PX = 8;
@@ -254,7 +256,7 @@ function laidOutRect(el: HTMLElement | null | undefined): DOMRect | null {
   return rect;
 }
 
-/** Places the brush library in dock (desktop) or float (phone/tablet) chrome. */
+/** Places the brush library in dock (desktop) or float (phone/tablet) chrome. Width stops at LIBRARY_MAX_WIDTH_PX. */
 function place(): void {
   const gap = PLACE_GAP_PX;
   const vv = window.visualViewport;
@@ -277,7 +279,7 @@ function place(): void {
   const left = minLeft;
 
   if (!float) {
-    const width = Math.min(396, Math.max(180, viewWidth - left - gap));
+    const width = Math.min(LIBRARY_MAX_WIDTH_PX, Math.max(180, viewWidth - left - gap));
     const scale = shellScale();
     const visible = viewHeight / scale;
     const top = viewTop + 52;
@@ -314,7 +316,7 @@ function place(): void {
   }
   if (Number.isFinite(shortcutTop)) bottom = Math.min(bottom, shortcutTop - gap);
 
-  const width = Math.min(340, Math.max(180, right - left));
+  const width = Math.min(LIBRARY_MAX_WIDTH_PX, Math.max(180, right - left));
   let finalLeft = left;
   if (topToolbar) {
     // Anchor the library directly below the brush button in top-toolbar mode.
