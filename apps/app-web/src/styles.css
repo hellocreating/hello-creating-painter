@@ -327,222 +327,6 @@ button.color-pair-slot.is-active {
   display: flex;
 }
 
-.filled-bar input {
-  accent-color: var(--ui-accent);
-}
-
-/* Axis symmetry sits under the studio cluster. Other corner bars push it down. */
-.symmetry-bar,
-.symmetry-fold {
-  display: flex;
-  position: absolute;
-  top: calc(36px + 8px);
-  right: 8px;
-  z-index: var(--ui-z-sheet);
-  align-items: center;
-  gap: 4px;
-  min-height: 36px;
-  margin: 0;
-  padding: 0 6px;
-  border: 1px solid var(--ui-line-strong);
-  border-radius: 8px;
-  background: var(--ui-panel-glass);
-  color: var(--ui-text);
-  box-shadow: var(--ui-shadow-2);
-  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  font-size: 12px;
-  user-select: none;
-}
-
-.symmetry-bar.has-count {
-  flex-wrap: nowrap;
-  padding: 4px 6px;
-}
-
-.symmetry-count-wrap {
-  max-width: 0;
-  opacity: 0;
-  overflow: hidden;
-  transform: translateX(8px);
-  pointer-events: none;
-  transition:
-    max-width 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 180ms ease,
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.symmetry-count-wrap.is-open {
-  max-width: 170px;
-  opacity: 1;
-  transform: translateX(0);
-  pointer-events: auto;
-}
-
-.symmetry-fold {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px !important;
-  background: rgba(38, 40, 44, 0.92);
-  color: #f0f2f5;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(12px);
-  cursor: pointer;
-  transition:
-    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 150ms ease,
-    border-color 150ms ease,
-    box-shadow 150ms ease;
-}
-
-.symmetry-fold:hover {
-  background: rgba(58, 62, 70, 0.96);
-  border-color: rgba(255, 255, 255, 0.28);
-}
-
-.symmetry-fold:active {
-  background: rgba(47, 125, 246, 0.95);
-  border-color: rgba(47, 125, 246, 1);
-  color: #ffffff;
-  transform: scale(0.95);
-}
-
-.symmetry-fold:focus-visible {
-  outline: 2px solid #4f8cff;
-  outline-offset: 2px;
-}
-
-.symmetry-bar-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.symmetry-bar-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px !important;
-  background: transparent;
-  color: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.symmetry-bar-btn:hover {
-  background: var(--ui-wash);
-}
-
-.symmetry-bar-btn.is-active {
-  border-radius: 6px !important;
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-}
-
-.symmetry-count {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 0 4px 2px;
-}
-
-.symmetry-count input {
-  flex: 1;
-}
-
-.symmetry-count-value {
-  min-width: 1.4em;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-#dockCenter:has(.selection-tool-bar) .symmetry-bar,
-#dockCenter:has(.selection-tool-bar) .symmetry-fold,
-#dockCenter:has(.filled-bar.is-on) .symmetry-bar,
-#dockCenter:has(.filled-bar.is-on) .symmetry-fold {
-  top: calc(36px + 8px + 36px + 8px);
-}
-
-html[data-chrome="float"] .symmetry-bar,
-html[data-chrome="float"] .symmetry-fold {
-  top: calc(36px + 8px);
-  right: calc(8px + var(--float-puck-w) + 8px);
-  min-height: 46px;
-}
-
-html[data-chrome="float"] .symmetry-fold {
-  width: 46px;
-  height: 46px;
-}
-
-@media (max-width: 640px) {
-  .symmetry-bar,
-  .symmetry-fold,
-  html[data-chrome="float"] .symmetry-bar,
-  html[data-chrome="float"] .symmetry-fold {
-    right: 8px;
-  }
-
-  #dockCenter:has(.tolerance-bar.is-on) .symmetry-bar,
-  #dockCenter:has(.tolerance-bar.is-on) .symmetry-fold,
-  #dockCenter:has(.selection-tool-bar) .symmetry-bar,
-  #dockCenter:has(.selection-tool-bar) .symmetry-fold,
-  #dockCenter:has(.filled-bar.is-on) .symmetry-bar,
-  #dockCenter:has(.filled-bar.is-on) .symmetry-fold {
-    top: calc(36px + 8px + 36px + 8px);
-  }
-}
-
-.symmetry-overlay {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.symmetry-guides {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-.symmetry-guides line {
-  stroke: color-mix(in srgb, var(--ui-accent) 80%, white);
-  stroke-width: 1.25;
-  stroke-dasharray: 6 5;
-  vector-effect: non-scaling-stroke;
-}
-
-.symmetry-handle {
-  /* Hollow ring: paper shows through, the accent stroke stays readable on white. */
-  fill: #fff;
-  stroke: var(--ui-accent);
-  stroke-width: 2;
-  vector-effect: non-scaling-stroke;
-}
-
-.symmetry-readout {
-  /* Dark type with a white halo so the degree label stays readable on white paper. */
-  fill: #1c1c1c;
-  stroke: #fff;
-  stroke-width: 3px;
-  paint-order: stroke fill;
-  font-family: inherit;
-}
-
 /* Two-state pill switch. The checkbox stays in the layout, fully transparent. */
 .ui-switch {
   position: relative;
@@ -1269,10 +1053,7 @@ html[data-chrome="float"] .symmetry-fold {
   max-height: min(82vh, 560px);
   padding: var(--ui-space-3);
   border: 1px solid var(--ui-line-strong);
-  /* 95% opaque glass: the canvas stays faintly visible behind the layer panel. */
-  background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
-  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  background: var(--ui-panel);
   color: var(--ui-text);
   box-shadow: var(--ui-shadow-3);
   overflow: hidden;
@@ -1754,213 +1535,6 @@ html[data-chrome="float"] .layer-detail-slider {
   font-weight: 600;
 }
 
-/* Filter list and bottom parameter bar. */
-.filter-list {
-  position: fixed;
-  z-index: var(--ui-z-sheet-float);
-  top: 72px;
-  right: 16px;
-  display: flex;
-  flex-direction: column;
-  width: min(320px, calc(100vw - 24px));
-  max-height: min(72vh, 560px);
-  border: 1px solid var(--ui-line-strong);
-  background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
-  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  box-shadow: var(--ui-shadow-float, 0 8px 24px rgb(0 0 0 / 28%));
-}
-
-.filter-list-head,
-.filter-param-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-}
-
-.filter-list-title,
-.filter-param-title {
-  font-size: var(--ui-font-sm);
-  font-weight: 600;
-}
-
-.filter-list-close,
-.filter-param-icon-btn {
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-panel-2);
-  color: var(--ui-text);
-  cursor: pointer;
-}
-
-.filter-list-body {
-  overflow: auto;
-  padding: 0 0 8px;
-}
-
-.filter-list-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: 40px;
-  padding: 0 12px;
-  border: 0;
-  border-top: 1px solid var(--ui-line);
-  background: transparent;
-  color: var(--ui-text);
-  font-size: var(--ui-font-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.filter-param-bar {
-  position: fixed;
-  z-index: var(--ui-z-sheet-float);
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: min(56vh, 420px);
-  padding: 4px 8px 10px;
-  border: 1px solid var(--ui-line-strong);
-  background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
-  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-}
-
-.filter-param-actions {
-  display: flex;
-  gap: 6px;
-}
-
-.filter-param-icon-btn.is-active,
-.filter-param-icon-btn.is-primary {
-  border-color: var(--ui-accent);
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-}
-
-.filter-param-icon-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.filter-param-controls {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 8px 12px;
-  overflow: auto;
-  padding: 0 4px;
-}
-
-.filter-param-label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--ui-font-xs);
-}
-
-.filter-param-number {
-  width: 56px;
-  height: 26px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-panel-2);
-  color: var(--ui-text);
-  text-align: right;
-}
-
-.filter-param-range,
-.filter-param-note,
-.filter-param-pending {
-  margin: 0;
-  padding: 0 4px;
-  color: var(--ui-muted);
-  font-size: var(--ui-font-xs);
-}
-
-.filter-param-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.filter-param-choice {
-  min-height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-panel-2);
-  color: var(--ui-text);
-  cursor: pointer;
-}
-
-.filter-param-choice.is-active {
-  border-color: var(--ui-accent);
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-}
-
-.filter-param-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--ui-font-xs);
-}
-
-.filter-curve-plot {
-  position: relative;
-  height: 120px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-panel-2);
-}
-
-.filter-curve-node {
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  padding: 0;
-  border: 1px solid var(--ui-accent);
-  border-radius: 50%;
-  background: var(--ui-panel);
-  transform: translate(-50%, 50%);
-  cursor: pointer;
-}
-
-.filter-gradient-bar {
-  height: 16px;
-  border: 1px solid var(--ui-line);
-}
-
-html[data-filter-bar="open"] .canvas-stage-wrap {
-  padding-bottom: min(56vh, 420px);
-}
-
-/* Keep the desktop layer dock clickable while the parameter bar is open. */
-html[data-chrome="dock"][data-filter-bar="open"] .filter-param-bar {
-  right: calc(var(--ws-right-w) + 12px);
-}
-
-html[data-chrome="dock"][data-filter-bar="open"] #collabWorkspace[data-dock-right="collapsed"] .filter-param-bar {
-  right: 12px;
-}
-
-@media (max-width: 900px) and (orientation: portrait) {
-  .filter-param-controls {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .filter-param-control {
-    width: 100%;
-  }
-}
-
 /* Active = mask attached / currently painting the mask. */
 .layer-detail-mask-toggle.is-active {
   border-color: var(--ui-accent);
@@ -2192,8 +1766,6 @@ html[data-chrome="dock"][data-filter-bar="open"] #collabWorkspace[data-dock-righ
 .tolerance-bar,
 .selection-tool-bar,
 .filled-bar,
-.symmetry-bar,
-.symmetry-fold,
 .canvas-corner,
 .mobile-panel-rail,
 .mobile-corner-left,
@@ -2211,8 +1783,6 @@ html[data-chrome="dock"][data-filter-bar="open"] #collabWorkspace[data-dock-righ
 .hcp-shell[data-ui-hidden="true"] .tolerance-bar,
 .hcp-shell[data-ui-hidden="true"] .selection-tool-bar,
 .hcp-shell[data-ui-hidden="true"] .filled-bar,
-.hcp-shell[data-ui-hidden="true"] .symmetry-bar,
-.hcp-shell[data-ui-hidden="true"] .symmetry-fold,
 .hcp-shell[data-ui-hidden="true"] .canvas-corner,
 .hcp-shell[data-ui-hidden="true"] .mobile-panel-rail,
 .hcp-shell[data-ui-hidden="true"] .mobile-corner-left,
@@ -2716,28 +2286,35 @@ html[data-chrome="float"] {
     color: var(--ui-muted);
   }
 
-  .mobile-layers-close {
+  /* 图层锁钮：圆角、无描边。选择器压过 .room-screen button 的直角。锁定态改用底色，不再靠描边。 */
+  .room-screen button.mobile-layers-lock {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 28px;
     height: 28px;
     padding: 0;
-    border: 1px solid var(--ui-line);
+    border: none;
+    border-radius: 8px;
     background: var(--ui-panel-2);
     color: var(--ui-muted);
     cursor: pointer;
   }
 
-  .mobile-layers-close:hover {
+  .room-screen button.mobile-layers-lock:hover {
     color: var(--ui-text);
   }
 
-  .mobile-layers-close-icon {
+  .room-screen button.mobile-layers-lock[aria-pressed="true"] {
+    color: var(--ui-accent);
+    background: var(--ui-panel-3);
+  }
+
+  .mobile-layers-lock-icon {
     font-size: var(--ui-icon-sm);
   }
 
-  .mobile-layers-close-icon .tool-lucide-icon svg,
+  .mobile-layers-lock-icon .tool-lucide-icon svg,
   .mobile-palette-close-icon .tool-lucide-icon svg {
     width: 18px;
     height: 18px;
@@ -2765,6 +2342,16 @@ html[data-chrome="float"] {
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
+  }
+
+  /* 手机和平板：缩放百分比和旋转角度放在屏幕底边中央。竖屏手机左轨顶到屏幕顶后，左上角会被轨道盖住。 */
+  .canvas-zoom-badge {
+    top: auto;
+    left: 50%;
+    right: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    z-index: calc(var(--ui-z-dock) + 1);
   }
 }
 
@@ -3834,11 +3421,6 @@ html[data-app-mode="gallery"] .ui-dialog .ui-dialog-btn {
   border-radius: var(--ui-radius-card);
 }
 
-/* 丢弃 and 恢复 on the unsaved-draft prompt. 8px matches the other rounded board controls; do not change --ui-radius-control. */
-html .ui-dialog.ui-dialog-unsaved-draft .ui-dialog-btn {
-  border-radius: 8px;
-}
-
 .ui-dialog-error {
   margin: var(--ui-space-2) 0 0;
   color: var(--ui-danger);
@@ -4379,26 +3961,44 @@ html[data-chrome="float"] {
   position: absolute;
   display: flex;
   gap: 2px;
-  padding: 2px;
-  border-radius: 4px;
-  background: var(--ui-panel);
-  border: 1px solid var(--ui-wash);
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--ui-panel-glass);
+  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
   box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   pointer-events: auto;
-  z-index: 5;
+  /* Above the paper, tile canvas, zoom badge, and quick-shape bar. */
+  z-index: 34;
+}
+
+/* `display: flex` would otherwise beat the hidden attribute and leave the bar on screen. */
+.selection-actions-bar[hidden] {
+  display: none;
 }
 
 .selection-actions-btn {
-  width: 28px;
-  height: 28px;
+  min-width: 44px;
+  height: auto;
+  padding: 4px 6px 3px;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 10px;
   background: transparent;
   color: var(--ui-text);
+  font-size: 11px;
+  line-height: 1.2;
   cursor: pointer;
+}
+
+/* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` without touching the hover fill. */
+.room-screen button.selection-actions-btn {
+  border-radius: 10px;
 }
 
 .selection-actions-btn:hover {
@@ -4408,6 +4008,65 @@ html[data-chrome="float"] {
 .selection-actions-btn svg {
   width: 18px;
   height: 18px;
+}
+
+.selection-actions-btn[hidden] {
+  display: none;
+}
+
+.selection-actions-btn.is-open,
+.selection-actions-btn.is-active {
+  background: var(--ui-wash);
+}
+
+/* Same 4px corner mark as the tool rail: these two buttons open a menu. */
+.selection-actions-btn.has-flyout {
+  position: relative;
+}
+
+.selection-actions-btn.has-flyout::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 0 4px 4px;
+  border-color: transparent transparent currentColor transparent;
+  pointer-events: none;
+}
+
+/* Mode and style lists sit on their buttons. The bar is already upright on the stage. */
+.selection-mode-pop {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--ui-panel-glass);
+  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
+  box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  z-index: 6;
+}
+
+.selection-mode-pop.is-below {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+
+.selection-mode-pop[hidden] {
+  display: none;
+}
+
+.selection-mode-pop .selection-actions-btn.is-active {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
 }
 
 .canvas-stage.is-zoom-marquee,
@@ -5082,12 +4741,31 @@ html[data-debug="1"] .engine-switch {
   height: 26px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-card);
   background: transparent;
   color: inherit;
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.selection-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+}
+
+.selection-mode-btn .tool-lucide-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` so these chips stay rounded. */
+.room-screen button.selection-mode-btn,
+.room-screen button.selection-tool-cmd {
+  border-radius: var(--ui-radius-card);
 }
 
 .selection-mode-btn:hover,
@@ -5214,7 +4892,7 @@ html[data-chrome="float"] .filled-bar.is-on {
     height: 46px;
   }
 
-  html[data-chrome="float"] #dockCenter:has(.tolerance-bar.is-on) .mobile-palette-sheet {
+  html[data-chrome="float"] #dockCenter:has(.tolerance-bar.is-on) .mobile-palette:not(.is-left) .mobile-palette-sheet {
     top: calc(36px + 8px + 46px + 8px + 46px + 8px);
   }
 }
@@ -5533,14 +5211,14 @@ html[data-handset="1"] #collabWorkspace[data-dock-left="collapsed"][data-dock-ri
   grid-template-columns: 1fr;
 }
 
-/* 浮窗左轨：左缘贴紧屏幕左边。S/O 留在栏底，工具多了只滚上面的按钮。 */
+/* 浮窗左轨贴左缘，竖直中心落在画布中线。高度随内容变时从中线向上下伸出。S/O 留在栏底，工具多了只滚上面的按钮。 */
 html[data-chrome="float"] #dockLeft,
 html[data-handset="1"] #dockLeft {
   display: flex;
   flex-direction: column;
   position: absolute;
   left: 0;
-  top: 8px;
+  top: 50%;
   bottom: auto;
   width: var(--ui-rail-w);
   height: max-content;
@@ -5555,6 +5233,16 @@ html[data-handset="1"] #dockLeft {
   box-shadow: var(--ui-shadow-2);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  transform: translateY(-50%);
+}
+
+/* 竖屏手机：左轨顶边贴屏幕顶，不再竖直居中而在上方留空。高度仍随内容，超出时在栏内滚动。 */
+@media (orientation: portrait) {
+  html[data-handset="1"] #dockLeft {
+    top: 0;
+    max-height: 100%;
+    transform: none;
+  }
 }
 
 html[data-chrome="float"] #collabWorkspace[data-dock-left="collapsed"] #toolRailMount,
@@ -6052,7 +5740,8 @@ html[data-handset="1"] .so-toolbar {
 .so-menu-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 10px;
   font-size: var(--ui-font-xs);
 }
 
@@ -6197,6 +5886,8 @@ html[data-layout-edit="1"] .so-float {
   min-height: 0;
   overflow: hidden;
   height: auto;
+  /* Wide float windows used to stretch the library across the canvas. */
+  max-width: min(396px, calc(100vw - 16px));
   /* Small viewport: stays above Safari's address bar. place() tightens this to visualViewport. */
   max-height: calc(100svh - 52px - 12px - env(safe-area-inset-bottom, 0px));
   color: var(--ui-text);
@@ -6751,6 +6442,12 @@ html[data-layout-edit="1"] .so-float {
   cursor: pointer;
 }
 
+.brush-params-check {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .brush-params-row-head {
   display: flex;
   align-items: center;
@@ -6814,15 +6511,22 @@ html[data-layout-edit="1"] .so-float {
   border-color: var(--ui-accent);
 }
 
+/* Out of flow, same surface as the canvas toast, so layout edit does not push the board down. */
 .layout-edit-bar {
+  position: fixed;
+  z-index: var(--ui-z-tooltip);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  background: var(--ui-panel-2);
-  border-bottom: 1px solid var(--ui-accent);
+  gap: var(--ui-space-3);
+  max-width: min(420px, calc(100vw - 32px));
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel);
   color: var(--ui-text);
+  box-shadow: var(--ui-shadow-2);
+  font-size: var(--ui-font-sm);
+  transform: translateX(-50%);
 }
 
 .layout-edit-bar[hidden] {
@@ -6833,9 +6537,7 @@ html[data-layout-edit="1"] .so-float {
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: var(--ui-font-xs);
   line-height: 1.45;
-  text-wrap: balance;
 }
 
 /* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` so this stays rounded. */
@@ -7014,28 +6716,19 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
 .anim-cell.is-hold { box-shadow: inset 0 -2px 0 #c4b48a; }
 .anim-cell.is-current,
 .anim-frame-no.is-current { outline: 1px solid var(--ui-accent); }
-.anim-cell.is-drop { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 .anim-layer-row.is-active { outline: 1px solid var(--ui-accent); outline-offset: 1px; }
 /* Overlay the stage so showing or hiding the strip does not resize the canvas. */
 .canvas-column { position: relative; }
 html[data-chrome="float"] .canvas-column { overflow: visible; }
-/* Keep the play control outside the left rail so 停笔成型 does not cover it. */
-html[data-chrome="float"] .anim-bar,
-html[data-handset="1"] .anim-bar {
-  left: calc(var(--ui-rail-w) + 8px + env(safe-area-inset-left));
-  right: calc(8px + env(safe-area-inset-right));
-  width: min(520px, calc(100% - 24px));
-  margin-left: auto;
-  margin-right: auto;
-}
 .anim-bar {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 10px;
   z-index: 4;
-  width: 580px;
-  max-width: calc(100% - 24px);
+  width: fit-content;
+  min-width: min(320px, calc(100% - 24px));
+  max-width: min(760px, calc(100% - 24px));
   box-sizing: border-box;
   margin: 0 auto;
   padding: 8px 10px 10px;
@@ -7050,15 +6743,6 @@ html[data-handset="1"] .anim-bar {
   overflow: visible;
   flex-direction: column;
   align-items: stretch;
-}
-@media (max-width: 1280px) {
-  .anim-bar { width: 520px; }
-}
-@media (max-width: 960px) {
-  .anim-bar { width: 440px; }
-}
-@media (max-width: 640px) {
-  .anim-bar { width: calc(100% - 24px); }
 }
 .anim-bar-pop-enter-active,
 .anim-bar-pop-leave-active {
@@ -7109,22 +6793,18 @@ html[data-handset="1"] .anim-bar {
   pointer-events: none;
   z-index: 2;
   opacity: 0;
-  transition: opacity var(--ui-dur-fast) var(--ui-ease);
 }
 
 .anim-bar-strip-wrap::before {
   left: 0;
+  opacity: var(--edge-left, 0);
   background: linear-gradient(to right, rgb(0 0 0 / 0.42), transparent);
 }
 
 .anim-bar-strip-wrap::after {
   right: 0;
+  opacity: var(--edge-right, 0);
   background: linear-gradient(to left, rgb(0 0 0 / 0.42), transparent);
-}
-
-.anim-bar-strip-wrap.has-more-left::before,
-.anim-bar-strip-wrap.has-more-right::after {
-  opacity: 1;
 }
 
 .anim-bar-strip {
@@ -7159,8 +6839,8 @@ html[data-handset="1"] .anim-bar {
   padding: 6px;
   border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
   border-radius: 14px;
-  /* 75% transparent glass: the fill is 25% of the panel, blur shows what is behind. */
-  background: color-mix(in srgb, var(--ui-panel) 25%, transparent);
+  /* 88% panel fill: a little glass, still dark enough for labels on white paper. */
+  background: color-mix(in srgb, var(--ui-panel) 88%, transparent);
   box-shadow: var(--ui-shadow-2);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
@@ -7187,7 +6867,7 @@ html[data-handset="1"] .anim-bar {
 /* Buttons stay clear so the menu glass is the surface, not a solid chip. */
 .anim-frame-menu button {
   background: transparent;
-  border-color: color-mix(in srgb, var(--ui-line) 70%, transparent);
+  border: 0;
 }
 .anim-frame-menu button:disabled { opacity: 0.4; }
 /* Desktop frame menu has more actions than the timeline is wide. */
@@ -7495,7 +7175,8 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-thumb {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
-html[data-chrome="float"][data-toolbar="top"] .so-rail-slider[data-so-rail="size"] .so-rail-thumb::after {
+html[data-chrome="float"][data-toolbar="top"] .so-rail-slider[data-so-rail="size"] .so-rail-thumb::after,
+html[data-chrome="float"][data-toolbar="top"] .so-rail-slider.is-snapped .so-rail-thumb::after {
   content: "";
   position: absolute;
   left: 5px;
@@ -7505,6 +7186,71 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-slider[data-so-rail="size
   transform: translateY(-50%);
   border-radius: 1px;
   background: var(--ui-accent);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-mark {
+  position: absolute;
+  left: 50%;
+  width: 14px;
+  height: 2px;
+  transform: translate(-50%, 50%);
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--ui-paper) 38%, transparent);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-mark.is-active {
+  background: var(--ui-accent);
+}
+
+.so-mark-pop {
+  position: fixed;
+  z-index: calc(var(--ui-z-sheet) + 2);
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-panel-glass-dense);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  box-shadow: var(--ui-shadow-2);
+  color: var(--ui-paper);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.so-mark-pop[hidden] {
+  display: none;
+}
+
+.so-mark-pop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-panel-3);
+  color: var(--ui-paper);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.so-mark-pop-btn:hover {
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
 }
 
 html[data-chrome="float"][data-toolbar="top"] .so-rail-value {
@@ -7533,7 +7279,6 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   overflow-x: auto;
   justify-content: flex-start;
 }
-
 /* ── Mobile multi-finger gesture shortcuts (Settings → 手势) ─────────────── */
 .gesture-head {
   display: flex;
@@ -7616,8 +7361,89 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
 
 .gesture-row,
 .gesture-swipe-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
+.gesture-row + .gesture-row {
+  border-top: 1px solid var(--ui-line);
+}
+
+.gesture-swipe-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--ui-space-3);
+  row-gap: 0;
+  padding-top: var(--ui-space-2);
+}
+
+.gesture-swipe-cell {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 0;
+}
+
+.gesture-row.is-bound .gesture-select,
+.gesture-swipe-cell.is-bound .gesture-select {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-weak);
+  color: var(--ui-text);
+}
+
+.gesture-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-font-xs);
+  font-weight: 600;
+}
+
+.gesture-row.is-bound .gesture-row-meta,
+.gesture-swipe-cell.is-bound .gesture-row-meta {
+  color: var(--ui-text);
+}
+
+.gesture-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 15px;
+}
+
+.gesture-label {
+  white-space: nowrap;
+}
+
+.gesture-select {
+  min-width: 0;
+  width: 100%;
+  max-width: 148px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel-2);
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-font-xs);
+}
+
+.gesture-row.is-bound .gesture-select,
+.gesture-swipe-cell.is-bound .gesture-select {
+  color: var(--ui-text);
+}
+
+.gesture-swipe-cell .gesture-select {
+  max-width: none;
+}
 /* ── Animation scrub rail, drag reorder, hold controls, & unified sliders ── */
 .anim-scrub-rail {
   display: flex;
@@ -7755,82 +7581,7 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-space-2);
-  padding: 8px 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.gesture-row + .gesture-row {
-  border-top: 1px solid var(--ui-line);
-}
-
-.gesture-swipe-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: var(--ui-space-3);
-  row-gap: 0;
-  padding-top: var(--ui-space-2);
-}
-
-.gesture-swipe-cell {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  padding: 6px 0;
-}
-
-.gesture-row.is-bound .gesture-select,
-.gesture-swipe-cell.is-bound .gesture-select {
-  border-color: var(--ui-accent);
-  background: var(--ui-accent-weak);
-  color: var(--ui-text);
-}
-
-.gesture-row-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--ui-muted);
+  padding: 6px 2px;
   font-size: var(--ui-font-xs);
-  font-weight: 600;
-}
-
-.gesture-row.is-bound .gesture-row-meta,
-.gesture-swipe-cell.is-bound .gesture-row-meta {
   color: var(--ui-text);
-}
-
-.gesture-icon {
-  display: inline-flex;
-  align-items: center;
-  font-size: 15px;
-}
-
-.gesture-label {
-  white-space: nowrap;
-}
-
-.gesture-select {
-  min-width: 0;
-  width: 100%;
-  max-width: 148px;
-  height: 28px;
-  padding: 0 6px;
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-panel-2);
-  color: var(--ui-muted);
-  font: inherit;
-  font-size: var(--ui-font-xs);
-}
-
-.gesture-row.is-bound .gesture-select,
-.gesture-swipe-cell.is-bound .gesture-select {
-  color: var(--ui-text);
-}
-
-.gesture-swipe-cell .gesture-select {
-  max-width: none;
 }

@@ -10,15 +10,13 @@ SPDX-License-Identifier: MPL-2.0
  * mobile floaters. Behaviour stays in the board controller (board-host.ts),
  * which queries the same ids this markup has always emitted.
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { BrushEngineId } from "@hcp/brush-api";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
 import BrushParamsPanel from "../tools/BrushParamsPanel.vue";
 import LayerStrip from "../layers/LayerStrip.vue";
 import MobileLayers from "../layers/MobileLayers.vue";
-import FilterListPopover from "../layers/FilterListPopover.vue";
-import FilterParamBar from "../layers/FilterParamBar.vue";
 import ChromeShelf from "../chrome/ChromeShelf.vue";
 import ColorPairSwatches from "../color/ColorPairSwatches.vue";
 import ColorPickerPanel from "../color/ColorPickerPanel.vue";
@@ -37,7 +35,6 @@ import {
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
 import SelectionBar from "./SelectionBar.vue";
-import SymmetryBar from "./SymmetryBar.vue";
 import {
   COLOR_PICKER_MODES,
   modeLabel,
@@ -45,6 +42,7 @@ import {
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
 import { notify } from "../ui/feedback";
+import { shellScale } from "../shell-scale";
 import { findEntry } from "../tools/tool-set";
 import type { BoardBridge } from "./board-ui";
 
@@ -201,6 +199,49 @@ watch(frameStripOn, () => {
   refitDockStage();
 });
 
+/** Gap between the painting stage top and the layout-edit popup, matching the canvas toast. */
+const LAYOUT_EDIT_TIP_GAP_PX = 12;
+
+/** True when two viewport rectangles share any area. */
+function rectsOverlap(a: DOMRect, b: DOMRect): boolean {
+  return a.bottom > b.top && a.top < b.bottom && a.left < b.right && a.right > b.left;
+}
+
+/**
+ * Pins the layout-edit popup to the top of the painting stage, the same place
+ * as the hold-to-shape toast. It stays out of the chrome flow so opening it
+ * does not shift the board. Drops below the corner cluster only when the two
+ * would overlap.
+ */
+function placeLayoutEditBar(): void {
+  const bar = rootEl.value?.querySelector<HTMLElement>("#layoutEditBar");
+  const stage = document.getElementById("canvasStage");
+  if (!bar || bar.hidden || !stage) return;
+  const rect = stage.getBoundingClientRect();
+  const scale = shellScale();
+  bar.style.left = `${(rect.left + rect.width / 2) / scale}px`;
+  bar.style.top = `${(rect.top + LAYOUT_EDIT_TIP_GAP_PX) / scale}px`;
+  const cluster = document.getElementById("studioCluster");
+  if (!cluster) return;
+  const barRect = bar.getBoundingClientRect();
+  const clusterRect = cluster.getBoundingClientRect();
+  if (barRect.width === 0 || !rectsOverlap(barRect, clusterRect)) return;
+  bar.style.top = `${(clusterRect.bottom + LAYOUT_EDIT_TIP_GAP_PX) / scale}px`;
+}
+
+/** Shows the layout-edit popup on the stage, and keeps it there while the window changes. */
+watch(
+  () => props.bridge.ui.layoutEdit,
+  (on) => {
+    if (on) {
+      window.addEventListener("resize", placeLayoutEditBar);
+      void nextTick(placeLayoutEditBar);
+    } else {
+      window.removeEventListener("resize", placeLayoutEditBar);
+    }
+  },
+);
+
 /** Closes the wrench menu when the pointer lands outside it. */
 function onWrenchPointerDown(event: PointerEvent): void {
   if (!wrenchOpen.value) return;
@@ -219,6 +260,7 @@ watch(wrenchOpen, (open) => {
 onUnmounted(() => {
   stopAnimationListen?.();
   document.removeEventListener("pointerdown", onWrenchPointerDown);
+  window.removeEventListener("resize", placeLayoutEditBar);
 });
 
 defineExpose({ rootEl });
@@ -249,8 +291,8 @@ defineExpose({ rootEl });
           </select>
         </label>
       </div>
-      <div id="layoutEditBar" class="layout-edit-bar" :hidden="!bridge.ui.layoutEdit">
-        <p>正在调整布局。可以拖动按钮改变顺序，或把按钮收进、放出收纳。笔刷和橡皮保持在原位。点画布三个角的按钮，可以填入撤销、重做或切换橡皮/笔。此状态下不能绘画。</p>
+      <div id="layoutEditBar" class="layout-edit-bar" role="status" :hidden="!bridge.ui.layoutEdit">
+        <p>拖动排序，收纳可收放，角落可放快捷操作。此时不能绘画。</p>
         <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
       </div>
       <p v-if="debugStatus" id="statusText" class="status-text"></p>
@@ -286,6 +328,7 @@ defineExpose({ rootEl });
         <div id="soRailSliders" class="so-rail-sliders" aria-label="画笔粗细与不透明度">
           <div class="so-rail-slider" data-so-rail="size" role="slider" aria-label="粗细" aria-valuemin="1" aria-valuemax="128" tabindex="0">
             <div class="so-rail-track">
+              <div class="so-rail-marks" data-so-rail-marks aria-hidden="true"></div>
               <div class="so-rail-fill" data-so-rail-fill></div>
               <div class="so-rail-thumb" data-so-rail-thumb></div>
             </div>
@@ -293,11 +336,16 @@ defineExpose({ rootEl });
           </div>
           <div class="so-rail-slider" data-so-rail="opacity" role="slider" aria-label="不透明度" aria-valuemin="1" aria-valuemax="100" tabindex="0">
             <div class="so-rail-track">
+              <div class="so-rail-marks" data-so-rail-marks aria-hidden="true"></div>
               <div class="so-rail-fill" data-so-rail-fill></div>
               <div class="so-rail-thumb" data-so-rail-thumb></div>
             </div>
             <span class="so-rail-value" data-so-rail-value>100%</span>
           </div>
+        </div>
+        <div id="soMarkPop" class="so-mark-pop" hidden>
+          <span class="so-mark-pop-val" data-so-mark-val>8</span>
+          <button type="button" class="so-mark-pop-btn" data-so-mark-btn aria-label="保存当前刻度">+</button>
         </div>
         <!-- Precise slider stays outside the frosted rail so overflow and backdrop-filter cannot clip or shift it. -->
         <div id="soPrecise" class="so-precise" hidden>
@@ -379,9 +427,11 @@ defineExpose({ rootEl });
           </div>
           <MobilePalette :bridge="bridge" />
           <SelectionBar :bridge="bridge" />
-          <SymmetryBar />
           <label class="filled-bar" :class="{ 'is-on': showFilled }">
-            <input id="filledInput" type="checkbox" checked />
+            <span class="ui-switch">
+              <input id="filledInput" type="checkbox" role="switch" checked aria-label="矩形 / 圆形填充" />
+              <span class="ui-switch-track" aria-hidden="true"></span>
+            </span>
             <span>矩形 / 圆形填充</span>
           </label>
           <div class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }">
@@ -528,23 +578,5 @@ defineExpose({ rootEl });
     <BrushLibrary :bridge="bridge" />
     <BrushParamsPanel :bridge="bridge" />
     <PopupPalette :bridge="bridge" />
-    <FilterListPopover
-      :open="bridge.ui.filterUi.listOpen"
-      @close="bridge.actions.filters?.closeList()"
-      @pick="(id) => bridge.actions.filters?.pick(id)"
-    />
-    <FilterParamBar
-      v-if="bridge.ui.filterUi.activeId && bridge.ui.filterUi.params"
-      :filter-id="bridge.ui.filterUi.activeId"
-      :preview-on="bridge.ui.filterUi.previewOn"
-      :session-open="bridge.ui.filterUi.sessionOpen"
-      :confirm-enabled="bridge.ui.filterUi.confirmEnabled"
-      :params="bridge.ui.filterUi.params"
-      @change="(values) => bridge.actions.filters?.setValues(values)"
-      @preview="(on) => bridge.actions.filters?.setPreview(on)"
-      @layers="bridge.actions.filters?.openLayers()"
-      @close="bridge.actions.filters?.cancel()"
-      @confirm="bridge.actions.filters?.confirm()"
-    />
   </div>
 </template>
