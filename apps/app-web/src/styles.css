@@ -7024,8 +7024,7 @@ html[data-chrome="float"] .anim-bar,
 html[data-handset="1"] .anim-bar {
   left: calc(var(--ui-rail-w) + 8px + env(safe-area-inset-left));
   right: calc(8px + env(safe-area-inset-right));
-  width: auto;
-  max-width: 420px;
+  width: min(520px, calc(100% - 24px));
   margin-left: auto;
   margin-right: auto;
 }
@@ -7035,9 +7034,8 @@ html[data-handset="1"] .anim-bar {
   right: 0;
   bottom: 10px;
   z-index: 4;
-  width: fit-content;
-  min-width: min(320px, calc(100% - 24px));
-  max-width: min(760px, calc(100% - 24px));
+  width: 580px;
+  max-width: calc(100% - 24px);
   box-sizing: border-box;
   margin: 0 auto;
   padding: 8px 10px 10px;
@@ -7052,6 +7050,15 @@ html[data-handset="1"] .anim-bar {
   overflow: visible;
   flex-direction: column;
   align-items: stretch;
+}
+@media (max-width: 1280px) {
+  .anim-bar { width: 520px; }
+}
+@media (max-width: 960px) {
+  .anim-bar { width: 440px; }
+}
+@media (max-width: 640px) {
+  .anim-bar { width: calc(100% - 24px); }
 }
 .anim-bar-pop-enter-active,
 .anim-bar-pop-leave-active {
