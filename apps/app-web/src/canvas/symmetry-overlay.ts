@@ -53,9 +53,17 @@ export function createSymmetryOverlay(deps: SymmetryOverlayDeps): SymmetryOverla
   center.setAttribute("class", "symmetry-handle symmetry-handle-center");
   const angle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
   angle.setAttribute("class", "symmetry-handle symmetry-handle-angle");
+  const angleIcon = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  angleIcon.setAttribute("class", "symmetry-handle-rotate-icon");
+  angleIcon.setAttribute("d", "M 3.2 -3.8 A 4.8 4.8 0 1 0 4.5 1.5 M 3.2 -3.8 L 3.4 -1.0 M 3.2 -3.8 L 0.5 -3.1");
+  angleIcon.setAttribute("fill", "none");
+  angleIcon.setAttribute("stroke", "#4f8cff");
+  angleIcon.setAttribute("stroke-width", "1.5");
+  angleIcon.setAttribute("stroke-linecap", "round");
+  angleIcon.setAttribute("stroke-linejoin", "round");
   const readout = document.createElementNS("http://www.w3.org/2000/svg", "text");
   readout.setAttribute("class", "symmetry-readout");
-  svg.append(lines, center, angle, readout);
+  svg.append(lines, center, angle, angleIcon, readout);
   root.appendChild(svg);
   deps.surface.appendChild(root);
 
@@ -109,12 +117,15 @@ export function createSymmetryOverlay(deps: SymmetryOverlayDeps): SymmetryOverla
     center.setAttribute("cy", String(origin.y));
     center.setAttribute("r", String(radius));
     const knob = anglePx(snap, width, height);
+    const angleRadius = 10 / scale;
     angle.setAttribute("cx", String(knob.x));
     angle.setAttribute("cy", String(knob.y));
-    angle.setAttribute("r", String(radius));
+    angle.setAttribute("r", String(angleRadius));
+    angleIcon.setAttribute("transform", `translate(${knob.x} ${knob.y}) scale(${1 / scale})`);
     const showHandles = snap.editing;
     center.style.display = showHandles ? "" : "none";
     angle.style.display = showHandles ? "" : "none";
+    angleIcon.style.display = showHandles ? "" : "none";
     if (snap.rotating) {
       const degrees = Math.round((snap.angle * 180) / Math.PI);
       readout.textContent = `旋转 ${degrees}°`;

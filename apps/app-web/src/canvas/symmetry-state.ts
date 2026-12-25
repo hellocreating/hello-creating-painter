@@ -52,7 +52,52 @@ const DEFAULTS: SymmetrySnapshot = {
   rotating: false,
 };
 
-let snapshot: SymmetrySnapshot = { ...DEFAULTS };
+const STORAGE_KEY = "hcp-symmetry-state-v1";
+
+function loadPersisted(): SymmetrySnapshot {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULTS };
+    const parsed = JSON.parse(raw) as Partial<SymmetrySnapshot>;
+    return {
+      enabled: Boolean(parsed.enabled),
+      collapsed: Boolean(parsed.collapsed),
+      editing: Boolean(parsed.editing),
+      mode: parsed.mode === "radial" ? "radial" : "axis",
+      cx: clamp01(typeof parsed.cx === "number" ? parsed.cx : DEFAULTS.cx),
+      cy: clamp01(typeof parsed.cy === "number" ? parsed.cy : DEFAULTS.cy),
+      angle: typeof parsed.angle === "number" && Number.isFinite(parsed.angle) ? parsed.angle : 0,
+      count: typeof parsed.count === "number" && Number.isFinite(parsed.count)
+        ? Math.min(12, Math.max(2, Math.round(parsed.count)))
+        : DEFAULTS.count,
+      rotating: false,
+    };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+function savePersisted(state: SymmetrySnapshot): void {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        enabled: state.enabled,
+        collapsed: state.collapsed,
+        editing: state.editing,
+        mode: state.mode,
+        cx: state.cx,
+        cy: state.cy,
+        angle: state.angle,
+        count: state.count,
+      }),
+    );
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+let snapshot: SymmetrySnapshot = loadPersisted();
 const listeners = new Set<Listener>();
 
 /** Returns a copy of the current symmetry snapshot. */
@@ -80,10 +125,10 @@ export function onSymmetryChange(listener: Listener): () => void {
   };
 }
 
-/** Restores the closed default. Used when a board session opens or leaves. */
+/** Restores the last persisted symmetry state when a board session opens or leaves. */
 export function resetSymmetry(): void {
-  snapshot = { ...DEFAULTS };
-  emit();
+  snapshot = loadPersisted();
+  emit(false);
 }
 
 /**
@@ -145,6 +190,13 @@ export function setSymmetryCount(count: number): void {
   emit();
 }
 
+/** Resets the symmetry centre to the canvas middle and angle to vertical (0 rad). */
+export function resetSymmetryTransform(): void {
+  if (!snapshot.enabled) return;
+  snapshot = { ...snapshot, cx: 0.5, cy: 0.5, angle: 0, rotating: false };
+  emit();
+}
+
 /** Moves the symmetry centre. Values outside the canvas are clamped. */
 export function setSymmetryCenter(cx: number, cy: number): void {
   if (!snapshot.enabled) return;
@@ -180,8 +232,9 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
-/** Notifies listeners with a fresh snapshot copy. */
-function emit(): void {
+/** Notifies listeners with a fresh snapshot copy and optionally persists it. */
+function emit(persist = true): void {
+  if (persist) savePersisted(snapshot);
   const next = symmetrySnapshot();
   for (const listener of listeners) listener(next);
 }

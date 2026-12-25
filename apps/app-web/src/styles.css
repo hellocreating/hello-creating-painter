@@ -356,24 +356,83 @@ button.color-pair-slot.is-active {
 }
 
 .symmetry-bar.has-count {
-  flex-wrap: wrap;
-  height: auto;
-  padding: 4px 6px 6px;
+  flex-wrap: nowrap;
+  padding: 4px 6px;
+}
+
+.symmetry-count-wrap {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transform: translateX(8px);
+  pointer-events: none;
+  transition:
+    max-width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.symmetry-count-wrap.is-open {
+  max-width: 170px;
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
 }
 
 .symmetry-fold {
-  width: 36px;
-  height: 36px;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px !important;
+  background: rgba(38, 40, 44, 0.92);
+  color: #f0f2f5;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
   cursor: pointer;
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.symmetry-fold:hover {
+  background: rgba(58, 62, 70, 0.96);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.symmetry-fold:active {
+  background: rgba(47, 125, 246, 0.95);
+  border-color: rgba(47, 125, 246, 1);
+  color: #ffffff;
+  transform: scale(0.95);
+}
+
+.symmetry-fold:focus-visible {
+  outline: 2px solid #4f8cff;
+  outline-offset: 2px;
+}
+
+.symmetry-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .symmetry-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 26px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--ui-radius-card);
+  border-radius: 6px !important;
   background: transparent;
   color: inherit;
   font-size: 12px;
@@ -381,12 +440,12 @@ button.color-pair-slot.is-active {
   cursor: pointer;
 }
 
-.symmetry-bar-btn:hover,
-.symmetry-fold:hover {
+.symmetry-bar-btn:hover {
   background: var(--ui-wash);
 }
 
 .symmetry-bar-btn.is-active {
+  border-radius: 6px !important;
   background: var(--ui-accent);
   color: var(--ui-on-accent);
 }
