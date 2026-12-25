@@ -61,6 +61,7 @@ import {
   type TopToolbarDirection,
 } from "./chrome/toolbar-layout";
 import { readSoModifyAction, writeSoModifyAction, type SoModifyAction } from "./chrome/so-bars";
+import { mountUiProximityHide } from "./chrome/ui-proximity-hide";
 import {
   hasDoubleTapBinding,
   hasSwipeBinding,
@@ -1547,6 +1548,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     modifyBtn.setAttribute("aria-label", label);
   };
   syncModifyBtn();
+  mountUiProximityHide(stage);
   modifyBtn?.addEventListener("click", () => {
     if (modifyAction === "eyedropper" || modifyAction === "eraser" || modifyAction === "brush") {
       bridge.actions.selectEntry?.(modifyAction);
@@ -1562,6 +1564,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     modifyAction = MODIFY_ORDER[(idx + 1) % MODIFY_ORDER.length] ?? "eyedropper";
     writeSoModifyAction(modifyAction);
     syncModifyBtn();
+  mountUiProximityHide(stage);
   });
 
   // Restore the remembered brush preset onto the engine.

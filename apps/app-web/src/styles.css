@@ -7307,6 +7307,13 @@ html[data-chrome="float"][data-toolbar="top"] .layout-edit-bar {
   top: 56px;
 }
 
+/* Fade floating UI when an active brush stroke approaches it. */
+.is-proximity-hidden {
+  opacity: 0.14 !important;
+  pointer-events: none !important;
+  transition: opacity 160ms ease !important;
+}
+
 /* Portrait handset: keep top bar tool region scrollable without overlapping corners. */
 html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   padding: 0 124px 0 124px;
