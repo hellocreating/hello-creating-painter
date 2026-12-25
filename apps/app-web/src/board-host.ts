@@ -2572,6 +2572,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * The gallery copy is left as it is.
    */
   async function exportDocumentFile(format: StillExportFormat, currentFrameOnly = false, frame = 1): Promise<void> {
+    const animation = animationSnapshot();
+    const zipFrames = Boolean(animation?.animation) && (format === "png" || format === "jpg") && !currentFrameOnly;
     const stem = currentFrameOnly ? `${exportStem()}-frame-${frame}` : exportStem();
     const kinds: Record<StillExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
       png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
