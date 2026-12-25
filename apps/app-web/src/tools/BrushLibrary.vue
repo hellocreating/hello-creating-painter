@@ -314,7 +314,7 @@ function place(): void {
   }
   if (Number.isFinite(shortcutTop)) bottom = Math.min(bottom, shortcutTop - gap);
 
-  const width = Math.min(LIBRARY_MAX_WIDTH_PX, Math.max(180, right - left));
+  const width = Math.min(340, Math.max(180, right - left));
   let finalLeft = left;
   if (topToolbar) {
     // Anchor the library directly below the brush button in top-toolbar mode.

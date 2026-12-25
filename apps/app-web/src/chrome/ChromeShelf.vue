@@ -608,12 +608,16 @@ function beginTouchDrag(event: PointerEvent): void {
  * elementFromPoint hits the real chrome rows underneath.
  */
 function updateTouchDropTarget(x: number, y: number): void {
+  const ghost = touchDrag?.ghost ?? null;
+  if (ghost) ghost.style.visibility = "hidden";
+  const el = document.elementFromPoint(x, y);
+  if (ghost) ghost.style.visibility = "";
   const rows = document.querySelectorAll<HTMLElement>(".chrome-row[data-chrome-id]");
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     if (row.classList.contains("chrome-drag-ghost")) continue;
     const rect = row.getBoundingClientRect();
-    if (!containsPoint(rect, x, y)) continue;
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue;
     const id = row.dataset.chromeId;
     if (!id || !isChromeId(id)) continue;
     if (id === touchDrag?.id) {
@@ -631,22 +635,24 @@ function updateTouchDropTarget(x: number, y: number): void {
     dropTarget.value = { id, after };
     return;
   }
-  const row = el.closest(".chrome-row[data-chrome-id]");
-  if (row instanceof HTMLElement) {
-    const id = row.dataset.chromeId;
-    if (id && isChromeId(id) && id !== touchDrag?.id) {
-      const shelved = row.classList.contains("is-shelved");
-      const rect = row.getBoundingClientRect();
-      const after = shelved
-        ? x > rect.left + rect.width / 2
-        : y > rect.top + rect.height / 2;
-      dropTarget.value = { id, after };
+  if (el instanceof Element) {
+    const row = el.closest(".chrome-row[data-chrome-id]");
+    if (row instanceof HTMLElement) {
+      const id = row.dataset.chromeId;
+      if (id && isChromeId(id) && id !== touchDrag?.id) {
+        const shelved = row.classList.contains("is-shelved");
+        const rect = row.getBoundingClientRect();
+        const after = shelved
+          ? x > rect.left + rect.width / 2
+          : y > rect.top + rect.height / 2;
+        dropTarget.value = { id, after };
+        return;
+      }
+    }
+    if (el.closest("[data-chrome-shelf='1']") || el.closest(".chrome-shelf")) {
+      dropTarget.value = "shelf-btn";
       return;
     }
-  }
-  if (el.closest("[data-chrome-shelf='1']") || el.closest(".chrome-shelf")) {
-    dropTarget.value = "shelf-btn";
-    return;
   }
   dropTarget.value = null;
 }
