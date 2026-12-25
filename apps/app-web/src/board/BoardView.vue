@@ -281,6 +281,23 @@ defineExpose({ rootEl });
           </div>
         </aside>
 
+        <!-- Procreate-style vertical double sliders stay outside the frosted rail so backdrop-filter cannot clip them. -->
+        <div id="soRailSliders" class="so-rail-sliders" aria-label="画笔粗细与不透明度">
+          <div class="so-rail-slider" data-so-rail="size" role="slider" aria-label="粗细" aria-valuemin="1" aria-valuemax="128" tabindex="0">
+            <div class="so-rail-track">
+              <div class="so-rail-fill" data-so-rail-fill></div>
+              <div class="so-rail-thumb" data-so-rail-thumb></div>
+            </div>
+            <span class="so-rail-value" data-so-rail-value>8</span>
+          </div>
+          <div class="so-rail-slider" data-so-rail="opacity" role="slider" aria-label="不透明度" aria-valuemin="1" aria-valuemax="100" tabindex="0">
+            <div class="so-rail-track">
+              <div class="so-rail-fill" data-so-rail-fill></div>
+              <div class="so-rail-thumb" data-so-rail-thumb></div>
+            </div>
+            <span class="so-rail-value" data-so-rail-value>100%</span>
+          </div>
+        </div>
         <!-- Precise slider stays outside the frosted rail so overflow and backdrop-filter cannot clip or shift it. -->
         <div id="soPrecise" class="so-precise" hidden>
           <span data-so-precise-label>粗细</span>
@@ -291,12 +308,14 @@ defineExpose({ rootEl });
         <div id="dockCenter" data-dock-slot="center">
           <div class="studio-cluster" id="studioCluster">
             <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
-            <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
-              <span v-html="iconHtml('undo')"></span>
-            </button>
-            <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" data-tooltip="重做" aria-label="重做">
-              <span v-html="iconHtml('redo')"></span>
-            </button>
+            <span class="studio-history-group">
+              <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
+                <span v-html="iconHtml('undo')"></span>
+              </button>
+              <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" data-tooltip="重做" aria-label="重做">
+                <span v-html="iconHtml('redo')"></span>
+              </button>
+            </span>
             <span class="studio-cluster-sep" aria-hidden="true"></span>
             <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>

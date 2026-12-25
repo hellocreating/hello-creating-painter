@@ -16,7 +16,6 @@ import { toolIconHtml } from "../icons";
 import {
   entryOfGroup,
   findGroup,
-  getToolGroups,
   railIconEntryOfGroup,
   type ToolEntry,
   type ToolGroup,
@@ -25,14 +24,8 @@ import type { BoardBridge } from "./board-ui";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
-/** Groups that stay on the rail; everything else is placed by the chrome shelf. */
-const FIXED_RAIL_GROUPS = new Set(["brush", "eraser"]);
-
-/** Rail groups in display order; re-derives when presets are imported. */
-const groups = computed(() => {
-  void props.bridge.ui.presetsVersion;
-  return getToolGroups().filter((group) => FIXED_RAIL_GROUPS.has(group.id));
-});
+/** All tool buttons (including brush and eraser) are now rendered and reordered by ChromeShelf; keep ToolRail as the flyout host. */
+const groups = computed<ToolGroup[]>(() => []);
 
 /** Entry a group's main button currently stands for. */
 function groupEntry(group: ToolGroup): ToolEntry {
@@ -67,12 +60,20 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
-/** Places the flyout beside its wrap, top-aligned, inside the viewport. */
+/** Places the flyout beside its wrap (left mode) or directly below (top toolbar mode). */
 function positionFlyout(): void {
   const el = flyoutEl.value;
   const wrap = flyoutWrap;
   if (!el || !wrap) return;
   const rect = wrap.getBoundingClientRect();
+  const root = document.documentElement;
+  if (root.dataset.chrome === "float" && root.dataset.toolbar === "top") {
+    flyoutStyle.value = {
+      left: `${Math.round(clamp(rect.left, 8, window.innerWidth - el.offsetWidth - 8))}px`,
+      top: `${Math.round(clamp(rect.bottom + 4, 8, window.innerHeight - el.offsetHeight - 8))}px`,
+    };
+    return;
+  }
   const swapped = document
     .getElementById("collabWorkspace")
     ?.classList.contains("is-sides-swapped");

@@ -55,6 +55,12 @@ import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import {
+  applyToolbarLayout,
+  saveToolbarLayout,
+  type ToolbarPlacement,
+  type TopToolbarDirection,
+} from "./chrome/toolbar-layout";
+import {
   createTileViewport,
   type TileFetchResult,
   type TileViewportHandle,
@@ -1671,7 +1677,35 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     openLayers: () => openLayersSurface(),
     // Function declaration below; hoisting keeps this reference valid.
     setLayoutEdit: (on) => setLayoutEdit(on),
+    setToolbarPlacement: (placement: ToolbarPlacement) => {
+      bridge.ui.toolbarPlacement = placement;
+      saveToolbarLayout({
+        placement: bridge.ui.toolbarPlacement,
+        topDirection: bridge.ui.topToolbarDirection,
+      });
+      applyToolbarLayout({
+        placement: bridge.ui.toolbarPlacement,
+        topDirection: bridge.ui.topToolbarDirection,
+      });
+      edgeSliders?.place();
+      edgeSliders?.sync();
+    },
+    setTopToolbarDirection: (dir: TopToolbarDirection) => {
+      bridge.ui.topToolbarDirection = dir;
+      saveToolbarLayout({
+        placement: bridge.ui.toolbarPlacement,
+        topDirection: bridge.ui.topToolbarDirection,
+      });
+      applyToolbarLayout({
+        placement: bridge.ui.toolbarPlacement,
+        topDirection: bridge.ui.topToolbarDirection,
+      });
+    },
   };
+  applyToolbarLayout({
+    placement: bridge.ui.toolbarPlacement,
+    topDirection: bridge.ui.topToolbarDirection,
+  });
   // Float chrome: MobileLayers.vue owns this click so the sheet can toggle
   // and pin under the button. Dock chrome still scrolls the right pane in.
   root.querySelector("#cornerLayersBtn")?.addEventListener("click", () => {
@@ -3272,7 +3306,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("pagehide", onPageHide);
   // Crossing the narrow threshold changes the stage width without a second resize.
-  const unwatchChrome = watchChrome(() => onResize());
+  const unwatchChrome = watchChrome(() => {
+    applyToolbarLayout({
+      placement: bridge.ui.toolbarPlacement,
+      topDirection: bridge.ui.topToolbarDirection,
+    });
+    onResize();
+  });
 
   syncToolbarFromEngine();
   fit();
