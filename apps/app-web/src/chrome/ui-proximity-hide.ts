@@ -14,6 +14,7 @@ const TARGET_SELECTORS = [
   ".studio-history-group",
   "#mobilePalettePuck",
   ".canvas-corner",
+  ".anim-bar",
 ].join(", ");
 
 /** Returns true when the point lies within `margin` px of the given DOMRect. */
