@@ -7302,6 +7302,9 @@ html[data-chrome="float"][data-toolbar="top"] #dockLeft {
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
+  margin: 0;
+  border-top: 0;
+  border-left: 0;
   border-right: 0;
   border-bottom: 1px solid var(--ui-line);
   border-radius: 0;
@@ -7417,7 +7420,7 @@ html[data-chrome="float"][data-toolbar="top"] .mobile-palette-sheet {
 /* Procreate-inspired left vertical double big sliders (size + opacity). */
 html[data-chrome="float"][data-toolbar="top"] .so-rail-sliders {
   position: fixed;
-  left: 8px;
+  left: 0;
   top: calc(50% + 16px);
   transform: translateY(-50%);
   z-index: var(--ui-z-sheet);
@@ -7428,7 +7431,8 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-sliders {
   width: 36px;
   padding: 12px 4px;
   border: 1px solid var(--ui-line);
-  border-radius: 12px;
+  border-left: 0;
+  border-radius: 0 12px 12px 0;
   background: var(--ui-panel-glass);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);

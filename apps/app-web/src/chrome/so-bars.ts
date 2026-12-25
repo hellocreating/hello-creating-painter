@@ -14,9 +14,10 @@ type SoBarConfig = { slots: SoSlot[] };
 const STORAGE_KEY = "hcp-so-bars";
 const DEFAULT_SLOTS: SoSlot[] = ["size", "opacity"];
 
-/** Brush diameter bounds. The thumb uses a log map so small sizes stay precise. */
+/** Brush diameter bounds. Power curve keeps small sizes fine without making 1–2px too wide. */
 export const SO_MIN_SIZE = 1;
 export const SO_MAX_SIZE = 128;
+const SO_SIZE_GAMMA = 1.8;
 
 /** Movement below this (CSS px) is a tap, not a virtual-slider drag. */
 export const SO_TAP_PX = 8;
@@ -29,19 +30,18 @@ export function clampSo(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/** Maps a diameter to the 0..1 thumb fraction (0 = smallest). */
+/** Maps a diameter to the 0..1 thumb fraction using a gentle power curve (0 = smallest). */
 export function sizeToT(size: number): number {
-  return clampSo(
-    Math.log(clampSo(size, SO_MIN_SIZE, SO_MAX_SIZE) / SO_MIN_SIZE) / Math.log(SO_MAX_SIZE / SO_MIN_SIZE),
-    0,
-    1,
-  );
+  const norm =
+    (clampSo(size, SO_MIN_SIZE, SO_MAX_SIZE) - SO_MIN_SIZE) / (SO_MAX_SIZE - SO_MIN_SIZE);
+  return clampSo(Math.pow(norm, 1 / SO_SIZE_GAMMA), 0, 1);
 }
 
-/** Maps a 0..1 thumb fraction back to a whole-pixel diameter. */
+/** Maps a 0..1 thumb fraction back to a whole-pixel diameter via the same power curve. */
 export function tToSize(t: number): number {
+  const norm = Math.pow(clampSo(t, 0, 1), SO_SIZE_GAMMA);
   return clampSo(
-    Math.round(SO_MIN_SIZE * Math.pow(SO_MAX_SIZE / SO_MIN_SIZE, clampSo(t, 0, 1))),
+    Math.round(SO_MIN_SIZE + norm * (SO_MAX_SIZE - SO_MIN_SIZE)),
     SO_MIN_SIZE,
     SO_MAX_SIZE,
   );

@@ -63,6 +63,7 @@ import { createTouchGestures } from "./canvas/touch-gestures";
 import { exportAnimationFile } from "./animation/export-animation";
 import {
   applyToolbarLayout,
+  loadToolbarLayout,
   saveToolbarLayout,
   type ToolbarPlacement,
   type TopToolbarDirection,
@@ -390,6 +391,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       rotation: Number.isFinite(view.rotation) ? view.rotation : 0,
     };
   }
+
+  // Apply saved toolbar placement before any blocking recovery dialog renders.
+  applyToolbarLayout(loadToolbarLayout());
 
   if (options.openExisting) {
     const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");

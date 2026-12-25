@@ -833,6 +833,7 @@ function onDocPointer(event: PointerEvent): void {
   }
   if (target.closest(".brush-params-panel")) return;
   if (target.closest("[data-chrome-id='library']")) return;
+  if (target.closest("[data-chrome-id='brush']")) return;
   if (target.closest('.tool-rail-group[data-group="brush"]')) return;
   close();
 }
