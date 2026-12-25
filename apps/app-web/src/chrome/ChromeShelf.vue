@@ -481,17 +481,9 @@ type TouchDragSession = {
 
 let touchDrag: TouchDragSession | null = null;
 
-function onDragStart(id: ChromeItemId, event: DragEvent): void {
-  if (!editing.value || preferTouchReorder.value) {
-    event.preventDefault();
-    return;
-  }
-  draggingId.value = id;
-  event.dataTransfer?.setData("text/plain", id);
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-  // Chromium ignores the shell's scale transform in the native drag image;
-  // swap in a scale-corrected clone so the ghost matches the on-screen button.
-  if (event.currentTarget instanceof HTMLElement) setScaledDragImage(event, event.currentTarget);
+function onDragStart(_id: ChromeItemId, event: DragEvent): void {
+  // Unified pointer-based drag handles both mouse and touch in edit mode.
+  event.preventDefault();
 }
 
 /** True when float chrome is in Procreate-style horizontal top-toolbar mode. */
@@ -564,16 +556,16 @@ function onShelfBodyDragOver(event: DragEvent): void {
 }
 
 /**
- * Arms a touch reorder gesture. Mouse keeps HTML5 DnD; fold buttons are
- * excluded so a tap still shelves/unshelves.
+ * Arms a unified pointer reorder gesture (mouse, touch, and pen) for both
+ * top and left toolbars; fold buttons are excluded so a tap still shelves/unshelves.
  */
 function onRowPointerDown(id: ChromeItemId, event: PointerEvent): void {
   if (!editing.value) return;
-  if (event.pointerType !== "touch") return;
   if (event.button !== 0) return;
   const target = event.target;
   if (target instanceof Element && target.closest(".chrome-fold")) return;
   if (!(event.currentTarget instanceof HTMLElement)) return;
+  event.preventDefault();
   cleanupTouchDrag();
   touchDrag = {
     id,
