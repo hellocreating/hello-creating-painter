@@ -6793,22 +6793,18 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   pointer-events: none;
   z-index: 2;
   opacity: 0;
-  transition: opacity var(--ui-dur-fast) var(--ui-ease);
 }
 
 .anim-bar-strip-wrap::before {
   left: 0;
+  opacity: var(--edge-left, 0);
   background: linear-gradient(to right, rgb(0 0 0 / 0.42), transparent);
 }
 
 .anim-bar-strip-wrap::after {
   right: 0;
+  opacity: var(--edge-right, 0);
   background: linear-gradient(to left, rgb(0 0 0 / 0.42), transparent);
-}
-
-.anim-bar-strip-wrap.has-more-left::before,
-.anim-bar-strip-wrap.has-more-right::after {
-  opacity: 1;
 }
 
 .anim-bar-strip {
