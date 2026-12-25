@@ -53,6 +53,34 @@ function activate(plugin)
 end
 ```
 
+## 窗口与面板（参考 Aseprite `Dialog` 模型）
+
+需要声明 `"ui.panel"` 权限。`location` 支持以下模式：
+
+- `"window"`（默认，兼容 `"side"` / `"bottom"`）：可拖拽、可缩放、记住位置与尺寸的非阻塞浮窗。
+- `"page"`（兼容 `"fullscreen"`）：切页后的全屏整页窗口，带返回栏并复用 `SettingsDialog` 导航风格。顶层控件为 `tabs` 时会自动提升为左侧/顶部页签导航。
+- `"popup"`：紧贴触发按钮（左侧栏、画布角、更多菜单）弹出的小浮层，自动避让视口边缘并支持再次点击切换关闭。
+- `"modal"`：居中模态对话框，直接复用主应用 `openDialog`。
+
+`plugin.panels.register` 与 `app.panels.open(id, opts)` 均支持可选窗口参数：`width`、`height`、`min_width`、`min_height`、`resizable`、`remember_bounds`。可用 `app.panels.close(id)` 主动关闭。
+
+控件树支持：`label`、`button`（`tone`: `primary` / `danger` / `ghost`）、`input`、`number`、`slider`（附带实时读数）、`checkbox`、`radio`、`select`、`color`、`separator`、`row`、`column`、`tabs`。
+
+```lua
+plugin.panels.register({
+  id = "tools.panel",
+  title = "工具参数",
+  location = "window", -- 或 "page" / "popup" / "modal"
+  width = 300,
+  height = 360,
+  resizable = true,
+  remember_bounds = true,
+  on_event = function(ev)
+    app.log(ev.id)
+  end,
+})
+```
+
 ## 沙箱与安全限制
 
 - 禁用 `io`、`os`、`debug`、`package`、`require`、`loadfile`、`dofile`。

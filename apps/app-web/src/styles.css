@@ -6793,23 +6793,150 @@ html[data-handset="1"] .anim-bar {
   .anim-timeline-fold-leave-active { transition: none; }
 }
 .plugin-dialog-body,
-.plugin-dialog-column { display: flex; flex-direction: column; gap: 8px; }
-.plugin-dialog-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.plugin-dialog-label { margin: 0; color: var(--ui-text); }
+.plugin-dialog-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.plugin-dialog-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.plugin-dialog-label {
+  margin: 0;
+  color: var(--ui-text);
+  font-size: var(--ui-font-md, 13px);
+  line-height: 1.45;
+}
+.plugin-dialog-separator {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--ui-line);
+}
+.plugin-dialog-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.plugin-dialog-field-label {
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.3;
+}
 .plugin-dialog-field {
+  box-sizing: border-box;
   min-width: 0;
   width: 100%;
-  color: var(--ui-text);
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--ui-radius-card);
+  border: 1px solid var(--ui-line-control, var(--ui-line-strong));
   background: var(--ui-panel-2);
-  border: 1px solid var(--ui-line);
+  color: var(--ui-text);
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease);
+}
+.plugin-dialog-field:focus {
+  border-color: var(--ui-accent);
+}
+.plugin-dialog-color {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 2px;
+  border-radius: var(--ui-radius-card);
+  border: 1px solid var(--ui-line-control, var(--ui-line-strong));
+  background: var(--ui-panel-2);
+  cursor: pointer;
+}
+.plugin-dialog-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ui-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.plugin-dialog-check-input {
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+.plugin-dialog-slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.plugin-dialog-slider-head,
+.plugin-dialog-slider-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.plugin-dialog-slider {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  accent-color: var(--ui-accent);
+}
+.plugin-dialog-slider-value {
+  color: var(--ui-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  min-width: 2.5ch;
+  text-align: right;
+}
+.plugin-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.plugin-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.plugin-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--ui-radius-card);
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--ui-dur-fast) var(--ui-ease), color var(--ui-dur-fast) var(--ui-ease);
+}
+.plugin-tab-btn:hover {
+  background: var(--ui-panel-3);
+  color: var(--ui-text);
+}
+.plugin-tab-btn.is-active {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+.plugin-tabs-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .plugin-panel-mount { display: contents; }
 .plugin-panel {
   box-sizing: border-box;
-  background: var(--ui-panel);
+  background: var(--ui-panel-glass, var(--ui-panel));
+  backdrop-filter: blur(var(--ui-glass-blur, 12px));
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur, 12px));
   color: var(--ui-text);
-  border: 1px solid var(--ui-line);
-  padding: 8px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-card);
+  box-shadow: var(--ui-shadow-3);
   z-index: var(--ui-z-float);
 }
 .plugin-panel-window {
@@ -6819,11 +6946,11 @@ html[data-handset="1"] .anim-bar {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  box-shadow: var(--ui-shadow-2);
 }
 .plugin-panel-window .plugin-dialog-body {
   flex: 1;
   min-height: 0;
+  padding: 12px 14px;
   overflow: auto;
 }
 .plugin-panel-head {
@@ -6831,37 +6958,53 @@ html[data-handset="1"] .anim-bar {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid var(--ui-line);
   cursor: move;
   user-select: none;
   touch-action: none;
 }
-.plugin-panel-title { min-width: 0; }
+.plugin-panel-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+.plugin-panel-close {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--ui-radius-card);
+}
 .plugin-panel-resize {
   position: absolute;
-  right: 0;
-  bottom: 0;
+  right: 2px;
+  bottom: 2px;
   width: 16px;
   height: 16px;
   cursor: nwse-resize;
   touch-action: none;
+  opacity: 0.55;
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    var(--ui-line-strong) 45%,
+    var(--ui-line-strong) 55%,
+    transparent 55%,
+    transparent 70%,
+    var(--ui-line-strong) 70%,
+    var(--ui-line-strong) 80%,
+    transparent 80%
+  );
+  border-bottom-right-radius: var(--ui-radius-card);
 }
-/* Fullscreen plugin panels reuse the settings card: scrim, title, left nav, and body. */
-.plugin-fullscreen {
-  z-index: var(--ui-z-modal);
+.plugin-panel-resize:hover {
+  opacity: 1;
 }
-.plugin-panel-fullscreen {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-.plugin-panel-fullscreen .plugin-dialog-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-/* A plugin page covers the board. The painting chrome stays mounted underneath. */
+/* A plugin page covers the board and reuses SettingsDialog head/nav/body layout tokens. */
 html[data-plugin-page="1"] .hcp-shell.room-screen {
   visibility: hidden;
 }
@@ -6871,39 +7014,57 @@ html[data-plugin-page="1"] .hcp-shell.room-screen {
   z-index: var(--ui-z-modal);
   display: flex;
   flex-direction: column;
-  padding: 0;
-  border: 0;
   background: var(--ui-bg);
   color: var(--ui-text);
 }
 .plugin-page-head {
-  display: flex;
-  align-items: center;
+  justify-content: flex-start;
   gap: 10px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-panel);
 }
 .plugin-page-back {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 6px 10px;
   border: 0;
+  border-radius: var(--ui-radius-card);
   background: transparent;
   color: var(--ui-text);
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
 }
-.plugin-page-title {
-  font-size: 14px;
-  font-weight: 600;
+.plugin-page-back:hover {
+  background: var(--ui-panel-3);
+}
+.plugin-page-main {
+  flex: 1;
+  min-height: 0;
+}
+.plugin-page .plugin-page-nav {
+  width: 160px;
+  background: var(--ui-panel);
 }
 .plugin-page .plugin-dialog-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 14px 16px;
+  padding: 16px 20px;
 }
-/* Small plugin popup uses the color-palette float: transparent dismiss layer, dark panel, short rise. */
+@media (max-width: 640px) {
+  .plugin-page-main {
+    flex-direction: column;
+  }
+  .plugin-page .plugin-page-nav {
+    width: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--ui-line);
+    padding: 6px 8px;
+  }
+}
+/* Small plugin popup: transparent dismiss layer + frosted card + expand-motion popover. */
 .plugin-popup {
   position: fixed;
   inset: 0;
@@ -6919,24 +7080,23 @@ html[data-plugin-page="1"] .hcp-shell.room-screen {
 .plugin-popup-panel {
   position: absolute;
   pointer-events: auto;
-  min-width: 180px;
-  max-width: 280px;
-  padding: 10px 12px;
-  background: var(--ui-panel);
-  color: var(--ui-text);
-  border: 2px solid var(--ui-line-strong);
-  box-shadow: var(--ui-shadow-3);
-  transition:
-    opacity var(--ui-dur-fast) var(--ui-ease),
-    transform var(--ui-dur-fast) var(--ui-ease);
+  min-width: 200px;
+  max-width: 300px;
+  overflow: hidden;
 }
-.plugin-popup-panel.is-enter {
-  opacity: 0;
-  transform: translate3d(0, 2px, 0);
-}
-.plugin-popup-panel .plugin-panel-head {
+.plugin-popup-head {
   cursor: default;
-  margin-bottom: 8px;
+  padding: 8px 12px;
+}
+.plugin-popup-panel .plugin-dialog-body {
+  padding: 10px 12px 12px;
+  max-height: min(60vh, 420px);
+  overflow: auto;
+}
+.plugin-modal-dialog .plugin-dialog-body {
+  margin-top: 8px;
+  max-height: min(60vh, 460px);
+  overflow: auto;
 }
 .plugin-task-bar {
   position: fixed;

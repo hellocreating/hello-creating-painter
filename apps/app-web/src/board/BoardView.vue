@@ -77,9 +77,10 @@ function togglePluginMenu(): void {
 /** Runs one plugin command and closes the more menu so it does not cover the panel. */
 function onPluginCommand(pluginId: string, commandId: string): void {
   pluginMenuOpen.value = false;
+  const moreBtn = document.getElementById("studioMoreBtn");
   const fold = document.getElementById("studioMoreFold");
-  if (fold?.dataset.expand === "open") document.getElementById("studioMoreBtn")?.click();
-  notePluginPopupAnchor(null);
+  if (fold?.dataset.expand === "open") moreBtn?.click();
+  notePluginPopupAnchor(moreBtn);
   void runPluginCommand(pluginId, commandId);
 }
 

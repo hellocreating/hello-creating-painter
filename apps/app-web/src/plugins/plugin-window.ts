@@ -3,9 +3,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 /**
- * Places one plugin window on the screen and lets the user drag and resize it.
- * The box always stays inside the viewport. Fullscreen popups do not use this.
+ * Places plugin floating windows and button-anchored popups in the scaled shell coordinate space.
+ * Floating windows stay inside the viewport, remember their bounds per plugin panel, and support
+ * header drag plus corner resize. Fullscreen page windows do not use this module.
  */
+
+import { shellScale } from "../shell-scale";
 
 export type WindowBox = {
   x: number;
@@ -14,33 +17,113 @@ export type WindowBox = {
   h: number;
 };
 
-const MIN_W = 220;
-const MIN_H = 160;
-const MARGIN = 16;
+export type FloatingWindowOptions = {
+  storageKey?: string;
+  defaultWidth?: number;
+  defaultHeight?: number;
+  minWidth?: number;
+  minHeight?: number;
+  resizable?: boolean;
+  onBoundsChange?: (box: WindowBox) => void;
+};
 
-/** Keeps a window box inside the current viewport, including after the window shrinks. */
-export function clampWindow(box: WindowBox, viewW = window.innerWidth, viewH = window.innerHeight): WindowBox {
-  const width = Math.max(1, viewW);
-  const height = Math.max(1, viewH);
-  const minW = Math.min(MIN_W, width);
-  const minH = Math.min(MIN_H, height);
+export type PopupPlacement = {
+  left: number;
+  top: number;
+  side: "right" | "left" | "bottom" | "top";
+};
+
+const DEFAULT_MIN_W = 240;
+const DEFAULT_MIN_H = 160;
+const DEFAULT_W = 320;
+const DEFAULT_H = 420;
+const MARGIN = 16;
+const POPUP_MARGIN = 12;
+const POPUP_GAP = 8;
+const BOUNDS_PREFIX = "hcp-plugin-window:";
+
+/** Returns viewport dimensions converted into the scaled shell coordinate space. */
+function viewportSize(scale = shellScale()): { width: number; height: number } {
+  const inv = 1 / Math.max(0.01, scale);
+  return {
+    width: Math.max(1, window.innerWidth * inv),
+    height: Math.max(1, window.innerHeight * inv),
+  };
+}
+
+/** Keeps a window box inside the given viewport, clamping size first and then origin. */
+export function clampWindow(
+  box: WindowBox,
+  viewW?: number,
+  viewH?: number,
+  minWidth = DEFAULT_MIN_W,
+  minHeight = DEFAULT_MIN_H,
+): WindowBox {
+  const viewport = viewW != null && viewH != null ? { width: viewW, height: viewH } : viewportSize();
+  const width = Math.max(1, viewport.width);
+  const height = Math.max(1, viewport.height);
+  const minW = Math.min(Math.max(120, minWidth), width);
+  const minH = Math.min(Math.max(100, minHeight), height);
   const w = Math.min(Math.max(box.w, minW), width);
   const h = Math.min(Math.max(box.h, minH), height);
   const x = Math.min(Math.max(box.x, 0), Math.max(0, width - w));
   const y = Math.min(Math.max(box.y, 0), Math.max(0, height - h));
-  return { x, y, w, h };
+  return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
 }
 
-/** Default floating box: near the upper right, fully on screen. */
-export function defaultWindowBox(viewW = window.innerWidth, viewH = window.innerHeight): WindowBox {
-  const w = Math.min(320, Math.max(MIN_W, viewW - MARGIN * 2));
-  const h = Math.min(420, Math.max(MIN_H, viewH - MARGIN * 2));
-  return clampWindow({ x: viewW - w - MARGIN, y: 64, w, h }, viewW, viewH);
+/** Computes the default floating box near the upper right of the scaled viewport. */
+export function defaultWindowBox(
+  viewW?: number,
+  viewH?: number,
+  preferred?: { width?: number; height?: number; minWidth?: number; minHeight?: number },
+): WindowBox {
+  const viewport = viewW != null && viewH != null ? { width: viewW, height: viewH } : viewportSize();
+  const minW = preferred?.minWidth ?? DEFAULT_MIN_W;
+  const minH = preferred?.minHeight ?? DEFAULT_MIN_H;
+  const w = Math.min(preferred?.width ?? DEFAULT_W, Math.max(minW, viewport.width - MARGIN * 2));
+  const h = Math.min(preferred?.height ?? DEFAULT_H, Math.max(minH, viewport.height - MARGIN * 2));
+  return clampWindow({ x: viewport.width - w - MARGIN, y: 64, w, h }, viewport.width, viewport.height, minW, minH);
 }
 
-/** Writes a clamped box onto a fixed plugin window. */
-export function applyWindowBox(root: HTMLElement, box: WindowBox): WindowBox {
-  const next = clampWindow(box);
+/** Loads persisted window bounds from localStorage, returning null if missing or invalid. */
+function loadSavedBox(storageKey: string | undefined): WindowBox | null {
+  if (!storageKey) return null;
+  try {
+    const raw = window.localStorage.getItem(`${BOUNDS_PREFIX}${storageKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WindowBox>;
+    if (
+      typeof parsed.x !== "number" ||
+      typeof parsed.y !== "number" ||
+      typeof parsed.w !== "number" ||
+      typeof parsed.h !== "number"
+    ) {
+      return null;
+    }
+    return { x: parsed.x, y: parsed.y, w: parsed.w, h: parsed.h };
+  } catch {
+    return null;
+  }
+}
+
+/** Saves window bounds to localStorage so reopened panels keep their position and size. */
+function saveBox(storageKey: string | undefined, box: WindowBox): void {
+  if (!storageKey) return;
+  try {
+    window.localStorage.setItem(`${BOUNDS_PREFIX}${storageKey}`, JSON.stringify(box));
+  } catch {
+    // Ignore quota or private-browsing storage errors.
+  }
+}
+
+/** Writes a clamped box onto a fixed plugin window element. */
+export function applyWindowBox(
+  root: HTMLElement,
+  box: WindowBox,
+  minWidth = DEFAULT_MIN_W,
+  minHeight = DEFAULT_MIN_H,
+): WindowBox {
+  const next = clampWindow(box, undefined, undefined, minWidth, minHeight);
   root.style.left = `${next.x}px`;
   root.style.top = `${next.y}px`;
   root.style.width = `${next.w}px`;
@@ -48,61 +131,178 @@ export function applyWindowBox(root: HTMLElement, box: WindowBox): WindowBox {
   return next;
 }
 
-/** Reads the window box currently applied to the element. */
+/** Reads the window box currently applied to the element in scaled shell coordinates. */
 export function readWindowBox(root: HTMLElement): WindowBox {
+  const inv = 1 / Math.max(0.01, shellScale());
   const rect = root.getBoundingClientRect();
-  return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
+  return {
+    x: rect.left * inv,
+    y: rect.top * inv,
+    w: rect.width * inv,
+    h: rect.height * inv,
+  };
+}
+
+/**
+ * Computes smart popup placement next to an anchor rect (right -> left -> bottom -> top),
+ * keeping the panel fully inside the scaled viewport.
+ */
+export function computePopupPlacement(
+  panelW: number,
+  panelH: number,
+  anchor: DOMRect | null,
+  viewW?: number,
+  viewH?: number,
+  scale = shellScale(),
+): PopupPlacement {
+  const inv = 1 / Math.max(0.01, scale);
+  const viewport = viewW != null && viewH != null ? { width: viewW, height: viewH } : viewportSize(scale);
+  if (!anchor) {
+    const left = Math.max(POPUP_MARGIN, viewport.width - panelW - POPUP_MARGIN);
+    const top = Math.max(POPUP_MARGIN, Math.min(viewport.height - panelH - POPUP_MARGIN, POPUP_MARGIN + 48));
+    return { left: Math.round(left), top: Math.round(top), side: "left" };
+  }
+
+  const aLeft = anchor.left * inv;
+  const aRight = anchor.right * inv;
+  const aTop = anchor.top * inv;
+  const aBottom = anchor.bottom * inv;
+
+  const fitsRight = aRight + POPUP_GAP + panelW <= viewport.width - POPUP_MARGIN;
+  const fitsLeft = aLeft - POPUP_GAP - panelW >= POPUP_MARGIN;
+  const fitsBottom = aBottom + POPUP_GAP + panelH <= viewport.height - POPUP_MARGIN;
+  const fitsTop = aTop - POPUP_GAP - panelH >= POPUP_MARGIN;
+
+  let side: PopupPlacement["side"] = "right";
+  let left = aRight + POPUP_GAP;
+  let top = aTop;
+
+  if (fitsRight) {
+    side = "right";
+    left = aRight + POPUP_GAP;
+    top = aTop;
+  } else if (fitsLeft) {
+    side = "left";
+    left = aLeft - panelW - POPUP_GAP;
+    top = aTop;
+  } else if (fitsBottom) {
+    side = "bottom";
+    left = aLeft;
+    top = aBottom + POPUP_GAP;
+  } else if (fitsTop) {
+    side = "top";
+    left = aLeft;
+    top = aTop - panelH - POPUP_GAP;
+  } else {
+    side = aLeft > viewport.width / 2 ? "left" : "right";
+    left = side === "left" ? aLeft - panelW - POPUP_GAP : aRight + POPUP_GAP;
+    top = aTop;
+  }
+
+  left = Math.max(POPUP_MARGIN, Math.min(viewport.width - panelW - POPUP_MARGIN, left));
+  top = Math.max(POPUP_MARGIN, Math.min(viewport.height - panelH - POPUP_MARGIN, top));
+  return { left: Math.round(left), top: Math.round(top), side };
+}
+
+/** Places a popup element next to its anchor button and writes `data-side` for motion tuning. */
+export function placeAnchoredPopup(panel: HTMLElement, anchor: DOMRect | null): PopupPlacement {
+  const width = panel.offsetWidth || 240;
+  const height = panel.offsetHeight || 140;
+  const placed = computePopupPlacement(width, height, anchor);
+  panel.style.left = `${placed.left}px`;
+  panel.style.top = `${placed.top}px`;
+  panel.dataset.side = placed.side;
+  return placed;
 }
 
 /**
  * Lets the header move the window and the corner handle resize it.
- * Returns a disposer that drops the pointer and viewport listeners.
+ * Returns a disposer that removes pointer and viewport listeners.
  */
-export function bindFloatingWindow(root: HTMLElement, head: HTMLElement, handle: HTMLElement): () => void {
-  let box = applyWindowBox(root, defaultWindowBox());
-  let drag: { kind: "move" | "resize"; pointer: number; startX: number; startY: number; origin: WindowBox } | null = null;
+export function bindFloatingWindow(
+  root: HTMLElement,
+  head: HTMLElement,
+  handle: HTMLElement | null,
+  options: FloatingWindowOptions = {},
+): () => void {
+  const minW = options.minWidth ?? DEFAULT_MIN_W;
+  const minH = options.minHeight ?? DEFAULT_MIN_H;
+  const resizable = options.resizable !== false && handle != null;
+  const saved = loadSavedBox(options.storageKey);
+  const initial =
+    saved ??
+    defaultWindowBox(undefined, undefined, {
+      width: options.defaultWidth,
+      height: options.defaultHeight,
+      minWidth: minW,
+      minHeight: minH,
+    });
+  let box = applyWindowBox(root, initial, minW, minH);
+  let drag: { kind: "move" | "resize"; pointer: number; startX: number; startY: number; origin: WindowBox } | null =
+    null;
 
-  /** Starts a move or resize gesture from one pointer. */
+  /** Starts a move or resize gesture from one primary pointer. */
   function begin(kind: "move" | "resize", event: PointerEvent): void {
     if (event.button !== 0) return;
-    if (kind === "move" && (event.target as HTMLElement | null)?.closest("button")) return;
-    event.preventDefault();
-    drag = { kind, pointer: event.pointerId, startX: event.clientX, startY: event.clientY, origin: box };
-    root.setPointerCapture(event.pointerId);
-  }
-
-  /** Updates the box while the captured pointer moves. */
-  function move(event: PointerEvent): void {
-    if (!drag || event.pointerId !== drag.pointer) return;
-    const dx = event.clientX - drag.startX;
-    const dy = event.clientY - drag.startY;
-    if (drag.kind === "move") {
-      box = applyWindowBox(root, { ...drag.origin, x: drag.origin.x + dx, y: drag.origin.y + dy });
+    if (kind === "move" && (event.target as HTMLElement | null)?.closest("button, input, select, textarea, a")) {
       return;
     }
-    box = applyWindowBox(root, { ...drag.origin, w: drag.origin.w + dx, h: drag.origin.h + dy });
+    event.preventDefault();
+    drag = { kind, pointer: event.pointerId, startX: event.clientX, startY: event.clientY, origin: box };
+    try {
+      root.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic pointer events may not support capture.
+    }
   }
 
-  /** Ends the gesture and releases the pointer. */
+  /** Updates the window box in scaled shell coordinates while dragging. */
+  function move(event: PointerEvent): void {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    const inv = 1 / Math.max(0.01, shellScale());
+    const dx = (event.clientX - drag.startX) * inv;
+    const dy = (event.clientY - drag.startY) * inv;
+    if (drag.kind === "move") {
+      box = applyWindowBox(root, { ...drag.origin, x: drag.origin.x + dx, y: drag.origin.y + dy }, minW, minH);
+      return;
+    }
+    box = applyWindowBox(root, { ...drag.origin, w: drag.origin.w + dx, h: drag.origin.h + dy }, minW, minH);
+  }
+
+  /** Finishes the gesture, releases pointer capture, and persists bounds. */
   function end(event: PointerEvent): void {
     if (!drag || event.pointerId !== drag.pointer) return;
     drag = null;
-    if (root.hasPointerCapture(event.pointerId)) root.releasePointerCapture(event.pointerId);
+    try {
+      if (root.hasPointerCapture(event.pointerId)) root.releasePointerCapture(event.pointerId);
+    } catch {
+      // Ignore release errors when capture was lost.
+    }
+    saveBox(options.storageKey, box);
+    options.onBoundsChange?.(box);
   }
 
-  /** Pulls the window back on screen after the viewport changes. */
+  /** Clamps the floating window back inside the viewport when the window resizes. */
   function onViewport(): void {
-    box = applyWindowBox(root, readWindowBox(root));
+    box = applyWindowBox(root, readWindowBox(root), minW, minH);
   }
 
-  head.addEventListener("pointerdown", (event) => begin("move", event));
-  handle.addEventListener("pointerdown", (event) => begin("resize", event));
+  const onHeadDown = (event: PointerEvent) => begin("move", event);
+  const onHandleDown = (event: PointerEvent) => begin("resize", event);
+
+  head.addEventListener("pointerdown", onHeadDown);
+  if (resizable && handle) handle.addEventListener("pointerdown", onHandleDown);
   root.addEventListener("pointermove", move);
   root.addEventListener("pointerup", end);
   root.addEventListener("pointercancel", end);
   window.addEventListener("resize", onViewport);
 
   return () => {
+    head.removeEventListener("pointerdown", onHeadDown);
+    if (resizable && handle) handle.removeEventListener("pointerdown", onHandleDown);
+    root.removeEventListener("pointermove", move);
+    root.removeEventListener("pointerup", end);
+    root.removeEventListener("pointercancel", end);
     window.removeEventListener("resize", onViewport);
   };
 }

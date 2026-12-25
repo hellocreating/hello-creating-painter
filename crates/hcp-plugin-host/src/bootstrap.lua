@@ -128,9 +128,25 @@ app = {
     end,
   },
   panels = {
-    open = function(id)
+    open = function(id, opts)
       _hcp_require("ui.panel")
-      return _shell({ op = "panel.open", id = tostring(id or "") })
+      local payload = { op = "panel.open", id = tostring(id or "") }
+      if type(opts) == "table" then
+        if opts.title ~= nil then payload.title = tostring(opts.title) end
+        if opts.location ~= nil then payload.location = tostring(opts.location) end
+        if opts.tree ~= nil then payload.tree = opts.tree end
+        if opts.width ~= nil then payload.width = opts.width end
+        if opts.height ~= nil then payload.height = opts.height end
+        if opts.min_width ~= nil then payload.minWidth = opts.min_width end
+        if opts.min_height ~= nil then payload.minHeight = opts.min_height end
+        if opts.resizable ~= nil then payload.resizable = opts.resizable and true or false end
+        if opts.remember_bounds ~= nil then payload.rememberBounds = opts.remember_bounds and true or false end
+      end
+      return _shell(payload)
+    end,
+    close = function(id)
+      _hcp_require("ui.panel")
+      return _shell({ op = "panel.close", id = tostring(id or "") })
     end,
   },
   ui = {
@@ -237,7 +253,13 @@ function _hcp_make_plugin(id, version)
         _hcp_panel_add(_json_dumps({
           id = panel.id,
           title = panel.title or panel.id,
-          location = panel.location or "right",
+          location = panel.location or "window",
+          width = panel.width,
+          height = panel.height,
+          minWidth = panel.min_width,
+          minHeight = panel.min_height,
+          resizable = panel.resizable,
+          rememberBounds = panel.remember_bounds,
         }))
       end,
     },
