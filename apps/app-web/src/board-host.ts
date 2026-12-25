@@ -60,6 +60,7 @@ import {
   resetSymmetry,
 } from "./canvas/symmetry-state";
 import { createTouchGestures } from "./canvas/touch-gestures";
+import { exportAnimationFile } from "./animation/export-animation";
 import {
   applyToolbarLayout,
   saveToolbarLayout,
@@ -101,7 +102,7 @@ import { createPaintDodge } from "./chrome/paint-dodge";
 import { setIcon } from "./icons";
 import { shellScale } from "./shell-scale";
 import { storeSelectionMode, type BoardBridge } from "./board/board-ui";
-import { openExportFormatDialog, type ExportFormat } from "./board/export-dialog";
+import { openExportFormatDialog, type StillExportFormat } from "./board/export-dialog";
 import {
   browserFullscreenElement,
   enterBrowserFullscreen,
@@ -2570,11 +2571,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Downloads the open painting in the format the user picked.
    * The gallery copy is left as it is.
    */
-  async function exportDocumentFile(format: ExportFormat, currentFrameOnly = false, frame = 1): Promise<void> {
+  async function exportDocumentFile(format: StillExportFormat, currentFrameOnly = false, frame = 1): Promise<void> {
     const animation = animationSnapshot();
     const zipFrames = Boolean(animation?.animation) && (format === "png" || format === "jpg") && !currentFrameOnly;
     const stem = currentFrameOnly ? `${exportStem()}-frame-${frame}` : exportStem();
-    const kinds: Record<ExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
+    const kinds: Record<StillExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
       png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
       jpg: { fileName: `${stem}.jpg`, kind: { description: "JPEG", mime: "image/jpeg", extension: ".jpg" }, label: "JPG" },
       hcpcan: {
@@ -3053,7 +3054,29 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setStudioMoreOpen(false);
     const snap = animationSnapshot();
     void openExportFormatDialog(snap?.animation ? { frame: snap.current + 1 } : undefined)
-      .then((choice) => (choice ? exportDocumentFile(choice.format, choice.currentFrameOnly, choice.frame) : undefined))
+      .then((choice) => {
+        if (!choice) return undefined;
+        if (choice.format === "gif" || choice.format === "mp4" || choice.format === "png-zip") {
+          if (!snap?.animation) return undefined;
+          const animEngine = engine as typeof engine & {
+            animationCommand?: (body: object) => Promise<string>;
+            frameThumbAt?: (frame: number, maxSize: number) => Promise<Uint8Array>;
+          };
+          if (!animEngine.animationCommand || !animEngine.frameThumbAt) {
+            throw new Error("当前引擎不支持导出动画帧");
+          }
+          return exportAnimationFile({
+            engine: animEngine as import("./animation/animation-state").AnimationEngine,
+            frameCount: snap.frameCount,
+            fps: snap.fps,
+            maxSize: Math.max(canvas.width || 1024, canvas.height || 1024),
+            format: choice.format,
+            baseName: (options.documentId || "animation").replace(/[^\w\u4e00-\u9fa5-]+/g, "_"),
+            onProgress: (label) => notify(label, "info"),
+          });
+        }
+        return exportDocumentFile(choice.format, choice.currentFrameOnly, choice.frame);
+      })
       .catch((err) => {
         notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
       });
