@@ -41,7 +41,9 @@ type ChromeItemId =
   | "shape"
   | "selection"
   | "view"
-  | "animation";
+  | "animation"
+  | "undo"
+  | "redo";
 
 type ChromeKind = "widget" | "tool";
 
@@ -69,10 +71,12 @@ const ITEMS: ChromeItem[] = [
   { id: "color", label: "调色", icon: "palette", kind: "widget" },
   { id: "layers", label: "图层", icon: "layers", kind: "widget" },
   { id: "animation", label: "动画", icon: "animation", kind: "widget" },
+  { id: "undo", label: "撤销", icon: "undo", kind: "widget" },
+  { id: "redo", label: "重做", icon: "redo", kind: "widget" },
 ];
 
 const DEFAULT_ORDER: ChromeItemId[] = ITEMS.map((item) => item.id);
-const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation"];
+const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation", "undo", "redo"];
 
 /** True when this id cannot be placed inside the shelf menu. */
 function isNonShelvable(id: ChromeItemId): boolean {
@@ -100,6 +104,8 @@ function sanitize(raw: unknown): LayoutState {
     }
   }
   const animationIsNew = !savedOrder.includes("animation");
+  const undoIsNew = !savedOrder.includes("undo");
+  const redoIsNew = !savedOrder.includes("redo");
   const brushMissing = !savedOrder.includes("brush") || !savedOrder.includes("eraser");
   if (brushMissing) {
     // Older saved orders predated movable brush/eraser; prepend them cleanly.
@@ -116,8 +122,10 @@ function sanitize(raw: unknown): LayoutState {
       shelved.push(id);
     }
   }
-  // Older layouts never listed 动画. Put that new button in the shelf.
+  // Older layouts never listed 动画 / 撤销 / 重做. Put those new buttons in the shelf.
   if (animationIsNew && !shelved.includes("animation")) shelved.push("animation");
+  if (undoIsNew && !shelved.includes("undo")) shelved.push("undo");
+  if (redoIsNew && !shelved.includes("redo")) shelved.push("redo");
   return { order, shelved };
 }
 
@@ -273,6 +281,8 @@ function activate(item: ChromeItem, event: MouseEvent): void {
     else if (item.id === "color") props.bridge.actions.chrome?.openColor();
     else if (item.id === "layers") props.bridge.actions.chrome?.openLayers();
     else if (item.id === "animation") setAnimationFrameStripVisible(!animationFrameStripVisible());
+    else if (item.id === "undo") document.getElementById("undoBtn")?.click();
+    else if (item.id === "redo") document.getElementById("redoBtn")?.click();
     return;
   }
   const group = findGroup(item.id);
@@ -471,17 +481,9 @@ type TouchDragSession = {
 
 let touchDrag: TouchDragSession | null = null;
 
-function onDragStart(id: ChromeItemId, event: DragEvent): void {
-  if (!editing.value || preferTouchReorder.value) {
-    event.preventDefault();
-    return;
-  }
-  draggingId.value = id;
-  event.dataTransfer?.setData("text/plain", id);
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-  // Chromium ignores the shell's scale transform in the native drag image;
-  // swap in a scale-corrected clone so the ghost matches the on-screen button.
-  if (event.currentTarget instanceof HTMLElement) setScaledDragImage(event, event.currentTarget);
+function onDragStart(_id: ChromeItemId, event: DragEvent): void {
+  // Unified pointer-based drag handles both mouse and touch in edit mode.
+  event.preventDefault();
 }
 
 /** True when float chrome is in Procreate-style horizontal top-toolbar mode. */
@@ -554,16 +556,16 @@ function onShelfBodyDragOver(event: DragEvent): void {
 }
 
 /**
- * Arms a touch reorder gesture. Mouse keeps HTML5 DnD; fold buttons are
- * excluded so a tap still shelves/unshelves.
+ * Arms a unified pointer reorder gesture (mouse, touch, and pen) for both
+ * top and left toolbars; fold buttons are excluded so a tap still shelves/unshelves.
  */
 function onRowPointerDown(id: ChromeItemId, event: PointerEvent): void {
   if (!editing.value) return;
-  if (event.pointerType !== "touch") return;
   if (event.button !== 0) return;
   const target = event.target;
   if (target instanceof Element && target.closest(".chrome-fold")) return;
   if (!(event.currentTarget instanceof HTMLElement)) return;
+  event.preventDefault();
   cleanupTouchDrag();
   touchDrag = {
     id,

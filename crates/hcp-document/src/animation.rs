@@ -584,7 +584,11 @@ impl Document {
                 if let Some(pixels) = source {
                     layer.cels.insert(at, Arc::new(pixels.as_ref().clone()));
                 } else {
-                    layer.cels.insert(at, Arc::new(vec![0u8; layer.pixels.len().max(1)]));
+                    let fallback = (self.width as usize)
+                        .saturating_mul(self.height as usize)
+                        .saturating_mul(4);
+                    let len = if layer.pixels.is_empty() { fallback } else { layer.pixels.len() };
+                    layer.cels.insert(at, Arc::new(vec![0u8; len]));
                 }
             }
         }

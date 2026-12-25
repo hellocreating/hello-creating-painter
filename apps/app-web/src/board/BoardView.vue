@@ -221,6 +221,13 @@ function placeLayoutEditBar(): void {
   const scale = shellScale();
   bar.style.left = `${(rect.left + rect.width / 2) / scale}px`;
   bar.style.top = `${(rect.top + LAYOUT_EDIT_TIP_GAP_PX) / scale}px`;
+  const isTopToolbar = document.documentElement.dataset.toolbar === "top";
+  if (isTopToolbar) {
+    const dockLeft = document.getElementById("dockLeft");
+    const dockBottom = dockLeft ? dockLeft.getBoundingClientRect().bottom : rect.top + 48;
+    bar.style.top = `${(dockBottom + LAYOUT_EDIT_TIP_GAP_PX) / scale}px`;
+    return;
+  }
   const cluster = document.getElementById("studioCluster");
   if (!cluster) return;
   const barRect = bar.getBoundingClientRect();
@@ -328,18 +335,31 @@ defineExpose({ rootEl });
         <div id="soRailSliders" class="so-rail-sliders" aria-label="画笔粗细与不透明度">
           <div class="so-rail-slider" data-so-rail="size" role="slider" aria-label="粗细" aria-valuemin="1" aria-valuemax="128" tabindex="0">
             <div class="so-rail-track">
+              <div class="so-rail-marks" data-so-rail-marks aria-hidden="true"></div>
               <div class="so-rail-fill" data-so-rail-fill></div>
               <div class="so-rail-thumb" data-so-rail-thumb></div>
             </div>
             <span class="so-rail-value" data-so-rail-value>8</span>
           </div>
+          <button
+            type="button"
+            id="soRailModifyBtn"
+            class="so-rail-modify"
+            aria-label="快捷修饰键"
+            title="快捷修饰键"
+          ></button>
           <div class="so-rail-slider" data-so-rail="opacity" role="slider" aria-label="不透明度" aria-valuemin="1" aria-valuemax="100" tabindex="0">
             <div class="so-rail-track">
+              <div class="so-rail-marks" data-so-rail-marks aria-hidden="true"></div>
               <div class="so-rail-fill" data-so-rail-fill></div>
               <div class="so-rail-thumb" data-so-rail-thumb></div>
             </div>
             <span class="so-rail-value" data-so-rail-value>100%</span>
           </div>
+        </div>
+        <div id="soMarkPop" class="so-mark-pop" hidden>
+          <span class="so-mark-pop-val" data-so-mark-val>8</span>
+          <button type="button" class="so-mark-pop-btn" data-so-mark-btn aria-label="保存当前刻度">+</button>
         </div>
         <!-- Precise slider stays outside the frosted rail so overflow and backdrop-filter cannot clip or shift it. -->
         <div id="soPrecise" class="so-precise" hidden>

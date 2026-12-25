@@ -5362,6 +5362,30 @@ html[data-layout-edit="1"] .chrome-row.is-drop-after::after {
   pointer-events: none;
 }
 
+html[data-layout-edit="1"] .chrome-row {
+  transition: margin 140ms ease;
+}
+
+/* Open a visible gap in the left vertical rail where the dragged button will land. */
+html[data-layout-edit="1"] .chrome-row.is-drop-before {
+  margin-top: 28px;
+}
+
+html[data-layout-edit="1"] .chrome-row.is-drop-after {
+  margin-bottom: 28px;
+}
+
+/* Open a visible gap in the top horizontal toolbar where the dragged button will land. */
+html[data-chrome="float"][data-toolbar="top"][data-layout-edit="1"] #dockLeft .chrome-row.is-drop-before {
+  margin-top: 0;
+  margin-left: 28px;
+}
+
+html[data-chrome="float"][data-toolbar="top"][data-layout-edit="1"] #dockLeft .chrome-row.is-drop-after {
+  margin-bottom: 0;
+  margin-right: 28px;
+}
+
 html[data-layout-edit="1"] .chrome-row.is-drop-before::before {
   top: -2px;
 }
@@ -6982,6 +7006,9 @@ html[data-chrome="float"][data-toolbar="top"] #dockLeft {
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
+  margin: 0;
+  border-top: 0;
+  border-left: 0;
   border-right: 0;
   border-bottom: 1px solid var(--ui-line);
   border-radius: 0;
@@ -7058,13 +7085,15 @@ html[data-chrome="float"][data-toolbar="top"] #studioCluster .studio-cluster-sep
   display: none;
 }
 
-/* Move undo/redo to the top-left corner in top-toolbar mode. */
+/* Move undo/redo to the bottom of the left S/O panel (Procreate layout). */
 html[data-chrome="float"][data-toolbar="top"] .studio-history-group {
   position: fixed;
-  top: 6px;
-  left: 8px;
+  top: calc(50% + 16px + min(132px, 24dvh) + 2px);
+  left: 0;
+  width: 44px;
   z-index: calc(var(--ui-z-sheet) + 1);
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   gap: 2px;
 }
@@ -7097,18 +7126,19 @@ html[data-chrome="float"][data-toolbar="top"] .mobile-palette-sheet {
 /* Procreate-inspired left vertical double big sliders (size + opacity). */
 html[data-chrome="float"][data-toolbar="top"] .so-rail-sliders {
   position: fixed;
-  left: 8px;
+  left: 0;
   top: calc(50% + 16px);
   transform: translateY(-50%);
   z-index: var(--ui-z-sheet);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  width: 36px;
-  padding: 12px 4px;
+  gap: 12px;
+  width: 44px;
+  padding: 10px 6px 90px;
   border: 1px solid var(--ui-line);
-  border-radius: 12px;
+  border-left: 0;
+  border-radius: 0 12px 12px 0;
   background: var(--ui-panel-glass);
   backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
@@ -7143,36 +7173,137 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-slider {
   cursor: pointer;
 }
 
+/* Procreate-style square modify button centered between S and O sliders. */
+.so-rail-modify {
+  display: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-modify {
+  display: block;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 2px solid color-mix(in srgb, var(--ui-paper) 72%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-modify:hover,
+html[data-chrome="float"][data-toolbar="top"] .so-rail-modify:active {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 18%, transparent);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-modify[hidden] {
+  display: none;
+}
+
 html[data-chrome="float"][data-toolbar="top"] .so-rail-track {
   position: relative;
-  width: 10px;
+  width: 30px;
   height: min(132px, 24dvh);
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-panel-3);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ui-paper) 8%, transparent);
   border: 1px solid var(--ui-line);
-  overflow: visible;
+  overflow: hidden;
 }
 
 html[data-chrome="float"][data-toolbar="top"] .so-rail-fill {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-accent);
-  opacity: 0.85;
+  display: none;
 }
 
 html[data-chrome="float"][data-toolbar="top"] .so-rail-thumb {
   position: absolute;
   left: 50%;
-  width: 20px;
-  height: 12px;
+  width: 24px;
+  height: 14px;
   transform: translate(-50%, 50%);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ui-paper) 82%, transparent);
+  border: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-slider[data-so-rail="size"] .so-rail-thumb::after,
+html[data-chrome="float"][data-toolbar="top"] .so-rail-slider.is-snapped .so-rail-thumb::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  border-radius: 1px;
+  background: var(--ui-accent);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-mark {
+  position: absolute;
+  left: 50%;
+  width: 14px;
+  height: 2px;
+  transform: translate(-50%, 50%);
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--ui-paper) 38%, transparent);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-mark.is-active {
+  background: var(--ui-accent);
+}
+
+.so-mark-pop {
+  position: fixed;
+  z-index: calc(var(--ui-z-sheet) + 2);
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-pill);
-  background: var(--ui-paper);
-  border: 1px solid var(--ui-line-strong);
-  box-shadow: var(--ui-shadow-1);
+  background: var(--ui-panel-glass-dense);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  box-shadow: var(--ui-shadow-2);
+  color: var(--ui-paper);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.so-mark-pop[hidden] {
+  display: none;
+}
+
+.so-mark-pop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-panel-3);
+  color: var(--ui-paper);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.so-mark-pop-btn:hover {
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
 }
 
 html[data-chrome="float"][data-toolbar="top"] .so-rail-value {
@@ -7193,6 +7324,18 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-value {
   html[data-chrome="float"][data-toolbar="top"] .so-rail-track {
     height: min(92px, 24dvh);
   }
+}
+
+/* Keep the layout-edit hint bar cleanly below the top toolbar. */
+html[data-chrome="float"][data-toolbar="top"] .layout-edit-bar {
+  top: 56px;
+}
+
+/* Hide floating UI when an active brush stroke approaches it. */
+.is-proximity-hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 90ms ease !important;
 }
 
 /* Portrait handset: keep top bar tool region scrollable without overlapping corners. */
