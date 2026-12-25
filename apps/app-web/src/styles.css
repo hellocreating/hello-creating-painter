@@ -7384,14 +7384,14 @@ html[data-chrome="float"][data-toolbar="top"] #studioCluster .studio-cluster-sep
 /* Move undo/redo to the bottom of the left S/O panel (Procreate layout). */
 html[data-chrome="float"][data-toolbar="top"] .studio-history-group {
   position: fixed;
-  top: calc(50% + 16px + min(132px, 24dvh) + 4px);
+  top: calc(50% + 16px + min(132px, 24dvh) - 14px);
   left: 0;
   width: 44px;
   z-index: calc(var(--ui-z-sheet) + 1);
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 /* Reposition customizable corner buttons when the toolbar moves to the top. */
@@ -7431,7 +7431,7 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-sliders {
   align-items: center;
   gap: 12px;
   width: 44px;
-  padding: 10px 6px 84px;
+  padding: 10px 6px 90px;
   border: 1px solid var(--ui-line);
   border-left: 0;
   border-radius: 0 12px 12px 0;
