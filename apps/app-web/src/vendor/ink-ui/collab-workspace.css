@@ -803,15 +803,9 @@ body.is-dock-split-dragging * {
   max-width: none;
   max-height: none;
   box-shadow: none;
-  /* Beat the old opaque paper fill so transparent pixels show the checker. */
-  background-color: var(--ui-checker-bg) !important;
-  background-image:
-    linear-gradient(45deg, var(--ui-checker) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--ui-checker) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--ui-checker) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--ui-checker) 75%) !important;
-  background-size: 16px 16px !important;
-  background-position: 0 0, 0 8px, 8px -8px, -8px 0 !important;
+  /* Solid dark gray backdrop while canvas loads or shows transparent margins. */
+  background-color: #505050 !important;
+  background-image: none !important;
 }
 
 /* 覆盖 drawing-board 移动端规则，合作画板始终铺满中央区 */
