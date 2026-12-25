@@ -7826,8 +7826,3 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
 .gesture-swipe-cell .gesture-select {
   max-width: none;
 }
-
-  padding: 6px 2px;
-  font-size: var(--ui-font-xs);
-  color: var(--ui-text);
-}
