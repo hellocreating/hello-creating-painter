@@ -13,6 +13,8 @@ import init, {
   core_document_export_draft,
   core_document_import,
   core_export_psd,
+  core_export_composite,
+  core_export_frame_at,
   core_frame,
   core_frame_rect,
   core_frame_thumb,
@@ -22,6 +24,7 @@ import init, {
   core_selection_outline,
   core_set_brush,
   core_set_feel,
+  core_set_symmetry,
   core_set_tolerance,
   core_set_sample_all_layers,
   core_set_selection_mode,
@@ -145,6 +148,7 @@ export type WorkerRequest =
       endTaper: number;
     }
   | { id: number; op: "setTolerance"; value: number }
+  | { id: number; op: "setSymmetry"; json: string }
   | { id: number; op: "setSampleAllLayers"; allLayers: boolean }
   | { id: number; op: "setSelectionMode"; mode: number }
   | { id: number; op: "history"; delta: number }
@@ -154,6 +158,8 @@ export type WorkerRequest =
   | { id: number; op: "confirmSpillChunk"; chunkId: number; stepCount: number; firstRev: number; lastRev: number }
   | { id: number; op: "restoreSpillChunk"; chunkId: number; bytes: Uint8Array }
   | { id: number; op: "exportPsd" }
+  | { id: number; op: "exportComposite" }
+  | { id: number; op: "exportFrameAt"; frame: number }
   | { id: number; op: "documentExportDraft" };
 
 export type WorkerResponse =
@@ -365,6 +371,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         };
       case "setTolerance":
         return { id: msg.id, ok: true, result: core_set_tolerance(msg.value) };
+      case "setSymmetry":
+        return { id: msg.id, ok: true, result: core_set_symmetry(msg.json) };
       case "setSampleAllLayers":
         return { id: msg.id, ok: true, result: core_set_sample_all_layers(msg.allLayers) };
       case "historyState":
@@ -398,6 +406,14 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "exportPsd": {
         const copy = Uint8Array.from(core_export_psd());
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
+      case "exportComposite": {
+        const copy = Uint8Array.from(core_export_composite());
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
+      case "exportFrameAt": {
+        const copy = Uint8Array.from(core_export_frame_at(msg.frame));
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
       case "documentExportDraft": {

@@ -320,6 +320,18 @@ mod bind {
         true
     }
 
+    /// Applies session symmetry from a JSON object. Centre is normalized 0..1.
+    #[wasm_bindgen]
+    pub fn core_set_symmetry(json: &str) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_symmetry_json(json)
+    }
+
     /// Sets the shared fill and magic-wand tolerance (clamped to 1..=255).
     #[wasm_bindgen]
     pub fn core_set_tolerance(value: u8) -> bool {
@@ -721,6 +733,24 @@ mod bind {
     #[wasm_bindgen]
     pub fn core_frame() -> Vec<u8> {
         CORE.lock().ok().and_then(|guard| guard.as_ref().map(|session| session.frame())).unwrap_or_default()
+    }
+
+    /// Current-frame composite without onion skin, for PNG and JPG export.
+    #[wasm_bindgen]
+    pub fn core_export_composite() -> Vec<u8> {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.export_composite()))
+            .unwrap_or_default()
+    }
+
+    /// One animation frame without onion skin. Empty when the frame is out of range.
+    #[wasm_bindgen]
+    pub fn core_export_frame_at(frame: u32) -> Vec<u8> {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.export_frame_at(frame)))
+            .unwrap_or_default()
     }
 
     /// Returns one source-over rectangle as straight RGBA, clipped to the document.

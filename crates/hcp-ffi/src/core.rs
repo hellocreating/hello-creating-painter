@@ -99,6 +99,22 @@ pub unsafe extern "C" fn hcp_core_register_grain_png(
     }
 }
 
+/// Applies session symmetry from a UTF-8 JSON object. Centre is normalized 0..1.
+///
+/// # Safety
+/// Input span must be readable. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_set_symmetry(ptr: *const u8, len: usize) -> i32 {
+    let Some(json) = (unsafe { read_text(ptr, len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    match with_session(|session| session.set_symmetry_json(&json)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
 /// Updates stroke feel settings (position smoothing, pressure smoothing, taper),
 /// each clamped into 0.0..=1.0.
 ///
@@ -586,6 +602,39 @@ pub unsafe extern "C" fn hcp_core_frame_rect(
     needed: *mut usize,
 ) -> i32 {
     let Some(bytes) = with_session(|session| session.frame_rect(x, y, width, height)) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
+/// Current-frame composite without onion skin. Matches wasm `core_export_composite`.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_export_composite(
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| session.export_composite()) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
+/// One animation frame without onion skin. Matches wasm `core_export_frame_at`.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_export_frame_at(
+    frame: u32,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| session.export_frame_at(frame)) else {
         return HCP_BAD_INPUT;
     };
     unsafe { write_out(&bytes, out_ptr, out_len, needed) }

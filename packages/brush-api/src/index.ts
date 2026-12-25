@@ -293,6 +293,18 @@ export interface BrushEngine {
   endStroke(sample?: PointerSample): void;
   cancelStroke(): void;
   /**
+   * Optional: mirror or rotate later paint copies around a session axis.
+   * Centre is normalized 0..1. Angle 0 is a vertical axis, in radians.
+   */
+  setSymmetry?(settings: {
+    enabled: boolean;
+    mode: "axis" | "radial";
+    cx: number;
+    cy: number;
+    angle: number;
+    count: number;
+  }): void;
+  /**
    * Optional: after a freehand brush/eraser stroke pauses, ask the core to
    * redraw it as a recognized shape. The shell does not classify.
    * `perfect` snaps ellipses, rectangles, and triangles. Holds leave it false
@@ -424,8 +436,10 @@ export interface BrushEngine {
 export interface WebBrushEngine extends BrushEngine {
   /** Sizes the backing store to the stage element. */
   resizeToStage(stage: HTMLElement): void;
-  /** Exports the visible composite as an image blob (PNG preferred). */
+  /** Exports the current frame as PNG. Onion skin is preview-only and is left out. */
   exportComposite(opts?: { maxWidth?: number }): Promise<Blob>;
+  /** Exports one animation frame as PNG without changing the current frame. Onion skin is left out. */
+  exportFrameAt?(frame: number): Promise<Blob>;
   /** Replaces the document with a flattened bitmap (v0 open); strokes/layers are not restored. */
   importComposite(blob: Blob): Promise<void>;
   /** Writes the open layer stack as a PSD. Absent when the engine has no document. */

@@ -36,6 +36,18 @@ type StubStroke = {
   alpha: number;
   /** Stroke opacity the preset asked for; the stub only honours this knob. */
   presetOpacity?: number;
+  /** Symmetry captured when the stroke began. */
+  symmetry?: StubSymmetry;
+};
+
+/** Coordinate copies the stub applies. Texture is not matched to the core. */
+type StubSymmetry = {
+  enabled: boolean;
+  mode: "axis" | "radial";
+  cx: number;
+  cy: number;
+  angle: number;
+  count: number;
 };
 
 type StubLayer = {
@@ -77,6 +89,15 @@ class StubBrushEngine implements WebBrushEngine {
   private redoStack: StubStroke[] = [];
   private params: BrushParams = { ...DEFAULT_BRUSH_PARAMS };
   private drawing: StubStroke | null = null;
+  /** Live symmetry for the next stroke. */
+  private symmetry: StubSymmetry = {
+    enabled: false,
+    mode: "axis",
+    cx: 0.5,
+    cy: 0.5,
+    angle: 0,
+    count: 6,
+  };
   /** Flattened bitmap under new strokes after v0 open / import. */
   private baseBitmap: ImageBitmap | null = null;
 
@@ -137,6 +158,18 @@ class StubBrushEngine implements WebBrushEngine {
     return { ...this.params };
   }
 
+  /** Stores mirror or radial copies for later stub strokes. */
+  setSymmetry(settings: StubSymmetry): void {
+    this.symmetry = {
+      enabled: settings.enabled === true,
+      mode: settings.mode === "radial" ? "radial" : "axis",
+      cx: settings.cx,
+      cy: settings.cy,
+      angle: settings.angle,
+      count: Math.min(12, Math.max(2, Math.round(settings.count) || 6)),
+    };
+  }
+
   /** Starts a stroke or one-shot tool action. */
   beginStroke(sample: PointerSample): void {
     const layer = this.layers.find((l) => l.id === this.activeLayer);
@@ -178,6 +211,7 @@ class StubBrushEngine implements WebBrushEngine {
       active: true,
       alpha: 1,
       presetOpacity: this.params.opacity ?? 1,
+      symmetry: { ...this.symmetry },
     };
     this.strokes.push(this.drawing);
     this.redraw();
@@ -406,7 +440,7 @@ class StubBrushEngine implements WebBrushEngine {
     this.canvas.style.height = `${Math.max(1, Math.floor(this.height * scale))}px`;
   }
 
-  /** Exports the current canvas composite as PNG. */
+  /** Exports the current canvas composite as PNG. The stub has no onion skin. */
   exportComposite(opts?: { maxWidth?: number }): Promise<Blob> {
     const maxWidth = opts?.maxWidth;
     if (maxWidth != null && maxWidth > 0 && maxWidth < this.width) {
@@ -429,6 +463,12 @@ class StubBrushEngine implements WebBrushEngine {
         "image/png",
       );
     });
+  }
+
+  /** Still images have one frame. Other indexes are rejected. */
+  exportFrameAt(frame: number): Promise<Blob> {
+    if (frame !== 0) return Promise.reject(new Error("帧不存在"));
+    return this.exportComposite();
   }
 
   /** Opens a flattened bitmap as the new document base (clears strokes). */
@@ -614,41 +654,34 @@ class StubBrushEngine implements WebBrushEngine {
     const y1 = a.y * this.height;
     const x2 = b.x * this.width;
     const y2 = b.y * this.height;
-    target.save();
-    target.strokeStyle = stroke.color;
-    target.fillStyle = stroke.color;
-    target.globalAlpha *= stroke.alpha;
-    target.lineWidth = Math.max(1, stroke.size * (this.width / 640));
-    target.lineCap = "round";
-    if (stroke.tool === "line") {
-      target.beginPath();
-      target.moveTo(x1, y1);
-      target.lineTo(x2, y2);
-      target.stroke();
-    } else if (stroke.tool === "rect") {
-      const rx = Math.min(x1, x2);
-      const ry = Math.min(y1, y2);
-      const rw = Math.abs(x2 - x1);
-      const rh = Math.abs(y2 - y1);
-      if (stroke.filled) target.fillRect(rx, ry, rw, rh);
-      else target.strokeRect(rx, ry, rw, rh);
-    } else if (stroke.tool === "ellipse") {
-      const cx = (x1 + x2) / 2;
-      const cy = (y1 + y2) / 2;
-      const rx = Math.abs(x2 - x1) / 2;
-      const ry = Math.abs(y2 - y1) / 2;
-      target.beginPath();
-      target.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
-      if (stroke.filled) target.fill();
-      else target.stroke();
-    } else if (stroke.tool === "gradient") {
-      const grad = target.createLinearGradient(x1, y1, x2, y2);
-      grad.addColorStop(0, stroke.color);
-      grad.addColorStop(1, stroke.color2 || "#ffffff");
-      target.fillStyle = grad;
-      target.fillRect(0, 0, this.width, this.height);
+    const copies = stubCopyCount(stroke.symmetry);
+    for (let index = 0; index < copies; index += 1) {
+      const a = mapStubPoint(stroke.symmetry, index, x1, y1, this.width, this.height);
+      const b = mapStubPoint(stroke.symmetry, index, x2, y2, this.width, this.height);
+      target.save();
+      target.strokeStyle = stroke.color;
+      target.fillStyle = stroke.color;
+      target.globalAlpha *= stroke.alpha;
+      target.lineWidth = Math.max(1, stroke.size * (this.width / 640));
+      target.lineCap = "round";
+      if (stroke.tool === "line") {
+        target.beginPath();
+        target.moveTo(a.x, a.y);
+        target.lineTo(b.x, b.y);
+        target.stroke();
+      } else if (stroke.tool === "rect") {
+        paintStubBox(target, stroke.symmetry, index, x1, y1, x2, y2, this.width, this.height, stroke.filled, false);
+      } else if (stroke.tool === "ellipse") {
+        paintStubBox(target, stroke.symmetry, index, x1, y1, x2, y2, this.width, this.height, stroke.filled, true);
+      } else if (stroke.tool === "gradient" && index === 0) {
+        const grad = target.createLinearGradient(x1, y1, x2, y2);
+        grad.addColorStop(0, stroke.color);
+        grad.addColorStop(1, stroke.color2 || "#ffffff");
+        target.fillStyle = grad;
+        target.fillRect(0, 0, this.width, this.height);
+      }
+      target.restore();
     }
-    target.restore();
   }
 
   /** Stamps circles along a freehand path into `target`. */
@@ -659,14 +692,23 @@ class StubBrushEngine implements WebBrushEngine {
       stroke.tool === "eraser" ? "destination-out" : "source-over";
     target.fillStyle = stroke.color;
     target.globalAlpha *= stroke.alpha * (stroke.presetOpacity ?? 1);
-    for (const point of stroke.points) {
-      const radius =
-        (stroke.size * (this.width / 640) * (0.35 + 0.65 * point.pressure)) / 2;
-      const x = point.x * this.width;
-      const y = point.y * this.height;
-      target.beginPath();
-      target.arc(x, y, Math.max(0.5, radius), 0, Math.PI * 2);
-      target.fill();
+    const copies = stubCopyCount(stroke.symmetry);
+    for (let index = 0; index < copies; index += 1) {
+      for (const point of stroke.points) {
+        const radius =
+          (stroke.size * (this.width / 640) * (0.35 + 0.65 * point.pressure)) / 2;
+        const mapped = mapStubPoint(
+          stroke.symmetry,
+          index,
+          point.x * this.width,
+          point.y * this.height,
+          this.width,
+          this.height,
+        );
+        target.beginPath();
+        target.arc(mapped.x, mapped.y, Math.max(0.5, radius), 0, Math.PI * 2);
+        target.fill();
+      }
     }
     target.restore();
   }
@@ -735,6 +777,91 @@ class StubBrushEngine implements WebBrushEngine {
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
+}
+
+/** How many stub copies to paint, including the original. */
+function stubCopyCount(symmetry: StubSymmetry | undefined): number {
+  if (!symmetry?.enabled) return 1;
+  return symmetry.mode === "radial" ? symmetry.count : 2;
+}
+
+/** Maps a document-pixel point onto stub copy `index`. */
+function mapStubPoint(
+  symmetry: StubSymmetry | undefined,
+  index: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): { x: number; y: number } {
+  if (!symmetry?.enabled || index === 0) return { x, y };
+  const cx = symmetry.cx * width;
+  const cy = symmetry.cy * height;
+  if (symmetry.mode === "radial") {
+    const turn = (Math.PI * 2 * index) / symmetry.count;
+    const cos = Math.cos(turn);
+    const sin = Math.sin(turn);
+    const vx = x - cx;
+    const vy = y - cy;
+    return { x: cx + vx * cos - vy * sin, y: cy + vx * sin + vy * cos };
+  }
+  const dx = Math.sin(symmetry.angle);
+  const dy = Math.cos(symmetry.angle);
+  const vx = x - cx;
+  const vy = y - cy;
+  const proj = vx * dx + vy * dy;
+  return { x: cx + 2 * proj * dx - vx, y: cy + 2 * proj * dy - vy };
+}
+
+/**
+ * Draws one rectangle or ellipse copy.
+ * Index 0 stays axis-aligned; later copies transform the same box.
+ */
+function paintStubBox(
+  target: CanvasRenderingContext2D,
+  symmetry: StubSymmetry | undefined,
+  index: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  width: number,
+  height: number,
+  filled: boolean,
+  ellipse: boolean,
+): void {
+  target.save();
+  if (symmetry?.enabled && index > 0) {
+    const cx = symmetry.cx * width;
+    const cy = symmetry.cy * height;
+    target.translate(cx, cy);
+    if (symmetry.mode === "radial") {
+      target.rotate((Math.PI * 2 * index) / symmetry.count);
+    } else {
+      target.rotate(symmetry.angle);
+      target.scale(-1, 1);
+      target.rotate(-symmetry.angle);
+    }
+    target.translate(-cx, -cy);
+  }
+  if (ellipse) {
+    const cx = (x1 + x2) / 2;
+    const cy = (y1 + y2) / 2;
+    const rx = Math.abs(x2 - x1) / 2;
+    const ry = Math.abs(y2 - y1) / 2;
+    target.beginPath();
+    target.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
+    if (filled) target.fill();
+    else target.stroke();
+  } else {
+    const rx = Math.min(x1, x2);
+    const ry = Math.min(y1, y2);
+    const rw = Math.abs(x2 - x1);
+    const rh = Math.abs(y2 - y1);
+    if (filled) target.fillRect(rx, ry, rw, rh);
+    else target.strokeRect(rx, ry, rw, rh);
+  }
+  target.restore();
 }
 
 /** Parses #rrggbb into channels. */

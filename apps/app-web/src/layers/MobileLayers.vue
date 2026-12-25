@@ -107,7 +107,7 @@ function pressKeepsDrawer(target: EventTarget | null): boolean {
   if (!(target instanceof Node)) return false;
   if (sheetEl.value?.contains(target) || triggerEl?.contains(target)) return true;
   const el = target instanceof Element ? target : target.parentElement;
-  return Boolean(el?.closest(".layer-detail"));
+  return Boolean(el?.closest(".layer-detail, .filter-list, .filter-param-bar"));
 }
 
 /** Taps outside the sheet close it only while the lock is open. */

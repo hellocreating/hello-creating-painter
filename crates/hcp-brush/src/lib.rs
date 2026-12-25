@@ -18,6 +18,7 @@ mod selection;
 mod session;
 mod shape;
 mod surface;
+mod symmetry;
 mod view_cmd;
 mod willow;
 
@@ -29,6 +30,7 @@ pub use grain::{builtin_grain, GrainBinding, GrainMap};
 pub use hcp_document::SelectionMode;
 pub use presets::{load_preset, preset_eats, preset_grain_spec, ALL_BUILTIN_PRESET_IDS};
 pub use session::{layer_command, Phase, Sample, Session, Tool};
+pub use symmetry::{SymmetryMode, SymmetrySettings};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 pub use surface::DirtyRect;
 
