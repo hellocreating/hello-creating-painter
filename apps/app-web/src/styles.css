@@ -5674,6 +5674,30 @@ html[data-layout-edit="1"] .chrome-row.is-drop-after::after {
   pointer-events: none;
 }
 
+html[data-layout-edit="1"] .chrome-row {
+  transition: margin 140ms ease;
+}
+
+/* Open a visible gap in the left vertical rail where the dragged button will land. */
+html[data-layout-edit="1"] .chrome-row.is-drop-before {
+  margin-top: 28px;
+}
+
+html[data-layout-edit="1"] .chrome-row.is-drop-after {
+  margin-bottom: 28px;
+}
+
+/* Open a visible gap in the top horizontal toolbar where the dragged button will land. */
+html[data-chrome="float"][data-toolbar="top"][data-layout-edit="1"] #dockLeft .chrome-row.is-drop-before {
+  margin-top: 0;
+  margin-left: 28px;
+}
+
+html[data-chrome="float"][data-toolbar="top"][data-layout-edit="1"] #dockLeft .chrome-row.is-drop-after {
+  margin-bottom: 0;
+  margin-right: 28px;
+}
+
 html[data-layout-edit="1"] .chrome-row.is-drop-before::before {
   top: -2px;
 }
