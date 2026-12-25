@@ -7064,7 +7064,7 @@ html[data-chrome="float"][data-toolbar="top"] #studioCluster .studio-cluster-sep
 /* Move undo/redo to the bottom of the left S/O panel (Procreate layout). */
 html[data-chrome="float"][data-toolbar="top"] .studio-history-group {
   position: fixed;
-  top: calc(50% + 16px + min(132px, 24dvh) - 14px);
+  top: calc(50% + 16px + min(132px, 24dvh) + 2px);
   left: 0;
   width: 44px;
   z-index: calc(var(--ui-z-sheet) + 1);
@@ -7147,6 +7147,35 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-slider {
   gap: 5px;
   width: 100%;
   cursor: pointer;
+}
+
+/* Procreate-style square modify button centered between S and O sliders. */
+.so-rail-modify {
+  display: none;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-modify {
+  display: block;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 2px solid color-mix(in srgb, var(--ui-paper) 72%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-modify:hover,
+html[data-chrome="float"][data-toolbar="top"] .so-rail-modify:active {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 18%, transparent);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .so-rail-modify[hidden] {
+  display: none;
 }
 
 html[data-chrome="float"][data-toolbar="top"] .so-rail-track {

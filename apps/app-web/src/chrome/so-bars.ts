@@ -84,3 +84,38 @@ export function writeSoSlots(slots: SoSlot[]): void {
     // The bar still shows `next` until reload.
   }
 }
+
+/** Action bound to the Procreate-style square modify button between S and O sliders. */
+export type SoModifyAction = "eyedropper" | "eraser" | "brush" | "layers" | "color" | "none";
+
+const MODIFY_STORAGE_KEY = "hcp-so-modify-action-v1";
+const VALID_MODIFY_ACTIONS: ReadonlySet<SoModifyAction> = new Set([
+  "eyedropper",
+  "eraser",
+  "brush",
+  "layers",
+  "color",
+  "none",
+]);
+
+/** Reads the saved action for the S/O modify button (defaults to eyedropper). */
+export function readSoModifyAction(): SoModifyAction {
+  try {
+    const raw = window.localStorage.getItem(MODIFY_STORAGE_KEY);
+    if (raw && VALID_MODIFY_ACTIONS.has(raw as SoModifyAction)) {
+      return raw as SoModifyAction;
+    }
+  } catch {
+    // Fall back to default below.
+  }
+  return "eyedropper";
+}
+
+/** Persists the selected action for the S/O modify button. */
+export function writeSoModifyAction(action: SoModifyAction): void {
+  try {
+    window.localStorage.setItem(MODIFY_STORAGE_KEY, action);
+  } catch {
+    // Keep going even if storage is unavailable.
+  }
+}

@@ -334,6 +334,13 @@ defineExpose({ rootEl });
             </div>
             <span class="so-rail-value" data-so-rail-value>8</span>
           </div>
+          <button
+            type="button"
+            id="soRailModifyBtn"
+            class="so-rail-modify"
+            aria-label="快捷修饰键"
+            title="快捷修饰键"
+          ></button>
           <div class="so-rail-slider" data-so-rail="opacity" role="slider" aria-label="不透明度" aria-valuemin="1" aria-valuemax="100" tabindex="0">
             <div class="so-rail-track">
               <div class="so-rail-marks" data-so-rail-marks aria-hidden="true"></div>

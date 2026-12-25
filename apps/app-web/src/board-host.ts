@@ -60,6 +60,7 @@ import {
   type ToolbarPlacement,
   type TopToolbarDirection,
 } from "./chrome/toolbar-layout";
+import { readSoModifyAction, writeSoModifyAction, type SoModifyAction } from "./chrome/so-bars";
 import {
   hasDoubleTapBinding,
   hasSwipeBinding,
@@ -1524,6 +1525,43 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setOpacity: (opacity) => applyOpacity(opacity),
     enabled: () => sizeChromeEnabled(),
     getActiveBrushId: () => activeEntryId || "__default__",
+  });
+
+  // Wire Procreate-style square modify button between S and O sliders.
+  const modifyBtn = root.querySelector<HTMLButtonElement>("#soRailModifyBtn");
+  const MODIFY_ORDER: SoModifyAction[] = ["eyedropper", "eraser", "brush", "layers", "color", "none"];
+  const MODIFY_LABELS: Record<SoModifyAction, string> = {
+    eyedropper: "吸管取色",
+    eraser: "橡皮",
+    brush: "画笔",
+    layers: "图层",
+    color: "调色盘",
+    none: "无（隐藏）",
+  };
+  let modifyAction: SoModifyAction = readSoModifyAction();
+  const syncModifyBtn = (): void => {
+    if (!modifyBtn) return;
+    modifyBtn.hidden = modifyAction === "none";
+    const label = `快捷修饰键：${MODIFY_LABELS[modifyAction]}（右键切换）`;
+    modifyBtn.title = label;
+    modifyBtn.setAttribute("aria-label", label);
+  };
+  syncModifyBtn();
+  modifyBtn?.addEventListener("click", () => {
+    if (modifyAction === "eyedropper" || modifyAction === "eraser" || modifyAction === "brush") {
+      bridge.actions.selectEntry?.(modifyAction);
+    } else if (modifyAction === "layers") {
+      bridge.actions.chrome?.openLayers();
+    } else if (modifyAction === "color") {
+      bridge.actions.chrome?.openColor();
+    }
+  });
+  modifyBtn?.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    const idx = MODIFY_ORDER.indexOf(modifyAction);
+    modifyAction = MODIFY_ORDER[(idx + 1) % MODIFY_ORDER.length] ?? "eyedropper";
+    writeSoModifyAction(modifyAction);
+    syncModifyBtn();
   });
 
   // Restore the remembered brush preset onto the engine.
