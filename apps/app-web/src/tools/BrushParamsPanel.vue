@@ -16,6 +16,7 @@ import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "../board/board-ui";
 import { feelSettings, resetFeelSettings } from "../canvas/feel-settings";
 import { findEntry, type ToolEntry } from "./tool-set";
+import UiSwitch from "../ui/UiSwitch.vue";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -504,7 +505,7 @@ onBeforeUnmount(() => {
 
             <label class="brush-params-row brush-params-check">
               <span class="brush-params-label">停笔成型</span>
-              <input v-model="feel.quickShape" type="checkbox" aria-label="停笔成型" />
+              <UiSwitch v-model="feel.quickShape" label="停笔成型" />
             </label>
 
             <label class="brush-params-row">
@@ -525,7 +526,7 @@ onBeforeUnmount(() => {
 
             <label class="brush-params-row brush-params-check">
               <span class="brush-params-label">角度吸附</span>
-              <input v-model="feel.angleSnap" type="checkbox" aria-label="角度吸附" />
+              <UiSwitch v-model="feel.angleSnap" label="角度吸附" />
             </label>
           </section>
         </div>

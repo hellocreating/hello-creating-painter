@@ -4,7 +4,7 @@
 > **上位文档：** [`docs/开发方针.md`](../开发方针.md) D6、D12。插件边界仍以 [`plugin-api.md`](plugin-api.md) 为准。
 > **读者：** 主开发对话（改代码）、以后接各端壳的人。
 > **复用的成品：** 同一份 Rust 库能编进并被链接到 **Web、Windows、macOS、Linux、iOS、Android、鸿蒙**。不是把现有 TypeScript 抽成共享包，也不是把 `apps/app-web` 拷到别的平台。
-> **不复用的部分：** 窗口和控件。七端各写自己的原生壳（D6）。鸿蒙用 ArkUI，不装 Android APK。
+> **不复用的部分：** 各平台窗口容器与系统桥接（D6）。Web 保持 `apps/app-web` 不变；**移动端（Android / iOS）采用 Tauri v2 Mobile 直接打包 `apps/app-web`**（一期复用 Worker + WASM，二期逐步将笔刷/图层/存储迁移到同仓原生 Rust command）；鸿蒙独立出 `.hap`（不装 Android APK）；桌面三端（Win / macOS / Linux）共用一套桌面壳。
 
 ---
 
@@ -16,7 +16,7 @@
    - `hcp-wasm`：只给网页用的 wasm-bindgen。它调用领域 crate，不把 `#[wasm_bindgen]` 写进领域类型。
 3. **完全复用的完成线：** 图库、文件字节、图层树、撤销、笔刷落笔和图层合成都在领域 crate 里。同一串指针在七个 target 上得到同一块 RGBA。壳只把这块缓冲贴上屏幕，并把系统指针送进核心。
 4. **Inkmesh 已退出。** `packages/brush-engine-ink` 与 `vendor/` 已从仓库删除，`?engine=ink` 不再存在；笔刷只走纯 Rust（`hcp-brush` + hokusai `.myb`）。现有网页上的 ink 笔画格式不承诺能被新核心重放；旧包仍可按合成图打开。
-5. **壳按平台重写。** 复用的是上面这份库，不是窗口控件。七个壳都不重写笔刷和图层规则。
+5. **同一 Rust 核心 + 尽量复用 `app-web` UI。** 业务规则、图层、笔刷、格式与图库全部留在 Rust 核心；移动端通过 Tauri v2 Mobile 复用 `apps/app-web` 并逐步直连同仓 Rust command，避免从头重写第二套画板 UI。
 
 ---
 
@@ -26,23 +26,22 @@
 |--------------------|------|
 | 领域 crate 在 §5 的每个 target 上 `cargo check` 通过，业务结果不因 target 改变 | 只在本机和 `wasm32` 上编过 |
 | Win / Mac / Linux / iOS / Android / 鸿蒙链接同一个 `hcp-ffi` | 网页导出的 wasm-bindgen 类型被当成跨端 API |
-| 鸿蒙链接 `*-linux-ohos` 的 `.so`，由 ArkTS 调用 | 把 Android APK 当成鸿蒙版 |
-| 同一串 `PointerSample` 在七个 target 上得到同一块 RGBA | 像素仍由壳的 Canvas 合成，核心只存不透明 JSON |
-| 壳只贴 RGBA、送指针、读写字节 | 把 `app-web` 或 vendor JS 拷进新壳 |
+| 鸿蒙链接 `*-linux-ohos` 的 `.so`，由 Flutter 鸿蒙端经 `dart:ffi` / 薄原生层调用，独立出 `.hap` | 把 Android APK 当成鸿蒙版 |
+| 同一串 `PointerSample` 在七个 target 上得到同一块 RGBA | 像素仍由壳的 Canvas / Flutter CustomPainter 合成，核心只存不透明 JSON |
+| 壳只贴 RGBA、送指针、读写字节 | 把 `app-web` 拷进或用 WebView 套皮到桌面/移动壳 |
 
 ---
 
 ## 2. 分层
 
 ```text
-壳（每端重写，切片 1 不创建）
-  Web          TypeScript + DOM + IndexedDB（旧 OPFS 仅迁移）+ Canvas
-  Windows      该平台官方 UI，链接 hcp-ffi 的 .dll
-  macOS        SwiftUI / AppKit，链接 hcp-ffi
-  Linux        该平台原生 UI，链接 hcp-ffi 的 .so
-  iOS          SwiftUI，链接 hcp-ffi 的 .a
-  Android      Kotlin，JNI 只做转发，链接 hcp-ffi 的 .so
-  鸿蒙         ArkTS + ArkUI，NAPI 只做转发，链接 hcp-ffi 的 .so
+壳（统一复用 Rust 核心；Android / 移动端经 Tauri v2 复用 app-web）
+  Web（不变）  apps/app-web：Vue + TypeScript + DOM + IndexedDB + Canvas
+  移动（Tauri）apps/app-mobile：Tauri v2 Mobile 打包 apps/app-web/dist
+               ├─ 一期：WebView 内直接复用 Worker + hcp-wasm，1:1 对齐网页版全部功能
+               └─ 二期：逐步切到同仓原生 Rust Tauri command（hcp-ffi / Session）
+  桌面三端     apps/app-desktop：Win / macOS / Linux 共用一套桌面壳，链接 hcp-ffi
+  鸿蒙         独立 .hap（具体壳方案待专项钉死，链接 *-unknown-linux-ohos .so）
         │
         ▼
 入口（不含业务规则）
@@ -86,7 +85,7 @@
 
 1. 新业务规则写进领域 crate，并带不依赖浏览器和 SDK 的单元测试。
 2. 领域 crate 能在 §5 的全部 target 上 `cargo check`。某个 target 上要用的 API，其它 target 也必须能编过。
-3. 原生壳只链接 `hcp-ffi`。禁止在 Kotlin、Swift、C#、ArkTS 里重写封面、回收站或包格式。
+3. 桌面与移动壳只链接 `hcp-ffi`。禁止在 Dart、Kotlin、Swift、C#、ArkTS 等壳代码里重写封面、回收站、图层合成或包格式。
 4. 网页只通过 `hcp-wasm` 调用领域函数。`packages/gallery` 只保留字节存储（IndexedDB）与文件对话。
 5. 一个域迁入 Rust 的同时删掉 TS 里的规则。
 6. 笔画用核心自己的记录，并写进 `.hcpcan`。禁止再把外部 strokes JSON 当作跨端格式。
@@ -94,12 +93,12 @@
 ### 禁止
 
 1. 在 `hcp-gallery` / `hcp-file` / `hcp-document` 上写 `#[wasm_bindgen]` 或 NAPI / JNI 宏。
-2. 把 `app-web` 拷到 Windows、macOS、Linux、iOS、Android 或鸿蒙工程里。
-3. 用一套跨端 UI 框架代替七个壳。
-4. 用 Android 目标代替鸿蒙目标。
+2. 在壳里另写一套与 Rust 核心冲突的业务规则（如独立图层/混合/包格式/图库状态机）。
+3. 把 Web、桌面、移动各自拆出互不一致的笔刷或文档权威。
+4. 用 Android 目标或 APK 代替鸿蒙目标。
 5. 把 vendor JS 翻译进 Rust。许可未清，而且新笔刷不必像素级复刻旧实现。
-6. 把 wgpu 或 Canvas2D 当成像素权威。GPU 和画布只负责把核心的 RGBA 贴上屏幕。
-7. 在切片 2–4 完成前新建六个原生壳。壳接上时必须已经能画，而不是再抄一套旧引擎。
+6. 把 wgpu、Canvas2D 或 Flutter `CustomPainter` 当成像素权威。GPU 与画布只负责把核心的 RGBA 贴上屏幕。
+7. 在切片 2–4 完成前新建桌面/移动壳。壳接上时必须已经能画，而不是再抄一套旧引擎。
 
 错误用状态码或领域错误枚举表达。时间由调用方传入，核心不读系统时钟。
 
@@ -109,17 +108,21 @@
 
 切片 1 对每一行的「检查 target」执行 `cargo check -p hcp-gallery -p hcp-file -p hcp-ffi --target <triple>`。`hcp-wasm` 只检查 `wasm32-unknown-unknown`。`cargo check` 不链接 SDK；打出 `.dll` / `.so` / `.a` 是各壳切片的事。核心若在检查 target 上失败，这一刀不算完成。
 
-| 平台 | 壳（后做） | 链接的产物 | 切片 1 必须 check 的 target |
-|------|------------|------------|------------------------------|
-| Web | 现有 `app-web` | `hcp-wasm` 的 WASM | `wasm32-unknown-unknown`（领域 + `hcp-wasm`，不含 `hcp-ffi`） |
-| Windows | 官方桌面 UI | `hcp-ffi` → `.dll` | `x86_64-pc-windows-msvc` |
-| macOS | SwiftUI 或 AppKit | `hcp-ffi` | `aarch64-apple-darwin` |
-| Linux | 原生 UI | `hcp-ffi` → `.so` | `x86_64-unknown-linux-gnu` |
-| iOS | SwiftUI | `hcp-ffi` → `.a`（staticlib） | `aarch64-apple-ios` |
-| Android | Kotlin，JNI 只转发 | `hcp-ffi` → `.so` | `aarch64-linux-android` |
-| 鸿蒙 | ArkTS + ArkUI，NAPI 只转发 | `hcp-ffi` → `.so` | `aarch64-unknown-linux-ohos` |
+| 平台 | 壳（Web 现有；移动优先且安卓首发） | 链接的产物 | 切片 1 必须 check 的 target |
+|------|------------------------------------|------------|------------------------------|
+| Web | 现有 `app-web`（不变） | `hcp-wasm` 的 WASM | `wasm32-unknown-unknown`（领域 + `hcp-wasm`，不含 `hcp-ffi`） |
+| Windows | 桌面共用非 Web 壳（`app-desktop`，具体栈待定） | `hcp-ffi` → `.dll` | `x86_64-pc-windows-msvc` |
+| macOS | 同上（桌面共用壳） | `hcp-ffi` → `.a` / `.dylib` | `aarch64-apple-darwin` |
+| Linux | 同上（桌面共用壳） | `hcp-ffi` → `.so` | `x86_64-unknown-linux-gnu` |
+| iOS | **Tauri v2 Mobile**（`app-mobile`，复用 `app-web`） | 一期 `hcp-wasm` / 二期 `hcp-ffi` `.a` | `aarch64-apple-ios` |
+| Android（**移动首发**） | **Tauri v2 Mobile**（`app-mobile`，复用 `app-web`） | 一期 `hcp-wasm` / 二期 `hcp-ffi` `.so` | `aarch64-linux-android` |
+| 鸿蒙 | 独立 `.hap`（待专项钉死，不复用 Android APK） | `hcp-ffi` → `.so` | `aarch64-unknown-linux-ohos` |
 
-鸿蒙的 rustc 目标是 Tier 2 的 `*-unknown-linux-ohos`（`aarch64`、`armv7`、`x86_64`）。见 [rustc 平台说明](https://doc.rust-lang.org/rustc/platform-support/openharmony.html)。手机用 `aarch64-unknown-linux-ohos`。这不是 `aarch64-linux-android`。
+鸿蒙的 rustc 目标是 Tier 2 的 `*-unknown-linux-ohos`（`aarch64`、`armv7`、`x86_64`）。见 [rustc 平台说明](https://doc.rust-lang.org/rustc/platform-support/openharmony.html)。手机/平板真机用 `aarch64-unknown-linux-ohos`。这不是 `aarch64-linux-android`。
+
+Tauri v2 Mobile 壳约束：
+- 一期打包 `apps/app-web/dist` 并跳过 Tauri WebView 内的 Service Worker 注册（见 `apps/app-web/src/pwa-install.ts`）；
+- 二期迁移笔刷/图层/存储至同仓原生 Rust command 时，必须保持与 `hcp-wasm` 同样的 `Session` 像素权威与后台线程背压纪律。
 
 各壳真正开工前再补的 ABI（切片 1 不要求全部打出安装包）：Windows ARM、macOS Intel、iOS 模拟器、Android `armeabi-v7a` / `x86_64`、鸿蒙 `armv7` 与 `x86_64`（模拟器）。补 ABI 时仍然链接同一个 `hcp-ffi`，不新写规则。
 
@@ -133,8 +136,8 @@
 | **2（已完成）** | `hcp-document` 的图层 RGBA、撤销；`hcp-brush` 的圆头笔与橡皮；视图数学。网页默认改画核心帧缓冲 | 填充、形状、组、蒙版、删 ink 包、新壳 | §8 |
 | **3（已完成）** | 填充、渐变、直线、矩形、椭圆、吸管、组、蒙版、混合模式。仍是同一份 CPU 合成 | 新壳 | 这些工具的结果测试不依赖 Canvas；七个 target 仍 check 通过 |
 | **4（进行中）** | 不再写 `.abccan`。默认保存/导出是 `.hcpcan`（含 `document.hcpd` + ops）。`.psd` 仅导入/导出：8 位 RGB，通道压缩 raw / RLE / ZIP，图层分开还原。不读 PSB、16 位、CMYK。见文档仓 `docs/formats/psd-hcpcan-abcbru.md`。内部若仍有 abccan → 迁成 hcpcan 后删除（`RELEASE: remove abccan auto-purge`） | 六个壳；完整 PS 兼容 | 渐变/FFI 对齐/PSD 编解码/hcpcan 默认存取已落地；发布前删 purge |
-| **5** | 六个原生壳只贴 RGBA、送指针、链接 `hcp-ffi` | 重写笔刷 | 同一夹具在七端的图层与像素一致 |
-| **P5** | Pyawa 宿主 | — | 宿主在领域层，七个 target 都能 check |
+| **5** | **Tauri v2 Mobile 壳**（安卓首发，一期复用 `app-web/dist` + Worker/WASM，二期迁原生 Rust command）与桌面/鸿蒙壳 | 重写第二套画板 UI | 同一夹具在七端的图层与像素一致 |
+| **P5** | Lua 宿主 | — | 宿主在领域层，七个 target 都能 check |
 
 完全复用指切片 4 做完：七端能链接的库里已经包含笔刷和图层，不依赖任何 JS 笔刷实现。切片 5 只是把这同一份库接到各系统的窗口上。
 

@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-23 23:40 +0800  
+> **更新时间：** 2026-12-25 18:46 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -106,7 +106,7 @@ Workspace 成员（`Cargo.toml`）：
 |-------|------|--------|
 | `hcp-animation` | 帧序、停留查找、插帧删帧时的赛璐璐下标 | `lib.rs` |
 | `hcp-document` | 图层、RGBA8、撤销、视图框、选区，以及可选动画赛璐璐 | `document.rs` `animation.rs` `blend.rs` `view.rs` `persist.rs` `selection.rs` `outline.rs` |
-| `hcp-brush` | 会话；hokusai `.myb` dab；形状/填充/选区；单轴镜像与旋转中心副本 | `session.rs` `symmetry.rs` `presets.rs` `shape.rs` `fill.rs` … |
+| `hcp-brush` | 会话；hokusai `.myb` dab；形状/填充/选区 | `session.rs` `presets.rs` `shape.rs` `fill.rs` … |
 | `hcp-brush-api` | 可替换笔刷引擎的 Rust trait 面 | `lib.rs` |
 | `hcp-file` | 内存编解码：`.hcpcan` / `.psd` / `.abcbru`；`.abccan` 只读 | `hcpcan.rs` `psd.rs` `abcbru.rs` `abccan.rs` |
 | `hcp-gallery` | 图库**索引**状态机（夹、回收站、最近、封面） | `apply.rs` `query.rs` `model.rs` |
@@ -214,7 +214,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 
 对照树，**当前仓库没有：**
 
-- `apps/app-desktop` / `app-mobile` 等六端壳
+- `apps/app-mobile`：Tauri v2 Mobile 壳（独立 Rust workspace，一期打包 `apps/app-web/dist` 复用 Worker + WASM）
 - `crates/hcp-plugin-host` / 插件运行时
 - 动图导出 GIF / 视频（第一期只做时间轴、播放、洋葱皮和保存）
 - 云账号 / 联机业务实现（`hcp-collab-api` 仅为占位）

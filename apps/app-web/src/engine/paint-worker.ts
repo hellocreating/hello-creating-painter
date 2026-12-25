@@ -13,8 +13,6 @@ import init, {
   core_document_export_draft,
   core_document_import,
   core_export_psd,
-  core_export_composite,
-  core_export_frame_at,
   core_frame,
   core_frame_rect,
   core_frame_thumb,
@@ -24,7 +22,6 @@ import init, {
   core_selection_outline,
   core_set_brush,
   core_set_feel,
-  core_set_symmetry,
   core_set_tolerance,
   core_set_sample_all_layers,
   core_set_selection_mode,
@@ -43,8 +40,12 @@ import init, {
   core_picked,
   core_redo,
   core_selection_clear,
+  core_selection_clipboard,
+  core_selection_copy,
+  core_selection_cut,
   core_selection_invert,
   core_selection_mask,
+  core_selection_paste,
   core_selection_polygon,
   core_stroke,
   core_stroke_batch,
@@ -128,6 +129,10 @@ export type WorkerRequest =
   | { id: number; op: "selectionAll" }
   | { id: number; op: "selectionInvert" }
   | { id: number; op: "selectionClear" }
+  | { id: number; op: "selectionCopy" }
+  | { id: number; op: "selectionCut" }
+  | { id: number; op: "selectionPaste" }
+  | { id: number; op: "selectionClipboard" }
   | { id: number; op: "selectionPolygon"; points: string }
   | { id: number; op: "view"; state: string; command: string }
   | { id: number; op: "setBrush"; presetId: string }
@@ -140,7 +145,6 @@ export type WorkerRequest =
       endTaper: number;
     }
   | { id: number; op: "setTolerance"; value: number }
-  | { id: number; op: "setSymmetry"; json: string }
   | { id: number; op: "setSampleAllLayers"; allLayers: boolean }
   | { id: number; op: "setSelectionMode"; mode: number }
   | { id: number; op: "history"; delta: number }
@@ -150,8 +154,6 @@ export type WorkerRequest =
   | { id: number; op: "confirmSpillChunk"; chunkId: number; stepCount: number; firstRev: number; lastRev: number }
   | { id: number; op: "restoreSpillChunk"; chunkId: number; bytes: Uint8Array }
   | { id: number; op: "exportPsd" }
-  | { id: number; op: "exportComposite" }
-  | { id: number; op: "exportFrameAt"; frame: number }
   | { id: number; op: "documentExportDraft" };
 
 export type WorkerResponse =
@@ -166,6 +168,13 @@ export type WorkerResponse =
  */
 function presentDirty(includeSelection = false): { rects: number[]; pixels: Uint8Array; selection?: string } {
   const rects = Array.from(core_dirty_rects());
+  if (rects.length === 4) {
+    // Fast path for the common single dirty band: transfer directly without a second copy.
+    const pixels = new Uint8Array(core_frame_rect(rects[0]!, rects[1]!, rects[2]!, rects[3]!));
+    return includeSelection
+      ? { rects, pixels, selection: core_selection_info() }
+      : { rects, pixels };
+  }
   const parts: Uint8Array[] = [];
   let total = 0;
   for (let i = 0; i + 3 < rects.length; i += 4) {
@@ -319,10 +328,25 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       case "strokeBatch": {
         const painted = core_stroke_batch(msg.phases, msg.coords, msg.colors, msg.tools, msg.flags);
         const presented = presentDirty(false);
+        let ended = false;
+        for (let i = 0; i < msg.phases.length; i += 1) {
+          if (msg.phases[i] === 2) {
+            ended = true;
+            break;
+          }
+        }
+        const result = ended
+          ? {
+              painted,
+              ...presented,
+              undoLabel: core_undo_label(),
+              historyState: core_history_state(),
+            }
+          : { painted, ...presented };
         return {
           id: msg.id,
           ok: true,
-          result: { painted, ...presented },
+          result,
           transfer: [ownedBuffer(presented.pixels)],
         };
       }
@@ -341,8 +365,6 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         };
       case "setTolerance":
         return { id: msg.id, ok: true, result: core_set_tolerance(msg.value) };
-      case "setSymmetry":
-        return { id: msg.id, ok: true, result: core_set_symmetry(msg.json) };
       case "setSampleAllLayers":
         return { id: msg.id, ok: true, result: core_set_sample_all_layers(msg.allLayers) };
       case "historyState":
@@ -376,14 +398,6 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "exportPsd": {
         const copy = Uint8Array.from(core_export_psd());
-        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
-      }
-      case "exportComposite": {
-        const copy = Uint8Array.from(core_export_composite());
-        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
-      }
-      case "exportFrameAt": {
-        const copy = Uint8Array.from(core_export_frame_at(msg.frame));
         return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
       }
       case "documentExportDraft": {
@@ -484,6 +498,14 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_selection_invert() };
       case "selectionClear":
         return { id: msg.id, ok: true, result: core_selection_clear() };
+      case "selectionCopy":
+        return { id: msg.id, ok: true, result: core_selection_copy() };
+      case "selectionCut":
+        return { id: msg.id, ok: true, result: core_selection_cut() };
+      case "selectionPaste":
+        return { id: msg.id, ok: true, result: core_selection_paste() };
+      case "selectionClipboard":
+        return { id: msg.id, ok: true, result: core_selection_clipboard() };
       case "selectionPolygon":
         return { id: msg.id, ok: true, result: core_selection_polygon(msg.points) };
       case "setSelectionMode":

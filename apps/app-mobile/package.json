@@ -1,0 +1,14 @@
+{
+  "name": "@hcp/app-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MPL-2.0",
+  "scripts": {
+    "tauri": "tauri",
+    "android:init": "tauri android init",
+    "android:build": "tauri android build --debug --target aarch64"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

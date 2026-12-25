@@ -23,6 +23,8 @@ export type FeelSettingsState = {
   endTaper: number;
   /** Hold still on canvas to eyedropper; turn off for zero-deadzone sketching. */
   longPressEyedropper: boolean;
+  /** Allow pressure-sensitive stylus tips to trigger long-press eyedropper. */
+  penLongPressEyedropper: boolean;
   /** After a stroke, hold still to redraw it as a line, ellipse, or rectangle. */
   quickShape: boolean;
   /** Stillness, in milliseconds, before a drawn stroke tries to become a shape. */
@@ -45,6 +47,7 @@ const DEFAULT_FEEL: FeelSettingsState = {
   startTaper: 0,
   endTaper: 25,
   longPressEyedropper: true,
+  penLongPressEyedropper: false,
   quickShape: true,
   quickShapeHoldMs: 3000,
   angleSnap: true,
@@ -79,6 +82,10 @@ function loadFeel(): FeelSettingsState {
         typeof parsed.longPressEyedropper === "boolean"
           ? parsed.longPressEyedropper
           : DEFAULT_FEEL.longPressEyedropper,
+      penLongPressEyedropper:
+        typeof parsed.penLongPressEyedropper === "boolean"
+          ? parsed.penLongPressEyedropper
+          : DEFAULT_FEEL.penLongPressEyedropper,
       quickShape: typeof parsed.quickShape === "boolean" ? parsed.quickShape : DEFAULT_FEEL.quickShape,
       quickShapeHoldMs: clampHoldMs(parsed.quickShapeHoldMs, DEFAULT_FEEL.quickShapeHoldMs),
       angleSnap: typeof parsed.angleSnap === "boolean" ? parsed.angleSnap : DEFAULT_FEEL.angleSnap,
@@ -111,6 +118,7 @@ watch(
           startTaper: feelSettings.startTaper,
           endTaper: feelSettings.endTaper,
           longPressEyedropper: feelSettings.longPressEyedropper,
+          penLongPressEyedropper: feelSettings.penLongPressEyedropper,
           quickShape: feelSettings.quickShape,
           quickShapeHoldMs: feelSettings.quickShapeHoldMs,
           angleSnap: feelSettings.angleSnap,
@@ -157,6 +165,7 @@ export function resetFeelSettings(): void {
   feelSettings.startTaper = DEFAULT_FEEL.startTaper;
   feelSettings.endTaper = DEFAULT_FEEL.endTaper;
   feelSettings.longPressEyedropper = DEFAULT_FEEL.longPressEyedropper;
+  feelSettings.penLongPressEyedropper = DEFAULT_FEEL.penLongPressEyedropper;
   feelSettings.quickShape = DEFAULT_FEEL.quickShape;
   feelSettings.quickShapeHoldMs = DEFAULT_FEEL.quickShapeHoldMs;
   feelSettings.angleSnap = DEFAULT_FEEL.angleSnap;

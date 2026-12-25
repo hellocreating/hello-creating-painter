@@ -1217,4 +1217,44 @@ mod feel_regression {
             "grain airbrush must exhibit higher spatial tooth than smooth airbrush"
         );
     }
+
+    /// 20 rapid short strokes sent together in one `stroke_many` batch must all
+    /// leave visible ink and undo cleanly one stroke at a time without dropping.
+    #[test]
+    fn rapid_twenty_short_strokes_never_drop_ink() {
+        let mut session = Session::open(256, 256, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        let mut batch = Vec::new();
+        for i in 0..20 {
+            let col = (i % 5) as f32;
+            let row = (i / 5) as f32;
+            let x0 = 0.1 + col * 0.18;
+            let y0 = 0.1 + row * 0.22;
+            batch.push(mk_sample(Phase::Begin, x0, y0, 0.55, 10.0, 6.0));
+            batch.push(mk_sample(Phase::Move, x0 + 0.04, y0 + 0.03, 0.65, 10.0, 0.012));
+            batch.push(mk_sample(Phase::End, x0 + 0.05, y0 + 0.04, 0.0, 10.0, 0.008));
+        }
+        assert!(session.stroke_many(&batch));
+        let rgba = session.layer_rgba(&id).unwrap();
+        for i in 0..20 {
+            let col = (i % 5) as f32;
+            let row = (i / 5) as f32;
+            let cx = ((0.1 + col * 0.18 + 0.025) * 256.0) as u32;
+            let cy = ((0.1 + row * 0.22 + 0.02) * 256.0) as u32;
+            let mut max_a = 0u8;
+            for dy in -6..=6 {
+                for dx in -6..=6 {
+                    let px = (cx as i32 + dx).clamp(0, 255) as usize;
+                    let py = (cy as i32 + dy).clamp(0, 255) as usize;
+                    max_a = max_a.max(alpha_at(&rgba, 256, px, py));
+                }
+            }
+            assert!(max_a > 40, "short stroke #{i} must leave visible ink, got max_a={max_a}");
+        }
+        for step in 0..20 {
+            assert!(session.undo(), "undo step #{step} must exist");
+        }
+        let cleared = session.layer_rgba(&id).unwrap();
+        assert!(cleared.iter().skip(3).step_by(4).all(|&a| a == 0), "all 20 strokes must undo cleanly");
+    }
 }

@@ -584,7 +584,11 @@ impl Document {
                 if let Some(pixels) = source {
                     layer.cels.insert(at, Arc::new(pixels.as_ref().clone()));
                 } else {
-                    layer.cels.insert(at, Arc::new(vec![0u8; layer.pixels.len().max(1)]));
+                    let fallback = (self.width as usize)
+                        .saturating_mul(self.height as usize)
+                        .saturating_mul(4);
+                    let len = if layer.pixels.is_empty() { fallback } else { layer.pixels.len() };
+                    layer.cels.insert(at, Arc::new(vec![0u8; len]));
                 }
             }
         }
@@ -900,7 +904,7 @@ mod tests {
         doc.store_current_cel(1);
         assert!(doc.add_blank_frame());
         let blob = doc.export_state();
-        assert_eq!(blob[4], 9);
+        assert_eq!(blob[4], 8);
         let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         other.import_state(&blob).unwrap();
         assert!(other.is_animation());
@@ -931,8 +935,6 @@ mod tests {
         assert_eq!(&onion[paper..paper + 3], &plain[paper..paper + 3]);
         assert_ne!(&onion[previous..previous + 3], &plain[previous..previous + 3]);
         assert_eq!(&onion[current..current + 4], &plain[current..current + 4]);
-        assert_eq!(doc.composite().bytes, plain);
-        assert_eq!(doc.composite_frame(1), plain);
     }
 
     /// A cel preview keeps one layer's pixel and drops the other layer and the paper.

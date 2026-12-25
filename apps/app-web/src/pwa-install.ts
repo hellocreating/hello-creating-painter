@@ -69,6 +69,8 @@ export async function promptPwaInstall(): Promise<boolean> {
  */
 export function registerProductionServiceWorker(): void {
   if (!import.meta.env.PROD) return;
+  // Tauri bundles static assets inside the app; a service worker is unnecessary and can pin stale code.
+  if ("__TAURI_INTERNALS__" in window) return;
   if (!("serviceWorker" in navigator)) return;
   void import("virtual:pwa-register").then(({ registerSW }) => {
     registerSW({ immediate: true });

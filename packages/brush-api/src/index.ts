@@ -405,6 +405,14 @@ export interface BrushEngine {
   invertSelection?(): boolean;
   /** Optional: clear the document selection. */
   clearSelection?(): boolean;
+  /** Optional: copy the active layer's selected pixels into the session clipboard. */
+  copySelection?(): boolean;
+  /** Optional: copy the selection, then clear those pixels. The selection stays. */
+  cutSelection?(): boolean;
+  /** Optional: paste the session clipboard onto the active layer at the copied position. */
+  pasteSelection?(): boolean;
+  /** Optional: true when a copied selection can be pasted onto the current canvas. */
+  hasSelectionClipboard?(): boolean;
   /**
    * Optional: select a screen-aligned rectangle.
    * `corners` are document fractions (0–1), four corners in order.

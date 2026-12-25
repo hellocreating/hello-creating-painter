@@ -31,19 +31,21 @@ const menu = ref(false);
 const thumbs = ref<string[]>([]);
 const strip = ref<HTMLElement | null>(null);
 const scrubRail = ref<HTMLElement | null>(null);
-const hasMoreLeft = ref(false);
-const hasMoreRight = ref(false);
+const edgeLeft = ref(0);
+const edgeRight = ref(0);
+const EDGE_FADE_PX = 64;
 
-/** Updates edge-shadow indicators based on horizontal scroll overflow. */
+/** Maps remaining scroll distance on each side directly to shadow opacity (0..1). */
 function syncStripEdges(): void {
   const el = strip.value;
   if (!el) {
-    hasMoreLeft.value = false;
-    hasMoreRight.value = false;
+    edgeLeft.value = 0;
+    edgeRight.value = 0;
     return;
   }
-  hasMoreLeft.value = el.scrollLeft > 2;
-  hasMoreRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+  const remainRight = Math.max(0, el.scrollWidth - el.clientWidth - el.scrollLeft);
+  edgeLeft.value = Math.min(1, Math.max(0, el.scrollLeft / EDGE_FADE_PX));
+  edgeRight.value = Math.min(1, Math.max(0, remainRight / EDGE_FADE_PX));
 }
 const draggingFrame = ref<number | null>(null);
 const dropFrame = ref<{ index: number; after: boolean } | null>(null);
@@ -304,7 +306,7 @@ function moveSelectedFrame(delta: number): void {
     </div>
     <div
       class="anim-bar-strip-wrap"
-      :class="{ 'has-more-left': hasMoreLeft, 'has-more-right': hasMoreRight }"
+      :style="{ '--edge-left': edgeLeft.toFixed(3), '--edge-right': edgeRight.toFixed(3) }"
     >
       <div ref="strip" class="anim-bar-strip" @wheel="onStripWheel" @scroll="syncStripEdges">
         <button
