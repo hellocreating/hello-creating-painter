@@ -24,6 +24,7 @@ const CONTROLS = new Set([
   "row",
   "column",
   "tabs",
+  "meter",
 ]);
 
 export type PluginTabSpec = {
@@ -99,6 +100,24 @@ export function readPluginValues(body: HTMLElement, values: Record<string, unkno
   }
 }
 
+/** Updates live `meter` bars inside a rendered panel body without rebuilding the DOM tree. */
+export function patchPluginMeters(body: HTMLElement, values: Record<string, unknown>): void {
+  for (const [id, raw] of Object.entries(values)) {
+    const num = typeof raw === "number" ? raw : Number(raw);
+    if (!Number.isFinite(num)) continue;
+    const node = body.querySelector<HTMLElement>(`[data-plugin-meter="${CSS.escape(id)}"]`);
+    if (!node) continue;
+    const min = Number(node.dataset.min ?? "0");
+    const max = Number(node.dataset.max ?? "1");
+    const ratio = max > min ? Math.min(1, Math.max(0, (num - min) / (max - min))) : 0;
+    const fill = node.querySelector<HTMLElement>(".plugin-meter-fill");
+    if (fill) fill.style.width = `${(ratio * 100).toFixed(1)}%`;
+    const readout = node.querySelector<HTMLElement>(".plugin-dialog-slider-value");
+    if (readout) readout.textContent = max <= 1 ? `${Math.round(ratio * 100)}%` : num.toFixed(1);
+    node.setAttribute("aria-valuenow", String(num));
+  }
+}
+
 /** Shows a declarative control tree in the shared modal dialog and resolves with confirm + values. */
 export async function showPluginDialog(tree: unknown): Promise<{ confirmed: boolean; values: Record<string, unknown> }> {
   const root = asControl(tree);
@@ -153,6 +172,44 @@ function renderControl(
 
   if (type === "tabs") {
     renderTabs(control, parent, values, onTabChange);
+    return;
+  }
+
+  if (type === "meter") {
+    const min = control.min ?? 0;
+    const max = control.max ?? 1;
+    const current = typeof control.value === "number" ? control.value : Number(control.value ?? min);
+    const ratio = max > min ? Math.min(1, Math.max(0, (current - min) / (max - min))) : 0;
+    const wrap = document.createElement("div");
+    wrap.className = "plugin-meter";
+    if (control.id) wrap.dataset.pluginMeter = control.id;
+    wrap.dataset.min = String(min);
+    wrap.dataset.max = String(max);
+    wrap.setAttribute("role", "progressbar");
+    wrap.setAttribute("aria-valuemin", String(min));
+    wrap.setAttribute("aria-valuemax", String(max));
+    wrap.setAttribute("aria-valuenow", String(current));
+
+    const labelText = controlLabel(control);
+    const head = document.createElement("div");
+    head.className = "plugin-dialog-slider-head";
+    const lbl = document.createElement("span");
+    lbl.className = "plugin-dialog-field-label";
+    lbl.textContent = labelText;
+    const readout = document.createElement("span");
+    readout.className = "plugin-dialog-slider-value";
+    readout.textContent = max <= 1 ? `${Math.round(ratio * 100)}%` : current.toFixed(1);
+    head.append(lbl, readout);
+
+    const track = document.createElement("div");
+    track.className = "plugin-meter-track";
+    const fill = document.createElement("div");
+    fill.className = "plugin-meter-fill";
+    fill.style.width = `${(ratio * 100).toFixed(1)}%`;
+    track.append(fill);
+
+    wrap.append(head, track);
+    parent.append(wrap);
     return;
   }
 

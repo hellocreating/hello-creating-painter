@@ -596,8 +596,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Tells plugins when the selected canvas operation changes. */
   function notePluginTool(): void {
-    const snap = pluginToolSnapshot(boardPluginStyle());
-    const key = [snap.id, snap.plugin, snap.pluginTool].join(":");
+    const style = boardPluginStyle();
+    const snap = pluginToolSnapshot(style);
+    const key = [snap.id, snap.plugin, snap.pluginTool, style.name, style.erase ? "1" : "0"].join(":");
     if (key === pluginNotedTool) return;
     pluginNotedTool = key;
     pluginEventSoon(pluginActiveIds.value, "tool.changed", {
@@ -605,6 +606,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       kind: snap.kind,
       plugin: snap.plugin,
       pluginTool: snap.pluginTool,
+      preset: style.name,
+      erase: style.erase,
+      size: style.size,
     });
   }
 
@@ -3441,6 +3445,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     width,
     height,
     pressure: (sample) => sample.pressure ?? 0.5,
+    isEraser: () => engine.getParams().tool === "eraser",
+    brushInfo: () => {
+      const params = engine.getParams();
+      return { id: params.presetId ?? params.tool, size: params.size };
+    },
   });
   bindPluginGallery(boardGalleryHooks());
   setSamplePlugins([...pluginSampleIds.value]);

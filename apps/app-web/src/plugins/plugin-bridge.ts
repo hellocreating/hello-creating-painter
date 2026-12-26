@@ -12,6 +12,7 @@ import { notify } from "../ui/feedback";
 import {
   closeAllPluginAudio,
   closePluginAudio,
+  loadPluginAudioBuffer,
   loopPluginAudio,
   openPluginAudio,
   readPluginAudio,
@@ -25,6 +26,7 @@ import {
   closePluginPanel,
   notePluginPopupAnchor,
   openPluginPanel,
+  patchPluginPanelValues,
   refreshPluginPanel,
 } from "./plugin-panel";
 import { showPluginDialog } from "./plugin-ui";
@@ -318,6 +320,9 @@ async function serveShell(raw: string): Promise<string> {
     gain?: number;
     rate?: number;
     roughness?: number;
+    fadeMs?: number;
+    bufferKey?: string;
+    values?: Record<string, unknown>;
   };
   const op = request.op ?? "";
   if (op === "preferences.get") {
@@ -373,6 +378,10 @@ async function serveShell(raw: string): Promise<string> {
   }
   if (op === "panel.close") {
     closePluginPanel(request.plugin ?? "");
+    return JSON.stringify({ ok: true });
+  }
+  if (op === "panel.patch") {
+    patchPluginPanelValues(request.plugin ?? "", request.id ?? "", request.values ?? {});
     return JSON.stringify({ ok: true });
   }
   if (op === "fs.read" || op === "fs.write") {
@@ -470,15 +479,20 @@ async function serveShell(raw: string): Promise<string> {
   if (op === "audio.open") {
     return JSON.stringify(await openPluginAudio(request.output !== false, Boolean(request.input)));
   }
+  if (op === "audio.load_package") {
+    return JSON.stringify(
+      await loadPluginAudioBuffer(request.id ?? "", request.bufferKey ?? request.path ?? "", request.bytes ?? []),
+    );
+  }
   if (op === "audio.write") {
-    return JSON.stringify(writePluginAudio(request.id ?? "", request.pcm ?? []));
+    return JSON.stringify(writePluginAudio(request.id ?? "", request.pcm ?? [], request.bufferKey));
   }
   if (op === "audio.loop") {
     const pcm = Array.isArray(request.pcm) ? request.pcm : null;
-    return JSON.stringify(loopPluginAudio(request.id ?? "", pcm));
+    return JSON.stringify(loopPluginAudio(request.id ?? "", pcm, request.bufferKey));
   }
   if (op === "audio.stop") {
-    return JSON.stringify(stopPluginAudio(request.id ?? ""));
+    return JSON.stringify(stopPluginAudio(request.id ?? "", request.fadeMs));
   }
   if (op === "audio.set") {
     return JSON.stringify(
@@ -486,6 +500,7 @@ async function serveShell(raw: string): Promise<string> {
         gain: request.gain,
         rate: request.rate,
         roughness: request.roughness,
+        fadeMs: request.fadeMs,
       }),
     );
   }

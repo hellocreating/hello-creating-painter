@@ -148,6 +148,10 @@ app = {
       _hcp_require("ui.panel")
       return _shell({ op = "panel.close", id = tostring(id or "") })
     end,
+    patch = function(id, values)
+      _hcp_require("ui.panel")
+      return _shell({ op = "panel.patch", id = tostring(id or ""), values = values or {} })
+    end,
   },
   ui = {
     keypad = function(opts)
@@ -160,9 +164,67 @@ app = {
     end,
   },
   audio = {
-    play = function(bytes)
+    open = function(opts)
+      opts = opts or {}
+      local output = opts.output ~= false
+      local input = opts.input and true or false
+      if output then _hcp_require("audio.output") end
+      if input then _hcp_require("audio.input") end
+      return _shell({ op = "audio.open", output = output, input = input })
+    end,
+    loop = function(id, pcm, opts)
       _hcp_require("audio.output")
-      return _shell({ op = "audio.play", bytes = bytes })
+      local payload = { op = "audio.loop", id = tostring(id or "") }
+      if pcm ~= nil then payload.pcm = pcm end
+      if type(opts) == "table" and opts.buffer_key ~= nil then
+        payload.bufferKey = tostring(opts.buffer_key)
+      end
+      return _shell(payload)
+    end,
+    write = function(id, pcm, opts)
+      _hcp_require("audio.output")
+      local payload = { op = "audio.write", id = tostring(id or "") }
+      if pcm ~= nil then payload.pcm = pcm end
+      if type(opts) == "table" and opts.buffer_key ~= nil then
+        payload.bufferKey = tostring(opts.buffer_key)
+      end
+      return _shell(payload)
+    end,
+    set = function(id, params)
+      _hcp_require("audio.output")
+      params = params or {}
+      local payload = { op = "audio.set", id = tostring(id or "") }
+      if params.gain ~= nil then payload.gain = params.gain end
+      if params.rate ~= nil then payload.rate = params.rate end
+      if params.roughness ~= nil then payload.roughness = params.roughness end
+      if params.fade_ms ~= nil then payload.fadeMs = params.fade_ms end
+      return _shell(payload)
+    end,
+    stop = function(id, opts)
+      _hcp_require("audio.output")
+      opts = opts or {}
+      local payload = { op = "audio.stop", id = tostring(id or "") }
+      if opts.fade_ms ~= nil then payload.fadeMs = opts.fade_ms end
+      return _shell(payload)
+    end,
+    read = function(id)
+      _hcp_require("audio.input")
+      return _shell({ op = "audio.read", id = tostring(id or "") })
+    end,
+    close = function(id)
+      return _shell({ op = "audio.close", id = tostring(id or "") })
+    end,
+    load_package = function(id, path, key)
+      _hcp_require("audio.output")
+      _hcp_require("files.read:package")
+      local bytes = _hcp_package_read(tostring(path or ""))
+      return _shell({
+        op = "audio.load_package",
+        id = tostring(id or ""),
+        path = tostring(path or ""),
+        bufferKey = tostring(key or path or ""),
+        bytes = bytes,
+      })
     end,
   },
   net = {
@@ -194,7 +256,16 @@ function _hcp_make_plugin(id, version)
   plugin = {
     id = id,
     version = version,
-    preferences = _preferences,
+    preferences = {
+    get = function()
+      local res = _shell({ op = "preferences.get" })
+      if type(res.data) == "table" then return res.data end
+      return {}
+    end,
+    set = function(data)
+      return _shell({ op = "preferences.set", data = data or {} })
+    end,
+  },
     plugin_data = _plugin_data,
     commands = {
       register = function(cmd)
@@ -261,6 +332,10 @@ function _hcp_make_plugin(id, version)
           resizable = panel.resizable,
           rememberBounds = panel.remember_bounds,
         }))
+      end,
+      patch = function(id, values)
+        _hcp_require("ui.panel")
+        return _shell({ op = "panel.patch", id = tostring(id or ""), values = values or {} })
       end,
     },
     events = {
