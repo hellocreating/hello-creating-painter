@@ -17,6 +17,13 @@
 }
 
 /* App shell: fill viewport like inkmesh room-screen. */
+:root {
+  --hcp-safe-top: env(safe-area-inset-top, 0px);
+  --hcp-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --hcp-safe-left: env(safe-area-inset-left, 0px);
+  --hcp-safe-right: env(safe-area-inset-right, 0px);
+}
+
 html,
 body,
 #app {
@@ -36,6 +43,17 @@ body,
   user-select: none;
   /* Prefer tap over double-tap zoom; canvas sets touch-action: none itself. */
   touch-action: manipulation;
+}
+
+#app {
+  box-sizing: border-box;
+  padding-bottom: var(--hcp-safe-bottom);
+  padding-left: var(--hcp-safe-left);
+  padding-right: var(--hcp-safe-right);
+}
+
+.collab-topbar {
+  padding-top: var(--hcp-safe-top);
 }
 
 /* Homepage ICP strip. #app keeps the rest of the viewport. */
@@ -2463,7 +2481,7 @@ html[data-chrome="float"] {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: calc(12px + var(--hcp-safe-top)) 16px 12px;
   border-bottom: 1px solid var(--ui-line);
   flex-shrink: 0;
 }
@@ -6998,10 +7016,11 @@ html[data-chrome="float"][data-toolbar="top"] #dockLeft {
   bottom: auto;
   z-index: var(--ui-z-sheet);
   width: auto;
-  height: 48px;
-  max-height: 48px;
-  min-height: 48px;
-  padding: 0 132px 0 128px;
+  box-sizing: border-box;
+  height: calc(48px + var(--hcp-safe-top));
+  max-height: calc(48px + var(--hcp-safe-top));
+  min-height: calc(48px + var(--hcp-safe-top));
+  padding: var(--hcp-safe-top) calc(132px + var(--hcp-safe-right)) 0 calc(128px + var(--hcp-safe-left));
   flex-direction: row;
   align-items: center;
   justify-content: flex-end;
@@ -7012,9 +7031,9 @@ html[data-chrome="float"][data-toolbar="top"] #dockLeft {
   border-right: 0;
   border-bottom: 1px solid var(--ui-line);
   border-radius: 0;
-  background: var(--ui-panel-glass-dense);
-  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  background: var(--ui-panel);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: var(--ui-shadow-1);
   overflow: visible;
   transform: none;
@@ -7071,8 +7090,8 @@ html[data-chrome="float"][data-toolbar="top"] #dockLeft .room-screen .tool-rail-
 
 /* Keep the top-right cluster slim: Layers, Wrench, More (+ autosave dot). */
 html[data-chrome="float"][data-toolbar="top"] #studioCluster {
-  top: 6px;
-  right: 8px;
+  top: calc(6px + var(--hcp-safe-top));
+  right: calc(8px + var(--hcp-safe-right));
   z-index: calc(var(--ui-z-sheet) + 1);
   background: transparent;
   border-color: transparent;
@@ -7100,27 +7119,27 @@ html[data-chrome="float"][data-toolbar="top"] .studio-history-group {
 
 /* Reposition customizable corner buttons when the toolbar moves to the top. */
 html[data-chrome="float"][data-toolbar="top"] .canvas-corner.is-top-left {
-  top: calc(48px + 8px);
-  left: 8px;
+  top: calc(48px + 8px + var(--hcp-safe-top));
+  left: calc(8px + var(--hcp-safe-left));
 }
 
 html[data-chrome="float"][data-toolbar="top"] .canvas-corner.is-bottom-left {
-  left: 8px;
+  left: calc(8px + var(--hcp-safe-left));
 }
 
 /* Color puck anchors just below the top bar right cluster. */
 html[data-chrome="float"][data-toolbar="top"] .mobile-palette-puck {
-  top: calc(48px + 8px);
+  top: calc(48px + 8px + var(--hcp-safe-top));
 }
 
 /* Align tolerance bar vertically with the color puck in top-toolbar mode. */
 html[data-chrome="float"][data-toolbar="top"] .tolerance-bar {
-  top: calc(48px + 8px);
+  top: calc(48px + 8px + var(--hcp-safe-top));
   height: 46px;
 }
 
 html[data-chrome="float"][data-toolbar="top"] .mobile-palette-sheet {
-  top: calc(48px + 8px + 46px + 6px);
+  top: calc(48px + 8px + 46px + 6px + var(--hcp-safe-top));
 }
 
 /* Procreate-inspired left vertical double big sliders (size + opacity). */
@@ -7328,7 +7347,7 @@ html[data-chrome="float"][data-toolbar="top"] .so-rail-value {
 
 /* Keep the layout-edit hint bar cleanly below the top toolbar. */
 html[data-chrome="float"][data-toolbar="top"] .layout-edit-bar {
-  top: 56px;
+  top: calc(56px + var(--hcp-safe-top));
 }
 
 /* Hide floating UI when an active brush stroke approaches it. */
@@ -7338,9 +7357,32 @@ html[data-chrome="float"][data-toolbar="top"] .layout-edit-bar {
   transition: opacity 90ms ease !important;
 }
 
+/* Pop-in / pop-out animation for BrushLibrary when expanding from the top toolbar. */
+html[data-chrome="float"][data-toolbar="top"] .brush-library {
+  transform-origin: top center;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .brush-library.ui-expand-popover-enter-active {
+  transition:
+    opacity 180ms ease-out,
+    transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1.05);
+}
+
+html[data-chrome="float"][data-toolbar="top"] .brush-library.ui-expand-popover-leave-active {
+  transition:
+    opacity 140ms ease-in,
+    transform 140ms ease-in;
+}
+
+html[data-chrome="float"][data-toolbar="top"] .brush-library.ui-expand-popover-enter-from,
+html[data-chrome="float"][data-toolbar="top"] .brush-library.ui-expand-popover-leave-to {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.96);
+}
+
 /* Portrait handset: keep top bar tool region scrollable without overlapping corners. */
 html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
-  padding: 0 124px 0 124px;
+  padding: var(--hcp-safe-top) calc(124px + var(--hcp-safe-right)) 0 calc(124px + var(--hcp-safe-left));
   overflow-x: auto;
   justify-content: flex-start;
 }
