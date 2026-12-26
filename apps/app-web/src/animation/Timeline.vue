@@ -17,14 +17,22 @@ import {
   animationCelThumbUrl,
   animationWaveformPeaks,
   animationWaveformVersion,
+  deleteAnimationMarker,
+  deleteAnimationTag,
   onAnimationChange,
   previewAudioScrub,
   runAnimation,
   selectAnimationCell,
   setAnimationFrameStripVisible,
+  setAnimationMarker,
+  setAnimationTag,
+  tapBeatMarker,
   toggleAnimationPlayback,
+  toggleTagLoop,
   updateReferenceAudio,
   type AnimationSnapshot,
+  type FrameTag,
+  type TimelineMarker,
 } from "./animation-state";
 import { audioMsForFrame, WAVEFORM_BUCKET_MS } from "./audio-clock";
 import { openDialog } from "../ui/dialog";
@@ -64,6 +72,7 @@ onMounted(() => {
     if (!playing.value) void reloadThumbs();
     void nextTick(drawWaveform);
   });
+  window.addEventListener("keydown", onTimelineKeyDown);
   void reloadThumbs();
   void nextTick(drawWaveform);
 });
@@ -175,7 +184,102 @@ function toggleAudioMute(): void {
 
 onUnmounted(() => {
   stopListen?.();
+  window.removeEventListener("keydown", onTimelineKeyDown);
 });
+
+/** Looks up the marker on `frame`, if any. */
+function markerAtFrame(frame: number): TimelineMarker | undefined {
+  return snap.value?.markers.find((m) => m.frame === frame);
+}
+
+/** Handles `M` shortcut: taps a live beat marker during playback, or opens the marker editor when paused. */
+function onTimelineKeyDown(event: KeyboardEvent): void {
+  if (!snap.value?.animation) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target as HTMLElement | null;
+  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+    return;
+  }
+  if (event.key === "m" || event.key === "M") {
+    event.preventDefault();
+    if (playing.value) {
+      void tapBeatMarker();
+    } else {
+      void editMarkerAt(snap.value.current);
+    }
+  }
+}
+
+/** Opens a compact dialog to create, edit, or delete the marker on `frame`. */
+async function editMarkerAt(frame: number): Promise<void> {
+  const existing = markerAtFrame(frame);
+  const raw = await askText({
+    title: existing ? `编辑第 ${frame + 1} 帧标记` : `标记第 ${frame + 1} 帧`,
+    label: "歌词 / 卡点短注（留空删除）",
+    value: existing?.label ?? "",
+    confirmLabel: "保存",
+    emptyMessage: "",
+  });
+  if (raw == null) return;
+  const trimmed = raw.trim();
+  if (!trimmed && existing) {
+    await deleteAnimationMarker(existing.id);
+    return;
+  }
+  await setAnimationMarker({
+    id: existing?.id,
+    frame,
+    label: trimmed || `拍点 ${frame + 1}`,
+    color: existing?.color || "accent",
+  });
+}
+
+/** Opens a compact dialog to create a new Tag covering `start..=end` (default: current frame to end or +11). */
+async function createTagDialog(): Promise<void> {
+  const s = snap.value;
+  if (!s?.animation) return;
+  const start = s.current;
+  const defaultEnd = Math.min(s.frameCount - 1, start + Math.max(0, Math.min(11, s.frameCount - 1 - start)));
+  const name = await askText({
+    title: "新建分段标签 (Tag)",
+    label: `名称（默认范围：第 ${start + 1}–${defaultEnd + 1} 帧，可写「副歌 5-16」）`,
+    value: `Cut ${s.tags.length + 1}`,
+    confirmLabel: "创建",
+    emptyMessage: "请输入分段名称",
+  });
+  if (name == null) return;
+  const match = name.trim().match(/^(.+?)\s+(\d+)\s*[-~–]\s*(\d+)$/);
+  let tagName = name.trim();
+  let startFrame = start;
+  let endFrame = defaultEnd;
+  if (match) {
+    tagName = match[1]!.trim() || `Cut ${s.tags.length + 1}`;
+    startFrame = Math.max(0, Number(match[2]) - 1);
+    endFrame = Math.max(startFrame, Number(match[3]) - 1);
+  }
+  const palette = ["accent", "blue", "green", "yellow", "purple", "red"];
+  const color = palette[s.tags.length % palette.length];
+  await setAnimationTag({ name: tagName, startFrame, endFrame, color });
+}
+
+/** Context menu / double-click handler for editing or deleting a Tag. */
+async function manageTag(tag: FrameTag): Promise<void> {
+  const choice = await openDialog({
+    title: `段落「${tag.name}」`,
+    message: `范围：第 ${tag.startFrame + 1}–${tag.endFrame + 1} 帧。可切换仅循环播放此段或删除。`,
+    buttons: [
+      { label: "取消", value: "cancel" },
+      { label: "删除段落", value: "delete" },
+      {
+        label: snap.value?.activeTagId === tag.id ? "取消局部循环" : "仅循环此段",
+        value: "loop",
+        primary: true,
+      },
+    ],
+  }).result;
+  if (choice === "delete") await deleteAnimationTag(tag.id);
+  else if (choice === "loop") await toggleTagLoop(tag.id);
+}
 
 /** Reloads each animated layer's own drawing for the timeline cells. A newer reload drops an older one. */
 async function reloadThumbs(): Promise<void> {
@@ -276,7 +380,13 @@ function onCelMove(event: PointerEvent, layerId: string): void {
   if (!moving || moving.id !== layerId) return;
   const target = celUnderPointer(event, layerId);
   if (target != null && target !== moving.from) dragMoved = true;
-  dropFrame.value = target;
+  // Light snap: if dragging near a marker within 1 frame, prefer the marker frame.
+  let snapped = target;
+  if (target != null && snap.value?.markers.length) {
+    const exact = snap.value.markers.find((m) => m.frame === target);
+    if (exact) snapped = exact.frame;
+  }
+  dropFrame.value = snapped;
 }
 
 /** Drops the dragged cel onto the cell under the pointer. */
@@ -376,6 +486,8 @@ const activeAnimated = computed(() => {
           >
             {{ snap.audio.muted ? "已静音" : "声音" }}
           </button>
+          <button type="button" class="anim-bar-action" title="添加/编辑当前帧标记 (M)" @click="editMarkerAt(snap?.current ?? 0)">标记</button>
+          <button type="button" class="anim-bar-action" title="新建分段标签 (Tag)" @click="createTagDialog">段落</button>
           <button type="button" class="anim-bar-action" :aria-expanded="menu" aria-haspopup="menu" @click="toggleFrameMenu">帧</button>
           <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
           <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
@@ -397,16 +509,54 @@ const activeAnimated = computed(() => {
       <AnimationSettings v-if="settingsOpen" />
     </div>
     <div class="anim-timeline-grid">
+      <div
+        v-if="snap?.tags.length"
+        class="anim-tags-row"
+        :style="{ width: `${waveformWidthPx}px` }"
+        aria-label="分段标签"
+      >
+        <button
+          v-for="tag in snap.tags"
+          :key="tag.id"
+          type="button"
+          class="anim-tag-pill"
+          :class="[`is-color-${tag.color || 'accent'}`, { 'is-active': snap.activeTagId === tag.id }]"
+          :style="{
+            left: `${tag.startFrame * FRAME_COL_STRIDE}px`,
+            width: `${(tag.endFrame - tag.startFrame + 1) * FRAME_COL_STRIDE - 2}px`,
+          }"
+          :title="`${tag.name} (第 ${tag.startFrame + 1}–${tag.endFrame + 1} 帧，点击切换局部循环，双击管理)`"
+          @click="toggleTagLoop(tag.id)"
+          @dblclick.stop="manageTag(tag)"
+          @contextmenu.prevent="manageTag(tag)"
+        >
+          <span class="anim-tag-name">{{ tag.name }}</span>
+        </button>
+      </div>
       <div class="anim-ruler">
         <button
           v-for="frame in frames"
           :key="frame"
           type="button"
           class="anim-frame-no"
-          :class="{ 'is-current': frame === snap?.current }"
+          :class="{
+            'is-current': frame === snap?.current,
+            'has-marker': Boolean(markerAtFrame(frame)),
+            'is-in-playrange': Boolean(snap?.activeTagId) && frame >= (snap?.playStart ?? 0) && frame <= (snap?.playEnd ?? 0),
+          }"
+          :title="markerAtFrame(frame)?.label ? `第 ${frame + 1} 帧 · ${markerAtFrame(frame)?.label}` : `第 ${frame + 1} 帧`"
           @click="onFrameNo(frame)"
         >
-          {{ frame + 1 }}
+          <span>{{ frame + 1 }}</span>
+          <span
+            v-if="markerAtFrame(frame)"
+            class="anim-marker-pin"
+            :title="markerAtFrame(frame)?.label || '标记'"
+            @click.stop="editMarkerAt(frame)"
+          />
+          <span v-if="markerAtFrame(frame)?.label" class="anim-marker-label">
+            {{ markerAtFrame(frame)?.label }}
+          </span>
         </button>
       </div>
       <div

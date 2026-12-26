@@ -7873,6 +7873,91 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   color: var(--ui-danger, #e5534b);
 }
 
+/* ── Timeline markers, frame tags, & mobile scrub marker dots ── */
+.anim-tags-row {
+  position: relative;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.anim-tag-pill {
+  position: absolute;
+  top: 1px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--ui-radius-sm, 6px);
+  border: 1px solid color-mix(in srgb, var(--ui-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--ui-accent) 20%, var(--ui-panel-2));
+  color: var(--ui-ink);
+  font-size: 11px;
+  line-height: 18px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.anim-tag-pill.is-active {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 40%, var(--ui-panel-2));
+  font-weight: 600;
+}
+
+.anim-tag-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anim-frame-no {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.anim-frame-no.is-in-playrange {
+  background: color-mix(in srgb, var(--ui-accent) 14%, transparent);
+}
+
+.anim-marker-pin {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+}
+
+.anim-marker-label {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 1px;
+  font-size: 9px;
+  line-height: 1.1;
+  color: var(--ui-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.anim-scrub-marker {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 10px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: var(--ui-accent);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
 .anim-scrub-track {
   position: relative;
   width: 100%;

@@ -20,6 +20,7 @@ mod undo_tiles;
 mod view;
 
 pub use blend::BlendMode;
+pub use hcp_animation::{FrameTag, TimelineMarker};
 pub use document::{
     AnimationState, Composite, Document, ImportedLayer, LayerKind, LayerView, ReferenceAudioMeta,
     SpillChunkMeta, UndoKind,

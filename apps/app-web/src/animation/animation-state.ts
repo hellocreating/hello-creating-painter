@@ -18,6 +18,21 @@ import {
 
 export type { ReferenceAudioMeta, StoredAudioAsset };
 
+export type TimelineMarker = {
+  id: string;
+  frame: number;
+  label: string;
+  color: string | null;
+};
+
+export type FrameTag = {
+  id: string;
+  name: string;
+  startFrame: number;
+  endFrame: number;
+  color: string | null;
+};
+
 export type AnimationLayerRow = {
   id: string;
   name: string;
@@ -35,6 +50,8 @@ export type AnimationSnapshot = {
   fps: number;
   looping: boolean;
   playMode: number;
+  playStart: number;
+  playEnd: number;
   onionOpacity: number;
   onionBlend: boolean;
   onionBefore: number;
@@ -44,12 +61,17 @@ export type AnimationSnapshot = {
   onionOn: boolean;
   active: string;
   audio?: ReferenceAudioMeta | null;
+  markers: TimelineMarker[];
+  tags: FrameTag[];
+  activeTagId: string | null;
   layers: AnimationLayerRow[];
 };
 
 export type AnimationEngine = {
   animationCommand(body: object): Promise<string>;
   frameThumbAt(frame: number, maxSize: number): Promise<Uint8Array>;
+  /** Full-resolution PNG bytes for one frame (optionally transparent without bottom background). */
+  exportFramePngAt?(frame: number, transparent?: boolean): Promise<Uint8Array>;
   /** One layer on one frame. Missing on engines that only composite the whole frame. */
   celThumbAt?(id: string, frame: number, maxSize: number): Promise<Uint8Array>;
   setActiveLayer(id: string): void;
@@ -146,6 +168,14 @@ export async function selectAnimationCell(frame: number, layerId?: string): Prom
   await runAnimation({ op: "frame", frame });
 }
 
+/** Returns the clamped inclusive playback span (`playStart..=playEnd`) for the current snapshot. */
+function effectivePlaySpan(s: AnimationSnapshot): { start: number; end: number } {
+  const last = Math.max(0, s.frameCount - 1);
+  const start = Math.min(last, Math.max(0, s.playStart ?? 0));
+  const end = Math.min(last, Math.max(start, s.playEnd ?? last));
+  return { start, end };
+}
+
 /** Starts or stops playback. Uses Web Audio master clock when unmuted reference audio is loaded. */
 export function toggleAnimationPlayback(): void {
   if (playing) {
@@ -153,20 +183,24 @@ export function toggleAnimationPlayback(): void {
     return;
   }
   if (!snapshot?.animation) return;
+  const { start, end } = effectivePlaySpan(snapshot);
+  const mode = snapshot.playMode ?? (snapshot.looping ? 1 : 0);
+  let startFrame = snapshot.current;
+  if (startFrame < start || startFrame > end || (mode === 0 && startFrame >= end)) {
+    startFrame = start;
+  }
   playing = true;
   playForward = true;
   frameSwitchPending = false;
-  lastRequestedFrame = snapshot.current;
+  lastRequestedFrame = startFrame;
   lastTick = performance.now();
 
+  if (startFrame !== snapshot.current) {
+    void runAnimation({ op: "frame", frame: startFrame });
+  }
+
   const audio = snapshot.audio;
-  const mode = snapshot.playMode ?? (snapshot.looping ? 1 : 0);
   if (audio && !audio.muted && mode !== 2 && referenceAudioClock.isLoaded(audio.assetId)) {
-    const startFrame = snapshot.current >= snapshot.frameCount - 1 && mode === 0 ? 0 : snapshot.current;
-    if (startFrame !== snapshot.current) {
-      lastRequestedFrame = startFrame;
-      void runAnimation({ op: "frame", frame: startFrame });
-    }
     audioClockActive = referenceAudioClock.start(
       startFrame,
       snapshot.fps,
@@ -180,6 +214,92 @@ export function toggleAnimationPlayback(): void {
 
   emit();
   playRaf = requestAnimationFrame(tickPlayback);
+}
+
+/** Adds or updates a timeline marker (undoable in Rust). */
+export async function setAnimationMarker(input: {
+  id?: string;
+  frame?: number;
+  label: string;
+  color?: string;
+}): Promise<void> {
+  await runAnimation({
+    op: "marker.set",
+    ...(input.id ? { id: input.id } : {}),
+    ...(input.frame !== undefined ? { frame: input.frame } : {}),
+    label: input.label,
+    ...(input.color ? { color: input.color } : {}),
+  });
+}
+
+/** Removes one timeline marker by id. */
+export async function deleteAnimationMarker(id: string): Promise<void> {
+  await runAnimation({ op: "marker.delete", id });
+}
+
+/** Drops a live beat marker on the current playhead frame without stopping playback. */
+export async function tapBeatMarker(): Promise<void> {
+  const s = snapshot;
+  if (!s?.animation) return;
+  const frame = playing && lastRequestedFrame >= 0 ? lastRequestedFrame : s.current;
+  const existing = s.markers.find((m) => m.frame === frame);
+  await setAnimationMarker({
+    id: existing?.id,
+    frame,
+    label: existing?.label || `拍点 ${frame + 1}`,
+    color: existing?.color || "accent",
+  });
+}
+
+/** Creates or updates a named frame tag (undoable in Rust). */
+export async function setAnimationTag(input: {
+  id?: string;
+  name: string;
+  startFrame: number;
+  endFrame: number;
+  color?: string;
+}): Promise<void> {
+  await runAnimation({
+    op: "tag.set",
+    ...(input.id ? { id: input.id } : {}),
+    name: input.name,
+    startFrame: input.startFrame,
+    endFrame: input.endFrame,
+    ...(input.color ? { color: input.color } : {}),
+  });
+}
+
+/** Removes a frame tag by id. */
+export async function deleteAnimationTag(id: string): Promise<void> {
+  await runAnimation({ op: "tag.delete", id });
+}
+
+/** Sets playback span to a tag or explicit frame range. */
+export async function setAnimationPlayRange(
+  start: number,
+  end: number,
+  tagId?: string | null,
+): Promise<void> {
+  stopAnimationPlayback();
+  await runAnimation({
+    op: "playRange",
+    start,
+    end,
+    ...(tagId ? { tagId } : {}),
+  });
+}
+
+/** Toggles looping playback restricted to `tagId` (clicking the active tag restores full range). */
+export async function toggleTagLoop(tagId: string): Promise<void> {
+  const s = snapshot;
+  if (!s?.animation) return;
+  if (s.activeTagId === tagId) {
+    await setAnimationPlayRange(0, Math.max(0, s.frameCount - 1), null);
+    return;
+  }
+  const tag = s.tags.find((t) => t.id === tagId);
+  if (!tag) return;
+  await setAnimationPlayRange(tag.startFrame, tag.endFrame, tag.id);
 }
 
 /** Imports a local audio file as the single reference track and decodes its waveform peaks. */
@@ -383,34 +503,35 @@ function packedThumbUrl(packed: Uint8Array): string {
 function tickPlayback(now: number): void {
   if (!playing || !snapshot?.animation) return;
   const mode = snapshot.playMode ?? (snapshot.looping ? 1 : 0);
+  const { start, end } = effectivePlaySpan(snapshot);
   const audio = snapshot.audio;
 
   if (audioClockActive && audio && !audio.muted && mode !== 2) {
     const audioMs = referenceAudioClock.currentAudioMs();
     if (audioMs !== null) {
       const fps = Math.max(1, snapshot.fps);
-      const totalAnimMs = (snapshot.frameCount * 1000) / fps;
+      const spanEndMs = ((end + 1) * 1000) / fps;
       const animMs = audioMs + audio.offsetMs;
-      if (animMs >= totalAnimMs) {
+      if (animMs >= spanEndMs) {
         if (mode === 0) {
-          const last = Math.max(0, snapshot.frameCount - 1);
-          if (snapshot.current !== last && !frameSwitchPending) {
-            void runAnimation({ op: "frame", frame: last });
+          if (snapshot.current !== end && !frameSwitchPending) {
+            void runAnimation({ op: "frame", frame: end });
           }
           stopAnimationPlayback();
           return;
         }
-        // Loop mode: wrap cleanly to frame 0 and restart the audio master clock.
-        referenceAudioClock.start(0, fps, audio.offsetMs, audio.volume, audio.muted);
-        lastRequestedFrame = 0;
+        // Loop mode: wrap cleanly to `start` (Tag start or 0) and restart the audio master clock.
+        referenceAudioClock.start(start, fps, audio.offsetMs, audio.volume, audio.muted);
+        lastRequestedFrame = start;
         if (!frameSwitchPending) {
           frameSwitchPending = true;
-          void runAnimation({ op: "frame", frame: 0 }).finally(() => {
+          void runAnimation({ op: "frame", frame: start }).finally(() => {
             frameSwitchPending = false;
           });
         }
       } else {
-        const target = frameForAudioMs(audioMs, audio.offsetMs, fps, snapshot.frameCount);
+        const rawTarget = frameForAudioMs(audioMs, audio.offsetMs, fps, snapshot.frameCount);
+        const target = Math.min(end, Math.max(start, rawTarget));
         if (target !== lastRequestedFrame && !frameSwitchPending) {
           lastRequestedFrame = target;
           frameSwitchPending = true;
@@ -427,9 +548,8 @@ function tickPlayback(now: number): void {
   const step = 1000 / Math.max(1, snapshot.fps);
   if (now - lastTick >= step) {
     lastTick = now;
-    const end = snapshot.frameCount - 1;
     if (mode === 2) {
-      const next = nextPingpong(snapshot.current, end, playForward);
+      const next = nextPingpong(snapshot.current, start, end, playForward);
       playForward = next.forward;
       void runAnimation({ op: "frame", frame: next.frame });
     } else if (snapshot.current >= end) {
@@ -437,23 +557,28 @@ function tickPlayback(now: number): void {
         stopAnimationPlayback();
         return;
       }
-      void runAnimation({ op: "frame", frame: 0 });
+      void runAnimation({ op: "frame", frame: start });
     } else {
-      void runAnimation({ op: "frame", frame: snapshot.current + 1 });
+      void runAnimation({ op: "frame", frame: Math.max(start, snapshot.current + 1) });
     }
   }
   playRaf = requestAnimationFrame(tickPlayback);
 }
 
-/** Next ping-pong frame. A single-frame document stays on frame 0. */
-function nextPingpong(current: number, end: number, forward: boolean): { frame: number; forward: boolean } {
-  if (end <= 0) return { frame: 0, forward };
+/** Next ping-pong frame within `start..=end`. A single-frame span stays on `start`. */
+function nextPingpong(
+  current: number,
+  start: number,
+  end: number,
+  forward: boolean,
+): { frame: number; forward: boolean } {
+  if (end <= start) return { frame: start, forward };
   if (forward) {
-    if (current < end) return { frame: current + 1, forward: true };
-    return { frame: Math.max(0, end - 1), forward: false };
+    if (current < end) return { frame: Math.max(start, current + 1), forward: true };
+    return { frame: Math.max(start, end - 1), forward: false };
   }
-  if (current > 0) return { frame: current - 1, forward: false };
-  return { frame: Math.min(end, 1), forward: true };
+  if (current > start) return { frame: Math.min(end, current - 1), forward: false };
+  return { frame: Math.min(end, start + 1), forward: true };
 }
 
 function parseSnapshot(raw: string): AnimationSnapshot | null {
@@ -461,9 +586,14 @@ function parseSnapshot(raw: string): AnimationSnapshot | null {
     const value = JSON.parse(raw) as AnimationSnapshot;
     if (!value || value.animation !== true) return null;
     value.playMode = value.playMode ?? (value.looping ? 1 : 0);
+    value.playStart = value.playStart ?? 0;
+    value.playEnd = value.playEnd ?? Math.max(0, (value.frameCount ?? 1) - 1);
     value.onionOpacity = value.onionOpacity ?? 70;
     value.onionBlend = Boolean(value.onionBlend);
     value.audio = value.audio ?? null;
+    value.markers = Array.isArray(value.markers) ? value.markers : [];
+    value.tags = Array.isArray(value.tags) ? value.tags : [];
+    value.activeTagId = value.activeTagId ?? null;
     return value;
   } catch {
     return null;

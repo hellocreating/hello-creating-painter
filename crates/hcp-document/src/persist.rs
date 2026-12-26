@@ -37,8 +37,9 @@ const MAGIC: &[u8; 4] = b"HCPD";
 /// - 9: animation cels use the same sparse 64×64 tiles as paint layers, so a
 ///   draft no longer stores one raw full-frame buffer per cel and undo snapshot.
 /// - 10: optional reference audio metadata appended to the animation block.
-/// All earlier versions (1..=9) still decode cleanly.
-const VERSION: u8 = 10;
+/// - 11: timeline markers, frame tags, and active segment tag id appended to the animation block.
+/// All earlier versions (1..=10) still decode cleanly.
+const VERSION: u8 = 11;
 /// Edge length (in pixels) of one sparse tile in `HCPD` v4+.
 const SPARSE_TILE: u32 = 64;
 /// Maximum persisted undo/redo depth (matches in-memory safety ceiling so normal works keep all steps).
@@ -74,10 +75,10 @@ pub fn encode_draft(doc: &Document) -> Vec<u8> {
     encode_parts(doc, true)
 }
 
-/// Magic bytes for an immutable cold undo spill chunk (`HCPU` v2).
+/// Magic bytes for an immutable cold undo spill chunk (`HCPU` v3).
 const SPILL_MAGIC: &[u8; 4] = b"HCPU";
-/// Version byte of the cold undo spill chunk format (v1 = HCPD v9 steps, v2 = HCPD v10 steps).
-const SPILL_VERSION: u8 = 2;
+/// Version byte of the cold undo spill chunk format (v1 = HCPD v9, v2 = v10, v3 = v11).
+const SPILL_VERSION: u8 = 3;
 
 /// Encodes a slice of evicted undo steps into an immutable `HCPU` v1 cold chunk.
 pub(crate) fn encode_spill_chunk(
@@ -113,7 +114,8 @@ pub(crate) fn decode_spill_chunk(
     let version = cur.read_u8()?;
     let doc_version = match version {
         1 => 9,
-        2 => VERSION,
+        2 => 10,
+        3 => VERSION,
         _ => return Err("bad spill version"),
     };
     let width = cur.read_u32()?;
@@ -179,7 +181,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if !(1..=10).contains(&version) {
+    if !(1..=11).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -1183,6 +1185,22 @@ fn write_animation_parts(
             out.push(u8::from(audio.muted));
         }
     }
+    write_u32(out, anim.markers.len() as u32);
+    for marker in &anim.markers {
+        write_string(out, &marker.id);
+        write_u32(out, marker.frame);
+        write_string(out, &marker.label);
+        write_string(out, marker.color.as_deref().unwrap_or(""));
+    }
+    write_u32(out, anim.tags.len() as u32);
+    for tag in &anim.tags {
+        write_string(out, &tag.id);
+        write_string(out, &tag.name);
+        write_u32(out, tag.start_frame);
+        write_u32(out, tag.end_frame);
+        write_string(out, tag.color.as_deref().unwrap_or(""));
+    }
+    write_string(out, anim.active_tag_id.as_deref().unwrap_or(""));
 }
 
 /// Reads one v9 paint cel written by [`write_paint_pixels`] and expands it to a full RGBA buffer.
@@ -1326,6 +1344,47 @@ fn read_animation(
     } else {
         None
     };
+    let (markers, tags, active_tag_id) = if version >= 11 {
+        let marker_count = cur.read_u32()? as usize;
+        if marker_count > 4096 {
+            return Err("bad animation markers");
+        }
+        let mut markers = Vec::with_capacity(marker_count.min(256));
+        for _ in 0..marker_count {
+            let id = read_string(cur)?;
+            let frame = cur.read_u32()?.min(frame_count.saturating_sub(1));
+            let label = read_string(cur)?;
+            let color_raw = read_string(cur)?;
+            let color = if color_raw.is_empty() { None } else { Some(color_raw) };
+            markers.push(hcp_animation::TimelineMarker { id, frame, label, color });
+        }
+        let tag_count = cur.read_u32()? as usize;
+        if tag_count > 1024 {
+            return Err("bad animation tags");
+        }
+        let mut tags = Vec::with_capacity(tag_count.min(64));
+        for _ in 0..tag_count {
+            let id = read_string(cur)?;
+            let name = read_string(cur)?;
+            let start_raw = cur.read_u32()?;
+            let end_raw = cur.read_u32()?;
+            let (start_frame, end_frame) = hcp_animation::clamp_range(start_raw, end_raw, frame_count);
+            let color_raw = read_string(cur)?;
+            let color = if color_raw.is_empty() { None } else { Some(color_raw) };
+            tags.push(hcp_animation::FrameTag {
+                id,
+                name,
+                start_frame,
+                end_frame,
+                color,
+            });
+        }
+        let active_raw = read_string(cur)?;
+        let active_tag_id = if active_raw.is_empty() { None } else { Some(active_raw) };
+        (markers, tags, active_tag_id)
+    } else {
+        (Vec::new(), Vec::new(), None)
+    };
     Ok(Some(crate::document::AnimationState {
         frame_count,
         current,
@@ -1341,6 +1400,9 @@ fn read_animation(
         onion_opacity,
         onion_blend,
         audio,
+        markers,
+        tags,
+        active_tag_id,
     }))
 }
 

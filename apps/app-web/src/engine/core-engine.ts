@@ -32,6 +32,7 @@ import {
   core_export_psd,
   core_export_composite,
   core_export_frame_at,
+  core_export_frame_at_transparent,
   core_document_export_draft,
   core_document_import,
   core_dirty_rects,
@@ -1659,16 +1660,23 @@ class CoreBrushEngine implements WebBrushEngine {
     return new Uint8Array(core_export_composite());
   }
 
-  /** Reads one frame composite used by the all-frames zip export. */
-  private async readExportFrameRgba(frame: number): Promise<Uint8Array> {
+  /** Reads one frame composite used by animation export (optionally transparent without bottom background). */
+  private async readExportFrameRgba(frame: number, transparent = false): Promise<Uint8Array> {
     if (this.remote) {
       return this.enqueue(async () => {
-        const bytes = (await this.post({ op: "exportFrameAt", frame })) as Uint8Array;
+        const bytes = (await this.post({ op: "exportFrameAt", frame, transparent })) as Uint8Array;
         return bytes instanceof Uint8Array ? bytes : new Uint8Array();
       });
     }
     this.flushPresent();
-    return new Uint8Array(core_export_frame_at(frame));
+    return new Uint8Array(transparent ? core_export_frame_at_transparent(frame) : core_export_frame_at(frame));
+  }
+
+  /** Exports one animation frame as PNG bytes at document resolution (optionally transparent). */
+  async exportFramePngAt(frame: number, transparent = false): Promise<Uint8Array> {
+    const rgba = await this.readExportFrameRgba(frame, transparent);
+    const blob = await this.rgbaToPng(rgba);
+    return new Uint8Array(await blob.arrayBuffer());
   }
 
   /** Encodes straight RGBA as a PNG blob at the document size. */

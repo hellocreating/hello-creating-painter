@@ -3144,7 +3144,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const snap = animationSnapshot();
     const storedAudio = animationStoredAudioAsset();
     void openExportFormatDialog(
-      snap?.animation ? { frame: snap.current + 1, hasAudio: Boolean(storedAudio) } : undefined,
+      snap?.animation
+        ? {
+            frame: snap.current + 1,
+            frameCount: snap.frameCount,
+            hasAudio: Boolean(storedAudio),
+            hasMarkers: snap.markers.length > 0,
+            tags: snap.tags,
+          }
+        : undefined,
     )
       .then((choice) => {
         if (!choice) return undefined;
@@ -3153,6 +3161,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           const animEngine = engine as typeof engine & {
             animationCommand?: (body: object) => Promise<string>;
             frameThumbAt?: (frame: number, maxSize: number) => Promise<Uint8Array>;
+            exportFramePngAt?: (frame: number, transparent?: boolean) => Promise<Uint8Array>;
           };
           if (!animEngine.animationCommand || !animEngine.frameThumbAt) {
             throw new Error("当前引擎不支持导出动画帧");
@@ -3173,6 +3182,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
             maxSize: Math.max(canvas.width || 1024, canvas.height || 1024),
             format: choice.format,
             baseName: (options.documentId || "animation").replace(/[^\w\u4e00-\u9fa5-]+/g, "_"),
+            startFrame: choice.startFrame,
+            endFrame: choice.endFrame,
+            transparentBackground: choice.transparentBackground,
+            markers: snap.markers,
+            includeMarkersJson: choice.includeMarkersJson,
             audio: audioForExport,
             onProgress: (label) => notify(label, "info"),
           });

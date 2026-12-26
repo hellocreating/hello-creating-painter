@@ -17,6 +17,31 @@ pub const MAX_FRAMES: u32 = 240;
 pub const DEFAULT_ONION: u8 = 1;
 /// Soft size warning threshold (20 MB) for an embedded reference audio file.
 pub const AUDIO_SOFT_LIMIT_BYTES: usize = 20 * 1024 * 1024;
+/// Maximum Unicode scalar values kept on a timeline marker label.
+pub const MAX_MARKER_LABEL_CHARS: usize = 64;
+/// Maximum Unicode scalar values kept on a frame tag name.
+pub const MAX_TAG_NAME_CHARS: usize = 64;
+
+/// One timeline beat or lyric marker attached to a 0-based frame index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimelineMarker {
+    pub id: String,
+    pub frame: u32,
+    pub label: String,
+    /// Optional semantic color token name mapped by the shell UI.
+    pub color: Option<String>,
+}
+
+/// One named inclusive frame range (`start_frame <= end_frame < frame_count`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameTag {
+    pub id: String,
+    pub name: String,
+    pub start_frame: u32,
+    pub end_frame: u32,
+    /// Optional semantic color token name mapped by the shell UI.
+    pub color: Option<String>,
+}
 
 /// Clamps a frame rate into the range the timeline accepts.
 pub fn clamp_fps(fps: u32) -> u32 {
@@ -146,6 +171,58 @@ pub fn audio_ms_for_frame(frame: u32, offset_ms: i64, fps: u32) -> i64 {
     anim_ms.saturating_sub(offset_ms)
 }
 
+/// Shifts markers at or after `at` one frame later when a frame is inserted.
+pub fn shift_markers_for_insert(markers: &mut [TimelineMarker], at: u32) {
+    for marker in markers {
+        marker.frame = shift_for_insert(marker.frame, at);
+    }
+}
+
+/// Drops markers on `deleted` and shifts later markers one frame earlier.
+pub fn shift_markers_for_delete(markers: &mut Vec<TimelineMarker>, deleted: u32) {
+    markers.retain_mut(|marker| match shift_for_delete(marker.frame, deleted) {
+        Some(next) => {
+            marker.frame = next;
+            true
+        }
+        None => false,
+    });
+}
+
+/// Shifts tags when a frame is inserted at `at`.
+/// Tags starting at or after `at` move right; tags spanning `at` expand by one frame.
+pub fn shift_tags_for_insert(tags: &mut [FrameTag], at: u32) {
+    for tag in tags {
+        if tag.start_frame >= at {
+            tag.start_frame = tag.start_frame.saturating_add(1);
+            tag.end_frame = tag.end_frame.saturating_add(1);
+        } else if tag.end_frame >= at {
+            tag.end_frame = tag.end_frame.saturating_add(1);
+        }
+    }
+}
+
+/// Shifts tags when `deleted` is removed.
+/// Deleting the only remaining frame of a tag removes that tag.
+pub fn shift_tags_for_delete(tags: &mut Vec<FrameTag>, deleted: u32) {
+    tags.retain_mut(|tag| {
+        if deleted < tag.start_frame {
+            tag.start_frame -= 1;
+            tag.end_frame -= 1;
+            true
+        } else if deleted <= tag.end_frame {
+            if tag.start_frame == tag.end_frame {
+                false
+            } else {
+                tag.end_frame -= 1;
+                true
+            }
+        } else {
+            true
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +284,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn markers_and_tags_shift_on_insert_and_delete() {
+        let mut markers = vec![
+            TimelineMarker { id: "m1".into(), frame: 1, label: "A".into(), color: None },
+            TimelineMarker { id: "m2".into(), frame: 3, label: "B".into(), color: Some("red".into()) },
+        ];
+        shift_markers_for_insert(&mut markers, 2);
+        assert_eq!(markers[0].frame, 1);
+        assert_eq!(markers[1].frame, 4);
+        shift_markers_for_delete(&mut markers, 1);
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].id, "m2");
+        assert_eq!(markers[0].frame, 3);
+
+        let mut tags = vec![
+            FrameTag { id: "t1".into(), name: "Intro".into(), start_frame: 0, end_frame: 2, color: None },
+            FrameTag { id: "t2".into(), name: "Chorus".into(), start_frame: 4, end_frame: 4, color: Some("blue".into()) },
+        ];
+        shift_tags_for_insert(&mut tags, 2);
+        assert_eq!((tags[0].start_frame, tags[0].end_frame), (0, 3));
+        assert_eq!((tags[1].start_frame, tags[1].end_frame), (5, 5));
+        // Deleting the only frame of t2 removes t2.
+        shift_tags_for_delete(&mut tags, 5);
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].id, "t1");
+        // Deleting inside t1 shrinks end_frame.
+        shift_tags_for_delete(&mut tags, 1);
+        assert_eq!((tags[0].start_frame, tags[0].end_frame), (0, 2));
     }
 }

@@ -7,8 +7,10 @@
 use std::sync::Arc;
 
 use hcp_animation::{
-    clamp_fps, clamp_range, hold_end, hold_source, relocate_cel, shift_for_delete, shift_for_insert,
-    DEFAULT_FPS, DEFAULT_ONION, MAX_FRAMES,
+    clamp_fps, clamp_range, hold_end, hold_source, relocate_cel, shift_for_delete,
+    shift_for_insert, shift_markers_for_delete, shift_markers_for_insert, shift_tags_for_delete,
+    shift_tags_for_insert, FrameTag, TimelineMarker, DEFAULT_FPS, DEFAULT_ONION,
+    MAX_FRAMES, MAX_MARKER_LABEL_CHARS, MAX_TAG_NAME_CHARS,
 };
 
 use crate::blend::blend_pixel;
@@ -31,7 +33,15 @@ fn default_animation_state() -> AnimationState {
         onion_opacity: 70,
         onion_blend: false,
         audio: None,
+        markers: Vec::new(),
+        tags: Vec::new(),
+        active_tag_id: None,
     }
+}
+
+/// Truncates a string to at most `max_chars` Unicode scalar values.
+fn clamp_chars(text: &str, max_chars: usize) -> String {
+    text.chars().take(max_chars).collect()
 }
 
 impl Document {
@@ -210,9 +220,22 @@ impl Document {
         if let Some(anim) = self.animation.as_mut() {
             anim.frame_count -= 1;
             anim.current = deleted.min(anim.frame_count - 1);
-            let (start, end) = clamp_range(anim.play_start, anim.play_end, anim.frame_count);
-            anim.play_start = start;
-            anim.play_end = end;
+            shift_markers_for_delete(&mut anim.markers, deleted);
+            shift_tags_for_delete(&mut anim.tags, deleted);
+            if let Some(active_id) = anim.active_tag_id.clone() {
+                if let Some(tag) = anim.tags.iter().find(|t| t.id == active_id) {
+                    anim.play_start = tag.start_frame;
+                    anim.play_end = tag.end_frame;
+                } else {
+                    anim.active_tag_id = None;
+                    anim.play_start = 0;
+                    anim.play_end = anim.frame_count - 1;
+                }
+            } else {
+                let (start, end) = clamp_range(anim.play_start, anim.play_end, anim.frame_count);
+                anim.play_start = start;
+                anim.play_end = end;
+            }
         }
         self.load_frame_display();
         true
@@ -461,6 +484,180 @@ impl Document {
         true
     }
 
+    /// Adds a new timeline marker or updates an existing marker by `id` (or on the same `frame` when `id` is `None`).
+    pub fn set_marker(
+        &mut self,
+        id: Option<String>,
+        frame: u32,
+        label: String,
+        color: Option<String>,
+    ) -> Option<String> {
+        let frame_count = self.animation.as_ref()?.frame_count;
+        if self.live.is_some() || frame_count == 0 {
+            return None;
+        }
+        let frame = frame.min(frame_count - 1);
+        let label = clamp_chars(&label, MAX_MARKER_LABEL_CHARS);
+        let color = color.filter(|c| !c.is_empty());
+        self.push_structure("标记");
+        let anim = self.animation.as_mut()?;
+        if let Some(target_id) = id.filter(|s| !s.is_empty()) {
+            if let Some(existing) = anim.markers.iter_mut().find(|m| m.id == target_id) {
+                existing.frame = frame;
+                existing.label = label;
+                existing.color = color;
+                anim.markers.sort_by_key(|m| m.frame);
+                return Some(target_id);
+            }
+            anim.markers.push(TimelineMarker {
+                id: target_id.clone(),
+                frame,
+                label,
+                color,
+            });
+            anim.markers.sort_by_key(|m| m.frame);
+            return Some(target_id);
+        }
+        if let Some(existing) = anim.markers.iter_mut().find(|m| m.frame == frame) {
+            existing.label = label;
+            if color.is_some() {
+                existing.color = color;
+            }
+            return Some(existing.id.clone());
+        }
+        let next_num = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        let new_id = format!("m{next_num}");
+        anim.markers.push(TimelineMarker {
+            id: new_id.clone(),
+            frame,
+            label,
+            color,
+        });
+        anim.markers.sort_by_key(|m| m.frame);
+        Some(new_id)
+    }
+
+    /// Removes one timeline marker by `id`.
+    pub fn delete_marker(&mut self, id: &str) -> bool {
+        if self.live.is_some() || id.is_empty() {
+            return false;
+        }
+        let exists = self
+            .animation
+            .as_ref()
+            .is_some_and(|anim| anim.markers.iter().any(|m| m.id == id));
+        if !exists {
+            return false;
+        }
+        self.push_structure("删除标记");
+        if let Some(anim) = self.animation.as_mut() {
+            anim.markers.retain(|m| m.id != id);
+        }
+        true
+    }
+
+    /// Creates or updates a named frame tag covering `start_frame..=end_frame`.
+    pub fn set_tag(
+        &mut self,
+        id: Option<String>,
+        name: String,
+        start_frame: u32,
+        end_frame: u32,
+        color: Option<String>,
+    ) -> Option<String> {
+        let frame_count = self.animation.as_ref()?.frame_count;
+        if self.live.is_some() || frame_count == 0 {
+            return None;
+        }
+        let (start, end) = clamp_range(start_frame, end_frame, frame_count);
+        let name = clamp_chars(name.trim(), MAX_TAG_NAME_CHARS);
+        let name = if name.is_empty() { "段落".to_string() } else { name };
+        let color = color.filter(|c| !c.is_empty());
+        self.push_structure("分段标签");
+        let anim = self.animation.as_mut()?;
+        let result_id = if let Some(target_id) = id.filter(|s| !s.is_empty()) {
+            if let Some(existing) = anim.tags.iter_mut().find(|t| t.id == target_id) {
+                existing.name = name;
+                existing.start_frame = start;
+                existing.end_frame = end;
+                existing.color = color;
+            } else {
+                anim.tags.push(FrameTag {
+                    id: target_id.clone(),
+                    name,
+                    start_frame: start,
+                    end_frame: end,
+                    color,
+                });
+            }
+            target_id
+        } else {
+            let next_num = self.next_id;
+            self.next_id = self.next_id.saturating_add(1);
+            let new_id = format!("t{next_num}");
+            anim.tags.push(FrameTag {
+                id: new_id.clone(),
+                name,
+                start_frame: start,
+                end_frame: end,
+                color,
+            });
+            new_id
+        };
+        anim.tags.sort_by_key(|t| (t.start_frame, t.end_frame));
+        if anim.active_tag_id.as_deref() == Some(result_id.as_str()) {
+            anim.play_start = start;
+            anim.play_end = end;
+        }
+        Some(result_id)
+    }
+
+    /// Removes one frame tag by `id` and resets playback range if it was active.
+    pub fn delete_tag(&mut self, id: &str) -> bool {
+        if self.live.is_some() || id.is_empty() {
+            return false;
+        }
+        let exists = self
+            .animation
+            .as_ref()
+            .is_some_and(|anim| anim.tags.iter().any(|t| t.id == id));
+        if !exists {
+            return false;
+        }
+        self.push_structure("删除分段标签");
+        if let Some(anim) = self.animation.as_mut() {
+            anim.tags.retain(|t| t.id != id);
+            if anim.active_tag_id.as_deref() == Some(id) {
+                anim.active_tag_id = None;
+                anim.play_start = 0;
+                anim.play_end = anim.frame_count.saturating_sub(1);
+            }
+        }
+        true
+    }
+
+    /// Sets the active playback span (either tied to a `tag_id` or a custom/full range).
+    pub fn set_play_range(&mut self, start: u32, end: u32, tag_id: Option<String>) -> bool {
+        let Some(anim) = self.animation.as_mut() else {
+            return false;
+        };
+        if let Some(tid) = tag_id.filter(|s| !s.is_empty()) {
+            let Some(tag) = anim.tags.iter().find(|t| t.id == tid) else {
+                return false;
+            };
+            anim.play_start = tag.start_frame;
+            anim.play_end = tag.end_frame;
+            anim.active_tag_id = Some(tid);
+        } else {
+            let (s, e) = clamp_range(start, end, anim.frame_count);
+            anim.play_start = s;
+            anim.play_end = e;
+            anim.active_tag_id = None;
+        }
+        true
+    }
+
     /// Onion preview is view state. It does not change saved pixels.
     pub fn set_onion_preview(&mut self, on: bool) {
         self.onion_on = on && self.animation.is_some();
@@ -504,13 +701,39 @@ impl Document {
         Some(vec![0u8; len])
     }
 
-    /// Flattens one frame without changing the current frame. Used for thumbnails.
+    /// Flattens one frame without changing the current frame. Used for thumbnails and opaque export.
     pub fn composite_frame(&self, frame: u32) -> Vec<u8> {
         let mut bytes = Vec::with_capacity((self.width * self.height * 4) as usize);
         for _ in 0..self.width * self.height {
             bytes.extend_from_slice(&self.paper);
         }
         self.blend_frame(&mut bytes, frame);
+        bytes
+    }
+
+    /// Flattens one frame onto a fully transparent canvas, skipping the bottom static background layer.
+    pub fn composite_frame_transparent(&self, frame: u32) -> Vec<u8> {
+        let mut bytes = vec![0u8; (self.width * self.height * 4) as usize];
+        let current = self.animation.as_ref().map(|anim| anim.current);
+        let skip_bottom_bg = self.layers.len() > 1
+            && self
+                .layers
+                .first()
+                .is_some_and(|layer| layer.kind == LayerKind::Paint && !layer.animated);
+        for (index, layer) in self.layers.iter().enumerate() {
+            if skip_bottom_bg && index == 0 {
+                continue;
+            }
+            if layer.kind != LayerKind::Paint || !layer.visible || layer.opacity <= 0.0 {
+                continue;
+            }
+            let pixels = display_pixels(layer, frame, current);
+            let opacity = (layer.opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+            for (dst, src) in bytes.chunks_exact_mut(4).zip(pixels.chunks_exact(4)) {
+                let sample = [src[0], src[1], src[2], src[3]];
+                blend_pixel(dst, sample, opacity, layer.blend);
+            }
+        }
         bytes
     }
 
@@ -671,7 +894,16 @@ impl Document {
         if let Some(anim) = self.animation.as_mut() {
             anim.frame_count += 1;
             anim.current = at;
-            anim.play_end = anim.frame_count - 1;
+            shift_markers_for_insert(&mut anim.markers, at);
+            shift_tags_for_insert(&mut anim.tags, at);
+            if let Some(active_id) = anim.active_tag_id.as_deref() {
+                if let Some(tag) = anim.tags.iter().find(|t| t.id == active_id) {
+                    anim.play_start = tag.start_frame;
+                    anim.play_end = tag.end_frame;
+                }
+            } else {
+                anim.play_end = anim.frame_count - 1;
+            }
         }
         self.load_frame_display();
         true
@@ -980,7 +1212,7 @@ mod tests {
         doc.store_current_cel(1);
         assert!(doc.add_blank_frame());
         let blob = doc.export_state();
-        assert_eq!(blob[4], 10);
+        assert_eq!(blob[4], 11);
         let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         other.import_state(&blob).unwrap();
         assert!(other.is_animation());
@@ -1227,6 +1459,54 @@ mod tests {
         let mut v7 = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         v7.import_state(V7_ANIMATION_BLOB).unwrap();
         assert!(v7.animation_state().unwrap().audio.is_none());
+        assert!(v7.animation_state().unwrap().markers.is_empty());
+        assert!(v7.animation_state().unwrap().tags.is_empty());
+    }
+
+    #[test]
+    fn markers_tags_shift_undo_persist_and_transparent_export() {
+        let mut doc = Document::new_animation(4, 4, [255, 255, 255]).unwrap();
+        let paint_id = doc.active_id().to_string();
+        doc.poke(&paint_id, 1, 1, [200, 10, 20, 255]);
+        doc.store_current_cel(1);
+        assert!(doc.add_blank_frame());
+        assert!(doc.add_blank_frame());
+        // 3 frames: 0, 1, 2
+        let m1 = doc.set_marker(None, 2, "副歌".into(), Some("accent".into())).unwrap();
+        let t1 = doc.set_tag(None, "主歌".into(), 1, 2, Some("blue".into())).unwrap();
+        assert!(doc.set_play_range(0, 0, Some(t1.clone())));
+        assert_eq!(doc.animation_state().unwrap().play_start, 1);
+        assert_eq!(doc.animation_state().unwrap().play_end, 2);
+
+        // Insert frame after frame 0 -> inserts at 1; marker@2 -> 3, tag 1..=2 -> 2..=3.
+        assert!(doc.set_frame(0));
+        assert!(doc.add_blank_frame());
+        assert_eq!(doc.animation_state().unwrap().markers[0].frame, 3);
+        assert_eq!(doc.animation_state().unwrap().tags[0].start_frame, 2);
+        assert_eq!(doc.animation_state().unwrap().tags[0].end_frame, 3);
+
+        // Persist and reload HCPD v11.
+        let blob = doc.export_state();
+        let mut loaded = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        loaded.import_state(&blob).unwrap();
+        let anim = loaded.animation_state().unwrap();
+        assert_eq!(anim.markers.len(), 1);
+        assert_eq!(anim.markers[0].id, m1);
+        assert_eq!(anim.markers[0].label, "副歌");
+        assert_eq!(anim.tags.len(), 1);
+        assert_eq!(anim.tags[0].id, t1);
+        assert_eq!(anim.active_tag_id.as_deref(), Some(t1.as_str()));
+
+        // Undo frame insert restores marker@2 and tag 1..=2.
+        assert!(loaded.undo().is_some());
+        assert_eq!(loaded.animation_state().unwrap().markers[0].frame, 2);
+        assert_eq!(loaded.animation_state().unwrap().tags[0].start_frame, 1);
+
+        // Transparent composite keeps painted pixel and leaves unpainted pixels alpha = 0.
+        let rgba = loaded.composite_frame_transparent(0);
+        let painted = ((1 * 4 + 1) * 4) as usize;
+        assert_eq!(&rgba[painted..painted + 4], &[200, 10, 20, 255]);
+        assert_eq!(&rgba[0..4], &[0, 0, 0, 0]);
     }
 
     /// HCPD v7 animation snapshot: 4×4, two frames, written before the v8 header fields.

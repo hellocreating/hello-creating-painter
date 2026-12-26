@@ -776,6 +776,15 @@ mod bind {
             .unwrap_or_default()
     }
 
+    /// One animation frame composited onto a transparent canvas (bottom static background skipped).
+    #[wasm_bindgen]
+    pub fn core_export_frame_at_transparent(frame: u32) -> Vec<u8> {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.export_frame_at_transparent(frame)))
+            .unwrap_or_default()
+    }
+
     /// Returns one source-over rectangle as straight RGBA, clipped to the document.
     #[wasm_bindgen]
     pub fn core_frame_rect(x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {

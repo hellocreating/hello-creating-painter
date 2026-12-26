@@ -2015,6 +2015,24 @@ impl Session {
         }
     }
 
+    /// One animation frame composited onto a transparent background (bottom static background layer skipped).
+    pub fn export_frame_at_transparent(&self, frame: u32) -> Vec<u8> {
+        if self.document.is_animation() {
+            let Some(anim) = self.document.animation_state() else {
+                return Vec::new();
+            };
+            if frame >= anim.frame_count {
+                return Vec::new();
+            }
+            return self.document.composite_frame_transparent(frame);
+        }
+        if frame == 0 {
+            self.document.composite_frame_transparent(0)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Runs one animation command and returns the timeline JSON.
     pub fn animation(&mut self, command_json: &str) -> String {
         let command = match serde_json::from_str::<Value>(command_json) {
@@ -2087,6 +2105,41 @@ impl Session {
                 self.document.update_reference_audio(offset_ms, volume, muted)
             }
             "audio.clear" => self.document.clear_reference_audio(),
+            "marker.set" => {
+                let id = command.get("id").and_then(Value::as_str).map(str::to_string);
+                let frame = command
+                    .get("frame")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as u32)
+                    .unwrap_or_else(|| {
+                        self.document.animation_state().map(|a| a.current).unwrap_or(0)
+                    });
+                let label = command.get("label").and_then(Value::as_str).unwrap_or("").to_string();
+                let color = command.get("color").and_then(Value::as_str).map(str::to_string);
+                self.document.set_marker(id, frame, label, color).is_some()
+            }
+            "marker.delete" => {
+                let id = command.get("id").and_then(Value::as_str).unwrap_or("");
+                self.document.delete_marker(id)
+            }
+            "tag.set" => {
+                let id = command.get("id").and_then(Value::as_str).map(str::to_string);
+                let name = command.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let start = command.get("startFrame").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let end = command.get("endFrame").and_then(Value::as_u64).unwrap_or(start as u64) as u32;
+                let color = command.get("color").and_then(Value::as_str).map(str::to_string);
+                self.document.set_tag(id, name, start, end, color).is_some()
+            }
+            "tag.delete" => {
+                let id = command.get("id").and_then(Value::as_str).unwrap_or("");
+                self.document.delete_tag(id)
+            }
+            "playRange" => {
+                let start = command.get("start").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let end = command.get("end").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let tag_id = command.get("tagId").and_then(Value::as_str).map(str::to_string);
+                self.document.set_play_range(start, end, tag_id)
+            }
             _ => return fail("bad_command"),
         };
         if !ok && op != "query" {
@@ -2136,6 +2189,31 @@ impl Session {
             }),
             None => Value::Null,
         };
+        let markers_json: Vec<Value> = anim
+            .markers
+            .iter()
+            .map(|m| {
+                json!({
+                    "id": m.id,
+                    "frame": m.frame,
+                    "label": m.label,
+                    "color": m.color,
+                })
+            })
+            .collect();
+        let tags_json: Vec<Value> = anim
+            .tags
+            .iter()
+            .map(|t| {
+                json!({
+                    "id": t.id,
+                    "name": t.name,
+                    "startFrame": t.start_frame,
+                    "endFrame": t.end_frame,
+                    "color": t.color,
+                })
+            })
+            .collect();
         json!({
             "ok": true,
             "animation": true,
@@ -2155,6 +2233,9 @@ impl Session {
             "onionOn": self.document.onion_preview(),
             "active": self.document.active_id(),
             "audio": audio_json,
+            "markers": markers_json,
+            "tags": tags_json,
+            "activeTagId": anim.active_tag_id,
             "layers": layers,
         })
         .to_string()

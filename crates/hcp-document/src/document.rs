@@ -111,6 +111,12 @@ pub struct AnimationState {
     pub onion_blend: bool,
     /// Optional single reference audio track for beat-synced animation playback.
     pub audio: Option<ReferenceAudioMeta>,
+    /// Beat/lyric markers sorted by frame.
+    pub markers: Vec<hcp_animation::TimelineMarker>,
+    /// Named inclusive frame ranges for segmented looping and export.
+    pub tags: Vec<hcp_animation::FrameTag>,
+    /// Active segment tag id driving `play_start..=play_end`, if any.
+    pub active_tag_id: Option<String>,
 }
 
 /// What the last undo step restored. Tests use this to tell a dab from a structure edit.

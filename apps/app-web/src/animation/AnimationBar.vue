@@ -22,7 +22,9 @@ import {
   previewAudioScrub,
   runAnimation,
   selectAnimationCell,
+  tapBeatMarker,
   toggleAnimationPlayback,
+  toggleTagLoop,
   type AnimationSnapshot,
 } from "./animation-state";
 import { audioMsForFrame, WAVEFORM_BUCKET_MS } from "./audio-clock";
@@ -328,6 +330,27 @@ function adjustHold(delta: number): void {
 function moveSelectedFrame(delta: number): void {
   void runAnimation({ op: "move", delta });
 }
+
+/** Finds the tag covering the currently selected frame, if any. */
+const currentFrameTag = computed(() => {
+  const s = snap.value;
+  if (!s?.animation) return null;
+  return s.tags.find((t) => s.current >= t.startFrame && s.current <= t.endFrame) ?? null;
+});
+
+/** Toggles looping playback for the tag containing the current frame. */
+function toggleCurrentTagLoop(): void {
+  const tag = currentFrameTag.value;
+  if (!tag) return;
+  menu.value = false;
+  void toggleTagLoop(tag.id);
+}
+
+/** Adds or updates a quick marker on the current frame from mobile menu. */
+function markCurrentFrame(): void {
+  menu.value = false;
+  void tapBeatMarker();
+}
 </script>
 
 <template>
@@ -355,6 +378,13 @@ function moveSelectedFrame(delta: number): void {
       <canvas v-if="snap?.audio" ref="scrubWave" class="anim-scrub-wave" aria-hidden="true" />
       <div class="anim-scrub-track">
         <div class="anim-scrub-fill" :style="{ width: `${scrubPercent}%` }"></div>
+        <span
+          v-for="marker in snap?.markers ?? []"
+          :key="marker.id"
+          class="anim-scrub-marker"
+          :style="{ left: `${((marker.frame) / Math.max(1, (snap?.frameCount ?? 2) - 1)) * 100}%` }"
+          :title="marker.label || `第 ${marker.frame + 1} 帧`"
+        />
         <div class="anim-scrub-thumb" :style="{ left: `${scrubPercent}%` }"></div>
       </div>
     </div>
@@ -395,6 +425,15 @@ function moveSelectedFrame(delta: number): void {
         </div>
         <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
         <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
+        <button type="button" role="menuitem" @click="markCurrentFrame">标记当前帧</button>
+        <button
+          v-if="currentFrameTag"
+          type="button"
+          role="menuitem"
+          @click="toggleCurrentTagLoop"
+        >
+          {{ snap?.activeTagId === currentFrameTag.id ? "取消段落循环" : "仅播放当前段落" }}
+        </button>
         <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
         <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
         <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
