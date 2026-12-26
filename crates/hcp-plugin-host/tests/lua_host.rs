@@ -5,7 +5,8 @@
 use std::io::Write;
 
 use hcp_plugin_host::{
-    inspect_manifest, inspect_package_json, memory_layer_count, reset_memory_shell, ActivateRequest, PluginHost,
+    inspect_manifest, inspect_package_json, memory_audio_ops, memory_layer_count, reset_memory_shell, ActivateRequest,
+    PluginHost,
 };
 
 fn build_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -210,4 +211,58 @@ fn events_tools_formats_and_panels_work_in_lua() {
         r#"assert(_last_x == 42 and _panel_ev == "click" and _samples == 1)"#,
     )
     .unwrap();
+}
+
+#[test]
+fn lua_audio_ops_and_preferences_roundtrip() {
+    reset_memory_shell();
+    let manifest = r#"{
+      "schemaVersion": 1,
+      "id": "org.hellocreate.sound-api",
+      "name": "Sound API",
+      "version": "1.0.0",
+      "api": ">=1.0 <2",
+      "runtime": "lua",
+      "entry": "main.lua",
+      "permissions": ["audio.output", "ui.panel", "files.read:package"],
+      "contributes": { "commands": [{ "id": "s.run", "title": "Run" }] }
+    }"#;
+    let script = r#"
+      function activate(plugin)
+        plugin.commands.register(Command({
+          id = "s.run",
+          title = "Run",
+          run = function()
+            local session = app.audio.open({ output = true })
+            assert(session.id ~= nil, "audio session id required")
+            app.audio.load_package(session.id, "paper.wav", "paper")
+            app.audio.loop(session.id, nil, { buffer_key = "paper" })
+            app.audio.set(session.id, { gain = 0.6, rate = 1.2, roughness = 0.4, fade_ms = 12 })
+            app.audio.stop(session.id, { fade_ms = 20 })
+            app.audio.close(session.id)
+
+            plugin.preferences.set({ enabled = true, volume = 65 })
+            local prefs = plugin.preferences.get()
+            assert(prefs.enabled == true and prefs.volume == 65, "preferences roundtrip failed")
+          end,
+        }))
+      end
+    "#;
+    let pkg = build_zip(&[
+        ("plugin.json", manifest.as_bytes()),
+        ("main.lua", script.as_bytes()),
+        ("paper.wav", b"RIFF"),
+    ]);
+    let mut host = PluginHost::new();
+    let m = host
+        .activate(ActivateRequest {
+            bytes: &pkg,
+            granted: &["audio.output".into(), "ui.panel".into(), "files.read:package".into()],
+        })
+        .unwrap();
+    host.run_command(&m.id, "s.run").expect("sound api command should run");
+    assert_eq!(
+        memory_audio_ops(),
+        vec!["audio.load_package", "audio.loop", "audio.set", "audio.stop", "audio.close"]
+    );
 }

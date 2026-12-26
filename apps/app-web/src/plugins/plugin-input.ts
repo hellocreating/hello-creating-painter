@@ -17,6 +17,8 @@ type SampleSink = {
   width: number;
   height: number;
   pressure: (sample: PointerSample) => number;
+  isEraser?: () => boolean;
+  brushInfo?: () => { id: string; size: number };
 };
 
 let sink: SampleSink | null = null;
@@ -145,6 +147,7 @@ function toPluginSample(phase: PluginPointerPhase, sample: PointerSample): Recor
   if (phase === "down") lastPoint = { x, y, time };
   else lastPoint = { x, y, time };
   if (phase === "up" || phase === "cancel") lastPoint = null;
+  const brush = sink?.brushInfo?.();
   return {
     phase,
     x,
@@ -155,6 +158,7 @@ function toPluginSample(phase: PluginPointerPhase, sample: PointerSample): Recor
     tilt_y: sample.tiltY ? sample.tiltY / 90 : 0,
     time,
     pointer_type: sample.pointerType === "pen" || sample.pointerType === "touch" ? sample.pointerType : "mouse",
-    eraser: false,
+    eraser: sink?.isEraser?.() ?? false,
+    ...(brush ? { brush_id: brush.id, brush_size: brush.size } : {}),
   };
 }

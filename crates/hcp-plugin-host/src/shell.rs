@@ -508,10 +508,11 @@ impl MemoryShell {
                 self.audio_next += 1;
                 ok(json!({ "id": id, "sampleRate": 48000, "channels": 1 }))
             }
-            "audio.write" | "audio.close" | "audio.loop" | "audio.stop" | "audio.set" => {
+            "audio.write" | "audio.close" | "audio.loop" | "audio.stop" | "audio.set" | "audio.load_package" => {
                 self.audio_ops.push(op.to_string());
                 ok(json!({}))
             }
+            "panel.patch" => ok(json!({})),
             "audio.read" => ok(json!({ "pcm": [] })),
             _ => err("宿主不支持这项操作"),
         }

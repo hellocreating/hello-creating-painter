@@ -6927,6 +6927,26 @@ html[data-handset="1"] .anim-bar {
   flex-direction: column;
   gap: 10px;
 }
+.plugin-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.plugin-meter-track {
+  height: 6px;
+  width: 100%;
+  border-radius: var(--ui-radius-pill, 999px);
+  background: var(--ui-panel-2);
+  border: 1px solid var(--ui-line);
+  overflow: hidden;
+}
+.plugin-meter-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--ui-accent);
+  transition: width 60ms linear;
+}
 .plugin-panel-mount { display: contents; }
 .plugin-panel {
   box-sizing: border-box;

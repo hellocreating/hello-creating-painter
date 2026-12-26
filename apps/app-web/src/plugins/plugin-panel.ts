@@ -17,6 +17,7 @@ import { attachDialogShell, type DialogShell } from "../ui/dialog-shell";
 import { mountExpandOpen, setExpandOpen } from "../ui/expand-motion";
 import {
   extractPageTabs,
+  patchPluginMeters,
   readPluginValues,
   renderPluginTree,
   type ExtractedPageTabs,
@@ -437,6 +438,14 @@ export function refreshPluginPanel(request: PanelRequest): void {
     void sendLivePanelEvent(request, current.body, current.values, controlId, tabId);
   });
   if (keepId) restorePanelField(current.body, keepId, keepValue);
+}
+
+/** Updates live meter readouts in an open panel without rebuilding controls. */
+export function patchPluginPanelValues(pluginId: string, panelId: string, values: Record<string, unknown>): void {
+  const current = openPanel;
+  if (!current || current.plugin !== pluginId) return;
+  if (panelId && current.id !== panelId) return;
+  patchPluginMeters(current.body, values);
 }
 
 /** Closes the active panel (or only when owned by `pluginId`), running its leave motion before removal. */

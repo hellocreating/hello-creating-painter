@@ -64,7 +64,24 @@ end
 
 `plugin.panels.register` 与 `app.panels.open(id, opts)` 均支持可选窗口参数：`width`、`height`、`min_width`、`min_height`、`resizable`、`remember_bounds`。可用 `app.panels.close(id)` 主动关闭。
 
-控件树支持：`label`、`button`（`tone`: `primary` / `danger` / `ghost`）、`input`、`number`、`slider`（附带实时读数）、`checkbox`、`radio`、`select`、`color`、`separator`、`row`、`column`、`tabs`。
+控件树支持：`label`、`button`（`tone`: `primary` / `danger` / `ghost`）、`input`、`number`、`slider`（附带实时读数）、`meter`（只读实时电平条）、`checkbox`、`radio`、`select`、`color`、`separator`、`row`、`column`、`tabs`。
+
+可使用 `app.panels.patch(id, { meter_id = 0.72 })` 轻量更新电平条读数，不触发整棵控件树重绘。
+
+## 音频与偏好设置（书写音等实时场景）
+
+声明 `"audio.output"`（可选 `"files.read:package"` 用于加载包内 `.wav`/`.ogg`/`.mp3`）后可使用：
+
+- `app.audio.open({ output = true, input = false })` -> `{ id, sampleRate, channels }`
+- `app.audio.load_package(id, "paper.wav", "paper")` -> 解码并缓存包内音频
+- `app.audio.loop(id, pcm, { buffer_key = "paper" })` -> 启动循环播放（省略时使用内置纸笔摩擦噪声）
+- `app.audio.set(id, { gain = 0.5, rate = 1.2, roughness = 0.4, fade_ms = 12 })` -> 平滑调参，避免咔哒声
+- `app.audio.stop(id, { fade_ms = 20 })` -> 淡出并停止循环
+- `app.audio.write(id, pcm, { buffer_key = "tap" })` / `app.audio.read(id)` / `app.audio.close(id)`
+
+偏好设置通过 `plugin.preferences.get()` / `plugin.preferences.set(table)` 持久化到宿主存储。
+
+订阅 `plugin.on_stroke_samples(fn)` 时，每个采样包含 `phase`、`x`、`y`、`pressure`、`speed`、`tilt_x`、`tilt_y`、`time`、`pointer_type`、`eraser`，以及可选 `brush_id` / `brush_size`。
 
 ```lua
 plugin.panels.register({

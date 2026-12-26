@@ -4,8 +4,8 @@
 
 /**
  * WebAudio sessions for plugins. The plugin never receives an AudioContext.
- * Looping playback keeps its own source so a sample callback can change gain,
- * rate, and roughness without waiting on audio read or write.
+ * Looping playback keeps its own source so a sample callback can ramp gain,
+ * playback rate, and filter cutoff smoothly without clicks or buffer copies.
  */
 
 type Session = {
@@ -18,6 +18,8 @@ type Session = {
   gainNode: GainNode;
   filter: BiquadFilterNode;
   loopSource: AudioBufferSourceNode | null;
+  stopTimer: number | null;
+  buffers: Map<string, AudioBuffer>;
   gain: number;
   rate: number;
   roughness: number;
@@ -53,11 +55,15 @@ export async function openPluginAudio(output: boolean, input: boolean): Promise<
       gainNode,
       filter,
       loopSource: null,
+      stopTimer: null,
+      buffers: new Map(),
       gain: 1,
       rate: 1,
       roughness: 0.35,
     };
-    applySessionParams(session);
+    gainNode.gain.value = session.gain;
+    filter.frequency.value = 500 + session.roughness * 7000;
+    filter.Q.value = 0.7 + session.roughness * 2;
     if (input) {
       if (!navigator.mediaDevices?.getUserMedia) {
         await context.close();
@@ -83,46 +89,88 @@ export async function openPluginAudio(output: boolean, input: boolean): Promise<
   }
 }
 
-/** Plays interleaved float samples on an open output session. */
-export function writePluginAudio(id: string, pcm: number[]): Record<string, unknown> {
+/** Decodes a plugin-packaged audio file (WAV/OGG/MP3) and caches it under `key`. */
+export async function loadPluginAudioBuffer(
+  id: string,
+  key: string,
+  bytes: number[] | Uint8Array,
+): Promise<Record<string, unknown>> {
   const session = sessions.get(id);
   if (!session || !session.output) return { ok: false, error: "音频会话不存在" };
-  const source = startBuffer(session, pcm, false);
+  if (!key) return { ok: false, error: "缺少音频键名" };
+  try {
+    const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const copy = raw.slice().buffer;
+    const buffer = await session.context.decodeAudioData(copy);
+    session.buffers.set(key, buffer);
+    return { ok: true, key, duration: buffer.duration, sampleRate: buffer.sampleRate };
+  } catch {
+    return { ok: false, error: "音频解码失败" };
+  }
+}
+
+/** Plays interleaved float samples or a cached buffer key once on an output session. */
+export function writePluginAudio(id: string, pcm: number[], bufferKey?: string): Record<string, unknown> {
+  const session = sessions.get(id);
+  if (!session || !session.output) return { ok: false, error: "音频会话不存在" };
+  const cached = bufferKey ? session.buffers.get(bufferKey) : undefined;
+  const source = cached ? startDecodedBuffer(session, cached, false) : startBuffer(session, pcm, false);
   source.start();
   return { ok: true };
 }
 
-/** Starts or replaces a looping buffer. Empty PCM asks the host for a short friction loop. */
-export function loopPluginAudio(id: string, pcm: number[] | null): Record<string, unknown> {
+/** Starts or replaces a looping buffer (cached key, PCM array, or built-in friction noise). */
+export function loopPluginAudio(
+  id: string,
+  pcm: number[] | null,
+  bufferKey?: string,
+): Record<string, unknown> {
   const session = sessions.get(id);
   if (!session || !session.output) return { ok: false, error: "音频会话不存在" };
+  cancelPendingStop(session);
   stopLoopSource(session);
-  const samples = pcm && pcm.length > 0 ? pcm : frictionPcm(session.context.sampleRate, session.roughness);
-  const source = startBuffer(session, samples, true);
+  const cached = bufferKey ? session.buffers.get(bufferKey) : undefined;
+  const source = cached
+    ? startDecodedBuffer(session, cached, true)
+    : startBuffer(session, pcm && pcm.length > 0 ? pcm : frictionPcm(session.context.sampleRate, session.roughness), true);
   source.start();
   session.loopSource = source;
+  applySessionParams(session, 12);
   return { ok: true };
 }
 
-/** Stops the looping source. One-shot writes keep playing until they end. */
-export function stopPluginAudio(id: string): Record<string, unknown> {
+/** Fades out and stops the looping source to avoid clicks on pen up. */
+export function stopPluginAudio(id: string, fadeMs = 20): Record<string, unknown> {
   const session = sessions.get(id);
   if (!session) return { ok: true };
-  stopLoopSource(session);
+  if (!session.loopSource) return { ok: true };
+  cancelPendingStop(session);
+  const duration = clamp(fadeMs, 0, 500);
+  if (duration <= 0) {
+    stopLoopSource(session);
+    return { ok: true };
+  }
+  const now = session.context.currentTime;
+  session.gainNode.gain.cancelScheduledValues(now);
+  session.gainNode.gain.setTargetAtTime(0, now, Math.max(0.002, duration / 1000 / 3));
+  session.stopTimer = window.setTimeout(() => {
+    session.stopTimer = null;
+    stopLoopSource(session);
+  }, duration + 10);
   return { ok: true };
 }
 
-/** Updates live gain, playback rate, and roughness without copying audio buffers. */
+/** Updates live gain, playback rate, and roughness smoothly without copying buffers. */
 export function setPluginAudio(
   id: string,
-  params: { gain?: number; rate?: number; roughness?: number },
+  params: { gain?: number; rate?: number; roughness?: number; fadeMs?: number },
 ): Record<string, unknown> {
   const session = sessions.get(id);
   if (!session) return { ok: false, error: "音频会话不存在" };
   if (params.gain != null) session.gain = clamp(params.gain, 0, 1);
   if (params.rate != null) session.rate = clamp(params.rate, 0.25, 4);
   if (params.roughness != null) session.roughness = clamp(params.roughness, 0, 1);
-  applySessionParams(session);
+  applySessionParams(session, params.fadeMs ?? 12);
   return { ok: true };
 }
 
@@ -134,11 +182,13 @@ export function readPluginAudio(id: string): Record<string, unknown> {
   return { ok: true, pcm };
 }
 
-/** Closes one session. */
+/** Closes one session and clears all cached audio buffers. */
 export function closePluginAudio(id: string): Record<string, unknown> {
   const session = sessions.get(id);
   if (!session) return { ok: true };
+  cancelPendingStop(session);
   stopLoopSource(session);
+  session.buffers.clear();
   session.filter.disconnect();
   session.gainNode.disconnect();
   session.processor?.disconnect();
@@ -153,12 +203,8 @@ export function closeAllPluginAudio(): void {
   for (const id of [...sessions.keys()]) closePluginAudio(id);
 }
 
-/** Builds one buffer source on the session filter so live params apply. */
-function startBuffer(session: Session, pcm: number[], loop: boolean): AudioBufferSourceNode {
-  const frames = Math.max(1, pcm.length);
-  const buffer = session.context.createBuffer(1, frames, session.context.sampleRate);
-  const channel = buffer.getChannelData(0);
-  for (let i = 0; i < pcm.length; i += 1) channel[i] = pcm[i] ?? 0;
+/** Starts a decoded AudioBuffer on the session filter chain. */
+function startDecodedBuffer(session: Session, buffer: AudioBuffer, loop: boolean): AudioBufferSourceNode {
   const source = session.context.createBufferSource();
   source.buffer = buffer;
   source.loop = loop;
@@ -167,7 +213,23 @@ function startBuffer(session: Session, pcm: number[], loop: boolean): AudioBuffe
   return source;
 }
 
-/** Stops the current loop source if one is running. */
+/** Builds one buffer source from raw float PCM samples. */
+function startBuffer(session: Session, pcm: number[], loop: boolean): AudioBufferSourceNode {
+  const frames = Math.max(1, pcm.length);
+  const buffer = session.context.createBuffer(1, frames, session.context.sampleRate);
+  const channel = buffer.getChannelData(0);
+  for (let i = 0; i < pcm.length; i += 1) channel[i] = pcm[i] ?? 0;
+  return startDecodedBuffer(session, buffer, loop);
+}
+
+/** Cancels a delayed stop timer if playback resumes before fade-out finishes. */
+function cancelPendingStop(session: Session): void {
+  if (session.stopTimer == null) return;
+  window.clearTimeout(session.stopTimer);
+  session.stopTimer = null;
+}
+
+/** Stops and disconnects the active loop source immediately. */
 function stopLoopSource(session: Session): void {
   if (!session.loopSource) return;
   try {
@@ -179,12 +241,17 @@ function stopLoopSource(session: Session): void {
   session.loopSource = null;
 }
 
-/** Applies gain, rate, and roughness to the live nodes. */
-function applySessionParams(session: Session): void {
-  session.gainNode.gain.value = session.gain;
-  session.filter.frequency.value = 500 + session.roughness * 7000;
-  session.filter.Q.value = 0.7 + session.roughness * 2;
-  if (session.loopSource) session.loopSource.playbackRate.value = session.rate;
+/** Smoothly ramps gain, filter cutoff, resonance, and playback rate to prevent clicks. */
+function applySessionParams(session: Session, fadeMs: number): void {
+  const now = session.context.currentTime;
+  const tau = Math.max(0.002, clamp(fadeMs, 0, 500) / 1000 / 3);
+  session.gainNode.gain.cancelScheduledValues(now);
+  session.gainNode.gain.setTargetAtTime(session.gain, now, tau);
+  session.filter.frequency.setTargetAtTime(500 + session.roughness * 7000, now, tau);
+  session.filter.Q.setTargetAtTime(0.7 + session.roughness * 2, now, tau);
+  if (session.loopSource) {
+    session.loopSource.playbackRate.setTargetAtTime(session.rate, now, tau);
+  }
 }
 
 /** Makes a short paper-friction loop. Original synthesis, not a recorded sample. */
