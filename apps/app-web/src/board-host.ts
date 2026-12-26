@@ -247,6 +247,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setLayerAlphaLock?(id: string, enabled: boolean): void;
     setLayerClipping?(id: string, enabled: boolean): void;
     setLayerReference?(id: string, enabled: boolean): void;
+    setLayerExcludeFromExport?(id: string, enabled: boolean): void;
     setLayerTagColor?(id: string, tagColor: LayerTagColor): void;
     duplicateLayer?(id: string): boolean;
     fillLayer?(id: string, hexColor: string): boolean;
@@ -738,6 +739,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       clipping: Boolean(layer.clipping),
       reference: Boolean(layer.reference),
       tagColor: (layer.tagColor ?? 0) as LayerTagColor,
+      excludeFromExport: Boolean(layer.excludeFromExport),
       // Only the active layer is re-encoded. Other rows keep the last PNG so an
       // idle pass does not toDataURL the whole stack.
       thumbnail:
@@ -772,7 +774,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       views
         .map(
           (layer) =>
-            `${layer.id}:${layer.name}:${layer.visible ? 1 : 0}${layer.locked ? 1 : 0}${layer.alphaLock ? 1 : 0}${layer.clipping ? 1 : 0}${layer.reference ? 1 : 0}:${layer.tagColor}:${layer.opacity}:${layer.kind}:${layer.parentId}:${layer.blend}:${layer.maskEnabled ? 1 : 0}:${layer.thumbnail ? 1 : 0}`,
+            `${layer.id}:${layer.name}:${layer.visible ? 1 : 0}${layer.locked ? 1 : 0}${layer.alphaLock ? 1 : 0}${layer.clipping ? 1 : 0}${layer.reference ? 1 : 0}${layer.excludeFromExport ? 1 : 0}:${layer.tagColor}:${layer.opacity}:${layer.kind}:${layer.parentId}:${layer.blend}:${layer.maskEnabled ? 1 : 0}:${layer.thumbnail ? 1 : 0}`,
         )
         .join("|"),
     ].join(";");
@@ -1033,6 +1035,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer || !tiledCore.setLayerReference) return;
       tiledCore.setLayerReference(id, !layer.reference);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
+    toggleExcludeFromExport: (id) => {
+      if (filterEditsLocked()) return;
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer || !tiledCore.setLayerExcludeFromExport) return;
+      tiledCore.setLayerExcludeFromExport(id, !layer.excludeFromExport);
       afterEngine(() => {
         noteEdit();
         renderLayers();

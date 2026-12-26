@@ -19,6 +19,7 @@ import {
   animationWaveformVersion,
   deleteAnimationMarker,
   deleteAnimationTag,
+  linkAnimationCel,
   onAnimationChange,
   previewAudioScrub,
   runAnimation,
@@ -29,6 +30,7 @@ import {
   tapBeatMarker,
   toggleAnimationPlayback,
   toggleTagLoop,
+  unlinkAnimationCel,
   updateReferenceAudio,
   type AnimationSnapshot,
   type FrameTag,
@@ -297,6 +299,48 @@ async function reloadThumbs(): Promise<void> {
   thumbs.value = next;
 }
 
+/** Returns the shared Linked Cel group id for `(layerId, frame)`, or 0 when independent. */
+function celLinkGroup(layerId: string, frame: number): number {
+  const layer = snap.value?.layers.find((row) => row.id === layerId);
+  if (!layer?.animated || !layer.linked) return 0;
+  const idx = layer.cels.indexOf(frame);
+  return idx >= 0 ? (layer.linked[idx] ?? 0) : 0;
+}
+
+/** True when the active layer's currently selected frame is linked to another frame. */
+const activeCelLinked = computed(() => {
+  const s = snap.value;
+  if (!s?.animation) return false;
+  return celLinkGroup(s.active, s.current) > 0;
+});
+
+/** Soft memory warning when unique cel buffers exceed the recommended limit. */
+const uniqueCelOverLimit = computed(() => {
+  const s = snap.value;
+  if (!s?.animation || s.uniqueCelCount == null || s.uniqueCelSoftLimit == null) return false;
+  return s.uniqueCelCount > s.uniqueCelSoftLimit;
+});
+
+/** Inserts a blank frame after current and links the active layer's cel to the current frame. */
+async function onLinkCopyToNext(): Promise<void> {
+  const s = snap.value;
+  if (!s?.animation) return;
+  const srcFrame = s.current;
+  const layerId = s.active;
+  await runAnimation({ op: "blank" });
+  const after = animationSnapshot();
+  if (after?.animation && after.current !== srcFrame) {
+    await linkAnimationCel(layerId, srcFrame, after.current);
+  }
+}
+
+/** Unlinks the active layer's current cel so edits no longer sync to sibling frames. */
+function onUnlinkCurrentCel(): void {
+  const s = snap.value;
+  if (!s?.animation) return;
+  void unlinkAnimationCel(s.active, s.current);
+}
+
 /** Cell kind for one layer on one frame. */
 function cellKind(layerId: string, frame: number): "paint" | "blank" | "hold" | "static" {
   const layer = snap.value?.layers.find((row) => row.id === layerId);
@@ -466,6 +510,13 @@ const activeAnimated = computed(() => {
           <button type="button" class="anim-bar-action" @click="collapseTimeline">折叠</button>
           <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
           <span class="anim-frame-readout">{{ (snap?.current ?? 0) + 1 }} / {{ snap?.frameCount ?? 0 }}</span>
+          <span
+            v-if="uniqueCelOverLimit"
+            class="anim-cel-limit-warn"
+            title="独立赛璐璐数量已超过推荐上限，建议善用引用赛璐璐或在图库按 Cut 分卡制作"
+          >
+            独立帧 {{ snap?.uniqueCelCount }}/{{ snap?.uniqueCelSoftLimit }}
+          </span>
         </div>
         <div class="anim-bar-head-end">
           <button
@@ -500,6 +551,8 @@ const activeAnimated = computed(() => {
           <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
           <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
           <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+          <button type="button" role="menuitem" @click="menu = false; void onLinkCopyToNext()">引用复制</button>
+          <button v-if="activeCelLinked" type="button" role="menuitem" @click="menu = false; onUnlinkCurrentCel()">解除引用</button>
           <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
           <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
           <button type="button" role="menuitem" @click="menu = false; void onHold()">停留</button>
@@ -585,7 +638,11 @@ const activeAnimated = computed(() => {
           class="anim-cell"
           :class="[
             `is-${cellKind(layer.id, frame)}`,
-            { 'is-current': frame === snap?.current, 'is-drop': dropFrame === frame && drag?.id === layer.id },
+            {
+              'is-current': frame === snap?.current,
+              'is-drop': dropFrame === frame && drag?.id === layer.id,
+              'is-linked': celLinkGroup(layer.id, frame) > 0,
+            },
           ]"
           :data-layer="layer.id"
           :data-frame="frame"
@@ -596,6 +653,7 @@ const activeAnimated = computed(() => {
           @pointercancel="onCelCancel"
         >
           <img v-if="thumbs[`${layer.id}:${frame}`]" :src="thumbs[`${layer.id}:${frame}`]" alt="" />
+          <span v-if="celLinkGroup(layer.id, frame) > 0" class="anim-link-badge" title="引用赛璐璐（同步编辑）">∞</span>
         </button>
       </div>
     </div>

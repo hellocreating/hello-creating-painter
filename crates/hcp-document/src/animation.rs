@@ -216,6 +216,12 @@ impl Document {
                     layer.cels.insert(next, pixels);
                 }
             }
+            let old_ids = std::mem::take(&mut layer.cel_buffer_ids);
+            for (frame, buf_id) in old_ids {
+                if let Some(next) = shift_for_delete(frame, deleted) {
+                    layer.cel_buffer_ids.insert(next, buf_id);
+                }
+            }
         }
         if let Some(anim) = self.animation.as_mut() {
             anim.frame_count -= 1;
@@ -263,11 +269,20 @@ impl Document {
         let layer = &mut self.layers[index];
         let moved = layer.cels.remove(&from);
         let occupant = layer.cels.remove(&to);
+        let moved_id = layer.cel_buffer_ids.remove(&from);
+        let occupant_id = layer.cel_buffer_ids.remove(&to);
         if let Some(pixels) = moved {
-            layer.cels.insert(relocate_cel(from, from, to), pixels);
+            let dest = relocate_cel(from, from, to);
+            layer.cels.insert(dest, pixels);
+            if let Some(buf_id) = moved_id {
+                layer.cel_buffer_ids.insert(dest, buf_id);
+            }
         }
         if let Some(pixels) = occupant {
             layer.cels.insert(from, pixels);
+            if let Some(buf_id) = occupant_id {
+                layer.cel_buffer_ids.insert(from, buf_id);
+            }
         }
         self.load_frame_display();
         true
@@ -327,6 +342,7 @@ impl Document {
             layer.cels.insert(current, Arc::clone(&layer.pixels));
         } else {
             layer.cels.clear();
+            layer.cel_buffer_ids.clear();
             layer.owns_current = false;
         }
         true
@@ -701,17 +717,138 @@ impl Document {
         Some(vec![0u8; len])
     }
 
-    /// Flattens one frame without changing the current frame. Used for thumbnails and opaque export.
+    /// Links `dst_frame` on layer `id` to share the exact pixel buffer of `src_frame`.
+    /// Future edits on either frame synchronously update all frames in the link group.
+    pub fn link_cel(&mut self, id: &str, src_frame: u32, dst_frame: u32) -> bool {
+        let Some(frame_count) = self.animation.as_ref().map(|a| a.frame_count) else {
+            return false;
+        };
+        if src_frame == dst_frame || src_frame >= frame_count || dst_frame >= frame_count || self.live.is_some() {
+            return false;
+        }
+        let Some(index) = self.layers.iter().position(|layer| layer.id == id) else {
+            return false;
+        };
+        if !self.layers[index].animated || self.layers[index].kind != LayerKind::Paint {
+            return false;
+        }
+        self.flush_cels();
+        let src_pixels = if let Some(existing) = self.layers[index].cels.get(&src_frame) {
+            Arc::clone(existing)
+        } else {
+            let frames: Vec<u32> = self.layers[index].cels.keys().copied().collect();
+            if let Some(held) = hold_source(&frames, src_frame).and_then(|f| self.layers[index].cels.get(&f)) {
+                Arc::clone(held)
+            } else {
+                Arc::new(vec![0u8; (self.width * self.height * 4) as usize])
+            }
+        };
+        self.push_structure("引用赛璐璐");
+        let buf_id = match self.layers[index].cel_buffer_ids.get(&src_frame).copied() {
+            Some(existing) if existing != 0 => existing,
+            _ => {
+                let id_num = u64::from(self.next_id);
+                self.next_id = self.next_id.saturating_add(1);
+                id_num
+            }
+        };
+        let layer = &mut self.layers[index];
+        layer.cels.insert(src_frame, Arc::clone(&src_pixels));
+        layer.cel_buffer_ids.insert(src_frame, buf_id);
+        layer.cels.insert(dst_frame, src_pixels);
+        layer.cel_buffer_ids.insert(dst_frame, buf_id);
+        self.load_frame_display();
+        true
+    }
+
+    /// Deep-copies `frame`'s cel buffer on layer `id` so it is no longer linked to sibling frames.
+    pub fn unlink_cel(&mut self, id: &str, frame: u32) -> bool {
+        let Some(frame_count) = self.animation.as_ref().map(|a| a.frame_count) else {
+            return false;
+        };
+        if frame >= frame_count || self.live.is_some() {
+            return false;
+        }
+        let Some(index) = self.layers.iter().position(|layer| layer.id == id) else {
+            return false;
+        };
+        if !self.layers[index].animated {
+            return false;
+        }
+        self.flush_cels();
+        let Some(group_id) = self.cel_link_group(id, frame) else {
+            return false;
+        };
+        let Some(pixels) = self.layers[index].cels.get(&frame).cloned() else {
+            return false;
+        };
+        self.push_structure("解除引用赛璐璐");
+        let fresh = Arc::new(pixels.as_ref().clone());
+        let layer = &mut self.layers[index];
+        layer.cels.insert(frame, fresh);
+        layer.cel_buffer_ids.remove(&frame);
+        // If only one frame remains in `group_id`, clean up its orphan group marker.
+        let remaining: Vec<u32> = layer
+            .cel_buffer_ids
+            .iter()
+            .filter_map(|(&f, &gid)| if gid == group_id { Some(f) } else { None })
+            .collect();
+        if remaining.len() == 1 {
+            layer.cel_buffer_ids.remove(&remaining[0]);
+        }
+        self.load_frame_display();
+        true
+    }
+
+    /// Returns the shared cel link group id if `frame` on layer `id` is linked with at least one other frame.
+    pub fn cel_link_group(&self, id: &str, frame: u32) -> Option<u64> {
+        let layer = self.layers.iter().find(|layer| layer.id == id)?;
+        let gid = *layer.cel_buffer_ids.get(&frame)?;
+        if gid == 0 {
+            return None;
+        }
+        let count = layer.cel_buffer_ids.values().filter(|&&v| v == gid).count();
+        if count >= 2 { Some(gid) } else { None }
+    }
+
+    /// Counts distinct pixel buffer allocations across all animated layers (for memory soft-limit hints).
+    pub fn unique_cel_buffer_count(&self) -> usize {
+        let mut ptrs = std::collections::HashSet::new();
+        for layer in &self.layers {
+            if !layer.animated {
+                continue;
+            }
+            for buf in layer.cels.values() {
+                ptrs.insert(Arc::as_ptr(buf) as usize);
+            }
+        }
+        ptrs.len()
+    }
+
+    /// Flattens one frame without changing the current frame. Used for thumbnails and canvas preview.
     pub fn composite_frame(&self, frame: u32) -> Vec<u8> {
         let mut bytes = Vec::with_capacity((self.width * self.height * 4) as usize);
         for _ in 0..self.width * self.height {
             bytes.extend_from_slice(&self.paper);
         }
-        self.blend_frame(&mut bytes, frame);
+        self.blend_frame(&mut bytes, frame, false);
         bytes
     }
 
-    /// Flattens one frame onto a fully transparent canvas, skipping the bottom static background layer.
+    /// Flattens one frame for export, skipping any `exclude_from_export` guide layers.
+    pub fn composite_frame_for_export(&self, frame: u32, transparent: bool) -> Vec<u8> {
+        if transparent {
+            return self.composite_frame_transparent(frame);
+        }
+        let mut bytes = Vec::with_capacity((self.width * self.height * 4) as usize);
+        for _ in 0..self.width * self.height {
+            bytes.extend_from_slice(&self.paper);
+        }
+        self.blend_frame(&mut bytes, frame, true);
+        bytes
+    }
+
+    /// Flattens one frame onto a fully transparent canvas, skipping guide layers and the bottom static background layer.
     pub fn composite_frame_transparent(&self, frame: u32) -> Vec<u8> {
         let mut bytes = vec![0u8; (self.width * self.height * 4) as usize];
         let current = self.animation.as_ref().map(|anim| anim.current);
@@ -724,7 +861,7 @@ impl Document {
             if skip_bottom_bg && index == 0 {
                 continue;
             }
-            if layer.kind != LayerKind::Paint || !layer.visible || layer.opacity <= 0.0 {
+            if layer.kind != LayerKind::Paint || !layer.visible || layer.opacity <= 0.0 || layer.exclude_from_export {
                 continue;
             }
             let pixels = display_pixels(layer, frame, current);
@@ -811,7 +948,7 @@ impl Document {
         (frame, owned_before, before)
     }
 
-    /// Copies the painted buffer into the current cel after an edit.
+    /// Copies the painted buffer into the current cel (and any linked sibling cels) after an edit.
     pub(crate) fn store_current_cel(&mut self, index: usize) {
         let Some(current) = self.animation.as_ref().map(|anim| anim.current) else {
             return;
@@ -820,11 +957,24 @@ impl Document {
             return;
         };
         if layer.animated && layer.owns_current {
-            layer.cels.insert(current, Arc::clone(&layer.pixels));
+            let shared = Arc::clone(&layer.pixels);
+            layer.cels.insert(current, Arc::clone(&shared));
+            if let Some(&gid) = layer.cel_buffer_ids.get(&current) {
+                if gid != 0 {
+                    let linked_frames: Vec<u32> = layer
+                        .cel_buffer_ids
+                        .iter()
+                        .filter_map(|(&f, &id)| if id == gid && f != current { Some(f) } else { None })
+                        .collect();
+                    for other in linked_frames {
+                        layer.cels.insert(other, Arc::clone(&shared));
+                    }
+                }
+            }
         }
     }
 
-    /// Restores cel ownership after a pixel undo or redo.
+    /// Restores cel ownership after a pixel undo or redo (propagating linked sibling buffers).
     pub(crate) fn restore_cel_ownership(&mut self, index: usize, frame: u32, owned: bool) {
         if self.animation.is_none() {
             return;
@@ -837,14 +987,26 @@ impl Document {
             return;
         }
         if owned {
+            let shared = Arc::clone(&layer.pixels);
             if frame == current {
                 layer.owns_current = true;
-                layer.cels.insert(frame, Arc::clone(&layer.pixels));
-            } else {
-                layer.cels.insert(frame, Arc::clone(&layer.pixels));
+            }
+            layer.cels.insert(frame, Arc::clone(&shared));
+            if let Some(&gid) = layer.cel_buffer_ids.get(&frame) {
+                if gid != 0 {
+                    let linked_frames: Vec<u32> = layer
+                        .cel_buffer_ids
+                        .iter()
+                        .filter_map(|(&f, &id)| if id == gid && f != frame { Some(f) } else { None })
+                        .collect();
+                    for other in linked_frames {
+                        layer.cels.insert(other, Arc::clone(&shared));
+                    }
+                }
             }
         } else {
             layer.cels.remove(&frame);
+            layer.cel_buffer_ids.remove(&frame);
             if frame == current {
                 layer.owns_current = false;
             }
@@ -878,6 +1040,10 @@ impl Document {
                     shown = Some(Arc::clone(&pixels));
                 }
                 layer.cels.insert(shift_for_insert(frame, at), pixels);
+            }
+            let old_ids = std::mem::take(&mut layer.cel_buffer_ids);
+            for (frame, buf_id) in old_ids {
+                layer.cel_buffer_ids.insert(shift_for_insert(frame, at), buf_id);
             }
             if copy {
                 let frames: Vec<u32> = layer.cels.keys().copied().collect();
@@ -1015,10 +1181,10 @@ impl Document {
         bytes
     }
 
-    fn blend_frame(&self, dest: &mut [u8], frame: u32) {
+    fn blend_frame(&self, dest: &mut [u8], frame: u32, for_export: bool) {
         let current = self.animation.as_ref().map(|anim| anim.current);
         for layer in &self.layers {
-            if layer.kind != LayerKind::Paint || !layer.visible || layer.opacity <= 0.0 {
+            if layer.kind != LayerKind::Paint || !layer.visible || layer.opacity <= 0.0 || (for_export && layer.exclude_from_export) {
                 continue;
             }
             let pixels = display_pixels(layer, frame, current);
@@ -1212,7 +1378,7 @@ mod tests {
         doc.store_current_cel(1);
         assert!(doc.add_blank_frame());
         let blob = doc.export_state();
-        assert_eq!(blob[4], 11);
+        assert_eq!(blob[4], 12);
         let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         other.import_state(&blob).unwrap();
         assert!(other.is_animation());
@@ -1507,6 +1673,58 @@ mod tests {
         let painted = ((1 * 4 + 1) * 4) as usize;
         assert_eq!(&rgba[painted..painted + 4], &[200, 10, 20, 255]);
         assert_eq!(&rgba[0..4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn linked_cels_sync_edits_dedup_on_disk_and_guide_layer_skips_export() {
+        let mut doc = Document::new_animation(8, 8, [255, 255, 255]).unwrap();
+        let paint_id = doc.active_id().to_string();
+        doc.poke(&paint_id, 1, 1, [220, 40, 40, 255]);
+        doc.store_current_cel(1);
+        for _ in 0..7 {
+            assert!(doc.add_blank_frame());
+        }
+        // Link frames 2, 4, 6 to frame 0.
+        assert!(doc.link_cel(&paint_id, 0, 2));
+        assert!(doc.link_cel(&paint_id, 0, 4));
+        assert!(doc.link_cel(&paint_id, 0, 6));
+        assert!(doc.cel_link_group(&paint_id, 0).is_some());
+        assert_eq!(doc.cel_link_group(&paint_id, 0), doc.cel_link_group(&paint_id, 4));
+
+        // Editing frame 0 updates linked frame 4 immediately.
+        assert!(doc.set_frame(0));
+        doc.poke(&paint_id, 2, 2, [10, 200, 30, 255]);
+        doc.store_current_cel(1);
+        assert!(doc.set_frame(4));
+        assert_eq!(doc.layer_pixel(&paint_id, 2, 2).unwrap(), [10, 200, 30, 255]);
+
+        // Unlinking frame 4 isolates future edits.
+        assert!(doc.unlink_cel(&paint_id, 4));
+        assert!(doc.cel_link_group(&paint_id, 4).is_none());
+        doc.poke(&paint_id, 3, 3, [0, 0, 250, 255]);
+        doc.store_current_cel(1);
+        assert!(doc.set_frame(0));
+        assert_eq!(doc.layer_pixel(&paint_id, 3, 3).unwrap(), [0, 0, 0, 0]);
+
+        // Add a guide layer excluded from export.
+        let guide_id = doc.add_layer("参考线稿");
+        doc.poke(&guide_id, 5, 5, [5, 6, 7, 255]);
+        doc.store_current_cel(2);
+        assert!(doc.set_exclude_from_export(&guide_id, true));
+
+        // Canvas display includes guide layer; export skips it.
+        let px_idx = ((5 * 8 + 5) * 4) as usize;
+        let display = doc.composite_frame(0);
+        assert_eq!(&display[px_idx..px_idx + 4], &[5, 6, 7, 255]);
+        let exported = doc.composite_frame_for_export(0, false);
+        assert_eq!(&exported[px_idx..px_idx + 4], &[255, 255, 255, 255]);
+
+        // Persist and reload HCPD v12: linked group & exclude_from_export survive.
+        let blob = doc.export_state();
+        let mut loaded = Document::new(8, 8, [0, 0, 0, 255]).unwrap();
+        loaded.import_state(&blob).unwrap();
+        assert_eq!(loaded.cel_link_group(&paint_id, 0), loaded.cel_link_group(&paint_id, 2));
+        assert!(loaded.layers().iter().find(|l| l.id == guide_id).unwrap().exclude_from_export);
     }
 
     /// HCPD v7 animation snapshot: 4×4, two frames, written before the v8 header fields.

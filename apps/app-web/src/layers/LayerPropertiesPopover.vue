@@ -47,6 +47,7 @@ type GridActionId =
   | "alphaLock"
   | "clipping"
   | "reference"
+  | "excludeFromExport"
   | "up"
   | "down"
   | "visible"
@@ -164,6 +165,13 @@ const gridActions = computed(() => {
     { id: "alphaLock" as GridActionId, icon: "alpha_lock", label: "锁定透明", disabled: !props.ops?.toggleAlphaLock, active: v.alphaLock },
     { id: "clipping" as GridActionId, icon: "clipping_mask", label: "剪贴蒙版", disabled: !props.ops?.toggleClipping, active: v.clipping },
     { id: "reference" as GridActionId, icon: "reference_layer", label: "参考图层", disabled: !props.ops?.toggleReference, active: v.reference },
+    {
+      id: "excludeFromExport" as GridActionId,
+      icon: "visibility_off",
+      label: v.excludeFromExport ? "不参与导出" : "参考层(不导出)",
+      disabled: !props.ops?.toggleExcludeFromExport,
+      active: v.excludeFromExport,
+    },
   ];
 });
 
@@ -222,6 +230,9 @@ function onGridAction(id: GridActionId): void {
       break;
     case "reference":
       props.ops.toggleReference?.(layerId);
+      break;
+    case "excludeFromExport":
+      props.ops.toggleExcludeFromExport?.(layerId);
       break;
     case "up":
       props.ops.action("up");

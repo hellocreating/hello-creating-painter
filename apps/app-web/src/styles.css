@@ -7958,6 +7958,42 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   pointer-events: none;
 }
 
+/* ── Linked Cel badges & soft unique-cel warning ── */
+.anim-cell {
+  position: relative;
+}
+
+.anim-cell.is-linked {
+  border-color: color-mix(in srgb, var(--ui-accent) 65%, var(--ui-line));
+}
+
+.anim-link-badge,
+.anim-thumb-link-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  padding: 0 3px;
+  border-radius: var(--ui-radius-sm, 4px);
+  background: color-mix(in srgb, var(--ui-accent) 82%, transparent);
+  color: var(--ui-paper, #fff);
+  font-size: 10px;
+  line-height: 13px;
+  pointer-events: none;
+}
+
+.anim-thumb {
+  position: relative;
+}
+
+.anim-cel-limit-warn {
+  padding: 2px 6px;
+  border-radius: var(--ui-radius-sm, 6px);
+  background: color-mix(in srgb, var(--ui-warn, #e5a93c) 22%, var(--ui-panel-2));
+  border: 1px solid color-mix(in srgb, var(--ui-warn, #e5a93c) 55%, transparent);
+  color: var(--ui-warn, #e5a93c);
+  font-size: 11px;
+}
+
 .anim-scrub-track {
   position: relative;
   width: 100%;

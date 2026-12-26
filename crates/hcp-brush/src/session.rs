@@ -1992,12 +1992,12 @@ impl Session {
         self.document.preview_bytes()
     }
 
-    /// Current-frame composite without onion skin. PNG and JPG export use this.
+    /// Current-frame composite without onion skin or `exclude_from_export` guide layers.
     pub fn export_composite(&self) -> Vec<u8> {
-        self.document.composite().bytes
+        self.document.composite_for_export().bytes
     }
 
-    /// One animation frame without onion skin. Empty when the frame is out of range.
+    /// One animation frame without onion skin or `exclude_from_export` guide layers.
     pub fn export_frame_at(&self, frame: u32) -> Vec<u8> {
         if self.document.is_animation() {
             let Some(anim) = self.document.animation_state() else {
@@ -2006,7 +2006,7 @@ impl Session {
             if frame >= anim.frame_count {
                 return Vec::new();
             }
-            return self.document.composite_frame(frame);
+            return self.document.composite_frame_for_export(frame, false);
         }
         if frame == 0 {
             self.export_composite()
@@ -2015,7 +2015,7 @@ impl Session {
         }
     }
 
-    /// One animation frame composited onto a transparent background (bottom static background layer skipped).
+    /// One animation frame composited onto a transparent background (guide layers & bottom static bg skipped).
     pub fn export_frame_at_transparent(&self, frame: u32) -> Vec<u8> {
         if self.document.is_animation() {
             let Some(anim) = self.document.animation_state() else {
@@ -2024,10 +2024,10 @@ impl Session {
             if frame >= anim.frame_count {
                 return Vec::new();
             }
-            return self.document.composite_frame_transparent(frame);
+            return self.document.composite_frame_for_export(frame, true);
         }
         if frame == 0 {
-            self.document.composite_frame_transparent(0)
+            self.document.composite_frame_for_export(0, true)
         } else {
             Vec::new()
         }
@@ -2140,6 +2140,15 @@ impl Session {
                 let tag_id = command.get("tagId").and_then(Value::as_str).map(str::to_string);
                 self.document.set_play_range(start, end, tag_id)
             }
+            "linkCel" => self.document.link_cel(
+                command.get("id").and_then(Value::as_str).unwrap_or(""),
+                command.get("srcFrame").and_then(Value::as_u64).unwrap_or(0) as u32,
+                command.get("dstFrame").and_then(Value::as_u64).unwrap_or(0) as u32,
+            ),
+            "unlinkCel" => self.document.unlink_cel(
+                command.get("id").and_then(Value::as_str).unwrap_or(""),
+                command.get("frame").and_then(Value::as_u64).unwrap_or(0) as u32,
+            ),
             _ => return fail("bad_command"),
         };
         if !ok && op != "query" {
@@ -2167,6 +2176,10 @@ impl Session {
                     .iter()
                     .map(|frame| self.document.cel_hold_end(&layer.id, *frame).unwrap_or(*frame))
                     .collect();
+                let linked: Vec<u64> = cels
+                    .iter()
+                    .map(|frame| self.document.cel_link_group(&layer.id, *frame).unwrap_or(0))
+                    .collect();
                 json!({
                     "id": layer.id,
                     "name": layer.name,
@@ -2174,6 +2187,7 @@ impl Session {
                     "cels": cels,
                     "painted": painted,
                     "holds": holds,
+                    "linked": linked,
                 })
             })
             .collect();
@@ -2236,6 +2250,8 @@ impl Session {
             "markers": markers_json,
             "tags": tags_json,
             "activeTagId": anim.active_tag_id,
+            "uniqueCelCount": self.document.unique_cel_buffer_count(),
+            "uniqueCelSoftLimit": 360,
             "layers": layers,
         })
         .to_string()
@@ -2293,6 +2309,9 @@ impl Session {
             "reference" => self
                 .document
                 .set_reference(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "excludeFromExport" => self
+                .document
+                .set_exclude_from_export(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
             "tagColor" => self
                 .document
                 .set_tag_color(id, command.get("value").and_then(Value::as_u64).unwrap_or(0) as u8),
@@ -2741,6 +2760,7 @@ fn layer_json(layers: Vec<LayerView>) -> Value {
                     "clipping": layer.clipping,
                     "reference": layer.reference,
                     "tagColor": layer.tag_color,
+                    "excludeFromExport": layer.exclude_from_export,
                     "animated": layer.animated
                 })
             })

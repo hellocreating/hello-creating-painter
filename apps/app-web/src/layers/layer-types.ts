@@ -52,6 +52,8 @@ export type LayerView = {
   reference: boolean;
   /** Organizational color tag (`0` = none, `1..=7` = red..purple). */
   tagColor: LayerTagColor;
+  /** Whether this layer is visible on canvas but skipped during all exports. */
+  excludeFromExport: boolean;
 };
 
 /** Strip-level commands; the properties popover reuses the same union. */
@@ -76,6 +78,7 @@ export type LayerOps = {
   toggleAlphaLock?(id: string): void;
   toggleClipping?(id: string): void;
   toggleReference?(id: string): void;
+  toggleExcludeFromExport?(id: string): void;
   setTagColor?(id: string, tag: LayerTagColor): void;
   /** New layer name from the in-place rename field (never called when cancelled). */
   rename(id: string, name: string): void;

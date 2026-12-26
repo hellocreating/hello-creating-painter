@@ -192,6 +192,8 @@ export interface LayerInfo {
   reference?: boolean;
   /** Organizational color tag (`0` = none, `1..=7` = red..purple). */
   tagColor?: LayerTagColor;
+  /** Whether this layer is a guide layer visible on canvas but omitted during export. */
+  excludeFromExport?: boolean;
 }
 
 /**

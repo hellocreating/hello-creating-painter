@@ -11,8 +11,10 @@
 
 /// Default playback rate for a new animation document.
 pub const DEFAULT_FPS: u32 = 12;
-/// Upper bound so one document cannot grow without limit in phase 1.
-pub const MAX_FRAMES: u32 = 240;
+/// Upper frame count bound (12fps = 2.5 min, 24fps = 75s) for lightweight tegaki projects.
+pub const MAX_FRAMES: u32 = 1800;
+/// Soft warning threshold on unique cel pixel buffers across one document.
+pub const UNIQUE_CEL_SOFT_LIMIT: usize = 360;
 /// Default onion-skin reach on each side of the current frame.
 pub const DEFAULT_ONION: u8 = 1;
 /// Soft size warning threshold (20 MB) for an embedded reference audio file.

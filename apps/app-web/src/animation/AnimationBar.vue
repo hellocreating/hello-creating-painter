@@ -18,6 +18,7 @@ import {
   animationThumbUrl,
   animationWaveformPeaks,
   animationWaveformVersion,
+  linkAnimationCel,
   onAnimationChange,
   previewAudioScrub,
   runAnimation,
@@ -25,6 +26,7 @@ import {
   tapBeatMarker,
   toggleAnimationPlayback,
   toggleTagLoop,
+  unlinkAnimationCel,
   type AnimationSnapshot,
 } from "./animation-state";
 import { audioMsForFrame, WAVEFORM_BUCKET_MS } from "./audio-clock";
@@ -351,6 +353,36 @@ function markCurrentFrame(): void {
   menu.value = false;
   void tapBeatMarker();
 }
+
+/** True when `frame` on the active animated layer belongs to a Linked Cel group. */
+function isFrameLinked(frame: number): boolean {
+  const layer = activeAnimLayer.value;
+  if (!layer?.linked) return false;
+  const idx = layer.cels.indexOf(frame);
+  return idx >= 0 && (layer.linked[idx] ?? 0) > 0;
+}
+
+/** Inserts a frame after current and links the active layer cel to current. */
+async function linkCopyCurrentFrame(): Promise<void> {
+  const s = snap.value;
+  if (!s?.animation) return;
+  menu.value = false;
+  const srcFrame = s.current;
+  const layerId = s.active;
+  await runAnimation({ op: "blank" });
+  const after = animationSnapshot();
+  if (after?.animation && after.current !== srcFrame) {
+    await linkAnimationCel(layerId, srcFrame, after.current);
+  }
+}
+
+/** Unlinks the active layer's current frame from its Linked Cel group. */
+function unlinkCurrentFrame(): void {
+  const s = snap.value;
+  if (!s?.animation) return;
+  menu.value = false;
+  void unlinkAnimationCel(s.active, s.current);
+}
 </script>
 
 <template>
@@ -412,6 +444,7 @@ function markCurrentFrame(): void {
         >
           <img v-if="thumb" :src="thumb" alt="" />
           <span v-else>{{ frame + 1 }}</span>
+          <span v-if="isFrameLinked(frame)" class="anim-thumb-link-badge" title="引用赛璐璐">∞</span>
         </button>
       </div>
     </div>
@@ -435,6 +468,8 @@ function markCurrentFrame(): void {
           {{ snap?.activeTagId === currentFrameTag.id ? "取消段落循环" : "仅播放当前段落" }}
         </button>
         <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+        <button type="button" role="menuitem" @click="void linkCopyCurrentFrame()">引用复制</button>
+        <button v-if="isFrameLinked(snap?.current ?? 0)" type="button" role="menuitem" @click="unlinkCurrentFrame">解除引用</button>
         <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
         <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
       </div>

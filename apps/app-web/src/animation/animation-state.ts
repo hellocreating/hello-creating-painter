@@ -40,6 +40,8 @@ export type AnimationLayerRow = {
   cels: number[];
   painted: boolean[];
   holds: number[];
+  /** Per-cel link group id (`0` = independent cel, `> 0` = shared Linked Cel group). */
+  linked?: number[];
 };
 
 export type AnimationSnapshot = {
@@ -64,6 +66,8 @@ export type AnimationSnapshot = {
   markers: TimelineMarker[];
   tags: FrameTag[];
   activeTagId: string | null;
+  uniqueCelCount?: number;
+  uniqueCelSoftLimit?: number;
   layers: AnimationLayerRow[];
 };
 
@@ -300,6 +304,16 @@ export async function toggleTagLoop(tagId: string): Promise<void> {
   const tag = s.tags.find((t) => t.id === tagId);
   if (!tag) return;
   await setAnimationPlayRange(tag.startFrame, tag.endFrame, tag.id);
+}
+
+/** Links `dstFrame` on `layerId` to share the pixel buffer of `srcFrame` (undoable). */
+export async function linkAnimationCel(layerId: string, srcFrame: number, dstFrame: number): Promise<void> {
+  await runAnimation({ op: "linkCel", id: layerId, srcFrame, dstFrame });
+}
+
+/** Deep-copies `frame` on `layerId` so it is no longer linked to sibling frames (undoable). */
+export async function unlinkAnimationCel(layerId: string, frame: number): Promise<void> {
+  await runAnimation({ op: "unlinkCel", id: layerId, frame });
 }
 
 /** Imports a local audio file as the single reference track and decodes its waveform peaks. */

@@ -167,6 +167,7 @@ type LayerRow = {
   clipping?: boolean;
   reference?: boolean;
   tagColor?: number;
+  excludeFromExport?: boolean;
 };
 
 /** Layer filter preview payload forwarded to `Session::layer`. */
@@ -1159,6 +1160,7 @@ class CoreBrushEngine implements WebBrushEngine {
       clipping: Boolean(layer.clipping),
       reference: Boolean(layer.reference),
       tagColor: clampTagColor(layer.tagColor),
+      excludeFromExport: Boolean(layer.excludeFromExport),
     }));
   }
 
@@ -1229,6 +1231,11 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Sets the organizational color tag (0..7) for a layer or group. */
   setLayerTagColor(id: string, tagColor: LayerTagColor): void {
     this.command({ op: "tagColor", id, value: tagColor });
+  }
+
+  /** Marks or clears a layer as a guide layer omitted from PNG/JPG/GIF/MP4/PNG-ZIP exports. */
+  setLayerExcludeFromExport(id: string, enabled: boolean): void {
+    this.command({ op: "excludeFromExport", id, value: enabled });
   }
 
   /** Duplicates a paint layer directly above it. */
