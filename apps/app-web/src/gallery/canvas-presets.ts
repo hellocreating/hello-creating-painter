@@ -60,6 +60,15 @@ export const CANVAS_SIZE_CATEGORIES: CanvasSizeCategory[] = [
     ],
   },
   {
+    id: "video",
+    label: "视频 / 手书",
+    presets: [
+      { id: "video-1080p", label: "16:9 1080p", detail: pxDetail(1920, 1080), width: 1920, height: 1080 },
+      { id: "video-720p", label: "16:9 轻量", detail: pxDetail(1280, 720), width: 1280, height: 720 },
+      { id: "video-vertical", label: "9:16 竖屏", detail: pxDetail(1080, 1920), width: 1080, height: 1920 },
+    ],
+  },
+  {
     id: "paper",
     label: "纸张",
     presets: [

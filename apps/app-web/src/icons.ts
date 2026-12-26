@@ -323,6 +323,8 @@ const SVG_ICON_MISSING = lucideSvgHtml(`<circle cx="12" cy="12" r="8"/>`);
 
 const MATERIAL_SVG: Record<string, string> = {
   crop_free: SVG_SELECT_RECT,
+  grid_on:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>',
   gesture: SVG_LASSO,
   wand_stars: SVG_WAND,
   format_color_fill: SVG_PAINT_BUCKET,

@@ -7994,6 +7994,38 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
   font-size: 11px;
 }
 
+/* ── View-only broadcast safe area & rule-of-thirds overlay ── */
+.view-guides-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.view-guides-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.view-guide-safe-action {
+  fill: none;
+  stroke: var(--ui-accent);
+  opacity: 0.65;
+}
+
+.view-guide-safe-title {
+  fill: none;
+  stroke: var(--ui-warn, #e5a93c);
+  opacity: 0.65;
+}
+
+.view-guide-thirds line {
+  stroke: var(--ui-ink);
+  opacity: 0.28;
+}
+
 .anim-scrub-track {
   position: relative;
   width: 100%;

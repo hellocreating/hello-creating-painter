@@ -194,14 +194,26 @@ function markerAtFrame(frame: number): TimelineMarker | undefined {
   return snap.value?.markers.find((m) => m.frame === frame);
 }
 
-/** Handles `M` shortcut: taps a live beat marker during playback, or opens the marker editor when paused. */
+/** Handles `M` beat-tap and `Alt+2` / `Alt+3` quick Hold=2/Hold=3 shortcuts. */
 function onTimelineKeyDown(event: KeyboardEvent): void {
   if (!snap.value?.animation) return;
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target as HTMLElement | null;
   if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
     return;
   }
+  if (event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (event.key === "2") {
+      event.preventDefault();
+      applyQuickHold(2);
+      return;
+    }
+    if (event.key === "3") {
+      event.preventDefault();
+      applyQuickHold(3);
+      return;
+    }
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === "m" || event.key === "M") {
     event.preventDefault();
     if (playing.value) {
@@ -210,6 +222,15 @@ function onTimelineKeyDown(event: KeyboardEvent): void {
       void editMarkerAt(snap.value.current);
     }
   }
+}
+
+/** Applies a quick hold duration (e.g. Hold=2 for on-twos, Hold=3 for on-threes) to the active cel. */
+function applyQuickHold(framesHold: number): void {
+  const layer = snap.value?.layers.find((row) => row.id === snap.value?.active);
+  if (!layer?.animated) return;
+  const cel = [...layer.cels].reverse().find((frame) => frame <= (snap.value?.current ?? 0));
+  if (cel == null) return;
+  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: framesHold });
 }
 
 /** Opens a compact dialog to create, edit, or delete the marker on `frame`. */
@@ -555,6 +576,8 @@ const activeAnimated = computed(() => {
           <button v-if="activeCelLinked" type="button" role="menuitem" @click="menu = false; onUnlinkCurrentCel()">解除引用</button>
           <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
           <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
+          <button type="button" role="menuitem" title="快捷一拍二 (Alt+2)" @click="menu = false; applyQuickHold(2)">一拍二</button>
+          <button type="button" role="menuitem" title="快捷一拍三 (Alt+3)" @click="menu = false; applyQuickHold(3)">一拍三</button>
           <button type="button" role="menuitem" @click="menu = false; void onHold()">停留</button>
           <button type="button" role="menuitem" @click="menu = false; void onStatic()">{{ activeAnimated ? "静态层" : "动画层" }}</button>
         </div>

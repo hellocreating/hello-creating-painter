@@ -60,6 +60,7 @@ import {
 import { audioAssetPath } from "./animation/audio-clock";
 import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-shape-edit";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
+import { createSafeAreaOverlay, type SafeAreaOverlayHandle } from "./canvas/safe-area-overlay";
 import { createSymmetryOverlay, type SymmetryOverlayHandle } from "./canvas/symmetry-overlay";
 import {
   engineSymmetry,
@@ -320,6 +321,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const brushCursor = createBrushCursor(stage);
   /** Marching ants + invert/clear chrome. Declared before the viewport so onChange can reach it. */
   let selectionOverlay: SelectionOverlayHandle | null = null;
+  /** View-only safe-area (90%/80%) and rule-of-thirds guides. */
+  let safeAreaOverlay: SafeAreaOverlayHandle | null = null;
   /** Dashed axis and edit handles. Declared before the viewport so scale changes can redraw them. */
   let symmetryOverlay: SymmetryOverlayHandle | null = null;
   let stopSymmetryListen: (() => void) | null = null;
@@ -340,6 +343,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       }
       brushCursor.setScale(state.scale);
       selectionOverlay?.followView();
+      safeAreaOverlay?.sync();
       symmetryOverlay?.sync();
     },
   });
@@ -1129,6 +1133,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         }
         noteEdit();
         selectionOverlay?.sync();
+    safeAreaOverlay?.sync();
         renderLayers({ thumbs: false });
       });
     },
@@ -2009,6 +2014,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     layerPixelsDirty = true;
     renderLayers({ thumbs: false });
     selectionOverlay?.sync();
+    safeAreaOverlay?.sync();
   }
 
   /** Undo one step (coalesced with same-frame repeats). */
@@ -2279,6 +2285,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         void refreshAnimation();
         syncHistoryButtons();
         selectionOverlay?.sync();
+    safeAreaOverlay?.sync();
       });
     },
     hideCursor: () => brushCursor.setVisible(false),
@@ -2322,6 +2329,36 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     surface,
     getSize: () => ({ width: canvas.width, height: canvas.height }),
     getScale: () => viewport.state().scale,
+  });
+  safeAreaOverlay = createSafeAreaOverlay({
+    surface,
+    getSize: () => ({ width: canvas.width, height: canvas.height }),
+    getScale: () => viewport.state().scale,
+  });
+  const safeAreaBtn = root.querySelector<HTMLButtonElement>("#safeAreaBtn");
+  const thirdsGridBtn = root.querySelector<HTMLButtonElement>("#thirdsGridBtn");
+  const syncViewGuidesButtons = (): void => {
+    const st = safeAreaOverlay?.state();
+    if (!st) return;
+    if (safeAreaBtn) {
+      safeAreaBtn.setAttribute("aria-pressed", String(st.safeArea));
+      safeAreaBtn.classList.toggle("is-active", st.safeArea);
+    }
+    if (thirdsGridBtn) {
+      thirdsGridBtn.setAttribute("aria-pressed", String(st.thirds));
+      thirdsGridBtn.classList.toggle("is-active", st.thirds);
+    }
+  };
+  syncViewGuidesButtons();
+  safeAreaBtn?.addEventListener("click", () => {
+    const next = !(safeAreaOverlay?.state().safeArea ?? false);
+    safeAreaOverlay?.setSafeArea(next);
+    syncViewGuidesButtons();
+  });
+  thirdsGridBtn?.addEventListener("click", () => {
+    const next = !(safeAreaOverlay?.state().thirds ?? false);
+    safeAreaOverlay?.setThirds(next);
+    syncViewGuidesButtons();
   });
   /** Pushes the session axis into the engine and redraws the dashed guides. */
   const pushSymmetry = (): void => {
@@ -2513,6 +2550,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     afterEngine(() => {
       noteEdit();
       selectionOverlay?.sync();
+    safeAreaOverlay?.sync();
       syncHistoryButtons();
     });
   }
@@ -3521,6 +3559,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     tileViewport?.invalidateLayout();
     edgeSliders?.place();
     selectionOverlay?.sync();
+    safeAreaOverlay?.sync();
   };
   const onResize = () => {
     if (resizeRaf) return;
@@ -3580,6 +3619,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     stopSymmetryListen = null;
     symmetryOverlay?.destroy();
     symmetryOverlay = null;
+    safeAreaOverlay?.destroy();
+    safeAreaOverlay = null;
     resetSymmetry();
     unmountDocks();
     window.removeEventListener("keydown", onKey);

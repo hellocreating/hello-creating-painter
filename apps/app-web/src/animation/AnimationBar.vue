@@ -328,6 +328,15 @@ function adjustHold(delta: number): void {
   void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: next });
 }
 
+/** Sets an exact hold duration (e.g. 2 for 一拍二, 3 for 一拍三) on the current cel. */
+function setQuickHold(framesHold: number): void {
+  const layer = activeAnimLayer.value;
+  const s = snap.value;
+  if (!layer || !s) return;
+  const cel = layer.cels[s.current] ?? s.current;
+  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: framesHold });
+}
+
 /** Moves the selected frame one slot earlier or later and leaves the menu open. */
 function moveSelectedFrame(delta: number): void {
   void runAnimation({ op: "move", delta });
@@ -455,6 +464,8 @@ function unlinkCurrentFrame(): void {
           <button type="button" role="menuitem" :disabled="currentHold <= 1" @click="adjustHold(-1)">−</button>
           <span class="anim-frame-hold-val">{{ currentHold }}</span>
           <button type="button" role="menuitem" @click="adjustHold(1)">+</button>
+          <button type="button" role="menuitem" title="一拍二 (Hold=2)" @click="setQuickHold(2)">×2</button>
+          <button type="button" role="menuitem" title="一拍三 (Hold=3)" @click="setQuickHold(3)">×3</button>
         </div>
         <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
         <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
