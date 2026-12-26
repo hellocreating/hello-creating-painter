@@ -16,6 +16,8 @@ export type ExportChoice = {
   /** Animation still export: only the frame currently selected. */
   currentFrameOnly: boolean;
   frame: number;
+  /** MP4 export: mux the attached reference audio track when available. */
+  includeAudio: boolean;
 };
 
 const FORMATS: { id: ExportFormat; label: string; hint: string; animationOnly?: boolean }[] = [
@@ -33,9 +35,10 @@ const FORMATS: { id: ExportFormat; label: string; hint: string; animationOnly?: 
  * Animation PNG and JPG can stay on the selected frame, or export every frame as a zip.
  * Resolves with the choice, or null when the dialog is cancelled.
  */
-export function openExportFormatDialog(animation?: { frame: number }): Promise<ExportChoice | null> {
+export function openExportFormatDialog(animation?: { frame: number; hasAudio?: boolean }): Promise<ExportChoice | null> {
   let format: ExportFormat = "png";
   let currentFrameOnly = Boolean(animation);
+  let includeAudio = Boolean(animation?.hasAudio);
   const body = document.createElement("div");
   body.className = "ui-dialog-field";
 
@@ -62,7 +65,18 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
   frameHint.className = "timelapse-preview";
   frameHint.hidden = true;
 
-  /** Shows the current-frame option only for still image formats on an animation. */
+  const audioRow = document.createElement("label");
+  audioRow.className = "timelapse-radio";
+  const audioInput = document.createElement("input");
+  audioInput.type = "checkbox";
+  audioInput.checked = Boolean(animation?.hasAudio);
+  audioInput.disabled = !animation?.hasAudio;
+  const audioText = document.createElement("span");
+  audioText.textContent = animation?.hasAudio ? "包含参考音频" : "包含参考音频（未导入音频）";
+  audioRow.append(audioInput, audioText);
+  audioRow.hidden = true;
+
+  /** Shows format-specific animation options (still current-frame vs MP4 audio mux). */
   function syncFrameOption(): void {
     const still = format === "png" || format === "jpg";
     frameRow.hidden = !animation || !still;
@@ -70,6 +84,8 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
     const zipAll = Boolean(animation) && still && !frameInput.checked;
     frameHint.hidden = !zipAll;
     frameHint.textContent = zipAll ? "将下载包含全部帧的 zip，不含洋葱皮。" : "";
+    audioRow.hidden = !animation || format !== "mp4";
+    includeAudio = Boolean(animation?.hasAudio) && format === "mp4" && audioInput.checked;
   }
 
   for (const info of FORMATS) {
@@ -95,7 +111,10 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
   frameInput.addEventListener("change", () => {
     syncFrameOption();
   });
-  body.append(row, hint, frameRow, frameHint);
+  audioInput.addEventListener("change", () => {
+    syncFrameOption();
+  });
+  body.append(row, hint, frameRow, frameHint, audioRow);
   syncFrameOption();
 
   const dialog = openDialog({
@@ -110,7 +129,7 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
   });
   return dialog.result.then((value) =>
     value === "export"
-      ? { format, currentFrameOnly, frame: animation?.frame ?? 1 }
+      ? { format, currentFrameOnly, frame: animation?.frame ?? 1, includeAudio }
       : null,
   );
 }

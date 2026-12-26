@@ -20,10 +20,13 @@ export {
   createHcpcanDraft,
   hcpcan,
   initGalleryCore,
+  putHcpcanAudioAssetBytes,
   putHcpcanDocumentBytes,
+  readHcpcanAudioAssetBytes,
   readHcpcanDocumentBytes,
   readHcpcanManifest,
   readHcpcanOpsBytes,
+  removeHcpcanAudioAssetBytes,
 } from "./core";
 export { ALLOW_CROSS_FOLDER_COVER } from "./features";
 export type {

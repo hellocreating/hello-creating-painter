@@ -74,8 +74,23 @@ pub struct LayerView {
     pub animated: bool,
 }
 
+/// Metadata for the single optional reference audio track attached to an animation.
+/// Encoded audio bytes are stored separately in the `.hcpcan` archive under `audio/<asset_id>.<ext>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenceAudioMeta {
+    pub asset_id: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub duration_ms: u64,
+    /// Animation timestamp (in ms) aligned to audio 0ms; negative skips the audio intro.
+    pub offset_ms: i64,
+    /// Playback gain in `0.0..=1.0`.
+    pub volume: f32,
+    pub muted: bool,
+}
+
 /// Saved animation header. Current frame is view state kept here so a session can resume.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AnimationState {
     pub frame_count: u32,
     pub current: u32,
@@ -94,6 +109,8 @@ pub struct AnimationState {
     pub onion_opacity: u8,
     /// When true, the current frame is drawn softer so neighbor ghosts stay visible.
     pub onion_blend: bool,
+    /// Optional single reference audio track for beat-synced animation playback.
+    pub audio: Option<ReferenceAudioMeta>,
 }
 
 /// What the last undo step restored. Tests use this to tell a dab from a structure edit.

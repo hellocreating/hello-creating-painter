@@ -16,6 +16,13 @@ import type { AnimationEngine } from "./animation-state";
 
 export type AnimationExportFormat = "gif" | "mp4" | "png-zip";
 
+export type AnimationExportAudio = {
+  bytes: Uint8Array;
+  fileName: string;
+  offsetMs: number;
+  volume: number;
+};
+
 export type AnimationExportOptions = {
   engine: AnimationEngine;
   frameCount: number;
@@ -25,6 +32,8 @@ export type AnimationExportOptions = {
   format: AnimationExportFormat;
   /** Base filename without extension. */
   baseName: string;
+  /** Optional reference audio track to mux into MP4 (ignored for GIF / PNG ZIP). */
+  audio?: AnimationExportAudio | null;
   onProgress?: (label: string, ratio: number) => void;
 };
 
@@ -137,11 +146,12 @@ async function collectPngFrames(
   return frames;
 }
 
-/** Encodes a PNG frame list into GIF or MP4 via lazily loaded ffmpeg.wasm. */
+/** Encodes a PNG frame list into GIF or MP4 via lazily loaded ffmpeg.wasm (with optional MP4 audio mux). */
 async function encodeWithFfmpeg(
   pngFrames: Uint8Array[],
   fps: number,
   format: "gif" | "mp4",
+  audio?: AnimationExportAudio | null,
   onProgress?: (label: string, ratio: number) => void,
 ): Promise<Blob> {
   const { FFmpeg } = await import("@ffmpeg/ffmpeg");
@@ -164,36 +174,84 @@ async function encodeWithFfmpeg(
     await ffmpeg.writeFile(name, pngFrames[i]!);
   }
 
+  let audioFileName = "";
+  if (format === "mp4" && audio && audio.bytes.length > 0) {
+    const ext = audio.fileName.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1]?.toLowerCase() || "mp3";
+    audioFileName = `ref_audio.${ext}`;
+    await ffmpeg.writeFile(audioFileName, audio.bytes);
+  }
+
   const safeFps = String(Math.max(1, Math.min(60, Math.round(fps || 12))));
   const outName = format === "gif" ? "output.gif" : "output.mp4";
-  const args =
-    format === "gif"
-      ? [
-          "-framerate",
-          safeFps,
-          "-i",
-          "f_%04d.png",
-          "-vf",
-          "split[s0][s1];[s0]palettegen=reserve_transparent=on[p];[s1][p]paletteuse",
-          "-loop",
-          "0",
-          outName,
-        ]
-      : [
-          "-framerate",
-          safeFps,
-          "-i",
-          "f_%04d.png",
-          "-vf",
-          "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-          "-c:v",
-          "libx264",
-          "-pix_fmt",
-          "yuv420p",
-          "-movflags",
-          "+faststart",
-          outName,
-        ];
+  let args: string[];
+  if (format === "gif") {
+    args = [
+      "-framerate",
+      safeFps,
+      "-i",
+      "f_%04d.png",
+      "-vf",
+      "split[s0][s1];[s0]palettegen=reserve_transparent=on[p];[s1][p]paletteuse",
+      "-loop",
+      "0",
+      outName,
+    ];
+  } else if (audioFileName && audio) {
+    const audioInputArgs: string[] = [];
+    if (audio.offsetMs < 0) {
+      // Negative offset skips the audio intro by |offsetMs|.
+      audioInputArgs.push("-ss", (Math.abs(audio.offsetMs) / 1000).toFixed(3));
+    } else if (audio.offsetMs > 0) {
+      // Positive offset delays audio start relative to frame 0.
+      audioInputArgs.push("-itsoffset", (audio.offsetMs / 1000).toFixed(3));
+    }
+    audioInputArgs.push("-i", audioFileName);
+
+    const vol = Math.max(0, Math.min(1, audio.volume ?? 1));
+    const audioFilterArgs = vol < 0.99 ? ["-af", `volume=${vol.toFixed(3)}`] : [];
+    args = [
+      "-framerate",
+      safeFps,
+      "-i",
+      "f_%04d.png",
+      ...audioInputArgs,
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:a:0",
+      "-vf",
+      "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      ...audioFilterArgs,
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-shortest",
+      "-movflags",
+      "+faststart",
+      outName,
+    ];
+  } else {
+    args = [
+      "-framerate",
+      safeFps,
+      "-i",
+      "f_%04d.png",
+      "-vf",
+      "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-movflags",
+      "+faststart",
+      outName,
+    ];
+  }
 
   const code = await ffmpeg.exec(args);
   if (code !== 0) throw new Error(format === "gif" ? "GIF 编码失败" : "MP4 编码失败");
@@ -207,7 +265,7 @@ async function encodeWithFfmpeg(
 
 /** Exports an animation document as GIF, MP4, or a ZIP of numbered PNG frames. */
 export async function exportAnimationFile(options: AnimationExportOptions): Promise<void> {
-  const { engine, frameCount, fps, maxSize, format, baseName, onProgress } = options;
+  const { engine, frameCount, fps, maxSize, format, baseName, audio, onProgress } = options;
   if (frameCount <= 0) throw new Error("没有可导出的动画帧");
 
   const pngFrames = await collectPngFrames(engine, frameCount, maxSize, onProgress);
@@ -227,7 +285,7 @@ export async function exportAnimationFile(options: AnimationExportOptions): Prom
     return;
   }
 
-  const blob = await encodeWithFfmpeg(pngFrames, fps, format, onProgress);
+  const blob = await encodeWithFfmpeg(pngFrames, fps, format, audio, onProgress);
   const ext = format === "gif" ? ".gif" : ".mp4";
   const mime = format === "gif" ? "image/gif" : "video/mp4";
   await saveBlobAs(blob, `${baseName}${ext}`, {

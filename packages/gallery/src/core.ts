@@ -12,10 +12,13 @@ import init, {
   file_hcpcan,
   file_hcpcan_create_draft,
   file_hcpcan_last_sha256,
+  file_hcpcan_put_audio_asset_bytes,
   file_hcpcan_put_document_bytes,
+  file_hcpcan_read_audio_asset_bytes,
   file_hcpcan_read_document_bytes,
   file_hcpcan_read_manifest,
   file_hcpcan_read_ops_bytes,
+  file_hcpcan_remove_audio_asset_bytes,
   file_psd,
   file_psd_last_error,
   file_psd_to_hcpd,
@@ -178,6 +181,24 @@ export function readHcpcanManifest(zip: Uint8Array): string {
 export function readHcpcanOpsBytes(zip: Uint8Array): Uint8Array {
   assertReady();
   return file_hcpcan_read_ops_bytes(zip);
+}
+
+/** Replaces any `audio/*` member in a `.hcpcan` zip with the given reference audio asset. */
+export function putHcpcanAudioAssetBytes(existingZip: Uint8Array, assetPath: string, bytes: Uint8Array): Uint8Array {
+  assertReady();
+  return file_hcpcan_put_audio_asset_bytes(existingZip, assetPath, bytes);
+}
+
+/** Removes all `audio/*` members from a `.hcpcan` zip while keeping other members intact. */
+export function removeHcpcanAudioAssetBytes(existingZip: Uint8Array): Uint8Array {
+  assertReady();
+  return file_hcpcan_remove_audio_asset_bytes(existingZip);
+}
+
+/** Reads an `audio/*` member from a `.hcpcan` zip (empty `assetPath` reads the first entry). */
+export function readHcpcanAudioAssetBytes(zip: Uint8Array, assetPath = ""): Uint8Array {
+  assertReady();
+  return file_hcpcan_read_audio_asset_bytes(zip, assetPath);
 }
 
 /** Encodes or decodes a PSD subset for import/export (not default save). */

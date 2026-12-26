@@ -19,8 +19,11 @@ import {
   base64ToBytes,
   createAbcbruPackage,
   hcpcan,
+  putHcpcanAudioAssetBytes,
   putHcpcanDocumentBytes,
   readAbcbruFile,
+  readHcpcanAudioAssetBytes,
+  removeHcpcanAudioAssetBytes,
 } from "@hcp/gallery";
 import {
   ColorPairState,
@@ -40,17 +43,21 @@ import { feelSettings, watchEngineFeel, type EngineFeelConfig } from "./canvas/f
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import {
   animationSnapshot,
+  animationStoredAudioAsset,
   bindAnimationEngine,
   enableAnimation,
+  onAnimationAudioAssetChange,
   onAnimationChange,
   onAnimationEdit,
   refreshAnimation,
+  restoreReferenceAudioBytes,
   selectAnimationCell,
   stopAnimationPlayback,
   stopAnimationPlaybackFromPointer,
   clearPlaybackPaintSuppress,
   type AnimationEngine,
 } from "./animation/animation-state";
+import { audioAssetPath } from "./animation/audio-clock";
 import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-shape-edit";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
 import { createSymmetryOverlay, type SymmetryOverlayHandle } from "./canvas/symmetry-overlay";
@@ -484,9 +491,43 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
+  let pendingAudioSync: "none" | "set" | "clear" = "none";
+  onAnimationAudioAssetChange((asset) => {
+    pendingAudioSync = asset ? "set" : "clear";
+    packageDirty = true;
+  });
+
+  /** Applies pending reference audio attachment/removal to a packed `.hcpcan` archive. */
+  function syncAudioIntoZip(zip: Uint8Array): Uint8Array {
+    if (pendingAudioSync === "set") {
+      const stored = animationStoredAudioAsset();
+      if (stored && stored.bytes.length > 0) {
+        const updated = putHcpcanAudioAssetBytes(zip, stored.assetPath, stored.bytes);
+        if (updated.length > 0) return updated;
+      }
+    } else if (pendingAudioSync === "clear") {
+      const stripped = removeHcpcanAudioAssetBytes(zip);
+      if (stripped.length > 0) return stripped;
+    }
+    return zip;
+  }
+
   const animationEngine = engine as typeof engine & Partial<AnimationEngine>;
   if (typeof animationEngine.animationCommand === "function" && typeof animationEngine.frameThumbAt === "function") {
     await bindAnimationEngine(animationEngine as AnimationEngine);
+    const openedAnimAudio = animationSnapshot()?.audio;
+    if (openedAnimAudio && openState?.kind === "hcpcan") {
+      const sourceZip =
+        openState.draftZip && openState.draftZip.length > 0 && packageDirty
+          ? openState.draftZip
+          : openState.projectZip;
+      if (sourceZip && sourceZip.length > 0) {
+        const audioBytes = readHcpcanAudioAssetBytes(sourceZip, audioAssetPath(openedAnimAudio));
+        if (audioBytes.length > 0) {
+          void restoreReferenceAudioBytes(openedAnimAudio, audioBytes);
+        }
+      }
+    }
   }
 
   /**
@@ -2609,7 +2650,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       opsBytes: saveCtx.opsBytes,
       hcpdBytes: exported.bytes,
     });
-    return new Blob([packed.zip as BlobPart], { type: "application/octet-stream" });
+    const finalZip = syncAudioIntoZip(packed.zip);
+    return new Blob([finalZip as BlobPart], { type: "application/octet-stream" });
   }
 
   /**
@@ -2788,6 +2830,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         });
       }
 
+      const finalZip = syncAudioIntoZip(packed.zip);
       const thumbBytes = new Uint8Array(await thumbBlob.arrayBuffer());
       const saved = await library.saveDocumentFast({
         docId: documentId,
@@ -2795,12 +2838,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         width: exported.width,
         height: exported.height,
         background: exported.background,
-        zipBytes: packed.zip,
+        zipBytes: finalZip,
         docSha256: packed.docSha256,
         view,
         thumbBytes,
         savedAt,
       });
+      pendingAudioSync = "none";
       docTitle = saved.title;
       const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");
       if (titleEl) titleEl.textContent = docTitle;
@@ -3098,7 +3142,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#exportBtn")?.addEventListener("click", () => {
     setStudioMoreOpen(false);
     const snap = animationSnapshot();
-    void openExportFormatDialog(snap?.animation ? { frame: snap.current + 1 } : undefined)
+    const storedAudio = animationStoredAudioAsset();
+    void openExportFormatDialog(
+      snap?.animation ? { frame: snap.current + 1, hasAudio: Boolean(storedAudio) } : undefined,
+    )
       .then((choice) => {
         if (!choice) return undefined;
         if (choice.format === "gif" || choice.format === "mp4" || choice.format === "png-zip") {
@@ -3110,6 +3157,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           if (!animEngine.animationCommand || !animEngine.frameThumbAt) {
             throw new Error("当前引擎不支持导出动画帧");
           }
+          const audioForExport =
+            choice.format === "mp4" && choice.includeAudio && storedAudio
+              ? {
+                  bytes: storedAudio.bytes,
+                  fileName: storedAudio.meta.fileName,
+                  offsetMs: storedAudio.meta.offsetMs,
+                  volume: storedAudio.meta.volume,
+                }
+              : null;
           return exportAnimationFile({
             engine: animEngine as import("./animation/animation-state").AnimationEngine,
             frameCount: snap.frameCount,
@@ -3117,6 +3173,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
             maxSize: Math.max(canvas.width || 1024, canvas.height || 1024),
             format: choice.format,
             baseName: (options.documentId || "animation").replace(/[^\w\u4e00-\u9fa5-]+/g, "_"),
+            audio: audioForExport,
             onProgress: (label) => notify(label, "info"),
           });
         }
@@ -3487,6 +3544,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   return () => {
     stopAnimationPlayback();
+    onAnimationAudioAssetChange(null);
     void bindAnimationEngine(null);
     paintDodge.end();
     canvasPointer?.destroy();

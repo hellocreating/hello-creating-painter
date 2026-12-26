@@ -15,6 +15,8 @@ pub const DEFAULT_FPS: u32 = 12;
 pub const MAX_FRAMES: u32 = 240;
 /// Default onion-skin reach on each side of the current frame.
 pub const DEFAULT_ONION: u8 = 1;
+/// Soft size warning threshold (20 MB) for an embedded reference audio file.
+pub const AUDIO_SOFT_LIMIT_BYTES: usize = 20 * 1024 * 1024;
 
 /// Clamps a frame rate into the range the timeline accepts.
 pub fn clamp_fps(fps: u32) -> u32 {
@@ -113,6 +115,37 @@ pub fn clamp_range(start: u32, end: u32, frame_count: u32) -> (u32, u32) {
     (start, end)
 }
 
+/// Maps an audio playback timestamp (`audio_ms`) to the clamped timeline frame index.
+///
+/// `offset_ms` is the animation timestamp (in ms) aligned to audio 0ms; a negative
+/// offset skips the audio intro (e.g. `-2000` aligns audio 2000ms to frame 0).
+pub fn frame_for_audio_ms(audio_ms: i64, offset_ms: i64, fps: u32, frame_count: u32) -> u32 {
+    if frame_count == 0 {
+        return 0;
+    }
+    let fps = i64::from(clamp_fps(fps));
+    let anim_ms = audio_ms.saturating_add(offset_ms);
+    if anim_ms <= 0 {
+        return 0;
+    }
+    let frame = anim_ms.saturating_mul(fps) / 1000;
+    let max_frame = i64::from(frame_count - 1);
+    frame.min(max_frame) as u32
+}
+
+/// Maps a timeline `frame` index to the corresponding audio timestamp in milliseconds.
+///
+/// Uses ceiling division so `frame_for_audio_ms(audio_ms_for_frame(f, off, fps), off, fps, n) == f`
+/// holds for every `fps` in `1..=60`.
+pub fn audio_ms_for_frame(frame: u32, offset_ms: i64, fps: u32) -> i64 {
+    let fps = i64::from(clamp_fps(fps));
+    let anim_ms = i64::from(frame)
+        .saturating_mul(1000)
+        .saturating_add(fps - 1)
+        / fps;
+    anim_ms.saturating_sub(offset_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +180,32 @@ mod tests {
         assert_eq!(next_pingpong_frame(0, 0, 2, true), (1, true));
         assert_eq!(next_pingpong_frame(2, 0, 2, true), (1, false));
         assert_eq!(next_pingpong_frame(0, 0, 2, false), (1, true));
+    }
+
+    #[test]
+    fn audio_clock_maps_frames_with_positive_and_negative_offsets() {
+        // Zero offset at 12 fps: 1000ms -> frame 12.
+        assert_eq!(frame_for_audio_ms(0, 0, 12, 60), 0);
+        assert_eq!(frame_for_audio_ms(1000, 0, 12, 60), 12);
+        // Negative offset (-2000ms) skips 2s of audio intro: audio 2000ms -> frame 0.
+        assert_eq!(frame_for_audio_ms(1500, -2000, 24, 120), 0);
+        assert_eq!(frame_for_audio_ms(2000, -2000, 24, 120), 0);
+        assert_eq!(frame_for_audio_ms(3000, -2000, 24, 120), 24);
+        assert_eq!(audio_ms_for_frame(0, -2000, 24), 2000);
+        // Positive offset (+1000ms) delays audio start by 1s: audio 0ms -> frame 24.
+        assert_eq!(frame_for_audio_ms(0, 1000, 24, 120), 24);
+        assert_eq!(audio_ms_for_frame(24, 1000, 24), 0);
+        // Clamping to last frame and empty document.
+        assert_eq!(frame_for_audio_ms(999_999, 0, 24, 10), 9);
+        assert_eq!(frame_for_audio_ms(1000, 0, 24, 0), 0);
+        // Round-trip stability across standard frame rates.
+        for fps in [12, 24, 30, 60] {
+            for offset in [-2500, 0, 1500] {
+                for frame in [0, 1, 5, 11, 24, 59, 120] {
+                    let ms = audio_ms_for_frame(frame, offset, fps);
+                    assert_eq!(frame_for_audio_ms(ms, offset, fps, 240), frame);
+                }
+            }
+        }
     }
 }

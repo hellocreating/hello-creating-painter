@@ -9,19 +9,24 @@ SPDX-License-Identifier: MPL-2.0
  * Desktop animation timeline: layer rows by frame columns.
  * Shown only for dock chrome on an animation document.
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import AnimationSettings from "./AnimationSettings.vue";
 import {
   animationPlaying,
   animationSnapshot,
   animationCelThumbUrl,
+  animationWaveformPeaks,
+  animationWaveformVersion,
   onAnimationChange,
+  previewAudioScrub,
   runAnimation,
   selectAnimationCell,
   setAnimationFrameStripVisible,
   toggleAnimationPlayback,
+  updateReferenceAudio,
   type AnimationSnapshot,
 } from "./animation-state";
+import { audioMsForFrame, WAVEFORM_BUCKET_MS } from "./audio-clock";
 import { openDialog } from "../ui/dialog";
 import { askText } from "../ui/text-dialog";
 
@@ -29,11 +34,21 @@ const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 const playing = ref(animationPlaying());
 const settingsOpen = ref(false);
 const menu = ref(false);
+const waveformExpanded = ref(true);
+const waveformVer = ref(animationWaveformVersion());
+const waveCanvas = ref<HTMLCanvasElement | null>(null);
 const drag = ref<{ id: string; from: number } | null>(null);
 const dropFrame = ref<number | null>(null);
 let dragMoved = false;
 const thumbs = ref<Record<string, string>>({});
 let thumbGen = 0;
+
+/** Width of one frame column (44px) plus grid gap (2px). */
+const FRAME_COL_STRIDE = 46;
+const waveformWidthPx = computed(() => {
+  const count = snap.value?.frameCount ?? 0;
+  return count > 0 ? count * FRAME_COL_STRIDE - 2 : 0;
+});
 
 const frames = computed(() => Array.from({ length: snap.value?.frameCount ?? 0 }, (_, index) => index));
 /** Animated layers only, top layer first. Static layers stay in the right list. */
@@ -45,10 +60,118 @@ onMounted(() => {
   stopListen = onAnimationChange(() => {
     snap.value = animationSnapshot();
     playing.value = animationPlaying();
+    waveformVer.value = animationWaveformVersion();
     if (!playing.value) void reloadThumbs();
+    void nextTick(drawWaveform);
   });
   void reloadThumbs();
+  void nextTick(drawWaveform);
 });
+
+watch(
+  () => [
+    waveformExpanded.value,
+    waveformVer.value,
+    snap.value?.frameCount,
+    snap.value?.fps,
+    snap.value?.current,
+    snap.value?.audio?.offsetMs,
+    snap.value?.audio?.muted,
+  ],
+  () => {
+    void nextTick(drawWaveform);
+  },
+);
+
+/** Draws the reference audio waveform aligned 1:1 with the timeline frame columns. */
+function drawWaveform(): void {
+  const canvas = waveCanvas.value;
+  const s = snap.value;
+  const audio = s?.audio;
+  if (!canvas || !s?.animation || !audio || !waveformExpanded.value) return;
+  const width = waveformWidthPx.value;
+  const height = 28;
+  if (width <= 0) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const peaks = animationWaveformPeaks();
+  const style = getComputedStyle(canvas);
+  const accent = style.getPropertyValue("--ui-accent").trim() || "#4b8bf5";
+  const line = style.getPropertyValue("--ui-line").trim() || "rgba(255,255,255,0.16)";
+  const midY = height / 2;
+
+  // Center baseline.
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, midY);
+  ctx.lineTo(width, midY);
+  ctx.stroke();
+
+  if (peaks && peaks.length > 0) {
+    const fps = Math.max(1, s.fps);
+    const barStep = 2;
+    ctx.fillStyle = audio.muted ? line : accent;
+    ctx.globalAlpha = audio.muted ? 0.45 : 0.72;
+    for (let x = 0; x < width; x += barStep) {
+      const framePos = x / FRAME_COL_STRIDE;
+      const audioMs = audioMsForFrame(framePos, audio.offsetMs, fps);
+      const bucket = Math.floor(audioMs / WAVEFORM_BUCKET_MS);
+      if (bucket < 0 || bucket >= peaks.length) continue;
+      const amp = peaks[bucket] ?? 0;
+      const barH = Math.max(2, amp * (height - 4));
+      ctx.fillRect(x, midY - barH / 2, 1.5, barH);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Current playhead indicator inside the waveform strip.
+  const curX = s.current * FRAME_COL_STRIDE + 22;
+  ctx.fillStyle = accent;
+  ctx.fillRect(curX - 1, 0, 2, height);
+}
+
+/** Jumps to the frame under a pointer click/drag on the waveform strip and plays a short scrub preview. */
+function onWaveformPointerDown(event: PointerEvent): void {
+  const canvas = waveCanvas.value;
+  const s = snap.value;
+  if (!canvas || !s?.animation || s.frameCount <= 0) return;
+  event.preventDefault();
+  const pickFrame = (clientX: number): void => {
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.max(0, clientX - rect.left);
+    const frame = Math.min(s.frameCount - 1, Math.max(0, Math.floor(x / FRAME_COL_STRIDE)));
+    if (frame !== snap.value?.current) {
+      void selectAnimationCell(frame);
+      previewAudioScrub(frame);
+    }
+  };
+  pickFrame(event.clientX);
+  const onMove = (move: PointerEvent): void => pickFrame(move.clientX);
+  const onUp = (): void => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+}
+
+/** Toggles reference audio mute directly from the timeline header. */
+function toggleAudioMute(): void {
+  const audio = snap.value?.audio;
+  if (!audio) return;
+  void updateReferenceAudio({ muted: !audio.muted });
+}
 
 onUnmounted(() => {
   stopListen?.();
@@ -235,6 +358,24 @@ const activeAnimated = computed(() => {
           <span class="anim-frame-readout">{{ (snap?.current ?? 0) + 1 }} / {{ snap?.frameCount ?? 0 }}</span>
         </div>
         <div class="anim-bar-head-end">
+          <button
+            v-if="snap?.audio"
+            type="button"
+            class="anim-bar-action"
+            :aria-pressed="waveformExpanded"
+            @click="waveformExpanded = !waveformExpanded"
+          >
+            {{ waveformExpanded ? "收起波形" : "波形" }}
+          </button>
+          <button
+            v-if="snap?.audio"
+            type="button"
+            class="anim-bar-action"
+            :aria-pressed="snap.audio.muted"
+            @click="toggleAudioMute"
+          >
+            {{ snap.audio.muted ? "已静音" : "声音" }}
+          </button>
           <button type="button" class="anim-bar-action" :aria-expanded="menu" aria-haspopup="menu" @click="toggleFrameMenu">帧</button>
           <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
           <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
@@ -267,6 +408,19 @@ const activeAnimated = computed(() => {
         >
           {{ frame + 1 }}
         </button>
+      </div>
+      <div
+        v-if="snap?.audio && waveformExpanded"
+        class="anim-waveform-row"
+        :style="{ width: `${waveformWidthPx}px` }"
+        aria-label="参考音频波形"
+      >
+        <canvas
+          ref="waveCanvas"
+          class="anim-waveform-canvas"
+          :style="{ width: `${waveformWidthPx}px`, height: '28px' }"
+          @pointerdown="onWaveformPointerDown"
+        />
       </div>
       <div
         v-for="layer in rows"

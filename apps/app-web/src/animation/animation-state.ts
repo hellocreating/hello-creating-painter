@@ -7,6 +7,17 @@
  * Frame pixels stay in the Rust document. Playback and the onion toggle live here.
  */
 
+import {
+  AUDIO_SOFT_LIMIT_BYTES,
+  audioAssetPath,
+  frameForAudioMs,
+  referenceAudioClock,
+  type ReferenceAudioMeta,
+  type StoredAudioAsset,
+} from "./audio-clock";
+
+export type { ReferenceAudioMeta, StoredAudioAsset };
+
 export type AnimationLayerRow = {
   id: string;
   name: string;
@@ -32,6 +43,7 @@ export type AnimationSnapshot = {
   onionNext: number[];
   onionOn: boolean;
   active: string;
+  audio?: ReferenceAudioMeta | null;
   layers: AnimationLayerRow[];
 };
 
@@ -46,12 +58,19 @@ export type AnimationEngine = {
 };
 
 type Listener = () => void;
+type AudioAssetListener = (asset: StoredAudioAsset | null) => void;
 
 const listeners = new Set<Listener>();
 let editListener: Listener | null = null;
+let audioAssetListener: AudioAssetListener | null = null;
 let engine: AnimationEngine | null = null;
 let snapshot: AnimationSnapshot | null = null;
 let playing = false;
+let audioClockActive = false;
+let lastRequestedFrame = -1;
+let frameSwitchPending = false;
+/** Increments whenever decoded waveform peaks change so canvases redraw. */
+let waveformVersion = 0;
 /** True after a canvas press stopped playback, so that same press must not paint. */
 let suppressPaintAfterPlaybackStop = false;
 let playRaf = 0;
@@ -82,9 +101,16 @@ export function onAnimationEdit(listener: Listener | null): void {
   editListener = listener;
 }
 
+/** Board host uses this to persist or strip `audio/*` bytes in `.hcpcan`. */
+export function onAnimationAudioAssetChange(listener: AudioAssetListener | null): void {
+  audioAssetListener = listener;
+}
+
 /** Binds the board engine and loads the timeline after a document opens. */
 export async function bindAnimationEngine(next: AnimationEngine | null): Promise<void> {
   stopAnimationPlayback();
+  referenceAudioClock.clear();
+  waveformVersion += 1;
   engine = next;
   snapshot = null;
   if (engine) await refreshAnimation();
@@ -120,7 +146,7 @@ export async function selectAnimationCell(frame: number, layerId?: string): Prom
   await runAnimation({ op: "frame", frame });
 }
 
-/** Starts or stops playback. Stopping leaves the current frame on screen. */
+/** Starts or stops playback. Uses Web Audio master clock when unmuted reference audio is loaded. */
 export function toggleAnimationPlayback(): void {
   if (playing) {
     stopAnimationPlayback();
@@ -129,9 +155,144 @@ export function toggleAnimationPlayback(): void {
   if (!snapshot?.animation) return;
   playing = true;
   playForward = true;
+  frameSwitchPending = false;
+  lastRequestedFrame = snapshot.current;
   lastTick = performance.now();
+
+  const audio = snapshot.audio;
+  const mode = snapshot.playMode ?? (snapshot.looping ? 1 : 0);
+  if (audio && !audio.muted && mode !== 2 && referenceAudioClock.isLoaded(audio.assetId)) {
+    const startFrame = snapshot.current >= snapshot.frameCount - 1 && mode === 0 ? 0 : snapshot.current;
+    if (startFrame !== snapshot.current) {
+      lastRequestedFrame = startFrame;
+      void runAnimation({ op: "frame", frame: startFrame });
+    }
+    audioClockActive = referenceAudioClock.start(
+      startFrame,
+      snapshot.fps,
+      audio.offsetMs,
+      audio.volume,
+      audio.muted,
+    );
+  } else {
+    audioClockActive = false;
+  }
+
   emit();
   playRaf = requestAnimationFrame(tickPlayback);
+}
+
+/** Imports a local audio file as the single reference track and decodes its waveform peaks. */
+export async function importReferenceAudioFile(
+  file: File,
+): Promise<{ ok: boolean; warning?: string; error?: string }> {
+  if (!engine || !snapshot?.animation) {
+    return { ok: false, error: "当前不是动画作品" };
+  }
+  const warning =
+    file.size > AUDIO_SOFT_LIMIT_BYTES
+      ? `音频大小为 ${(file.size / (1024 * 1024)).toFixed(1)} MB，已超过 20 MB 软上限，可能增加工程体积与内存占用。`
+      : undefined;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const assetId = `aud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  let durationMs = 0;
+  try {
+    const decoded = await referenceAudioClock.load(assetId, bytes);
+    durationMs = decoded.durationMs;
+  } catch {
+    return { ok: false, error: "无法解码该音频文件，请使用 MP3 / WAV / OGG 格式" };
+  }
+  const meta: ReferenceAudioMeta = {
+    assetId,
+    fileName: file.name || "reference.mp3",
+    mimeType: file.type || "audio/mpeg",
+    durationMs,
+    offsetMs: 0,
+    volume: 1.0,
+    muted: false,
+  };
+  await runAnimation({
+    op: "audio.set",
+    assetId: meta.assetId,
+    fileName: meta.fileName,
+    mimeType: meta.mimeType,
+    durationMs: meta.durationMs,
+    offsetMs: meta.offsetMs,
+    volume: meta.volume,
+    muted: meta.muted,
+  });
+  waveformVersion += 1;
+  audioAssetListener?.({ meta, assetPath: audioAssetPath(meta), bytes });
+  emit();
+  return { ok: true, warning };
+}
+
+/** Hydrates decoded audio bytes read from a `.hcpcan` archive without pushing an undo step. */
+export async function restoreReferenceAudioBytes(meta: ReferenceAudioMeta, bytes: Uint8Array): Promise<void> {
+  if (!bytes.length) return;
+  try {
+    await referenceAudioClock.load(meta.assetId, bytes);
+    waveformVersion += 1;
+    emit();
+  } catch {
+    // Keep metadata intact even if the browser cannot decode a foreign codec.
+  }
+}
+
+/** Updates offset, volume, or mute state on the attached reference audio track. */
+export async function updateReferenceAudio(patch: {
+  offsetMs?: number;
+  volume?: number;
+  muted?: boolean;
+}): Promise<void> {
+  if (!snapshot?.audio) return;
+  const nextVolume = patch.volume ?? snapshot.audio.volume;
+  const nextMuted = patch.muted ?? snapshot.audio.muted;
+  referenceAudioClock.setGain(nextVolume, nextMuted);
+  await runAnimation({
+    op: "audio.update",
+    ...(patch.offsetMs !== undefined ? { offsetMs: Math.round(patch.offsetMs) } : {}),
+    ...(patch.volume !== undefined ? { volume: nextVolume } : {}),
+    ...(patch.muted !== undefined ? { muted: nextMuted } : {}),
+  });
+}
+
+/** Detaches the reference audio track from the document and clears decoded buffers. */
+export async function clearReferenceAudio(): Promise<void> {
+  stopAnimationPlayback();
+  referenceAudioClock.clear();
+  waveformVersion += 1;
+  await runAnimation({ op: "audio.clear" });
+  audioAssetListener?.(null);
+  emit();
+}
+
+/** Plays a 50ms reference audio snippet at `frame` during timeline scrubbing. */
+export function previewAudioScrub(frame: number): void {
+  const s = snapshot;
+  const audio = s?.audio;
+  if (!s?.animation || !audio || audio.muted) return;
+  if (!referenceAudioClock.isLoaded(audio.assetId)) return;
+  referenceAudioClock.scrubPreview(frame, s.fps, audio.offsetMs, audio.volume, audio.muted, 50);
+}
+
+/** Returns memory-only waveform peaks (1 value per 20ms), or null if no audio is decoded. */
+export function animationWaveformPeaks(): Float32Array | null {
+  return referenceAudioClock.waveformPeaks();
+}
+
+/** Monotonic version counter bumped whenever waveform peaks load or clear. */
+export function animationWaveformVersion(): number {
+  return waveformVersion;
+}
+
+/** Returns the active reference audio asset and raw bytes for `.hcpcan` save or MP4 export. */
+export function animationStoredAudioAsset(): StoredAudioAsset | null {
+  const audio = snapshot?.audio;
+  if (!audio) return null;
+  const bytes = referenceAudioClock.encodedBytes(audio.assetId);
+  if (!bytes || !bytes.length) return null;
+  return { meta: audio, assetPath: audioAssetPath(audio), bytes };
 }
 
 /** Turns the open still painting into a one-frame animation. */
@@ -154,6 +315,9 @@ export function setAnimationFrameStripVisible(visible: boolean): void {
 
 /** Stops playback without changing the frame. */
 export function stopAnimationPlayback(): void {
+  referenceAudioClock.stop();
+  audioClockActive = false;
+  frameSwitchPending = false;
   if (!playing && playRaf === 0) return;
   playing = false;
   if (playRaf) cancelAnimationFrame(playRaf);
@@ -215,14 +379,55 @@ function packedThumbUrl(packed: Uint8Array): string {
   return canvas.toDataURL("image/png");
 }
 
-/** Advances the playhead from the document frame rate. */
+/** Advances the playhead from the Web Audio master clock (when active) or the document frame rate. */
 function tickPlayback(now: number): void {
   if (!playing || !snapshot?.animation) return;
+  const mode = snapshot.playMode ?? (snapshot.looping ? 1 : 0);
+  const audio = snapshot.audio;
+
+  if (audioClockActive && audio && !audio.muted && mode !== 2) {
+    const audioMs = referenceAudioClock.currentAudioMs();
+    if (audioMs !== null) {
+      const fps = Math.max(1, snapshot.fps);
+      const totalAnimMs = (snapshot.frameCount * 1000) / fps;
+      const animMs = audioMs + audio.offsetMs;
+      if (animMs >= totalAnimMs) {
+        if (mode === 0) {
+          const last = Math.max(0, snapshot.frameCount - 1);
+          if (snapshot.current !== last && !frameSwitchPending) {
+            void runAnimation({ op: "frame", frame: last });
+          }
+          stopAnimationPlayback();
+          return;
+        }
+        // Loop mode: wrap cleanly to frame 0 and restart the audio master clock.
+        referenceAudioClock.start(0, fps, audio.offsetMs, audio.volume, audio.muted);
+        lastRequestedFrame = 0;
+        if (!frameSwitchPending) {
+          frameSwitchPending = true;
+          void runAnimation({ op: "frame", frame: 0 }).finally(() => {
+            frameSwitchPending = false;
+          });
+        }
+      } else {
+        const target = frameForAudioMs(audioMs, audio.offsetMs, fps, snapshot.frameCount);
+        if (target !== lastRequestedFrame && !frameSwitchPending) {
+          lastRequestedFrame = target;
+          frameSwitchPending = true;
+          void runAnimation({ op: "frame", frame: target }).finally(() => {
+            frameSwitchPending = false;
+          });
+        }
+      }
+      playRaf = requestAnimationFrame(tickPlayback);
+      return;
+    }
+  }
+
   const step = 1000 / Math.max(1, snapshot.fps);
   if (now - lastTick >= step) {
     lastTick = now;
     const end = snapshot.frameCount - 1;
-    const mode = snapshot.playMode ?? (snapshot.looping ? 1 : 0);
     if (mode === 2) {
       const next = nextPingpong(snapshot.current, end, playForward);
       playForward = next.forward;
@@ -258,6 +463,7 @@ function parseSnapshot(raw: string): AnimationSnapshot | null {
     value.playMode = value.playMode ?? (value.looping ? 1 : 0);
     value.onionOpacity = value.onionOpacity ?? 70;
     value.onionBlend = Boolean(value.onionBlend);
+    value.audio = value.audio ?? null;
     return value;
   } catch {
     return null;

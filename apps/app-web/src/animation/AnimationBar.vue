@@ -16,12 +16,16 @@ import {
   animationPlaying,
   animationSnapshot,
   animationThumbUrl,
+  animationWaveformPeaks,
+  animationWaveformVersion,
   onAnimationChange,
+  previewAudioScrub,
   runAnimation,
   selectAnimationCell,
   toggleAnimationPlayback,
   type AnimationSnapshot,
 } from "./animation-state";
+import { audioMsForFrame, WAVEFORM_BUCKET_MS } from "./audio-clock";
 
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 const playing = ref(animationPlaying());
@@ -31,6 +35,8 @@ const menu = ref(false);
 const thumbs = ref<string[]>([]);
 const strip = ref<HTMLElement | null>(null);
 const scrubRail = ref<HTMLElement | null>(null);
+const scrubWave = ref<HTMLCanvasElement | null>(null);
+const waveformVer = ref(animationWaveformVersion());
 const hasMoreLeft = ref(false);
 const hasMoreRight = ref(false);
 
@@ -83,8 +89,11 @@ onMounted(() => {
     snap.value = animationSnapshot();
     playing.value = animationPlaying();
     stripVisible.value = animationFrameStripVisible();
+    waveformVer.value = animationWaveformVersion();
+    void nextTick(drawScrubWave);
   });
   void reloadThumbs();
+  void nextTick(drawScrubWave);
 });
 
 onUnmounted(() => {
@@ -98,6 +107,51 @@ watch(
     void reloadThumbs();
   },
 );
+
+watch(
+  () => [waveformVer.value, snap.value?.frameCount, snap.value?.fps, snap.value?.audio?.offsetMs, snap.value?.audio?.muted, stripVisible.value],
+  () => {
+    void nextTick(drawScrubWave);
+  },
+);
+
+/** Renders a subtle waveform silhouette behind the mobile scrub rail without adding row height. */
+function drawScrubWave(): void {
+  const canvas = scrubWave.value;
+  const s = snap.value;
+  const audio = s?.audio;
+  if (!canvas || !s?.animation || !audio) return;
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.round(rect.width);
+  const height = Math.round(rect.height);
+  if (width <= 0 || height <= 0) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const peaks = animationWaveformPeaks();
+  if (!peaks || peaks.length === 0) return;
+  const fps = Math.max(1, s.fps);
+  const style = getComputedStyle(canvas);
+  ctx.fillStyle = style.getPropertyValue("--ui-accent").trim() || "#4b8bf5";
+  ctx.globalAlpha = audio.muted ? 0.14 : 0.28;
+  const midY = height / 2;
+  for (let x = 0; x < width; x += 2) {
+    const framePos = (x / Math.max(1, width)) * s.frameCount;
+    const audioMs = audioMsForFrame(framePos, audio.offsetMs, fps);
+    const bucket = Math.floor(audioMs / WAVEFORM_BUCKET_MS);
+    if (bucket < 0 || bucket >= peaks.length) continue;
+    const barH = Math.max(2, (peaks[bucket] ?? 0) * (height - 2));
+    ctx.fillRect(x, midY - barH / 2, 1.5, barH);
+  }
+  ctx.globalAlpha = 1;
+}
 
 /** Closes the settings sheet and the frame menu when the frame strip is hidden. */
 watch(stripVisible, (visible) => {
@@ -204,6 +258,7 @@ function requestScrubFrame(target: number): void {
   }
   if (target === snap.value?.current) return;
   scrubBusy = true;
+  previewAudioScrub(target);
   void selectAnimationCell(target).finally(() => {
     scrubBusy = false;
     const next = scrubQueuedFrame;
@@ -297,6 +352,7 @@ function moveSelectedFrame(delta: number): void {
       :aria-valuenow="(snap?.current ?? 0) + 1"
       @pointerdown="onScrubDown"
     >
+      <canvas v-if="snap?.audio" ref="scrubWave" class="anim-scrub-wave" aria-hidden="true" />
       <div class="anim-scrub-track">
         <div class="anim-scrub-fill" :style="{ width: `${scrubPercent}%` }"></div>
         <div class="anim-scrub-thumb" :style="{ left: `${scrubPercent}%` }"></div>

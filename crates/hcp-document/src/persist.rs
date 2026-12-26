@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::blend::BlendMode;
-use crate::document::{Document, Layer, LayerKind, PixelRect, UndoStep, MAX_UNDO};
+use crate::document::{Document, Layer, LayerKind, PixelRect, ReferenceAudioMeta, UndoStep, MAX_UNDO};
 use crate::undo_tiles::{
     encode_rle_a8, encode_rle_rgba, A8TileBefore, RgbaTileBefore, SparseA8Patch, SparseRgbaPatch,
     UNDO_TILE,
@@ -36,8 +36,9 @@ const MAGIC: &[u8; 4] = b"HCPD";
 /// - 8: animation play mode, onion opacity, and onion blend.
 /// - 9: animation cels use the same sparse 64×64 tiles as paint layers, so a
 ///   draft no longer stores one raw full-frame buffer per cel and undo snapshot.
-/// All earlier versions (1..=8) still decode cleanly.
-const VERSION: u8 = 9;
+/// - 10: optional reference audio metadata appended to the animation block.
+/// All earlier versions (1..=9) still decode cleanly.
+const VERSION: u8 = 10;
 /// Edge length (in pixels) of one sparse tile in `HCPD` v4+.
 const SPARSE_TILE: u32 = 64;
 /// Maximum persisted undo/redo depth (matches in-memory safety ceiling so normal works keep all steps).
@@ -73,10 +74,10 @@ pub fn encode_draft(doc: &Document) -> Vec<u8> {
     encode_parts(doc, true)
 }
 
-/// Magic bytes for an immutable cold undo spill chunk (`HCPU` v1).
+/// Magic bytes for an immutable cold undo spill chunk (`HCPU` v2).
 const SPILL_MAGIC: &[u8; 4] = b"HCPU";
-/// Version byte of the cold undo spill chunk format.
-const SPILL_VERSION: u8 = 1;
+/// Version byte of the cold undo spill chunk format (v1 = HCPD v9 steps, v2 = HCPD v10 steps).
+const SPILL_VERSION: u8 = 2;
 
 /// Encodes a slice of evicted undo steps into an immutable `HCPU` v1 cold chunk.
 pub(crate) fn encode_spill_chunk(
@@ -110,9 +111,11 @@ pub(crate) fn decode_spill_chunk(
         return Err("bad spill magic");
     }
     let version = cur.read_u8()?;
-    if version != SPILL_VERSION {
-        return Err("bad spill version");
-    }
+    let doc_version = match version {
+        1 => 9,
+        2 => VERSION,
+        _ => return Err("bad spill version"),
+    };
     let width = cur.read_u32()?;
     let height = cur.read_u32()?;
     if width == 0 || height == 0 || width > 8192 || height > 8192 {
@@ -126,7 +129,7 @@ pub(crate) fn decode_spill_chunk(
     let mut pool = ReadPool::default();
     let mut steps = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
-        steps.push(read_step(&mut cur, width, height, VERSION, &mut pool)?);
+        steps.push(read_step(&mut cur, width, height, doc_version, &mut pool)?);
     }
     if cur.remaining() != 0 {
         return Err("spill trailing bytes");
@@ -176,7 +179,7 @@ pub fn decode(doc: &mut Document, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if !(1..=9).contains(&version) {
+    if !(1..=10).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -1167,6 +1170,19 @@ fn write_animation_parts(
             }
         }
     }
+    match &anim.audio {
+        None => out.push(0),
+        Some(audio) => {
+            out.push(1);
+            write_string(out, &audio.asset_id);
+            write_string(out, &audio.file_name);
+            write_string(out, &audio.mime_type);
+            write_u64(out, audio.duration_ms);
+            write_i64(out, audio.offset_ms);
+            write_f32(out, audio.volume);
+            out.push(u8::from(audio.muted));
+        }
+    }
 }
 
 /// Reads one v9 paint cel written by [`write_paint_pixels`] and expands it to a full RGBA buffer.
@@ -1279,6 +1295,37 @@ fn read_animation(
             layer.owns_current = false;
         }
     }
+    let audio = if version >= 10 {
+        match cur.read_u8()? {
+            0 => None,
+            1 => {
+                let asset_id = read_string(cur)?;
+                let file_name = read_string(cur)?;
+                let mime_type = read_string(cur)?;
+                let duration_ms = cur.read_u64()?;
+                let offset_ms = cur.read_i64()?;
+                let raw_volume = cur.read_f32()?;
+                let volume = if raw_volume.is_finite() {
+                    raw_volume.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let muted = cur.read_u8()? != 0;
+                Some(ReferenceAudioMeta {
+                    asset_id,
+                    file_name,
+                    mime_type,
+                    duration_ms,
+                    offset_ms,
+                    volume,
+                    muted,
+                })
+            }
+            _ => return Err("bad animation audio"),
+        }
+    } else {
+        None
+    };
     Ok(Some(crate::document::AnimationState {
         frame_count,
         current,
@@ -1293,6 +1340,7 @@ fn read_animation(
         onion_next,
         onion_opacity,
         onion_blend,
+        audio,
     }))
 }
 
@@ -1353,6 +1401,14 @@ fn write_u32(out: &mut Vec<u8>, value: u32) {
 }
 
 fn write_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn write_i64(out: &mut Vec<u8>, value: i64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn write_f32(out: &mut Vec<u8>, value: f32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
@@ -1417,6 +1473,18 @@ impl<'a> Cursor<'a> {
         let mut buf = [0u8; 8];
         self.read_exact(&mut buf)?;
         Ok(u64::from_le_bytes(buf))
+    }
+
+    fn read_i64(&mut self) -> Result<i64, &'static str> {
+        let mut buf = [0u8; 8];
+        self.read_exact(&mut buf)?;
+        Ok(i64::from_le_bytes(buf))
+    }
+
+    fn read_f32(&mut self) -> Result<f32, &'static str> {
+        let mut buf = [0u8; 4];
+        self.read_exact(&mut buf)?;
+        Ok(f32::from_le_bytes(buf))
     }
 
     fn read_slice(&mut self, len: usize) -> Result<&'a [u8], &'static str> {

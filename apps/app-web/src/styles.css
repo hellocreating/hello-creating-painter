@@ -7751,12 +7751,126 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
 
 /* ── Animation scrub rail, drag reorder, hold controls, & unified sliders ── */
 .anim-scrub-rail {
+  position: relative;
   display: flex;
   align-items: center;
   height: 18px;
   padding: 0 6px;
   touch-action: none;
   cursor: pointer;
+}
+
+.anim-scrub-wave {
+  position: absolute;
+  inset: 1px 6px;
+  width: calc(100% - 12px);
+  height: calc(100% - 2px);
+  pointer-events: none;
+}
+
+/* ── Reference audio waveform strip & settings controls ── */
+.anim-waveform-row {
+  position: relative;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: var(--ui-radius-sm, 6px);
+  background: color-mix(in srgb, var(--ui-panel-2) 70%, transparent);
+  border: 1px solid var(--ui-line);
+  overflow: hidden;
+}
+
+.anim-waveform-canvas {
+  display: block;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.anim-audio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.anim-audio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.anim-audio-file-input {
+  display: none;
+}
+
+.anim-audio-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.anim-audio-btn,
+.anim-audio-nudge {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: var(--ui-radius-sm, 6px);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel-2);
+  color: var(--ui-ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.anim-audio-btn:hover,
+.anim-audio-nudge:hover {
+  border-color: var(--ui-accent);
+}
+
+.anim-audio-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
+.anim-audio-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anim-audio-dur {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.anim-audio-offset-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.anim-audio-offset-num {
+  width: 68px;
+}
+
+.anim-audio-msg {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.anim-audio-msg.is-warn {
+  color: var(--ui-warn, #e5a93c);
+}
+
+.anim-audio-msg.is-error {
+  color: var(--ui-danger, #e5534b);
 }
 
 .anim-scrub-track {
@@ -7964,9 +8078,4 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft {
 
 .gesture-swipe-cell .gesture-select {
   max-width: none;
-}
-
-  padding: 6px 2px;
-  font-size: var(--ui-font-xs);
-  color: var(--ui-text);
 }

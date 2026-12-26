@@ -2062,6 +2062,31 @@ impl Session {
                     .set_onion_preview(command.get("value").and_then(Value::as_bool).unwrap_or(false));
                 true
             }
+            "audio.set" => {
+                let asset_id = command.get("assetId").and_then(Value::as_str).unwrap_or("").to_string();
+                let file_name = command.get("fileName").and_then(Value::as_str).unwrap_or("").to_string();
+                let mime_type = command.get("mimeType").and_then(Value::as_str).unwrap_or("").to_string();
+                let duration_ms = command.get("durationMs").and_then(Value::as_u64).unwrap_or(0);
+                let offset_ms = command.get("offsetMs").and_then(Value::as_i64).unwrap_or(0);
+                let volume = command.get("volume").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+                let muted = command.get("muted").and_then(Value::as_bool).unwrap_or(false);
+                self.document.set_reference_audio(hcp_document::ReferenceAudioMeta {
+                    asset_id,
+                    file_name,
+                    mime_type,
+                    duration_ms,
+                    offset_ms,
+                    volume,
+                    muted,
+                })
+            }
+            "audio.update" => {
+                let offset_ms = command.get("offsetMs").and_then(Value::as_i64);
+                let volume = command.get("volume").and_then(Value::as_f64).map(|v| v as f32);
+                let muted = command.get("muted").and_then(Value::as_bool);
+                self.document.update_reference_audio(offset_ms, volume, muted)
+            }
+            "audio.clear" => self.document.clear_reference_audio(),
             _ => return fail("bad_command"),
         };
         if !ok && op != "query" {
@@ -2099,6 +2124,18 @@ impl Session {
                 })
             })
             .collect();
+        let audio_json = match &anim.audio {
+            Some(audio) => json!({
+                "assetId": audio.asset_id,
+                "fileName": audio.file_name,
+                "mimeType": audio.mime_type,
+                "durationMs": audio.duration_ms,
+                "offsetMs": audio.offset_ms,
+                "volume": audio.volume,
+                "muted": audio.muted,
+            }),
+            None => Value::Null,
+        };
         json!({
             "ok": true,
             "animation": true,
@@ -2117,6 +2154,7 @@ impl Session {
             "onionNext": anim.onion_next,
             "onionOn": self.document.onion_preview(),
             "active": self.document.active_id(),
+            "audio": audio_json,
             "layers": layers,
         })
         .to_string()

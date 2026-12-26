@@ -12,7 +12,7 @@ use hcp_animation::{
 };
 
 use crate::blend::blend_pixel;
-use crate::document::{AnimationState, Document, Layer, LayerKind};
+use crate::document::{AnimationState, Document, Layer, LayerKind, ReferenceAudioMeta};
 
 /// Playback and onion defaults for a new or converted animation.
 fn default_animation_state() -> AnimationState {
@@ -30,6 +30,7 @@ fn default_animation_state() -> AnimationState {
         onion_next: [64, 180, 96],
         onion_opacity: 70,
         onion_blend: false,
+        audio: None,
     }
 }
 
@@ -377,6 +378,85 @@ impl Document {
             anim.onion_after = after.min(8);
             anim.onion_prev = prev;
             anim.onion_next = next;
+        }
+        true
+    }
+
+    /// Attaches or replaces the animation's reference audio metadata as an undoable edit.
+    pub fn set_reference_audio(&mut self, mut meta: ReferenceAudioMeta) -> bool {
+        if self.animation.is_none() || self.live.is_some() || meta.asset_id.is_empty() {
+            return false;
+        }
+        meta.volume = if meta.volume.is_finite() {
+            meta.volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if self
+            .animation
+            .as_ref()
+            .and_then(|anim| anim.audio.as_ref())
+            .is_some_and(|existing| *existing == meta)
+        {
+            return true;
+        }
+        self.push_structure("设置参考音频");
+        if let Some(anim) = self.animation.as_mut() {
+            anim.audio = Some(meta);
+        }
+        true
+    }
+
+    /// Updates offset, volume, or mute state on the attached reference audio track.
+    pub fn update_reference_audio(
+        &mut self,
+        offset_ms: Option<i64>,
+        volume: Option<f32>,
+        muted: Option<bool>,
+    ) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        let Some(existing) = self.animation.as_ref().and_then(|anim| anim.audio.as_ref()) else {
+            return false;
+        };
+        let next_offset = offset_ms.unwrap_or(existing.offset_ms);
+        let next_volume = match volume {
+            Some(v) if v.is_finite() => v.clamp(0.0, 1.0),
+            _ => existing.volume,
+        };
+        let next_muted = muted.unwrap_or(existing.muted);
+        if existing.offset_ms == next_offset
+            && (existing.volume - next_volume).abs() < f32::EPSILON
+            && existing.muted == next_muted
+        {
+            return true;
+        }
+        self.push_structure("调整参考音频");
+        if let Some(audio) = self.animation.as_mut().and_then(|anim| anim.audio.as_mut()) {
+            audio.offset_ms = next_offset;
+            audio.volume = next_volume;
+            audio.muted = next_muted;
+        }
+        true
+    }
+
+    /// Detaches the reference audio track from the animation as an undoable edit.
+    pub fn clear_reference_audio(&mut self) -> bool {
+        if self.live.is_some() {
+            return false;
+        }
+        if self
+            .animation
+            .as_ref()
+            .and_then(|anim| anim.audio.as_ref())
+            .is_none()
+        {
+            return false;
+        }
+        self.push_structure("移除参考音频");
+        if let Some(anim) = self.animation.as_mut() {
+            anim.audio = None;
         }
         true
     }
@@ -900,7 +980,7 @@ mod tests {
         doc.store_current_cel(1);
         assert!(doc.add_blank_frame());
         let blob = doc.export_state();
-        assert_eq!(blob[4], 9);
+        assert_eq!(blob[4], 10);
         let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         other.import_state(&blob).unwrap();
         assert!(other.is_animation());
@@ -1095,6 +1175,58 @@ mod tests {
         let current = ((6 * 8 + 6) * 4) as usize;
         assert_ne!(&strong[previous..previous + 3], &weak[previous..previous + 3]);
         assert_eq!(&strong[current..current + 4], &weak[current..current + 4]);
+    }
+
+    #[test]
+    fn reference_audio_undo_redo_and_hcpd_round_trip() {
+        let mut doc = Document::new_animation(8, 8, [255, 255, 255]).unwrap();
+        assert!(doc.animation_state().unwrap().audio.is_none());
+
+        let meta = ReferenceAudioMeta {
+            asset_id: "track-01".to_string(),
+            file_name: "bgm.mp3".to_string(),
+            mime_type: "audio/mpeg".to_string(),
+            duration_ms: 45_200,
+            offset_ms: -1_500,
+            volume: 0.8,
+            muted: false,
+        };
+        assert!(doc.set_reference_audio(meta.clone()));
+        assert_eq!(doc.animation_state().unwrap().audio.as_ref(), Some(&meta));
+
+        assert!(doc.update_reference_audio(Some(250), Some(0.5), Some(true)));
+        let updated = doc.animation_state().unwrap().audio.as_ref().unwrap();
+        assert_eq!(updated.offset_ms, 250);
+        assert!((updated.volume - 0.5).abs() < 1e-6);
+        assert!(updated.muted);
+
+        // Persist and reload HCPD v10 (including undo stack).
+        let blob = doc.export_state();
+        let mut loaded = Document::new(8, 8, [0, 0, 0, 255]).unwrap();
+        loaded.import_state(&blob).unwrap();
+        let loaded_audio = loaded.animation_state().unwrap().audio.as_ref().unwrap();
+        assert_eq!(loaded_audio.asset_id, "track-01");
+        assert_eq!(loaded_audio.offset_ms, 250);
+        assert!(loaded_audio.muted);
+
+        // Undo update -> restores initial meta; undo set -> removes audio.
+        assert!(loaded.undo().is_some());
+        assert_eq!(loaded.animation_state().unwrap().audio.as_ref(), Some(&meta));
+        assert!(loaded.undo().is_some());
+        assert!(loaded.animation_state().unwrap().audio.is_none());
+        assert!(loaded.redo().is_some());
+        assert_eq!(loaded.animation_state().unwrap().audio.as_ref(), Some(&meta));
+
+        // Clear audio and verify undo restores it.
+        assert!(loaded.clear_reference_audio());
+        assert!(loaded.animation_state().unwrap().audio.is_none());
+        assert!(loaded.undo().is_some());
+        assert_eq!(loaded.animation_state().unwrap().audio.as_ref(), Some(&meta));
+
+        // Legacy v7 animation blob still loads cleanly with audio = None.
+        let mut v7 = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        v7.import_state(V7_ANIMATION_BLOB).unwrap();
+        assert!(v7.animation_state().unwrap().audio.is_none());
     }
 
     /// HCPD v7 animation snapshot: 4×4, two frames, written before the v8 header fields.
