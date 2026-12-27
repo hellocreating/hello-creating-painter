@@ -3,8 +3,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-import { LAYER_BLEND_MODES, LAYER_TAG_COLORS, type LayerBlendMode, type LayerTagColor } from "@hcp/brush-api";
-import type { LayerView } from "./layer-view";
+import { LAYER_BLEND_MODES, type LayerBlendMode, type LayerTagColor } from "@hcp/brush-api";
+import { LAYER_TAG_COLORS, type LayerView } from "./layer-types";
 
 /** Chinese label for a blend mode; unknown values fall back to 正常. */
 export function blendLabel(mode: LayerBlendMode): string {
