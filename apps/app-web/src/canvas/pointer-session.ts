@@ -18,7 +18,6 @@ import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
 import { sizeToT, tToSize } from "../chrome/so-bars";
 import type { CanvasViewportHandle } from "./viewport";
-import { consumePlaybackPaintSuppress } from "../animation/animation-state";
 import {
   cancelPluginPointer,
   offerStrokeSamples,

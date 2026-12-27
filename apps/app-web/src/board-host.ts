@@ -1890,9 +1890,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Undo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
   function performUndo(alsoAfter?: string): void {
-    if (filterEditsLocked()) return;
     void pluginCommandBefore("document.undo", pluginActiveIds.value).then((cancelled) => {
-      if (cancelled || filterEditsLocked()) return;
+      if (cancelled) return;
       quickShapeEdit?.commit();
       if (alsoAfter) pendingCommandAfter.push(alsoAfter);
       pendingCommandAfter.push("document.undo");
@@ -1902,9 +1901,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Redo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
   function performRedo(alsoAfter?: string): void {
-    if (filterEditsLocked()) return;
     void pluginCommandBefore("document.redo", pluginActiveIds.value).then((cancelled) => {
-      if (cancelled || filterEditsLocked()) return;
+      if (cancelled) return;
       if (alsoAfter) pendingCommandAfter.push(alsoAfter);
       pendingCommandAfter.push("document.redo");
       queueHistoryStep(1);
