@@ -15,7 +15,8 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { iconHtml } from "../icons";
-import { setScaledDragImage, shellScale } from "../shell-scale";
+import { shellScale } from "../shell-scale";
+import { createBrushLibraryDrag } from "./brush-library-drag";
 import type { BoardBridge } from "../board/board-ui";
 import { confirmAction } from "../ui/confirm";
 import { notify } from "../ui/feedback";
@@ -504,148 +505,32 @@ function onToggleBrushCustomCat(catId: string, entryId: string): void {
   setBrushInCustomCategory(catId, entryId, next);
 }
 
-// —— Reorder anchor helpers & committers ——
+// —— Reorder anchor helpers & HTML5 DnD ——
 
-function insertCategoryAnchor(targetCatId: string, after: boolean): string | null {
-  if (!after) return targetCatId;
-  const list = displayedCategories.value.map((c) => c.id);
-  const idx = list.indexOf(targetCatId);
-  return idx >= 0 ? (list[idx + 1] ?? null) : null;
-}
-
-function insertBrushAnchor(targetEntryId: string, after: boolean): string | null {
-  if (!after) return targetEntryId;
-  const list = visibleEntries.value.map((e) => e.id);
-  const idx = list.indexOf(targetEntryId);
-  return idx >= 0 ? (list[idx + 1] ?? null) : null;
-}
-
-function commitDrop(): void {
-  const kind = dragKind.value;
-  const dragged = draggingId.value;
-  const cTarget = catDrop.value;
-  const bTarget = brushDrop.value;
-  dragKind.value = null;
-  draggingId.value = null;
-  catDrop.value = null;
-  brushDrop.value = null;
-  if (!kind || !dragged) return;
-
-  if (kind === "category" && cTarget && cTarget.mode !== "into" && cTarget.id !== dragged) {
-    moveBrushCategory(dragged, insertCategoryAnchor(cTarget.id, cTarget.mode === "after"));
-    return;
-  }
-
-  if (kind === "brush") {
-    if (cTarget && cTarget.mode === "into") {
-      if (cTarget.id === "favorites") {
-        addFavoriteBrush(dragged);
-      } else if (!isBuiltinBrushCategory(cTarget.id)) {
-        setBrushInCustomCategory(cTarget.id, dragged, true);
-      }
-      return;
-    }
-    if (bTarget && bTarget.id !== dragged && canReorderBrushes.value) {
-      moveBrushInCategory(
-        categoryId.value,
-        dragged,
-        insertBrushAnchor(bTarget.id, bTarget.after),
-        visibleEntries.value.map((e) => e.id),
-      );
-    }
-  }
-}
-
-// —— HTML5 Mouse / Pen Drag-and-Drop ——
-
-function onCategoryDragStart(catId: string, event: DragEvent): void {
-  if (exportMode.value || preferTouchReorder.value) {
-    event.preventDefault();
-    return;
-  }
-  dragKind.value = "category";
-  draggingId.value = catId;
-  catDrop.value = null;
-  brushDrop.value = null;
-  event.dataTransfer?.setData("text/plain", `cat:${catId}`);
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-  if (event.currentTarget instanceof HTMLElement) {
-    setScaledDragImage(event, event.currentTarget);
-  }
-}
-
-function onBrushDragStart(entryId: string, event: DragEvent): void {
-  if (!canReorderBrushes.value || preferTouchReorder.value) {
-    event.preventDefault();
-    return;
-  }
-  dragKind.value = "brush";
-  draggingId.value = entryId;
-  catDrop.value = null;
-  brushDrop.value = null;
-  event.dataTransfer?.setData("text/plain", `brush:${entryId}`);
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-  if (event.currentTarget instanceof HTMLElement) {
-    setScaledDragImage(event, event.currentTarget);
-  }
-}
-
-function onCategoryDragOver(catId: string, event: DragEvent): void {
-  if (!draggingId.value) return;
-  if (dragKind.value === "category") {
-    if (catId === draggingId.value) return;
-    event.preventDefault();
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const after = event.clientY > rect.top + rect.height / 2;
-    catDrop.value = { id: catId, mode: after ? "after" : "before" };
-    brushDrop.value = null;
-    return;
-  }
-  if (dragKind.value === "brush" && canDropBrushIntoCategory(catId)) {
-    event.preventDefault();
-    catDrop.value = { id: catId, mode: "into" };
-    brushDrop.value = null;
-  }
-}
-
-function onCategoryDragLeave(catId: string): void {
-  if (catDrop.value?.id === catId) catDrop.value = null;
-}
-
-function onCategoryDrop(catId: string, event: DragEvent): void {
-  event.preventDefault();
-  event.stopPropagation();
-  if (!catDrop.value || catDrop.value.id !== catId) return;
-  commitDrop();
-}
-
-function onBrushDragOver(entryId: string, event: DragEvent): void {
-  if (dragKind.value !== "brush" || !draggingId.value || !canReorderBrushes.value) return;
-  if (entryId === draggingId.value) return;
-  event.preventDefault();
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const after = event.clientY > rect.top + rect.height / 2;
-  brushDrop.value = { id: entryId, after };
-  catDrop.value = null;
-}
-
-function onBrushDragLeave(entryId: string): void {
-  if (brushDrop.value?.id === entryId) brushDrop.value = null;
-}
-
-function onBrushDrop(entryId: string, event: DragEvent): void {
-  event.preventDefault();
-  event.stopPropagation();
-  if (!brushDrop.value || brushDrop.value.id !== entryId) return;
-  commitDrop();
-}
-
-function onDragEnd(): void {
-  dragKind.value = null;
-  draggingId.value = null;
-  catDrop.value = null;
-  brushDrop.value = null;
-}
+const {
+  commitDrop,
+  onBrushDragLeave,
+  onBrushDragOver,
+  onBrushDragStart,
+  onBrushDrop,
+  onCategoryDragLeave,
+  onCategoryDragOver,
+  onCategoryDragStart,
+  onCategoryDrop,
+  onDragEnd,
+} = createBrushLibraryDrag({
+  dragKind,
+  draggingId,
+  catDrop,
+  brushDrop,
+  categoryId,
+  exportMode,
+  preferTouchReorder,
+  canReorderBrushes,
+  displayedCategoryIds: computed(() => displayedCategories.value.map((c) => c.id)),
+  visibleEntryIds: computed(() => visibleEntries.value.map((e) => e.id)),
+  canDropBrushIntoCategory,
+});
 
 // —— Touch Pointer-Ghost Drag (preserves vertical list scroll unless held or via grip) ——
 

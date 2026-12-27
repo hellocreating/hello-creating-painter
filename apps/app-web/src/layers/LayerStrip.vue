@@ -86,58 +86,28 @@ const dragActive = ref(false);
  */
 let suppressClickUntil = 0;
 
-/** Chinese label for a blend mode; unknown values fall back to 正常. */
-function blendLabel(mode: LayerBlendMode): string {
-  return LAYER_BLEND_MODES.find((item) => item.id === mode)?.label ?? "正常";
-}
-
-/** CSS variable for a layer's organizational color tag, or null when untagged. */
-function tagColorCss(tag: LayerTagColor): string | null {
-  return LAYER_TAG_COLORS.find((item) => item.id === tag)?.cssVar ?? null;
-}
-
-/** Children of one parent in the order the engine reports them (bottom → top). */
-function childrenByParent(): Map<string, LayerView[]> {
-  const map = new Map<string, LayerView[]>();
-  for (const view of views.value) {
-    const key = view.parentId || "";
-    const bucket = map.get(key);
-    if (bucket) bucket.push(view);
-    else map.set(key, [view]);
-  }
-  return map;
-}
+import {
+  blendLabel,
+  flattenDisplayRows,
+  layerAncestorIds,
+  layerSelectionRoots,
+  siblingsOfLayer,
+  tagColorCss,
+} from "./layer-tree";
 
 /** Visible rows top → bottom, expanding groups unless they are folded. */
-const displayRows = computed<Array<{ view: LayerView; depth: number }>>(() => {
-  const byParent = childrenByParent();
-  const out: Array<{ view: LayerView; depth: number }> = [];
-  const walk = (parentId: string, depth: number): void => {
-    const children = (byParent.get(parentId) || []).slice().reverse();
-    for (const view of children) {
-      out.push({ view, depth });
-      if (view.kind === "group" && !collapsed.has(view.id)) walk(view.id, depth + 1);
-    }
-  };
-  walk("", 0);
-  return out;
-});
+const displayRows = computed<Array<{ view: LayerView; depth: number }>>(() =>
+  flattenDisplayRows(views.value, collapsed),
+);
 
 /** Direct children of one parent, bottom → top, from the current snapshot. */
 function siblingsOf(parentId: string): LayerView[] {
-  return views.value.filter((view) => (view.parentId || "") === (parentId || ""));
+  return siblingsOfLayer(views.value, parentId);
 }
 
 /** Ancestor ids of a layer, used to forbid dropping a group into itself. */
 function ancestorIds(id: string): string[] {
-  const byId = new Map(views.value.map((view) => [view.id, view]));
-  const out: string[] = [];
-  let current = byId.get(id);
-  while (current?.parentId) {
-    out.push(current.parentId);
-    current = byId.get(current.parentId);
-  }
-  return out;
+  return layerAncestorIds(views.value, id);
 }
 
 /**
@@ -145,11 +115,7 @@ function ancestorIds(id: string): string[] {
  * Moving a group already moves its children, so those children stay out.
  */
 function selectionRoots(ids: Iterable<string>): string[] {
-  const picked = new Set(ids);
-  return views.value
-    .filter((view) => picked.has(view.id))
-    .filter((view) => !ancestorIds(view.id).some((ancestor) => picked.has(ancestor)))
-    .map((view) => view.id);
+  return layerSelectionRoots(views.value, ids);
 }
 
 /** Layers the current drag will move; the grabbed row until the drag arms. */
