@@ -132,6 +132,17 @@ impl PluginHost {
         let brushes = read_brushes(&manifest, &package.files)?;
         let granted = with_auto_grants(request.granted);
         let vm = Vm::new()?;
+        let lua_modules = package
+            .files
+            .iter()
+            .filter(|(name, _)| name.ends_with(".lua"))
+            .filter_map(|(name, bytes)| {
+                String::from_utf8(bytes.clone())
+                    .ok()
+                    .map(|src| (name.clone(), src))
+            })
+            .collect();
+        vm.set_modules(lua_modules);
         register_host_functions(&vm)?;
         set_current_plugin(&manifest.id, package.files.clone());
         ACTIVE.with(|slot| {

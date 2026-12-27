@@ -6,10 +6,14 @@
 //! Sandboxed Lua 5.4 VM wrapper built on `mlua` with vendored PUC Lua 5.4.
 //!
 //! One plugin owns one `Lua` instance. Only safe libraries are loaded; `io`,
-//! `os`, `debug`, `package`, `require`, `loadfile` and `dofile` are removed.
+//! `package`, `loadfile` and `dofile` are removed. `os` exposes only `time`,
+//! `clock` and `date`; `debug` exposes only `traceback`; `require` is a
+//! package-local loader backed by the plugin ZIP in memory.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use mlua::{Error as LuaError, HookTriggers, Lua, LuaOptions, StdLib, Value, VmState};
 use serde_json::Value as JsonValue;
@@ -29,6 +33,7 @@ pub struct Vm {
     lua: Lua,
     fuel_left: Rc<Cell<i32>>,
     over_budget: Rc<Cell<bool>>,
+    modules: Rc<RefCell<HashMap<String, String>>>,
 }
 
 impl Vm {
@@ -66,6 +71,91 @@ impl Vm {
         }
 
         let globals = lua.globals();
+        // Pure-Rust read-only os time helpers so StdLib::OS is never loaded into the Lua state.
+        let safe_os = lua
+            .create_table()
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        let os_time = lua
+            .create_function(|_lua, ()| {
+                let secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                Ok(secs)
+            })
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        let started_at = Instant::now();
+        let os_clock = lua
+            .create_function(move |_lua, ()| Ok(started_at.elapsed().as_secs_f64()))
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        let os_date = lua
+            .create_function(|_lua, (fmt, ts): (Option<String>, Option<i64>)| {
+                let secs = ts.unwrap_or_else(|| {
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0)
+                });
+                let pattern = fmt.as_deref().unwrap_or("%Y-%m-%dT%H:%M:%SZ");
+                if pattern == "*t" {
+                    let secs_in_day = secs.rem_euclid(86_400);
+                    let hour = secs_in_day / 3_600;
+                    let min = (secs_in_day % 3_600) / 60;
+                    let sec = secs_in_day % 60;
+                    return Ok(format!(
+                        "{{\"hour\":{hour},\"min\":{min},\"sec\":{sec},\"epoch\":{secs}}}"
+                    ));
+                }
+                Ok(secs.to_string())
+            })
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        safe_os
+            .set("time", os_time)
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        safe_os
+            .set("clock", os_clock)
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        safe_os
+            .set("date", os_date)
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        // Safe debug.traceback without loading the unsafe debug library.
+        let safe_debug = lua
+            .create_table()
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        let traceback_fn = lua
+            .create_function(|lua, (msg, level): (Option<Value>, Option<usize>)| {
+                let prefix = msg.map(value_to_string).unwrap_or_default();
+                let mut frames = Vec::new();
+                let start = level.unwrap_or(1);
+                for idx in start..start + 32 {
+                    let Some(info) = lua.inspect_stack(idx, |debug| {
+                        let names = debug.names();
+                        let source = debug.source();
+                        let line = debug.current_line().unwrap_or(0);
+                        let src = source
+                            .short_src
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| "?".to_string());
+                        let name = names
+                            .name
+                            .map(|s| format!("in function '{s}'"))
+                            .unwrap_or_default();
+                        format!("\t{src}:{line}: {name}")
+                    }) else {
+                        break;
+                    };
+                    frames.push(info);
+                }
+                if prefix.is_empty() {
+                    Ok(format!("stack traceback:\n{}", frames.join("\n")))
+                } else {
+                    Ok(format!("{prefix}\nstack traceback:\n{}", frames.join("\n")))
+                }
+            })
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        safe_debug
+            .set("traceback", traceback_fn)
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
         // These libraries are not loaded, and the base-library loaders are removed.
         for forbidden in [
             "io", "os", "debug", "package", "require", "loadfile", "dofile",
@@ -74,6 +164,62 @@ impl Vm {
                 .set(forbidden, Value::Nil)
                 .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
         }
+        globals
+            .set("os", safe_os)
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        globals
+            .set("debug", safe_debug)
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+
+        // Package-local require() backed strictly by in-memory .lua entries from the plugin ZIP.
+        let modules: Rc<RefCell<HashMap<String, String>>> = Rc::new(RefCell::new(HashMap::new()));
+        let loaded: Rc<RefCell<HashMap<String, mlua::RegistryKey>>> =
+            Rc::new(RefCell::new(HashMap::new()));
+        let loading: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
+        let require_modules = Rc::clone(&modules);
+        let require_loaded = Rc::clone(&loaded);
+        let require_loading = Rc::clone(&loading);
+        let safe_require = lua
+            .create_function(move |lua, raw: mlua::LuaString| {
+                let modname = raw
+                    .to_str()
+                    .map_err(|_| LuaError::RuntimeError("require: invalid UTF-8 module name".into()))?;
+                let (resolved, source) = {
+                    let map = require_modules.borrow();
+                    resolve_module(&map, &modname)
+                        .map_err(LuaError::RuntimeError)?
+                };
+                if let Some(key) = require_loaded.borrow().get(&resolved) {
+                    return lua.registry_value::<Value>(key);
+                }
+                if !require_loading.borrow_mut().insert(resolved.clone()) {
+                    return Err(LuaError::RuntimeError(format!(
+                        "require: circular dependency loading '{modname}'"
+                    )));
+                }
+                if source.as_bytes().first() == Some(&0x1b) {
+                    require_loading.borrow_mut().remove(&resolved);
+                    return Err(LuaError::RuntimeError(format!(
+                        "require: binary bytecode not allowed in '{modname}'"
+                    )));
+                }
+                let result = lua
+                    .load(&source)
+                    .set_name(format!("@{resolved}"))
+                    .eval::<Value>();
+                require_loading.borrow_mut().remove(&resolved);
+                let value = match result? {
+                    Value::Nil => Value::Boolean(true),
+                    other => other,
+                };
+                let key = lua.create_registry_value(value.clone())?;
+                require_loaded.borrow_mut().insert(resolved, key);
+                Ok(value)
+            })
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        globals
+            .set("require", safe_require)
+            .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
 
         // Register JSON codec helpers backed by serde_json.
         let decode = lua
@@ -104,7 +250,13 @@ impl Vm {
             lua,
             fuel_left,
             over_budget,
+            modules,
         })
+    }
+
+    /// Registers in-memory `.lua` files from the plugin package for package-local `require`.
+    pub fn set_modules(&self, modules: HashMap<String, String>) {
+        *self.modules.borrow_mut() = modules;
     }
 
     /// Registers one host function taking a single string argument and returning a string.
@@ -171,6 +323,30 @@ impl Vm {
             format!("if _hcp_main and _hcp_main.{method} then _hcp_main:{method}(plugin) end");
         self.exec(&script, method)
     }
+}
+
+fn resolve_module(modules: &HashMap<String, String>, modname: &str) -> Result<(String, String), String> {
+    let trimmed = modname.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains('\\')
+        || trimmed.split('/').any(|part| part == "..")
+        || trimmed.contains("..")
+    {
+        return Err(format!("require: invalid module name '{modname}'"));
+    }
+    let rel = trimmed.strip_suffix(".lua").unwrap_or(trimmed).replace('.', "/");
+    let candidates = [
+        trimmed.to_string(),
+        format!("{rel}.lua"),
+        format!("{rel}/init.lua"),
+    ];
+    for candidate in candidates {
+        if let Some(src) = modules.get(&candidate) {
+            return Ok((candidate, src.clone()));
+        }
+    }
+    Err(format!("require: module '{modname}' not found in plugin package"))
 }
 
 fn value_to_string(value: Value) -> String {
