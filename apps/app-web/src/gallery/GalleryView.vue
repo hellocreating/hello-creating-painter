@@ -39,7 +39,9 @@ import {
 import { backgroundAdjustActive, endBackgroundAdjust } from "./gallery-background-adjust";
 import { backgroundPickActive, endBackgroundPick } from "./gallery-background-pick";
 import type { GalleryOpenRequest } from "./open-request";
-import { bindPluginGallery, pluginCall } from "../plugins/plugin-bridge";
+import { bindPluginGallery } from "../plugins/plugin-bridge";
+import { createGallerySelectDrag } from "./gallery-select-drag";
+import { importGalleryFile } from "./gallery-import";
 import { setSamplePlugins } from "../plugins/plugin-input";
 import { pluginFormats, pluginImportExtensions, pluginSampleIds, refreshPluginEntries } from "../plugins/plugin-state";
 
@@ -237,171 +239,19 @@ function openRecent(doc: GalleryDocument): void {
 }
 
 /** Movement before a press counts as a slide instead of a click. */
-const SELECT_DRAG_SLOP = 6;
-/** Distance from the scroller edge that keeps the list moving during a slide. */
-const SELECT_EDGE = 64;
-
-/** Pending until the first move picks 划选 or scrolling the list. */
-type SelectGesture = "pending" | "select" | "scroll";
-
-type SelectDrag = {
-  pointerId: number;
-  adding: boolean;
-  moved: boolean;
-  gesture: SelectGesture;
-  startId: string;
-  originX: number;
-  originY: number;
-  lastX: number;
-  lastY: number;
-};
-
-let selectDrag: SelectDrag | null = null;
-let selectScrollRaf = 0;
-
-/** The one vertical scroller under the gallery top bar. */
-function galleryScroller(): HTMLElement | null {
-  const scroller = document.querySelector(".gallery-scroll");
-  return scroller instanceof HTMLElement ? scroller : null;
-}
-
-/** True when the gallery list has more content than the viewport. */
-function galleryCanScroll(): boolean {
-  const scroller = galleryScroller();
-  return !!scroller && scroller.scrollHeight > scroller.clientHeight + 1;
-}
-
-/** Document id of the card under a viewport point, if the pointer is on one. */
-function docIdAt(x: number, y: number): string | null {
-  const stack = document.elementsFromPoint(x, y);
-  for (const node of stack) {
-    if (!(node instanceof Element)) continue;
-    const id = node.closest(".gallery-doc-card")?.getAttribute("data-doc-id");
-    if (id) return id;
-  }
-  return null;
-}
-
-/** Applies the slide's add-or-remove action to every card the segment crosses. */
-function paintSelectDrag(x0: number, y0: number, x1: number, y1: number): void {
-  const drag = selectDrag;
-  if (!drag) return;
-  const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10));
-  for (let i = 0; i <= steps; i += 1) {
-    const t = i / steps;
-    const id = docIdAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
-    if (!id) continue;
-    const index = selectedIds.value.indexOf(id);
-    if (drag.adding && index < 0) selectedIds.value.push(id);
-    if (!drag.adding && index >= 0) selectedIds.value.splice(index, 1);
+const { endSelectDrag, onDocPointerDown: startSelectDrag } = createGallerySelectDrag({
+  selectMode,
+  selectedIds,
+  onAnchor: (id) => {
     selectionAnchorId = id;
-  }
-}
+  },
+  onSuppressClick: (suppress) => {
+    suppressDocClick = suppress;
+  },
+});
 
-/** Scrolls the gallery when a 划选 pointer sits on the top or bottom edge. */
-function kickSelectScroll(): void {
-  if (selectScrollRaf) return;
-  const step = (): void => {
-    selectScrollRaf = 0;
-    const drag = selectDrag;
-    if (drag?.gesture !== "select") return;
-    const scroller = galleryScroller();
-    if (!scroller) return;
-    const rect = scroller.getBoundingClientRect();
-    let delta = 0;
-    if (drag.lastY < rect.top + SELECT_EDGE) delta = -18;
-    else if (drag.lastY > rect.bottom - SELECT_EDGE) delta = 18;
-    if (!delta) return;
-    scroller.scrollTop += delta;
-    paintSelectDrag(drag.lastX, drag.lastY, drag.lastX, drag.lastY);
-    selectScrollRaf = requestAnimationFrame(step);
-  };
-  selectScrollRaf = requestAnimationFrame(step);
-}
-
-/** Drops slide-select listeners. A finished slide also swallows the trailing click. */
-function endSelectDrag(swallowClick: boolean): void {
-  window.removeEventListener("pointermove", onSelectPointerMove);
-  window.removeEventListener("pointerup", onSelectPointerUp);
-  window.removeEventListener("pointercancel", onSelectPointerUp);
-  if (selectScrollRaf) cancelAnimationFrame(selectScrollRaf);
-  selectScrollRaf = 0;
-  const moved = selectDrag?.moved ?? false;
-  selectDrag = null;
-  if (swallowClick && moved) {
-    suppressDocClick = true;
-    window.setTimeout(() => {
-      suppressDocClick = false;
-    }, 0);
-  }
-}
-
-/**
- * Locks the gesture once it leaves the slop and returns the choice.
- * A vertical move on a scrollable list scrolls. A sideways move, or one that
- * reaches another card first, is 划选 and stays that way.
- */
-function lockSelectGesture(drag: SelectDrag, x: number, y: number): "select" | "scroll" {
-  const dx = x - drag.originX;
-  const dy = y - drag.originY;
-  const under = docIdAt(x, y);
-  const stillOnStart = under === null || under === drag.startId;
-  const vertical = Math.abs(dy) > Math.abs(dx);
-  const gesture = galleryCanScroll() && vertical && stillOnStart ? "scroll" : "select";
-  drag.gesture = gesture;
-  drag.moved = true;
-  if (gesture === "select") paintSelectDrag(drag.originX, drag.originY, x, y);
-  return gesture;
-}
-
-/** Tracks the pointer. Scroll gestures move the list; 划选 paints the cards it crosses. */
-function onSelectPointerMove(event: PointerEvent): void {
-  const drag = selectDrag;
-  if (!drag || event.pointerId !== drag.pointerId) return;
-  const x = event.clientX;
-  const y = event.clientY;
-  if (drag.gesture === "pending") {
-    if (Math.hypot(x - drag.originX, y - drag.originY) < SELECT_DRAG_SLOP) return;
-    const gesture = lockSelectGesture(drag, x, y);
-    if (gesture === "scroll" && event.pointerType === "mouse") {
-      const scroller = galleryScroller();
-      if (scroller) scroller.scrollTop += drag.originY - y;
-    }
-  } else if (drag.gesture === "select") {
-    paintSelectDrag(drag.lastX, drag.lastY, x, y);
-  } else if (event.pointerType === "mouse") {
-    const scroller = galleryScroller();
-    if (scroller) scroller.scrollTop += drag.lastY - y;
-  }
-  drag.lastX = x;
-  drag.lastY = y;
-  if (drag.gesture === "select") kickSelectScroll();
-}
-
-/** Ends the slide. The click that follows a drag must not flip the last card. */
-function onSelectPointerUp(event: PointerEvent): void {
-  if (!selectDrag || event.pointerId !== selectDrag.pointerId) return;
-  endSelectDrag(true);
-}
-
-/** Starts a press on a card. The first real move chooses 划选 or list scrolling. */
 function onDocPointerDown(event: PointerEvent, doc: GalleryDocument): void {
-  if (!selectMode.value || event.button !== 0) return;
-  endSelectDrag(false);
-  selectDrag = {
-    pointerId: event.pointerId,
-    adding: !selectedIds.value.includes(doc.id),
-    moved: false,
-    gesture: "pending",
-    startId: doc.id,
-    originX: event.clientX,
-    originY: event.clientY,
-    lastX: event.clientX,
-    lastY: event.clientY,
-  };
-  window.addEventListener("pointermove", onSelectPointerMove);
-  window.addEventListener("pointerup", onSelectPointerUp);
-  window.addEventListener("pointercancel", onSelectPointerUp);
+  startSelectDrag(event, doc.id);
 }
 
 /** Asks for a new artwork name and writes it to the library index. */
@@ -597,16 +447,6 @@ async function emptyTrashFlow(): Promise<void> {
   await refresh();
 }
 
-/** True when the picked file is a project archive rather than a flat picture. */
-function isProjectFile(file: File): boolean {
-  return /\.hcpcan$/i.test(file.name);
-}
-
-/** True when the picked file should be opened as a layered PSD. */
-function isPsdFile(file: File): boolean {
-  return /\.psd$/i.test(file.name);
-}
-
 /**
  * Imports whatever the merged picker returned.
  * A picture becomes a new gallery document. `.hcpcan` and `.psd` open with their layers.
@@ -615,77 +455,14 @@ function onImportFile(): void {
   const file = importInput.value?.files?.[0];
   if (importInput.value) importInput.value.value = "";
   if (!file) return;
-  const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
-  if (isPsdFile(file)) {
-    props.library
-      .importPsdAsDocument({ folderId, file })
-      .then(async (doc) => {
-        await refresh();
-        emit("open-board", { kind: "open", docId: doc.id });
-      })
-      .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
-    return;
-  }
-  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-  const importer = pluginFormats.value.find(
-    (format) => format.kind === "importer" && format.extensions.includes(extension),
-  );
-  if (importer && !isPsdFile(file) && !isProjectFile(file) && !file.type.startsWith("image/")) {
-    void importPluginFile(file, folderId, importer.pluginId, importer.id);
-    return;
-  }
-  if (isProjectFile(file)) {
-    props.library
-      .importHcpcanAsDocument({ folderId, file })
-      .then(async (doc) => {
-        await refresh();
-        emit("open-board", { kind: "open", docId: doc.id });
-      })
-      .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
-    return;
-  }
-  props.library
-    .importImageAsDocument({ folderId, file })
-    .then(() => refresh())
-    .catch((err) => notify(`导入失败：${err instanceof Error ? err.message : String(err)}`, "error"));
-}
-
-/** Probes a plugin format, then imports it as a new gallery document. */
-async function importPluginFile(file: File, folderId: string, pluginId: string, importerId: string): Promise<void> {
-  try {
-    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-    const header = JSON.stringify({
-      name: file.name,
-      extension: file.name.split(".").pop()?.toLowerCase() ?? "",
-      bytes: bytes.slice(0, 64),
-    });
-    const probed = JSON.parse(
-      await pluginCall({
-        op: "probe",
-        pluginId,
-        importerId,
-        header,
-        sab: new SharedArrayBuffer(8),
-      }),
-    ) as { ok?: boolean; score?: number; error?: string };
-    if (!probed.ok || (probed.score ?? 0) <= 0) {
-      notify("这个文件不是该插件格式", "error");
-      return;
-    }
-    const imported = JSON.parse(
-      await pluginCall({
-        op: "import",
-        pluginId,
-        importerId,
-        data: JSON.stringify(bytes),
-        sab: new SharedArrayBuffer(8),
-      }),
-    ) as { ok?: boolean; error?: string };
-    if (!imported.ok) throw new Error(imported.error || "导入失败");
-    await refresh();
-  } catch (err) {
-    notify(`导入失败：${err instanceof Error ? err.message : String(err)}`, "error");
-  }
+  importGalleryFile({
+    file,
+    folderId: inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value,
+    library: props.library,
+    pluginFormats: pluginFormats.value,
+    refresh,
+    openDoc: (docId) => emit("open-board", { kind: "open", docId }),
+  });
 }
 
 /**
