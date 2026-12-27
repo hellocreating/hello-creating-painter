@@ -636,6 +636,18 @@ class CoreBrushEngine implements WebBrushEngine {
 
   /** Copies one RGBA rectangle into the canvas backing store. */
   private blitRect(rect: DirtyRect, rgba: Uint8Array): void {
+    const byteLen = rect.width * rect.height * 4;
+    // Fast path for the common single dirty band: wrap the transferred buffer
+    // directly as ImageData without a row-by-row copy into `rectScratch`.
+    if (
+      rgba.byteLength === byteLen &&
+      rgba.byteOffset === 0 &&
+      rgba.buffer.byteLength === byteLen
+    ) {
+      const clamped = new Uint8ClampedArray(rgba.buffer as ArrayBuffer);
+      this.ctx.putImageData(new ImageData(clamped, rect.width, rect.height), rect.x, rect.y);
+      return;
+    }
     this.ensureRectPool(rect.width, rect.height);
     const stride = this.rectCapW * 4;
     const rowBytes = rect.width * 4;

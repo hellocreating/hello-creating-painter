@@ -20,7 +20,7 @@
 //! disk stamp the old path used.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use hokusai::color::{linear_to_srgb, srgb_to_linear, RgbaF32};
 use hokusai::fix15;
@@ -340,14 +340,16 @@ impl LayerTileSurface {
             let base_ly = (y0 as i32 - ty * ts) as usize;
             for wy in y0..y1 {
                 let row = &tile[base_ly + (wy - y0) as usize];
-                let row_offset = (wy * width) as usize;
-                for wx in x0..x1 {
-                    let px = row[base_lx + (wx - x0) as usize];
+                let row_start = ((wy * width + x0) as usize) * 4;
+                let row_len = (x1 - x0) as usize * 4;
+                if row_start + row_len > pixels.len() {
+                    break;
+                }
+                let dst_row = &mut pixels[row_start..row_start + row_len];
+                for (i, &px) in row[base_lx..base_lx + (x1 - x0) as usize].iter().enumerate() {
                     let out = fix15_premul_to_srgb8(px);
-                    let index = (row_offset + wx as usize) * 4;
-                    if index + 4 <= pixels.len() {
-                        pixels[index..index + 4].copy_from_slice(&out);
-                    }
+                    let off = i * 4;
+                    dst_row[off..off + 4].copy_from_slice(&out);
                 }
             }
         }
@@ -578,12 +580,39 @@ impl TiledSurface for LayerTileSurface {
 
     fn end_atomic(&mut self) -> Vec<(i32, i32)> {
         self.in_atomic = false;
-        // Tiles stay dirty until `flush_*_into` drains them.
-        self.dirty.clone()
+        // Callers read `dirty` via `peek_dirty_rects` / `drain_dirty_tiles`;
+        // avoid cloning the dirty vector on every single pointer sample.
+        Vec::new()
     }
 }
 
+/// Returns the cached 256-entry `sRGB u8 -> linear f32` lookup table.
+fn srgb_to_linear_lut() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0.0f32; 256];
+        for (i, slot) in table.iter_mut().enumerate() {
+            *slot = srgb_to_linear(i as f32 / 255.0);
+        }
+        table
+    })
+}
+
+/// Returns the cached 4096-entry `linear [0..1] -> sRGB u8` lookup table (12-bit).
+fn linear_to_srgb_lut() -> &'static [u8; 4096] {
+    static LUT: OnceLock<[u8; 4096]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0u8; 4096];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let lin = i as f32 / 4095.0;
+            *slot = (linear_to_srgb(lin).clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+        table
+    })
+}
+
 /// Fills a new tile from the stroke-base buffer so eraser/smudge see paint.
+/// Bounds checks are hoisted outside the inner loop for cache-friendly row scans.
 fn seed_tile_from_base(
     tile: &mut TilePixels,
     tx: i32,
@@ -597,62 +626,95 @@ fn seed_tile_from_base(
         return;
     }
     let ts = TILE_SIZE as i32;
-    for ly in 0..TILE_SIZE {
-        for lx in 0..TILE_SIZE {
-            let wx = tx * ts + lx as i32;
-            let wy = ty * ts + ly as i32;
-            if wx < 0 || wy < 0 || wx >= width as i32 || wy >= height as i32 {
-                continue;
+    let x0 = (tx * ts).max(0) as u32;
+    let y0 = (ty * ts).max(0) as u32;
+    let x1 = (((tx + 1) * ts).max(0) as u32).min(width);
+    let y1 = (((ty + 1) * ts).max(0) as u32).min(height);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let base_lx = (x0 as i32 - tx * ts) as usize;
+    let base_ly = (y0 as i32 - ty * ts) as usize;
+    let span = (x1 - x0) as usize;
+    if bpp == 4 {
+        for wy in y0..y1 {
+            let ly = base_ly + (wy - y0) as usize;
+            let row_start = ((wy * width + x0) as usize) * 4;
+            let row_end = row_start + span * 4;
+            if row_end > base.len() {
+                break;
             }
-            let pixel_index = (wy as u32 * width + wx as u32) as usize;
-            let index = pixel_index * bpp;
-            if index + bpp > base.len() {
-                continue;
+            let src_row = &base[row_start..row_end];
+            let dst_row = &mut tile[ly][base_lx..base_lx + span];
+            for (i, dst) in dst_row.iter_mut().enumerate() {
+                let off = i * 4;
+                let a = src_row[off + 3];
+                if a == 0 {
+                    continue;
+                }
+                *dst = srgb8_to_fix15_premul([
+                    src_row[off],
+                    src_row[off + 1],
+                    src_row[off + 2],
+                    a,
+                ]);
             }
-            let px = if bpp == 4 {
-                [base[index], base[index + 1], base[index + 2], base[index + 3]]
-            } else {
-                // Mask coverage reads as opaque grey so dabs blend on coverage.
-                let level = base[index];
-                [level, level, level, 255]
-            };
-            tile[ly][lx] = srgb8_to_fix15_premul(px);
+        }
+    } else {
+        for wy in y0..y1 {
+            let ly = base_ly + (wy - y0) as usize;
+            let row_start = (wy * width + x0) as usize;
+            let row_end = row_start + span;
+            if row_end > base.len() {
+                break;
+            }
+            let src_row = &base[row_start..row_end];
+            let dst_row = &mut tile[ly][base_lx..base_lx + span];
+            for (dst, &level) in dst_row.iter_mut().zip(src_row.iter()) {
+                *dst = srgb8_to_fix15_premul([level, level, level, 255]);
+            }
         }
     }
 }
 
-/// Converts straight sRGB8 into premultiplied linear fix15.
+/// Converts straight sRGB8 into premultiplied linear fix15 via LUT (no `powf`).
+#[inline]
 fn srgb8_to_fix15_premul(px: [u8; 4]) -> [u16; 4] {
-    let a = px[3] as f32 / 255.0;
-    if a <= 0.0 {
+    let a_byte = px[3];
+    if a_byte == 0 {
         return [0, 0, 0, 0];
     }
-    let r = srgb_to_linear(px[0] as f32 / 255.0) * a;
-    let g = srgb_to_linear(px[1] as f32 / 255.0) * a;
-    let b = srgb_to_linear(px[2] as f32 / 255.0) * a;
+    let lut = srgb_to_linear_lut();
+    let a = a_byte as f32 / 255.0;
     [
-        fix15::from_f32(r),
-        fix15::from_f32(g),
-        fix15::from_f32(b),
+        fix15::from_f32(lut[px[0] as usize] * a),
+        fix15::from_f32(lut[px[1] as usize] * a),
+        fix15::from_f32(lut[px[2] as usize] * a),
         fix15::from_f32(a),
     ]
 }
 
-/// Converts premultiplied linear fix15 into straight sRGB8.
+/// Converts premultiplied linear fix15 into straight sRGB8 via 12-bit LUT (no `powf`).
+#[inline]
 fn fix15_premul_to_srgb8(px: [u16; 4]) -> [u8; 4] {
-    let a = fix15::to_f32(px[3]);
-    if a <= 0.0 {
+    let a_u16 = px[3];
+    if a_u16 == 0 {
         return [0, 0, 0, 0];
     }
-    let r = fix15::to_f32(px[0]) / a;
-    let g = fix15::to_f32(px[1]) / a;
-    let b = fix15::to_f32(px[2]) / a;
-    [
-        (linear_to_srgb(r).clamp(0.0, 1.0) * 255.0).round() as u8,
-        (linear_to_srgb(g).clamp(0.0, 1.0) * 255.0).round() as u8,
-        (linear_to_srgb(b).clamp(0.0, 1.0) * 255.0).round() as u8,
-        (a.clamp(0.0, 1.0) * 255.0).round() as u8,
-    ]
+    let lut = linear_to_srgb_lut();
+    if a_u16 >= 32768 {
+        let r = ((px[0] as u32 * 4095) >> 15).min(4095) as usize;
+        let g = ((px[1] as u32 * 4095) >> 15).min(4095) as usize;
+        let b = ((px[2] as u32 * 4095) >> 15).min(4095) as usize;
+        return [lut[r], lut[g], lut[b], 255];
+    }
+    let a = a_u16 as f32;
+    let inv_a = 4095.0 / a;
+    let r = (px[0] as f32 * inv_a).clamp(0.0, 4095.0) as usize;
+    let g = (px[1] as f32 * inv_a).clamp(0.0, 4095.0) as usize;
+    let b = (px[2] as f32 * inv_a).clamp(0.0, 4095.0) as usize;
+    let a_out = ((a_u16 as u32 * 255 + 16384) >> 15).min(255) as u8;
+    [lut[r], lut[g], lut[b], a_out]
 }
 
 #[cfg(test)]

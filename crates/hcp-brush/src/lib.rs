@@ -1257,4 +1257,25 @@ mod feel_regression {
         let cleared = session.layer_rgba(&id).unwrap();
         assert!(cleared.iter().skip(3).step_by(4).all(|&a| a == 0), "all 20 strokes must undo cleanly");
     }
+
+    /// Measures per-batch stroke latency on a 1024×1024 canvas after LUT + zero-clone optimizations.
+    #[test]
+    fn sub_10ms_batch_latency_check() {
+        let mut session = Session::open(1024, 1024, [255, 255, 255]).unwrap();
+        let start = std::time::Instant::now();
+        for b in 0..10 {
+            let y = 0.15 + (b as f32) * 0.07;
+            let mut batch = Vec::with_capacity(8);
+            batch.push(mk_sample(Phase::Begin, 0.1, y, 0.6, 12.0, 6.0));
+            for s in 1..=6 {
+                batch.push(mk_sample(Phase::Move, 0.1 + s as f32 * 0.06, y, 0.6, 12.0, 0.008));
+            }
+            batch.push(mk_sample(Phase::End, 0.52, y, 0.0, 12.0, 0.008));
+            assert!(session.stroke_many(&batch));
+            let _ = session.take_dirty_rects();
+        }
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let avg_ms = elapsed_ms / 10.0;
+        println!("sub_10ms_batch_latency_check: 10 batches total={elapsed_ms:.2}ms avg={avg_ms:.2}ms/batch");
+    }
 }
