@@ -21,18 +21,13 @@ const props = defineProps<{ bridge: BoardBridge }>();
 const snap = computed(() => props.bridge.ui.colorPair);
 
 /**
- * Rear swatch swaps that colour to the front and selects foreground.
- * Front swatch toggles the picker between foreground and background
- * without swapping the two colours.
+ * Clicking either swatch swaps foreground and background colours and keeps the
+ * active selection on the front (top-left) swatch.
  */
 function activate(slot: ColorSlot): void {
-  if (slot === "bg") {
-    props.bridge.actions.color?.swap();
-    props.bridge.actions.color?.selectSlot("fg");
-    return;
-  }
-  const next: ColorSlot = snap.value.activeSlot === "fg" ? "bg" : "fg";
-  props.bridge.actions.color?.selectSlot(next);
+  void slot;
+  props.bridge.actions.color?.swap();
+  props.bridge.actions.color?.selectSlot("fg");
 }
 </script>
 

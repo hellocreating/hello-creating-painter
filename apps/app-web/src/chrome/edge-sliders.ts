@@ -12,6 +12,7 @@
  */
 
 import { shellScale } from "../shell-scale";
+import { mountUiSwitch } from "../ui/ui-switch";
 import {
   clampSo,
   readSoSlots,
@@ -25,6 +26,15 @@ import {
   type SoSlot,
 } from "./so-bars";
 
+import {
+  addMark,
+  findMatchingMark,
+  findSnappedMark,
+  markToT,
+  readMarks,
+  removeMark,
+} from "./so-marks";
+
 export type EdgeSliderOptions = {
   /** Current brush diameter in pixels. */
   getSize: () => number;
@@ -36,6 +46,8 @@ export type EdgeSliderOptions = {
   setOpacity: (opacity: number) => void;
   /** False for tools that do not use diameter (fill, eyedropper, hand, zoom). */
   enabled?: () => boolean;
+  /** Returns the active brush id so saved tick marks stay per-brush. */
+  getActiveBrushId?: () => string;
 };
 
 export type EdgeSliderHandle = {
@@ -56,7 +68,12 @@ const PREVIEW_LINEAR_PX = 72;
 export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle {
   const toolbar = document.getElementById("soToolbar");
   const floatRoot = document.getElementById("soFloat");
+  const railRoot = document.getElementById("soRailSliders");
+  const markPop = document.getElementById("soMarkPop");
   const precise = document.getElementById("soPrecise");
+  let activeMarkKind: SoSlot | null = null;
+  let activeMarkAnchor: HTMLElement | null = null;
+  let markPopTimer = 0;
   let card: HTMLDivElement | null = null;
   let dragging = false;
   let preciseKind: SoSlot | null = null;
@@ -192,12 +209,23 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     return row;
   }
 
+  /** Updates the CSS fill percentage variable on a horizontal pill range input. */
+  function syncRangeFill(range: HTMLInputElement): void {
+    const min = Number(range.min || 0);
+    const max = Number(range.max || 100);
+    const val = Number(range.value || 0);
+    const pct = max > min ? clampSo(((val - min) / (max - min)) * 100, 0, 100) : 0;
+    range.style.setProperty("--slider-pct", `${pct.toFixed(1)}%`);
+  }
+
   /** Writes the current values into ranges, numbers, and float buttons. */
   function paintValues(): void {
     toolbar?.querySelectorAll<HTMLInputElement>("[data-so-range]").forEach((range) => {
       const kind = range.dataset.soRange === "opacity" ? "opacity" : "size";
-      if (document.activeElement === range) return;
-      range.value = kind === "size" ? String(Math.round(sizeToT(readSlot("size")) * 1000)) : formatSlot("opacity");
+      if (document.activeElement !== range) {
+        range.value = kind === "size" ? String(Math.round(sizeToT(readSlot("size")) * 1000)) : formatSlot("opacity");
+      }
+      syncRangeFill(range);
     });
     toolbar?.querySelectorAll<HTMLInputElement>("[data-so-num]").forEach((num) => {
       const kind = num.dataset.soNum === "opacity" ? "opacity" : "size";
@@ -208,15 +236,53 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       const kind = node.closest<HTMLElement>("[data-so]")?.dataset.so === "opacity" ? "opacity" : "size";
       node.textContent = formatSlot(kind);
     });
+    railRoot?.querySelectorAll<HTMLElement>("[data-so-rail]").forEach((slider) => {
+      const kind: SoSlot = slider.dataset.soRail === "opacity" ? "opacity" : "size";
+      const curVal = readSlot(kind);
+      const t = kind === "size" ? sizeToT(curVal) : curVal;
+      const clamped = clampSo(t, 0, 1);
+      const pct = `${(clamped * 100).toFixed(1)}%`;
+      const fill = slider.querySelector<HTMLElement>("[data-so-rail-fill]");
+      const thumb = slider.querySelector<HTMLElement>("[data-so-rail-thumb]");
+      const val = slider.querySelector<HTMLElement>("[data-so-rail-value]");
+      const marksEl = slider.querySelector<HTMLElement>("[data-so-rail-marks]");
+      const brushId = options.getActiveBrushId?.() || "__default__";
+      const matched = findMatchingMark(brushId, kind, curVal);
+      slider.classList.toggle("is-snapped", matched !== null);
+      if (marksEl) {
+        const marks = readMarks(brushId, kind);
+        marksEl.replaceChildren(
+          ...marks.map((markVal) => {
+            const tick = document.createElement("span");
+            tick.className = "so-rail-mark";
+            if (matched !== null && (kind === "size" ? markVal === matched : Math.abs(markVal - matched) < 0.01)) {
+              tick.classList.add("is-active");
+            }
+            tick.style.bottom = `${(markToT(kind, markVal) * 100).toFixed(1)}%`;
+            return tick;
+          }),
+        );
+      }
+      if (fill) fill.style.height = pct;
+      if (thumb) thumb.style.bottom = pct;
+      if (val) val.textContent = kind === "size" ? formatSlot("size") : `${formatSlot("opacity")}%`;
+      slider.setAttribute("aria-valuenow", formatSlot(kind));
+    });
+    if (markPop && activeMarkKind && !markPop.hidden) {
+      updateMarkPopContent();
+    }
     if (precise && preciseKind && !precise.hidden) {
       const range = precise.querySelector<HTMLInputElement>("[data-so-precise-range]");
       const num = precise.querySelector<HTMLInputElement>("[data-so-precise-num]");
       const label = precise.querySelector("[data-so-precise-label]");
       if (label) label.textContent = slotLabel(preciseKind);
-      if (range && document.activeElement !== range) {
-        range.value = preciseKind === "size"
-          ? String(Math.round(sizeToT(readSlot("size")) * 1000))
-          : formatSlot("opacity");
+      if (range) {
+        if (document.activeElement !== range) {
+          range.value = preciseKind === "size"
+            ? String(Math.round(sizeToT(readSlot("size")) * 1000))
+            : formatSlot("opacity");
+        }
+        syncRangeFill(range);
       }
       if (num && document.activeElement !== num) num.value = formatSlot(preciseKind);
     }
@@ -227,6 +293,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     const on = enabled();
     toolbar?.classList.toggle("is-disabled", !on);
     floatRoot?.classList.toggle("is-disabled", !on);
+    railRoot?.classList.toggle("is-disabled", !on);
     toolbar?.querySelectorAll<HTMLInputElement>("input").forEach((el) => {
       el.disabled = !on;
     });
@@ -256,6 +323,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     menu.querySelectorAll<HTMLInputElement>("[data-so-toggle]").forEach((box) => {
       const kind = box.dataset.soToggle === "opacity" ? "opacity" : "size";
       box.checked = slots.includes(kind);
+      mountUiSwitch(box);
     });
     btn?.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -309,6 +377,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       });
       range.addEventListener("input", () => {
         applyRange(kind, range.value);
+        syncRangeFill(range);
         paintCard(kind);
       });
       range.addEventListener("change", () => {
@@ -396,6 +465,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     range?.addEventListener("input", () => {
       if (!preciseKind) return;
       applyRange(preciseKind, range.value);
+      syncRangeFill(range);
       paintCard(preciseKind);
     });
     range?.addEventListener("change", () => {
@@ -478,6 +548,9 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     if (preciseKind && precise && !precise.contains(target) && !(target instanceof Element && target.closest(".so-virtual"))) {
       closePrecise();
     }
+    if (markPop && !markPop.hidden && !markPop.contains(target) && !(target instanceof Element && target.closest("[data-so-rail]"))) {
+      hideMarkPop();
+    }
   }
 
   /** Escape dismisses the precise slider and the slot menu. */
@@ -497,9 +570,148 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     paintValues();
   }
 
+  /** Hides the saved-mark add/remove popover. */
+  function hideMarkPop(): void {
+    if (markPopTimer) {
+      window.clearTimeout(markPopTimer);
+      markPopTimer = 0;
+    }
+    activeMarkKind = null;
+    activeMarkAnchor = null;
+    if (markPop) markPop.hidden = true;
+  }
+
+  /** Updates the floating saved-mark popover text and +/- state. */
+  function updateMarkPopContent(): void {
+    if (!markPop || !activeMarkKind) return;
+    const brushId = options.getActiveBrushId?.() || "__default__";
+    const curVal = readSlot(activeMarkKind);
+    const matched = findMatchingMark(brushId, activeMarkKind, curVal);
+    const valEl = markPop.querySelector<HTMLElement>("[data-so-mark-val]");
+    const btnEl = markPop.querySelector<HTMLButtonElement>("[data-so-mark-btn]");
+    if (valEl) {
+      valEl.textContent =
+        activeMarkKind === "size" ? `${formatSlot("size")}px` : `${formatSlot("opacity")}%`;
+    }
+    if (btnEl) {
+      btnEl.textContent = matched !== null ? "−" : "+";
+      btnEl.setAttribute("aria-label", matched !== null ? "删除当前刻度" : "保存当前刻度");
+      btnEl.dataset.soMarkAction = matched !== null ? "remove" : "add";
+    }
+  }
+
+  /** Shows and positions the +/- saved-mark popover beside the active rail slider. */
+  function showMarkPop(kind: SoSlot, slider: HTMLElement): void {
+    if (!markPop) return;
+    if (markPopTimer) window.clearTimeout(markPopTimer);
+    activeMarkKind = kind;
+    activeMarkAnchor = slider;
+    updateMarkPopContent();
+    const rect = slider.getBoundingClientRect();
+    markPop.hidden = false;
+    markPop.style.left = `${Math.round(rect.right + 10)}px`;
+    markPop.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+    markPopTimer = window.setTimeout(() => {
+      hideMarkPop();
+    }, 3000);
+  }
+
+  /** Procreate-style vertical big slider: tap thumb to toggle mark, drag vertically with snap. */
+  function onRailSliderDown(event: PointerEvent): void {
+    if (!enabled() || document.documentElement.dataset.layoutEdit === "1") return;
+    const rawTarget = event.target as HTMLElement | null;
+    const slider = rawTarget?.closest<HTMLElement>("[data-so-rail]");
+    const kind = slider?.dataset.soRail;
+    if (!slider || (kind !== "size" && kind !== "opacity")) return;
+    const track = slider.querySelector<HTMLElement>(".so-rail-track") ?? slider;
+    const startedOnThumb = Boolean(rawTarget?.closest("[data-so-rail-thumb]"));
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let moved = false;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragging(true);
+    try {
+      slider.setPointerCapture(event.pointerId);
+    } catch {
+      // Window listeners are not needed when capture falls back on the element.
+    }
+
+    /** Maps a pointer clientY to normalized 0..1 from bottom to top, snapping to saved marks. */
+    const applyClientY = (clientY: number): void => {
+      const rect = track.getBoundingClientRect();
+      if (!rect.height) return;
+      const t = clampSo((rect.bottom - clientY) / rect.height, 0, 1);
+      const brushId = options.getActiveBrushId?.() || "__default__";
+      const snapped = findSnappedMark(brushId, kind, t);
+      if (snapped !== null) {
+        writeSlot(kind, snapped);
+      } else if (kind === "size") {
+        writeSlot("size", tToSize(t));
+      } else {
+        writeSlot("opacity", t);
+      }
+      paintValues();
+      paintCard(kind);
+    };
+
+    showCard(kind, slider);
+    if (!startedOnThumb) {
+      applyClientY(event.clientY);
+    }
+
+    const onMove = (move: PointerEvent): void => {
+      if (Math.hypot(move.clientX - startX, move.clientY - startY) >= SO_TAP_PX) {
+        moved = true;
+      }
+      if (!startedOnThumb || moved) {
+        applyClientY(move.clientY);
+      }
+    };
+    const onUp = (): void => {
+      slider.removeEventListener("pointermove", onMove);
+      slider.removeEventListener("pointerup", onUp);
+      slider.removeEventListener("pointercancel", onUp);
+      setDragging(false);
+      hideCard();
+      if (startedOnThumb && !moved) {
+        const brushId = options.getActiveBrushId?.() || "__default__";
+        const curVal = readSlot(kind);
+        if (findMatchingMark(brushId, kind, curVal) !== null) {
+          removeMark(brushId, kind, curVal);
+        } else {
+          addMark(brushId, kind, curVal);
+        }
+        hideMarkPop();
+      }
+      paintValues();
+    };
+    slider.addEventListener("pointermove", onMove);
+    slider.addEventListener("pointerup", onUp);
+    slider.addEventListener("pointercancel", onUp);
+  }
+
+  /** Handles clicking + / - inside the saved-mark popover. */
+  function onMarkPopClick(event: MouseEvent): void {
+    const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-so-mark-btn]");
+    if (!btn || !activeMarkKind) return;
+    event.stopPropagation();
+    const brushId = options.getActiveBrushId?.() || "__default__";
+    const curVal = readSlot(activeMarkKind);
+    if (btn.dataset.soMarkAction === "remove") {
+      removeMark(brushId, activeMarkKind, curVal);
+    } else {
+      addMark(brushId, activeMarkKind, curVal);
+    }
+    paintValues();
+    if (activeMarkAnchor) showMarkPop(activeMarkKind, activeMarkAnchor);
+  }
+
   renderToolbar();
   wirePrecise();
   floatRoot?.addEventListener("pointerdown", onVirtualDown);
+  railRoot?.addEventListener("pointerdown", onRailSliderDown);
+  markPop?.addEventListener("click", onMarkPopClick);
   document.addEventListener("pointerdown", onDocPointerDown);
   window.addEventListener("keydown", onKey);
   place();
@@ -517,8 +729,10 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     close(): void {
       setDragging(false);
       hideCard();
+      hideMarkPop();
       closePrecise();
       floatRoot?.removeEventListener("pointerdown", onVirtualDown);
+      markPop?.removeEventListener("click", onMarkPopClick);
       document.removeEventListener("pointerdown", onDocPointerDown);
       window.removeEventListener("keydown", onKey);
       delete document.documentElement.dataset.sliderSkin;

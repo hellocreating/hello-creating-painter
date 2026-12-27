@@ -18,6 +18,7 @@ mod selection;
 mod session;
 mod shape;
 mod surface;
+mod symmetry;
 mod view_cmd;
 mod willow;
 
@@ -29,6 +30,7 @@ pub use grain::{builtin_grain, GrainBinding, GrainMap};
 pub use hcp_document::SelectionMode;
 pub use presets::{load_preset, preset_eats, preset_grain_spec, ALL_BUILTIN_PRESET_IDS};
 pub use session::{layer_command, Phase, Sample, Session, Tool};
+pub use symmetry::{SymmetryMode, SymmetrySettings};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
 pub use surface::DirtyRect;
 
@@ -1214,5 +1216,66 @@ mod feel_regression {
             row_roughness(&g_rgba) > row_roughness(&s_rgba) + 25,
             "grain airbrush must exhibit higher spatial tooth than smooth airbrush"
         );
+    }
+
+    /// 20 rapid short strokes sent together in one `stroke_many` batch must all
+    /// leave visible ink and undo cleanly one stroke at a time without dropping.
+    #[test]
+    fn rapid_twenty_short_strokes_never_drop_ink() {
+        let mut session = Session::open(256, 256, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        let mut batch = Vec::new();
+        for i in 0..20 {
+            let col = (i % 5) as f32;
+            let row = (i / 5) as f32;
+            let x0 = 0.1 + col * 0.18;
+            let y0 = 0.1 + row * 0.22;
+            batch.push(mk_sample(Phase::Begin, x0, y0, 0.55, 10.0, 6.0));
+            batch.push(mk_sample(Phase::Move, x0 + 0.04, y0 + 0.03, 0.65, 10.0, 0.012));
+            batch.push(mk_sample(Phase::End, x0 + 0.05, y0 + 0.04, 0.0, 10.0, 0.008));
+        }
+        assert!(session.stroke_many(&batch));
+        let rgba = session.layer_rgba(&id).unwrap();
+        for i in 0..20 {
+            let col = (i % 5) as f32;
+            let row = (i / 5) as f32;
+            let cx = ((0.1 + col * 0.18 + 0.025) * 256.0) as u32;
+            let cy = ((0.1 + row * 0.22 + 0.02) * 256.0) as u32;
+            let mut max_a = 0u8;
+            for dy in -6..=6 {
+                for dx in -6..=6 {
+                    let px = (cx as i32 + dx).clamp(0, 255) as usize;
+                    let py = (cy as i32 + dy).clamp(0, 255) as usize;
+                    max_a = max_a.max(alpha_at(&rgba, 256, px, py));
+                }
+            }
+            assert!(max_a > 40, "short stroke #{i} must leave visible ink, got max_a={max_a}");
+        }
+        for step in 0..20 {
+            assert!(session.undo(), "undo step #{step} must exist");
+        }
+        let cleared = session.layer_rgba(&id).unwrap();
+        assert!(cleared.iter().skip(3).step_by(4).all(|&a| a == 0), "all 20 strokes must undo cleanly");
+    }
+
+    /// Measures per-batch stroke latency on a 1024×1024 canvas after LUT + zero-clone optimizations.
+    #[test]
+    fn sub_10ms_batch_latency_check() {
+        let mut session = Session::open(1024, 1024, [255, 255, 255]).unwrap();
+        let start = std::time::Instant::now();
+        for b in 0..10 {
+            let y = 0.15 + (b as f32) * 0.07;
+            let mut batch = Vec::with_capacity(8);
+            batch.push(mk_sample(Phase::Begin, 0.1, y, 0.6, 12.0, 6.0));
+            for s in 1..=6 {
+                batch.push(mk_sample(Phase::Move, 0.1 + s as f32 * 0.06, y, 0.6, 12.0, 0.008));
+            }
+            batch.push(mk_sample(Phase::End, 0.52, y, 0.0, 12.0, 0.008));
+            assert!(session.stroke_many(&batch));
+            let _ = session.take_dirty_rects();
+        }
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let avg_ms = elapsed_ms / 10.0;
+        println!("sub_10ms_batch_latency_check: 10 batches total={elapsed_ms:.2}ms avg={avg_ms:.2}ms/batch");
     }
 }

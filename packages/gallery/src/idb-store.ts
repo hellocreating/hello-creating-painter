@@ -8,6 +8,7 @@
  */
 
 import type { BatchBlobOp, GalleryByteStore, StoredBytes } from "./store";
+import { hasTauriStore, openTauriStore } from "./tauri-store";
 
 const DB_NAME = "hcp";
 const DB_VERSION = 2;
@@ -34,16 +35,36 @@ function storageError(error: unknown): Error {
 
 let cachedDb: Promise<IDBDatabase> | null = null;
 
-/** Opens the `hcp` database once and reuses the live handle across transactions. */
+/**
+ * Opens the `hcp` database once and reuses the live handle across transactions.
+ * If another branch already upgraded the shared browser DB past `DB_VERSION`,
+ * reopen without a version so the existing stores stay readable instead of
+ * failing boot with `VersionError`.
+ */
 export function openHcpDatabase(): Promise<IDBDatabase> {
   if (cachedDb) return cachedDb;
-  cachedDb = new Promise<IDBDatabase>((resolve, reject) => {
+  cachedDb = openDbAt(DB_VERSION)
+    .catch((error) => {
+      if (error instanceof DOMException && error.name === "VersionError") {
+        return openDbAt(undefined);
+      }
+      throw error;
+    })
+    .catch((error) => {
+      cachedDb = null;
+      throw storageError(error);
+    });
+  return cachedDb;
+}
+
+/** One `indexedDB.open` attempt; omitted `version` adopts the browser's current DB version. */
+function openDbAt(version: number | undefined): Promise<IDBDatabase> {
+  return new Promise<IDBDatabase>((resolve, reject) => {
     let request: IDBOpenDBRequest;
     try {
-      request = indexedDB.open(DB_NAME, DB_VERSION);
+      request = version === undefined ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
     } catch (error) {
-      cachedDb = null;
-      reject(storageError(error));
+      reject(error);
       return;
     }
     request.onupgradeneeded = () => {
@@ -64,12 +85,8 @@ export function openHcpDatabase(): Promise<IDBDatabase> {
       };
       resolve(db);
     };
-    request.onerror = () => {
-      cachedDb = null;
-      reject(storageError(request.error));
-    };
+    request.onerror = () => reject(request.error);
   });
-  return cachedDb;
 }
 
 /** Runs one read-write or readonly transaction and surfaces quota errors. */
@@ -87,8 +104,14 @@ function transaction<T>(store: string, mode: IDBTransactionMode, run: (objectSto
   );
 }
 
-/** Web library store. Callers keep the revision they last read. */
+/**
+ * Library byte store. Inside Tauri Mobile it uses native device-filesystem
+ * storage (`app_data_dir/hcp`); ordinary web browsers keep IndexedDB.
+ */
 export function openHcpStore(): Promise<GalleryByteStore> {
+  if (hasTauriStore()) {
+    return openTauriStore();
+  }
   return openHcpDatabase().then(
     () => ({
       readIndex() {

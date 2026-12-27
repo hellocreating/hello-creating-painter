@@ -22,16 +22,12 @@ import {
   toggleAnimationPlayback,
   type AnimationSnapshot,
 } from "./animation-state";
-import { openDialog } from "../ui/dialog";
-import { askText } from "../ui/text-dialog";
 
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 const playing = ref(animationPlaying());
 const settingsOpen = ref(false);
 const menu = ref(false);
 const drag = ref<{ id: string; from: number } | null>(null);
-const dropFrame = ref<number | null>(null);
-let dragMoved = false;
 const thumbs = ref<Record<string, string>>({});
 let thumbGen = 0;
 
@@ -119,99 +115,43 @@ function collapseTimeline(): void {
   setAnimationFrameStripVisible(false);
 }
 
-/** Selects the frame and layer, and stops playback. A completed cel drag skips this click. */
+/** Selects the frame and layer, and stops playback. */
 function onCell(frame: number, layerId: string): void {
-  if (dragMoved) {
-    dragMoved = false;
-    return;
-  }
   void selectAnimationCell(frame, layerId);
-}
-
-/** Finds the same-layer cell under the pointer, if the pointer is over one. */
-function celUnderPointer(event: PointerEvent, layerId: string): number | null {
-  const node = document.elementFromPoint(event.clientX, event.clientY);
-  const cell = node instanceof Element ? node.closest<HTMLElement>(".anim-cell") : null;
-  if (!cell || cell.dataset.layer !== layerId) return null;
-  const frame = Number(cell.dataset.frame);
-  return Number.isInteger(frame) ? frame : null;
 }
 
 /** Starts dragging a cel that belongs to this layer. */
 function onCelDown(event: PointerEvent, layerId: string, frame: number): void {
   const layer = snap.value?.layers.find((row) => row.id === layerId);
   if (!layer?.animated || !layer.cels.includes(frame)) return;
-  dragMoved = false;
-  dropFrame.value = null;
   drag.value = { id: layerId, from: frame };
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 }
 
-/** Updates the drop preview while a cel is dragged across the same layer. */
-function onCelMove(event: PointerEvent, layerId: string): void {
+/** Drops the dragged cel onto another frame of the same layer. */
+function onCelUp(frame: number, layerId: string): void {
   const moving = drag.value;
-  if (!moving || moving.id !== layerId) return;
-  const target = celUnderPointer(event, layerId);
-  if (target != null && target !== moving.from) dragMoved = true;
-  dropFrame.value = target;
-}
-
-/** Drops the dragged cel onto the cell under the pointer. */
-function onCelUp(event: PointerEvent, layerId: string): void {
-  const moving = drag.value;
-  const target = moving ? celUnderPointer(event, layerId) : null;
   drag.value = null;
-  dropFrame.value = null;
-  if (!moving || moving.id !== layerId || target == null || moving.from === target) return;
-  dragMoved = true;
-  void runAnimation({ op: "moveCel", id: layerId, from: moving.from, to: target }).then(() => {
-    void selectAnimationCell(target, layerId);
-  });
-}
-
-/** Clears a cancelled cel drag without moving the drawing. */
-function onCelCancel(): void {
-  drag.value = null;
-  dropFrame.value = null;
+  if (!moving || moving.id !== layerId || moving.from === frame) return;
+  void runAnimation({ op: "moveCel", id: layerId, from: moving.from, to: frame });
 }
 
 /** Sets how many frames the current cel stays visible. */
-async function onHold(): Promise<void> {
+function onHold(): void {
   const layer = snap.value?.layers.find((row) => row.id === snap.value?.active);
   if (!layer?.animated) return;
   const cel = [...layer.cels].reverse().find((frame) => frame <= (snap.value?.current ?? 0));
   if (cel == null) return;
-  const raw = await askText({
-    title: "停留帧数",
-    label: "帧数",
-    value: "2",
-    confirmLabel: "应用",
-    emptyMessage: "请输入帧数",
-    validate: (value) => {
-      const framesHold = Number(value);
-      if (!Number.isInteger(framesHold) || framesHold < 1) return "请输入大于 0 的整数";
-      return null;
-    },
-  });
-  if (raw == null) return;
-  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: Number(raw) });
+  const raw = window.prompt("停留帧数", "2");
+  const framesHold = Number(raw);
+  if (!Number.isFinite(framesHold) || framesHold < 1) return;
+  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: Math.round(framesHold) });
 }
 
-/** Toggles the active layer between static and animated. Static needs a confirm. */
-async function onStatic(): Promise<void> {
+/** Toggles the active layer between static and animated. */
+function onStatic(): void {
   const layer = snap.value?.layers.find((row) => row.id === snap.value?.active);
   if (!layer) return;
-  if (layer.animated) {
-    const choice = await openDialog({
-      title: "改为静态层",
-      message: "各帧将共用当前这张画，其它帧上原来单独画的内容不再显示。可以取消，之后也可以撤销。",
-      buttons: [
-        { label: "取消", value: "cancel" },
-        { label: "改为静态层", value: "accept", primary: true },
-      ],
-    }).result;
-    if (choice !== "accept") return;
-  }
   void runAnimation({ op: "animated", id: layer.id, value: !layer.animated });
 }
 
@@ -249,8 +189,8 @@ const activeAnimated = computed(() => {
           <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
           <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
           <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
-          <button type="button" role="menuitem" @click="menu = false; void onHold()">停留</button>
-          <button type="button" role="menuitem" @click="menu = false; void onStatic()">{{ activeAnimated ? "静态层" : "动画层" }}</button>
+          <button type="button" role="menuitem" @click="menu = false; onHold()">停留</button>
+          <button type="button" role="menuitem" @click="menu = false; onStatic()">{{ activeAnimated ? "静态层" : "动画层" }}</button>
         </div>
       </Transition>
       <AnimationSettings v-if="settingsOpen" />
@@ -279,17 +219,10 @@ const activeAnimated = computed(() => {
           :key="frame"
           type="button"
           class="anim-cell"
-          :class="[
-            `is-${cellKind(layer.id, frame)}`,
-            { 'is-current': frame === snap?.current, 'is-drop': dropFrame === frame && drag?.id === layer.id },
-          ]"
-          :data-layer="layer.id"
-          :data-frame="frame"
+          :class="[`is-${cellKind(layer.id, frame)}`, { 'is-current': frame === snap?.current }]"
           @click="onCell(frame, layer.id)"
           @pointerdown="onCelDown($event, layer.id, frame)"
-          @pointermove="onCelMove($event, layer.id)"
-          @pointerup="onCelUp($event, layer.id)"
-          @pointercancel="onCelCancel"
+          @pointerup="onCelUp(frame, layer.id)"
         >
           <img v-if="thumbs[`${layer.id}:${frame}`]" :src="thumbs[`${layer.id}:${frame}`]" alt="" />
         </button>

@@ -161,13 +161,39 @@ export function hslToRgb(h: number, s: number, l: number): string {
 }
 
 /**
- * Complementary hue of a #rrggbb color (HSV hue + 180°, same S/V).
- * Used by the mobile palette's Sketchbook-style complement chip.
+ * RGB hues of the six spectrum corners, paired with the same corners on the
+ * traditional RYB painter's wheel. Yellow sits at 60° in RGB and at 120° on
+ * that wheel, so blue (240°) lands opposite orange.
+ */
+const RGB_HUE_ANCHORS = [0, 60, 120, 180, 240, 300, 360];
+const RYB_HUE_ANCHORS = [0, 120, 180, 210, 240, 300, 360];
+
+/** Piecewise-linear hue remap between two anchor tables. */
+function mapHue(h: number, from: number[], to: number[]): number {
+  const hue = ((h % 360) + 360) % 360;
+  for (let i = 0; i < from.length - 1; i++) {
+    if (hue <= from[i + 1]) {
+      const span = from[i + 1] - from[i];
+      const t = span === 0 ? 0 : (hue - from[i]) / span;
+      return to[i] + t * (to[i + 1] - to[i]);
+    }
+  }
+  return to[to.length - 1];
+}
+
+/**
+ * Complementary colour on the traditional RYB painter's wheel.
+ * Red pairs with green, yellow with violet, blue with orange.
+ * Saturation and value stay put; greys have no hue and stay unchanged.
+ * Used by the mobile palette's complement chip.
  */
 export function complementHex(hex: string): string {
   const { r, g, b } = hexToRgb(hex);
   const hsv = rgbToHsv(r, g, b);
-  return hsvToRgb((hsv.h + 180) % 360, hsv.s, hsv.v);
+  if (hsv.s === 0) return rgbToHex(r, g, b);
+  const ryb = mapHue(hsv.h, RGB_HUE_ANCHORS, RYB_HUE_ANCHORS);
+  const rgbHue = mapHue((ryb + 180) % 360, RYB_HUE_ANCHORS, RGB_HUE_ANCHORS);
+  return hsvToRgb(((rgbHue % 360) + 360) % 360, hsv.s, hsv.v);
 }
 
 /** True when value is a normalized #rrggbb hex. */

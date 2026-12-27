@@ -631,24 +631,27 @@ body.is-dock-split-dragging * {
   align-items: stretch;
   gap: 0;
   padding: 2px;
-  border: 1px solid var(--ws-line);
+  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
   border-radius: var(--ui-radius-control);
-  background: var(--ui-line);
+  background: var(--ui-panel-glass);
   box-shadow: var(--ui-shadow-2);
+  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
   pointer-events: auto;
 }
 .selection-actions-bar.hidden { display: none; }
 .selection-actions-btn {
-  width: 28px;
-  height: 28px;
-  padding: 0;
+  min-width: 44px;
+  height: auto;
+  padding: 4px 6px 3px;
   margin: 0;
   border: none;
-  border-radius: var(--ui-radius-control);
+  border-radius: 10px;
   background: transparent;
   color: var(--ui-text);
   cursor: pointer;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
 }
@@ -803,15 +806,9 @@ body.is-dock-split-dragging * {
   max-width: none;
   max-height: none;
   box-shadow: none;
-  /* Beat the old opaque paper fill so transparent pixels show the checker. */
-  background-color: var(--ui-checker-bg) !important;
-  background-image:
-    linear-gradient(45deg, var(--ui-checker) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--ui-checker) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--ui-checker) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--ui-checker) 75%) !important;
-  background-size: 16px 16px !important;
-  background-position: 0 0, 0 8px, 8px -8px, -8px 0 !important;
+  /* Solid dark gray backdrop while canvas loads or shows transparent margins. */
+  background-color: #505050 !important;
+  background-image: none !important;
 }
 
 /* 覆盖 drawing-board 移动端规则，合作画板始终铺满中央区 */
@@ -1039,48 +1036,54 @@ body.is-dock-split-dragging * {
   z-index: 1;
 }
 .krita-picker-channels { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.krita-channel-stack { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.krita-channel-stack { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+/* Huashijie Pro-style: thin channel track with a larger tinted circular thumb. */
 .krita-channel {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
   height: 14px;
   margin: 0;
+  padding: 0;
   border: 0;
-  border-radius: 0;
-  background: var(--ui-channel-track);
+  border-radius: 999px;
+  background-color: transparent;
+  background-size: 100% 5px;
+  background-repeat: no-repeat;
+  background-position: center left;
   cursor: pointer;
 }
-/* Track and thumb share the same height so the handle fills the bar. */
 .krita-channel::-webkit-slider-runnable-track {
-  height: 14px;
+  height: 5px;
   border: 0;
-  border-radius: 0;
+  border-radius: 999px;
   background: transparent;
 }
 .krita-channel::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 8px;
+  width: 14px;
   height: 14px;
-  margin: 0;
-  background: var(--ui-channel-thumb);
-  border: 1px solid var(--ui-ink);
-  border-radius: 1px;
+  margin-top: -4.5px;
+  background: var(--channel-thumb, var(--ui-channel-thumb));
+  border: 1.5px solid var(--ui-paper);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--ui-scrim);
   box-sizing: border-box;
 }
 .krita-channel::-moz-range-track {
-  height: 14px;
+  height: 5px;
   border: 0;
-  border-radius: 0;
+  border-radius: 999px;
   background: transparent;
 }
 .krita-channel::-moz-range-thumb {
-  width: 8px;
+  width: 14px;
   height: 14px;
-  background: var(--ui-channel-thumb);
-  border: 1px solid var(--ui-ink);
-  border-radius: 1px;
+  background: var(--channel-thumb, var(--ui-channel-thumb));
+  border: 1.5px solid var(--ui-paper);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--ui-scrim);
   box-sizing: border-box;
 }
 .is-compact .krita-picker .color-sv-area { max-height: 200px; }

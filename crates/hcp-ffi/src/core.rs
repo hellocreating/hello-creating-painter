@@ -99,6 +99,19 @@ pub unsafe extern "C" fn hcp_core_register_grain_png(
     }
 }
 
+/// Applies session symmetry from a UTF-8 JSON object. Centre is normalized 0..1.
+///
+/// # Safety
+/// Input span must be readable. Requires `hcp_core_open`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_set_symmetry(ptr: *const u8, len: usize) -> i32 {
+    let Some(json) = (unsafe { read_text(ptr, len) }) else {
+        return HCP_BAD_INPUT;
+    };
+    let _ = json;
+    HCP_REJECTED
+}
+
 /// Updates stroke feel settings (position smoothing, pressure smoothing, taper),
 /// each clamped into 0.0..=1.0.
 ///
@@ -601,7 +614,7 @@ pub unsafe extern "C" fn hcp_core_export_composite(
     out_len: usize,
     needed: *mut usize,
 ) -> i32 {
-    let Some(bytes) = with_session(|session| session.export_composite()) else {
+    let Some(bytes) = with_session(|session| session.frame()) else {
         return HCP_BAD_INPUT;
     };
     unsafe { write_out(&bytes, out_ptr, out_len, needed) }
@@ -618,10 +631,8 @@ pub unsafe extern "C" fn hcp_core_export_frame_at(
     out_len: usize,
     needed: *mut usize,
 ) -> i32 {
-    let Some(bytes) = with_session(|session| session.export_frame_at(frame)) else {
-        return HCP_BAD_INPUT;
-    };
-    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+    let _ = (frame, out_ptr, out_len, needed);
+    HCP_BAD_INPUT
 }
 
 /// Writes a downsampled composited RGBA thumbnail fitting within `max_size`:
@@ -694,6 +705,85 @@ pub unsafe extern "C" fn hcp_core_history_state(
 pub unsafe extern "C" fn hcp_core_bump_next_rev(min_next: u64) -> i32 {
     match with_session(|session| session.bump_next_rev(min_next)) {
         Some(()) => HCP_OK,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Encodes up to `max_steps` oldest pending-spill steps as a packed `HCPU` v1 buffer:
+/// `[chunk_id:u32_le][step_count:u32_le][first_rev:u64_le][last_rev:u64_le][hcpu_bytes...]`.
+///
+/// # Safety
+/// `out` and `needed` follow `write_out`.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_peek_spill_chunk(
+    max_steps: u32,
+    out_ptr: *mut u8,
+    out_len: usize,
+    needed: *mut usize,
+) -> i32 {
+    let Some(bytes) = with_session(|session| {
+        let Some((meta, raw)) = session.peek_spill_chunk(max_steps as usize) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(24 + raw.len());
+        out.extend_from_slice(&meta.chunk_id.to_le_bytes());
+        out.extend_from_slice(&meta.step_count.to_le_bytes());
+        out.extend_from_slice(&meta.first_rev.to_le_bytes());
+        out.extend_from_slice(&meta.last_rev.to_le_bytes());
+        out.extend_from_slice(&raw);
+        out
+    }) else {
+        return HCP_BAD_INPUT;
+    };
+    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+}
+
+/// Confirms that a cold undo chunk has been durably stored, freeing its steps from RAM.
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_confirm_spill_chunk(
+    chunk_id: u32,
+    step_count: u32,
+    first_rev: u64,
+    last_rev: u64,
+) -> i32 {
+    match with_session(|session| {
+        session.confirm_spill_chunk(hcp_document::SpillChunkMeta {
+            chunk_id,
+            step_count,
+            first_rev,
+            last_rev,
+        })
+    }) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Restores a durably stored `HCPU` v1 cold chunk back to the bottom of the hot undo stack.
+///
+/// # Safety
+/// `bytes` must be readable for `bytes_len`. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_restore_spill_chunk(
+    chunk_id: u32,
+    bytes_ptr: *const u8,
+    bytes_len: usize,
+) -> i32 {
+    if bytes_ptr.is_null() && bytes_len != 0 {
+        return HCP_BAD_INPUT;
+    }
+    let slice = if bytes_len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(bytes_ptr, bytes_len) }
+    };
+    match with_session(|session| session.restore_spill_chunk(chunk_id, slice)) {
+        Some(Ok(())) => HCP_OK,
+        Some(Err(_)) => HCP_REJECTED,
         None => HCP_BAD_INPUT,
     }
 }

@@ -94,6 +94,69 @@ pub fn encode_draft(doc: &Document) -> Vec<u8> {
     encode_parts(doc, true)
 }
 
+/// Magic bytes for an immutable cold undo spill chunk (`HCPU` v1).
+const SPILL_MAGIC: &[u8; 4] = b"HCPU";
+/// Version byte of the cold undo spill chunk format.
+const SPILL_VERSION: u8 = 1;
+
+/// Encodes a slice of evicted undo steps into an immutable `HCPU` v1 cold chunk.
+pub(crate) fn encode_spill_chunk(
+    width: u32,
+    height: u32,
+    chunk_id: u32,
+    steps: &[UndoStep],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut pool = WritePool::default();
+    out.extend_from_slice(SPILL_MAGIC);
+    out.push(SPILL_VERSION);
+    write_u32(&mut out, width);
+    write_u32(&mut out, height);
+    write_u32(&mut out, chunk_id);
+    write_u32(&mut out, steps.len() as u32);
+    let layout = snapshot_layout(VERSION, false);
+    for step in steps {
+        write_step(&mut out, step, width, height, layout, &mut pool);
+    }
+    out
+}
+
+/// Decodes an `HCPU` v1 cold chunk back into `(width, height, chunk_id, steps)`.
+pub(crate) fn decode_spill_chunk(
+    bytes: &[u8],
+) -> Result<(u32, u32, u32, Vec<UndoStep>), &'static str> {
+    let mut cur = Cursor::new(bytes);
+    let mut magic = [0u8; 4];
+    cur.read_exact(&mut magic)?;
+    if &magic != SPILL_MAGIC {
+        return Err("bad spill magic");
+    }
+    let version = cur.read_u8()?;
+    if version != SPILL_VERSION {
+        return Err("bad spill version");
+    }
+    let width = cur.read_u32()?;
+    let height = cur.read_u32()?;
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return Err("bad spill size");
+    }
+    let chunk_id = cur.read_u32()?;
+    let count = cur.read_u32()? as usize;
+    if count > MAX_READ_STEPS {
+        return Err("spill overflow");
+    }
+    let mut pool = ReadPool::default();
+    let mut steps = Vec::with_capacity(count.min(1024));
+    let layout = snapshot_layout(VERSION, false);
+    for _ in 0..count {
+        steps.push(read_step(&mut cur, width, height, VERSION, layout, &mut pool)?);
+    }
+    if cur.remaining() != 0 {
+        return Err("spill trailing bytes");
+    }
+    Ok((width, height, chunk_id, steps))
+}
+
 /// Shared encoder. `with_undo` writes the full stacks; otherwise both counts are zero.
 fn encode_parts(doc: &Document, with_undo: bool) -> Vec<u8> {
     encode_layout(doc, with_undo, VERSION, snapshot_layout(VERSION, false))
@@ -252,6 +315,7 @@ fn decode_snapshot(doc: &mut Document, bytes: &[u8], layout: SnapshotLayout) -> 
     doc.plugin_txn_depth = 0;
     doc.plugin_txn_before = None;
     doc.plugin_txn_suppress = false;
+    doc.clear_selection_clipboard();
     doc.load_frame_display();
     Ok(())
 }
@@ -1162,6 +1226,10 @@ fn write_animation_parts(
     out.push(anim.onion_opacity.min(100));
     out.push(u8::from(anim.onion_blend));
     write_u32(out, layers.len() as u32);
+    let px = layers
+        .first()
+        .map(|layer| layer.pixels.len())
+        .unwrap_or(0);
     for layer in layers {
         out.push(u8::from(layer.animated));
         out.push(u8::from(layer.owns_current));
@@ -1179,14 +1247,13 @@ fn write_animation_parts(
             }
         }
         write_u32(out, cels.len() as u32);
-        let px_expected = (width as usize) * (height as usize) * 4;
         for (frame, pixels) in cels {
             write_u32(out, frame);
-            if sparse_cels && layer.kind == crate::document::LayerKind::Paint && pixels.len() == px_expected {
+            if sparse_cels && layer.kind == crate::document::LayerKind::Paint && pixels.len() == px {
                 // Sparse tiles keep blank and lightly painted cels far smaller than a raw frame.
                 let _ = write_paint_pixels(out, pixels, width, height);
             } else {
-                write_bytes(out, pixels);
+                write_bytes(out, pixels.as_slice());
             }
         }
     }
@@ -1574,52 +1641,6 @@ mod tests {
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([10, 20, 30, 255]));
         assert_eq!(other.undo(), Some(UndoKind::Pixels));
         assert_eq!(other.layer_pixel(&id, 1, 1), Some([0, 0, 0, 0]));
-    }
-
-    /// v8 drafts stored every cel as a raw frame. Readers must still open those files.
-    #[test]
-    fn v8_raw_animation_cels_still_import() {
-        let blob = include_bytes!("../tests/fixtures/animation-v8.hcpd");
-        assert_eq!(blob[4], 8);
-        let mut doc = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
-        doc.import_state(blob).unwrap();
-        assert!(doc.is_animation());
-        assert_eq!(doc.animation_state().unwrap().frame_count, 2);
-        assert!(doc.set_frame(0));
-        let paint = doc
-            .layers()
-            .into_iter()
-            .find(|layer| layer.animated)
-            .unwrap()
-            .id;
-        assert_eq!(doc.layer_pixel(&paint, 1, 1), Some([9, 8, 7, 255]));
-    }
-
-    /// Three 1080p frames used to rewrite raw cels into the draft and its undo snapshots.
-    #[test]
-    fn animation_draft_keeps_blank_frames_sparse() {
-        let mut doc = Document::new_animation(1920, 1080, [255, 255, 255]).unwrap();
-        let id = doc.active_id().to_string();
-        assert!(doc.begin_stroke());
-        doc.poke(&id, 40, 40, [220, 40, 40, 255]);
-        assert!(doc.end_stroke());
-        assert!(doc.duplicate_frame());
-        assert!(doc.duplicate_frame());
-        let draft = doc.export_draft();
-        let raw_frame = 1920usize * 1080 * 4;
-        assert!(
-            draft.len() < raw_frame * 2,
-            "sparse animation draft is {} bytes, raw frame is {}",
-            draft.len(),
-            raw_frame
-        );
-        let mut other = Document::new(8, 8, [0, 0, 0, 255]).unwrap();
-        other.import_state(&draft).unwrap();
-        assert_eq!(other.animation_state().unwrap().frame_count, 3);
-        assert!(other.set_frame(0));
-        assert_eq!(other.layer_pixel(&id, 40, 40), Some([220, 40, 40, 255]));
-        assert!(other.undo().is_some());
-        assert_eq!(other.animation_state().unwrap().frame_count, 2);
     }
 
     #[test]

@@ -43,8 +43,13 @@ type ChromeItem = {
   kind: ChromeKind;
 };
 
-/** Widgets and non-basic tools, in the default rail order. */
+/** Items that can be freely reordered but never shelved into the overflow menu. */
+const NON_SHELVABLE: ReadonlySet<ChromeItemId> = new Set(["brush", "eraser"]);
+
+/** All tools and widgets, in the default rail order. */
 const ITEMS: ChromeItem[] = [
+  { id: "brush", label: "笔刷", icon: "brush", kind: "tool" },
+  { id: "eraser", label: "橡皮", icon: "ink_eraser", kind: "tool" },
   { id: "library", label: "笔刷库", icon: "bookmarks", kind: "widget" },
   { id: "fill", label: "填充", icon: "format_color_fill", kind: "tool" },
   { id: "eyedropper", label: "吸管", icon: "colorize", kind: "tool" },
@@ -55,10 +60,17 @@ const ITEMS: ChromeItem[] = [
   { id: "color", label: "调色", icon: "palette", kind: "widget" },
   { id: "layers", label: "图层", icon: "layers", kind: "widget" },
   { id: "animation", label: "动画", icon: "animation", kind: "widget" },
+  { id: "undo", label: "撤销", icon: "undo", kind: "widget" },
+  { id: "redo", label: "重做", icon: "redo", kind: "widget" },
 ];
 
 const DEFAULT_ORDER: ChromeItemId[] = ITEMS.map((item) => item.id);
-const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation"];
+const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation", "undo", "redo"];
+
+/** True when this id cannot be placed inside the shelf menu. */
+function isNonShelvable(id: ChromeItemId): boolean {
+  return NON_SHELVABLE.has(id);
+}
 
 type LayoutState = {
   order: ChromeItemId[];
@@ -81,16 +93,28 @@ function sanitize(raw: unknown): LayoutState {
     }
   }
   const animationIsNew = !savedOrder.includes("animation");
+  const undoIsNew = !savedOrder.includes("undo");
+  const redoIsNew = !savedOrder.includes("redo");
+  const brushMissing = !savedOrder.includes("brush") || !savedOrder.includes("eraser");
+  if (brushMissing) {
+    // Older saved orders predated movable brush/eraser; prepend them cleanly.
+    const rest = order.filter((id) => !NON_SHELVABLE.has(id));
+    order.splice(0, order.length, "brush", "eraser", ...rest);
+  }
   for (const id of DEFAULT_ORDER) {
     if (!order.includes(id)) order.push(id);
   }
   const shelved: ChromeItemId[] = [];
   const shelvedSource = Array.isArray(source.shelved) ? source.shelved : DEFAULT_SHELVED;
   for (const id of shelvedSource) {
-    if (typeof id === "string" && isChromeId(id) && !shelved.includes(id)) shelved.push(id);
+    if (typeof id === "string" && isChromeId(id) && !isNonShelvable(id) && !shelved.includes(id)) {
+      shelved.push(id);
+    }
   }
-  // Older layouts never listed 动画. Put that new button in the shelf.
+  // Older layouts never listed 动画 / 撤销 / 重做. Put those new buttons in the shelf.
   if (animationIsNew && !shelved.includes("animation")) shelved.push("animation");
+  if (undoIsNew && !shelved.includes("undo")) shelved.push("undo");
+  if (redoIsNew && !shelved.includes("redo")) shelved.push("redo");
   return { order, shelved };
 }
 
@@ -241,6 +265,7 @@ function insertAnchor(id: ChromeItemId, after: boolean, shelved: boolean): Chrom
 
 /** Moves `id` to sit just before `before`, and sets whether it is shelved. */
 function moveItem(id: ChromeItemId, before: ChromeItemId | null, shelved: boolean): void {
+  const nextShelved = isNonShelvable(id) ? false : shelved;
   state.order = state.order.filter((item) => item !== id);
   if (!before) state.order.push(id);
   else {
@@ -248,12 +273,13 @@ function moveItem(id: ChromeItemId, before: ChromeItemId | null, shelved: boolea
     state.order.splice(index < 0 ? state.order.length : index, 0, id);
   }
   state.shelved = state.shelved.filter((item) => item !== id);
-  if (shelved) state.shelved.push(id);
+  if (nextShelved) state.shelved.push(id);
   saveLayout();
 }
 
 /** Puts an item into the shelf or back onto the rail without changing its order. */
 function setShelved(id: ChromeItemId, shelved: boolean): void {
+  if (shelved && isNonShelvable(id)) return;
   state.shelved = state.shelved.filter((item) => item !== id);
   if (shelved) state.shelved.push(id);
   saveLayout();
@@ -278,6 +304,8 @@ function activate(item: ChromeItem, event: MouseEvent): void {
     else if (item.id === "color") props.bridge.actions.chrome?.openColor();
     else if (item.id === "layers") props.bridge.actions.chrome?.openLayers();
     else if (item.id === "animation") setAnimationFrameStripVisible(!animationFrameStripVisible());
+    else if (item.id === "undo") document.getElementById("undoBtn")?.click();
+    else if (item.id === "redo") document.getElementById("redoBtn")?.click();
     return;
   }
   const group = findGroup(item.id);
@@ -285,6 +313,11 @@ function activate(item: ChromeItem, event: MouseEvent): void {
   const active = props.bridge.ui.activeEntryId;
   const already = group.entries.some((entry) => entry.id === active);
   if (already && group.entries.length > 1) {
+    if (item.id === "brush") {
+      props.bridge.apis.rail?.close();
+      props.bridge.apis.library?.toggle();
+      return;
+    }
     // Opening the flyout used to skip selectEntry. The icon stayed highlighted
     // while the engine was still on the eyedropper, so the brush drew nothing.
     const entryId = entryIdOf(item);
@@ -331,6 +364,13 @@ async function placePopover(): Promise<void> {
     const viewW = window.innerWidth * inv;
     const viewH = window.innerHeight * inv;
     const dock = document.getElementById("dockLeft")?.getBoundingClientRect();
+    if (isTopToolbar()) {
+      const top = Math.max(SHELF_GAP, (dock ? dock.bottom * inv : rect.bottom * inv) + SHELF_GAP);
+      const maxLeft = Math.max(SHELF_GAP, viewW - width - SHELF_GAP);
+      const left = Math.max(SHELF_GAP, Math.min(rect.left * inv, maxLeft));
+      popoverStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+      return;
+    }
     const railOnLeft = !dock || dock.left * inv < viewW / 2;
     let left = rect.right * inv + SHELF_GAP;
     if (railOnLeft && dock) left = Math.max(left, dock.right * inv + SHELF_GAP);
@@ -464,31 +504,38 @@ type TouchDragSession = {
 
 let touchDrag: TouchDragSession | null = null;
 
-function onDragStart(id: ChromeItemId, event: DragEvent): void {
-  if (!editing.value || preferTouchReorder.value) {
-    event.preventDefault();
-    return;
-  }
-  draggingId.value = id;
-  event.dataTransfer?.setData("text/plain", id);
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-  // Chromium ignores the shell's scale transform in the native drag image;
-  // swap in a scale-corrected clone so the ghost matches the on-screen button.
-  if (event.currentTarget instanceof HTMLElement) setScaledDragImage(event, event.currentTarget);
+function onDragStart(_id: ChromeItemId, event: DragEvent): void {
+  // Unified pointer-based drag handles both mouse and touch in edit mode.
+  event.preventDefault();
+}
+
+/** True when float chrome is in Procreate-style horizontal top-toolbar mode. */
+function isTopToolbar(): boolean {
+  const root = document.documentElement;
+  return root.dataset.chrome === "float" && root.dataset.toolbar === "top";
+}
+
+/** True when horizontal top-toolbar items flow right-to-left. */
+function isTopRtl(): boolean {
+  return isTopToolbar() && document.documentElement.dataset.toolbarDir === "rtl";
 }
 
 /**
  * Tracks the hovered row half as the insertion point. Rail rows stack
- * vertically, the shelf grid flows horizontally; rects and client coords
- * are both visual px, so the ratio ignores the shell scale.
+ * vertically in left mode and horizontally in top mode; rects and client
+ * coords are both visual px, so the ratio ignores the shell scale.
  */
 function onRowDragOver(id: ChromeItemId, shelved: boolean, event: DragEvent): void {
   if (!editing.value || !draggingId.value) return;
   event.preventDefault();
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const after = shelved
-    ? event.clientX > rect.left + rect.width / 2
-    : event.clientY > rect.top + rect.height / 2;
+  let after: boolean;
+  if (shelved || isTopToolbar()) {
+    const pastMid = event.clientX > rect.left + rect.width / 2;
+    after = !shelved && isTopRtl() ? !pastMid : pastMid;
+  } else {
+    after = event.clientY > rect.top + rect.height / 2;
+  }
   dropTarget.value = { id, after };
 }
 
@@ -532,16 +579,16 @@ function onShelfBodyDragOver(event: DragEvent): void {
 }
 
 /**
- * Arms a touch reorder gesture. Mouse keeps HTML5 DnD; fold buttons are
- * excluded so a tap still shelves/unshelves.
+ * Arms a unified pointer reorder gesture (mouse, touch, and pen) for both
+ * top and left toolbars; fold buttons are excluded so a tap still shelves/unshelves.
  */
 function onRowPointerDown(id: ChromeItemId, event: PointerEvent): void {
   if (!editing.value) return;
-  if (event.pointerType !== "touch") return;
   if (event.button !== 0) return;
   const target = event.target;
   if (target instanceof Element && target.closest(".chrome-fold")) return;
   if (!(event.currentTarget instanceof HTMLElement)) return;
+  event.preventDefault();
   cleanupTouchDrag();
   touchDrag = {
     id,
@@ -581,37 +628,46 @@ function beginTouchDrag(event: PointerEvent): void {
   }
 }
 
+/** True when a viewport point lies inside a rectangle. */
+function containsPoint(rect: DOMRect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
 /**
- * Resolves the drop indicator under the finger. Hides the ghost briefly so
- * elementFromPoint hits the real chrome rows underneath.
+ * Resolves the drop indicator under the finger from button rectangles.
+ * The floating drag ghost is ignored. A point on the dragged button cancels
+ * the move. A point on the shelf padding, and not on a button, shelves the
+ * item at the end.
  */
 function updateTouchDropTarget(x: number, y: number): void {
-  const ghost = touchDrag?.ghost ?? null;
-  if (ghost) ghost.style.visibility = "hidden";
-  const el = document.elementFromPoint(x, y);
-  if (ghost) ghost.style.visibility = "";
-  if (!(el instanceof Element)) {
-    dropTarget.value = null;
-    return;
-  }
-  const row = el.closest(".chrome-row[data-chrome-id]");
-  if (row instanceof HTMLElement) {
+  const rows = document.querySelectorAll<HTMLElement>(".chrome-row[data-chrome-id]");
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.classList.contains("chrome-drag-ghost")) continue;
+    const rect = row.getBoundingClientRect();
+    if (!containsPoint(rect, x, y)) continue;
     const id = row.dataset.chromeId;
-    if (id && isChromeId(id) && id !== touchDrag?.id) {
-      const shelved = row.classList.contains("is-shelved");
-      const rect = row.getBoundingClientRect();
-      const after = shelved
-        ? x > rect.left + rect.width / 2
-        : y > rect.top + rect.height / 2;
-      dropTarget.value = { id, after };
+    if (!id || !isChromeId(id)) continue;
+    if (id === touchDrag?.id) {
+      dropTarget.value = null;
       return;
     }
-  }
-  if (el.closest("[data-chrome-shelf='1']") || el.closest(".chrome-shelf")) {
-    dropTarget.value = "shelf-btn";
+    const shelved = row.classList.contains("is-shelved");
+    let after: boolean;
+    if (shelved || isTopToolbar()) {
+      const pastMid = x > rect.left + rect.width / 2;
+      after = !shelved && isTopRtl() ? !pastMid : pastMid;
+    } else {
+      after = y > rect.top + rect.height / 2;
+    }
+    dropTarget.value = { id, after };
     return;
   }
-  dropTarget.value = null;
+  const shelf = document.querySelector<HTMLElement>(".chrome-shelf");
+  const shelfBtn = document.querySelector<HTMLElement>("[data-chrome-shelf='1']");
+  const onShelf = Boolean(shelf && containsPoint(shelf.getBoundingClientRect(), x, y));
+  const onShelfBtn = Boolean(shelfBtn && containsPoint(shelfBtn.getBoundingClientRect(), x, y));
+  dropTarget.value = onShelf || onShelfBtn ? "shelf-btn" : null;
 }
 
 function onTouchDragMove(event: PointerEvent): void {
@@ -701,6 +757,7 @@ function cleanupTouchDrag(): void {
       v-html="itemIcon(itemOf(id))"
     ></button>
     <button
+      v-if="!isNonShelvable(id)"
       type="button"
       class="chrome-fold"
       :aria-label="`收纳${itemOf(id).label}`"

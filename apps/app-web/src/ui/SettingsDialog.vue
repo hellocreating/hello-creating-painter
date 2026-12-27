@@ -15,8 +15,11 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import PressureSettings from "../canvas/PressureSettings.vue";
 import ShortcutSettings from "./ShortcutSettings.vue";
+import TouchGestureSettings from "./TouchGestureSettings.vue";
+import StorageSettings from "./StorageSettings.vue";
 import { iconHtml } from "../icons";
 import ThemeToggle from "./ThemeToggle.vue";
+import UiSwitch from "./UiSwitch.vue";
 import AccentSettings from "./AccentSettings.vue";
 import { rotationSnapSettings } from "../canvas/rotation-snap";
 import { promptPwaInstall, pwaInstall } from "../pwa-install";
@@ -30,15 +33,16 @@ import {
   popupShapeLabel,
   type PopupPickerShape,
 } from "../color/color-settings";
+import type { ToolbarPlacement, TopToolbarDirection } from "../chrome/toolbar-layout";
 
 type SettingsCategory = { id: string; label: string; icon: string };
 
 /** Board-only entries need the bridge; the gallery gets app-wide settings only. */
 const props = defineProps<{ bridge?: BoardBridge; library?: GalleryLibrary; menuItem?: boolean }>();
 
-/** True on desktop UA so phone/tablet settings stay shorter. */
+/** True in dock chrome (desktop); false in float chrome (phone/tablet/touch-only). */
 const isDesktop = computed(
-  () => typeof document !== "undefined" && document.documentElement.dataset.platform === "desktop",
+  () => typeof document !== "undefined" && document.documentElement.dataset.chrome !== "float",
 );
 
 /** Registered categories; new settings areas append here. */
@@ -49,8 +53,10 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
     list.push({ id: "layout", label: "布局", icon: "tune" });
     list.push({ id: "canvas", label: "画布", icon: "screen_rotation" });
     if (isDesktop.value) list.push({ id: "shortcuts", label: "快捷键", icon: "keyboard" });
+    else list.push({ id: "gestures", label: "手势", icon: "touch_app" });
   }
   list.push({ id: "appearance", label: "外观", icon: "contrast" });
+  list.push({ id: "storage", label: "存储管理", icon: "folder" });
   if (!props.bridge) list.push({ id: "app", label: "应用", icon: "download" });
   if (!props.bridge) list.push({ id: "plugins", label: "插件", icon: "apps" });
   return list;
@@ -86,13 +92,20 @@ function closeForGalleryPick(): void {
   open.value = false;
 }
 
-/**
- * Enters layout-edit mode from the 布局 page. The board takes over with its
- * own banner and 完成 button, so the settings window closes first.
- */
+/** Enters layout-edit mode from the 布局 page. */
 function startLayoutEdit(): void {
   hide();
   props.bridge?.actions.chrome?.setLayoutEdit(true);
+}
+
+/** Switches mobile/tablet toolbar placement between left rail and top bar. */
+function setToolbarPlacement(placement: ToolbarPlacement): void {
+  props.bridge?.actions.chrome?.setToolbarPlacement(placement);
+}
+
+/** Switches tool order direction inside the top toolbar (`ltr` / `rtl`). */
+function setTopToolbarDirection(dir: TopToolbarDirection): void {
+  props.bridge?.actions.chrome?.setTopToolbarDirection(dir);
 }
 
 /** Opens the browser install dialog from the gallery 应用 page. */
@@ -171,14 +184,44 @@ onBeforeUnmount(() => {
           <div class="settings-body">
             <PressureSettings v-if="active === 'brush'" />
             <section v-else-if="active === 'layout'" class="settings-section">
+              <template v-if="bridge && !isDesktop">
+                <h3 class="settings-section-title">工具栏位置</h3>
+                <p class="settings-section-text">
+                  选择经典的左侧工具栏，或参考 Procreate 的顶部工具栏（左侧仅保留两条粗细/不透明度大滑条，撤销与重做移至左上角）。
+                </p>
+                <div class="settings-segmented" role="radiogroup" aria-label="工具栏位置">
+                  <button
+                    type="button"
+                    role="radio"
+                    class="ui-btn"
+                    :class="{ 'is-primary': bridge.ui.toolbarPlacement === 'left' }"
+                    :aria-checked="bridge.ui.toolbarPlacement === 'left'"
+                    @click="setToolbarPlacement('left')"
+                  >左侧工具栏</button>
+                  <button
+                    type="button"
+                    role="radio"
+                    class="ui-btn"
+                    :class="{ 'is-primary': bridge.ui.toolbarPlacement === 'top' }"
+                    :aria-checked="bridge.ui.toolbarPlacement === 'top'"
+                    @click="setToolbarPlacement('top')"
+                  >顶部工具栏</button>
+                </div>
+              </template>
               <h3 class="settings-section-title">自定义布局</h3>
               <p class="settings-section-text">
-                调整左侧边栏按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮始终保持在原位。进入调整后，画布左上、左下、右下三个角可以填入撤销、重做或切换橡皮/笔。没填的角在绘画时不显示。
+                <template v-if="bridge && !isDesktop && bridge.ui.toolbarPlacement === 'top'">
+                  调整顶部工具栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮可自由排序，但不能收进收纳。
+                </template>
+                <template v-else>
+                  调整左侧边栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮可自由排序，但不能收进收纳。进入调整后，画布左上、左下、右下三个角可以填入撤销、重做或切换橡皮/笔。没填的角在绘画时不显示。
+                </template>
               </p>
               <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
             </section>
             <ShortcutSettings v-else-if="active === 'shortcuts'" :bridge="bridge" />
             <PluginSettings v-else-if="active === 'plugins'" />
+            <TouchGestureSettings v-else-if="active === 'gestures'" />
             <section v-else-if="active === 'canvas'" class="settings-section">
               <h3 class="settings-section-title">角度吸附</h3>
               <p class="settings-section-text">
@@ -186,13 +229,19 @@ onBeforeUnmount(() => {
               </p>
               <div class="pressure-row">
                 <span class="pressure-label">吸附到直角</span>
-                <el-switch
+                <UiSwitch
                   :model-value="rotationSnapSettings.enabled"
-                  size="small"
-                  aria-label="角度吸附开关"
-                  @change="(value: string | number | boolean) => (rotationSnapSettings.enabled = Boolean(value))"
+                  label="角度吸附开关"
+                  @update:model-value="(value) => (rotationSnapSettings.enabled = value)"
                 />
               </div>
+            </section>
+            <section v-else-if="active === 'storage'" class="settings-section">
+              <h3 class="settings-section-title">存储管理</h3>
+              <p class="settings-section-text">
+                管理从服务器按需下载到本地的字体缓存。删除全部已下载字体不会影响你自行导入的本地字体。
+              </p>
+              <StorageSettings />
             </section>
             <section v-else-if="active === 'app'" class="settings-section">
               <h3 class="settings-section-title">安装到设备</h3>

@@ -7,6 +7,8 @@
  * gallery owns documents, this is only for user-requested file exports).
  */
 
+import { platformHost } from "../platform-host";
+
 type SaveHandle = {
   createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }>;
 };
@@ -32,6 +34,9 @@ export async function saveBlobAs(blob: Blob, fileName: string, kind?: SaveFileKi
   const description = kind?.description ?? "HCP 笔刷包";
   const mime = kind?.mime ?? "application/octet-stream";
   const extension = kind?.extension ?? ".abcbru";
+  if (platformHost.hasNativeFileDialog()) {
+    return platformHost.saveFile(blob, fileName, mime);
+  }
   const picker = (window as unknown as { showSaveFilePicker?: (options: unknown) => Promise<SaveHandle> })
     .showSaveFilePicker;
   if (typeof picker === "function") {
@@ -68,6 +73,10 @@ export async function saveBlobAs(blob: Blob, fileName: string, kind?: SaveFileKi
 
 /** Triggers a download of `blob` under `fileName` and revokes the URL later. */
 export function downloadBlob(blob: Blob, fileName: string): void {
+  if (platformHost.hasNativeFileDialog()) {
+    void platformHost.saveFile(blob, fileName, blob.type || "application/octet-stream");
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;

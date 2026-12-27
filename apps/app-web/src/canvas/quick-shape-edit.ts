@@ -328,7 +328,8 @@ export function createQuickShapeEdit(options: {
   return {
     showPending(): void {
       open = true;
-      editing = false;
+      editing = true;
+      layer.hidden = false;
       void refresh();
     },
     isEditing(): boolean {

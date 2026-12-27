@@ -881,7 +881,12 @@ impl Session {
         self.stroke.style = None;
         let erasing = sample.erase || matches!(sample.tool, Tool::Eraser);
         if self.document.writes_mask() {
-            let Some(mask) = self.document.stroke_base_mask_shared().cloned() else {
+            let Some(mask) = self
+                .document
+                .stroke_base_mask_shared()
+                .cloned()
+                .or_else(|| self.document.active_layer_mask_arc())
+            else {
                 return false;
             };
             self.stroke
@@ -895,7 +900,12 @@ impl Session {
         } else {
             let active = self.stroke.active_preset_id.clone();
             self.stroke.bind_grain_for(&active);
-            let Some(pixels) = self.document.stroke_base_pixels_shared().cloned() else {
+            let Some(pixels) = self
+                .document
+                .stroke_base_pixels_shared()
+                .cloned()
+                .or_else(|| self.document.active_layer_pixels_arc())
+            else {
                 return false;
             };
             self.stroke
@@ -920,10 +930,16 @@ impl Session {
     /// the buffer is shared; a fresh layer copy would not be visible here.
     #[cfg(test)]
     pub fn stroke_base_sharing(&self) -> usize {
-        let Some(base) = self.document.stroke_base_pixels_shared() else {
-            return 0;
-        };
-        std::sync::Arc::strong_count(base)
+        if let Some(base) = self.document.stroke_base_pixels_shared() {
+            return std::sync::Arc::strong_count(base);
+        }
+        if self.last.is_some() && self.painting_brush {
+            if let Some(active) = self.document.active_layer_pixels_arc() {
+                // Subtract 1 for the temporary `active` handle we just cloned.
+                return std::sync::Arc::strong_count(&active).saturating_sub(1);
+            }
+        }
+        0
     }
 
     /// Test-only: pending dirty tile count on the open surface.
@@ -1042,12 +1058,12 @@ impl Session {
             && willow_leaf_style(&self.stroke.active_preset_id).is_some()
     }
 
-    /// Starts a brush stroke, in the layer color buffer or in its mask.
+    /// Starts a brush stroke in O(1) via sparse tile CoW, without cloning the full layer.
     fn begin_brush(&mut self, sample: Sample) -> bool {
         if self.willow_leaf_active(&sample) {
             return self.begin_willow(sample);
         }
-        if !self.document.begin_stroke() {
+        if !self.document.begin_stroke_sparse() {
             return false;
         }
         let (width, height) = self.size();
@@ -1061,7 +1077,7 @@ impl Session {
         if self.document.writes_mask() {
             // Mask strokes ride the same dab pipeline as color strokes, so a
             // soft brush yields a soft mask edge instead of a hard disk.
-            let Some(mask) = self.document.stroke_base_mask_shared().cloned() else {
+            let Some(mask) = self.document.active_layer_mask_arc() else {
                 self.document.cancel_stroke();
                 return false;
             };
@@ -1075,7 +1091,7 @@ impl Session {
         } else {
             let active = self.stroke.active_preset_id.clone();
             self.stroke.bind_grain_for(&active);
-            let Some(pixels) = self.document.stroke_base_pixels_shared().cloned() else {
+            let Some(pixels) = self.document.active_layer_pixels_arc() else {
                 self.document.cancel_stroke();
                 return false;
             };
@@ -1483,40 +1499,73 @@ impl Session {
         }
     }
 
-    /// Writes dirty tiles into the open layer (or mask) and reports rectangles.
+    /// Writes dirty tiles into the open layer (or mask) in-place after lazily
+    /// backing up only the touched 64×64 tiles, then reports rectangles.
     fn flush_surface(&mut self) {
+        let pending_rects = self.stroke.surface.peek_dirty_rects();
+        if pending_rects.is_empty() {
+            return;
+        }
+        // Release the tile surface's Arc handle so `Arc::make_mut` mutates the
+        // active layer buffer in-place with zero full-canvas allocation.
+        self.stroke.surface.detach_base();
         let rects: Vec<DirtyRect> = match self.stroke.surface.target() {
             crate::surface::SurfaceTarget::Color => {
+                for rect in &pending_rects {
+                    self.document
+                        .backup_color_rect(rect.x, rect.y, rect.width, rect.height);
+                }
                 let mut painted = Vec::new();
                 self.document.paint_unclipped(|pixels, w, _h| {
                     painted = self.stroke.surface.flush_color_into(pixels, w);
                 });
-                // Selection restore walks each painted band, never the layer.
-                for rect in &painted {
-                    self.document
-                        .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                let needs_clip = self.document.needs_open_clip();
+                if needs_clip {
+                    // Selection restore walks each painted band, never the layer.
+                    for rect in &painted {
+                        self.document
+                            .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                    }
+                }
+                if let Some(pixels) = self.document.active_layer_pixels_arc() {
+                    self.stroke.surface.reattach_base(pixels);
                 }
                 painted
             }
             crate::surface::SurfaceTarget::Mask => {
+                for rect in &pending_rects {
+                    self.document
+                        .backup_mask_rect(rect.x, rect.y, rect.width, rect.height);
+                }
                 let mut painted = Vec::new();
                 self.document.paint_mask_unclipped(|mask, w, _h| {
                     painted = self.stroke.surface.flush_mask_into(mask, w);
                 });
-                for rect in &painted {
-                    self.document
-                        .clip_open_mask(Some((rect.x, rect.y, rect.width, rect.height)));
+                if self.document.needs_open_clip() {
+                    for rect in &painted {
+                        self.document
+                            .clip_open_mask(Some((rect.x, rect.y, rect.width, rect.height)));
+                    }
+                }
+                if let Some(mask) = self.document.active_layer_mask_arc() {
+                    self.stroke.surface.reattach_base(mask);
                 }
                 painted
             }
             crate::surface::SurfaceTarget::Erase => {
+                for rect in &pending_rects {
+                    self.document
+                        .backup_color_rect(rect.x, rect.y, rect.width, rect.height);
+                }
                 let mut painted = Vec::new();
                 self.document.paint_unclipped(|pixels, w, _h| {
                     painted = self.stroke.surface.flush_erase_into(pixels, w);
                 });
-                for rect in &painted {
-                    self.document
-                        .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                if self.document.needs_open_clip() {
+                    for rect in &painted {
+                        self.document
+                            .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                    }
                 }
                 painted
             }
@@ -1736,10 +1785,29 @@ impl Session {
             "parent": self.document.undo_parent_rev(),
             "nextRev": self.document.next_rev(),
             "undoDepth": self.document.undo_depth(),
+            "totalUndoDepth": self.document.total_undo_depth(),
             "redoDepth": self.document.redo_depth(),
-            "undoLabel": self.document.peek_undo_label().unwrap_or("")
+            "undoLabel": self.document.peek_undo_label().unwrap_or(""),
+            "pendingSpillSteps": self.document.pending_spill_len(),
+            "spilledChunks": self.document.spilled_chunk_count(),
+            "needsSpillLoad": self.document.needs_spill_load()
         })
         .to_string()
+    }
+
+    /// Encodes up to `max_steps` oldest pending-spill steps into `(meta, hcpu_bytes)`.
+    pub fn peek_spill_chunk(&self, max_steps: usize) -> Option<(hcp_document::SpillChunkMeta, Vec<u8>)> {
+        self.document.peek_spill_chunk(max_steps)
+    }
+
+    /// Marks a previously peeked cold undo chunk as durably stored and frees its RAM.
+    pub fn confirm_spill_chunk(&mut self, meta: hcp_document::SpillChunkMeta) -> bool {
+        self.document.confirm_spill_chunk(meta)
+    }
+
+    /// Restores a durably stored cold undo chunk back to the bottom of the hot undo stack.
+    pub fn restore_spill_chunk(&mut self, chunk_id: u32, bytes: &[u8]) -> Result<(), &'static str> {
+        self.document.restore_spill_chunk(chunk_id, bytes)
     }
 
     /// Undoes the last stroke or layer edit.
@@ -1757,29 +1825,6 @@ impl Session {
     /// Returns the source-over frame, paper included. Onion skin is preview only.
     pub fn frame(&self) -> Vec<u8> {
         self.document.preview_bytes()
-    }
-
-    /// Current-frame composite without onion skin. PNG and JPG export use this.
-    pub fn export_composite(&self) -> Vec<u8> {
-        self.document.composite().bytes
-    }
-
-    /// One animation frame without onion skin. Empty when the frame is out of range.
-    pub fn export_frame_at(&self, frame: u32) -> Vec<u8> {
-        if self.document.is_animation() {
-            let Some(anim) = self.document.animation_state() else {
-                return Vec::new();
-            };
-            if frame >= anim.frame_count {
-                return Vec::new();
-            }
-            return self.document.composite_frame(frame);
-        }
-        if frame == 0 {
-            self.export_composite()
-        } else {
-            Vec::new()
-        }
     }
 
     /// Runs one animation command and returns the timeline JSON.
@@ -1964,7 +2009,6 @@ impl Session {
                 let label = command.get("label").and_then(Value::as_str).unwrap_or("图层滤镜");
                 self.document.commit_filter_preview(label)
             }
-            "filterShowOriginal" => self.document.show_filter_original(),
             "filterCancel" => self.document.cancel_filter_preview(),
             "filterApply" => {
                 let Some(filter_op) = parse_filter_op(&command) else {
@@ -2354,6 +2398,29 @@ impl Session {
         self.document.clear_selection()
     }
 
+    /// Copies the active layer's selected pixels into the session clipboard.
+    pub fn copy_selection(&mut self) -> bool {
+        self.select = None;
+        self.document.copy_selection()
+    }
+
+    /// Copies the selection, then clears those pixels. The selection stays.
+    pub fn cut_selection(&mut self) -> bool {
+        self.select = None;
+        self.document.cut_selection()
+    }
+
+    /// Pastes the session clipboard onto the active layer at the copied position.
+    pub fn paste_selection(&mut self) -> bool {
+        self.select = None;
+        self.document.paste_selection()
+    }
+
+    /// True when a copied selection can be pasted onto the current canvas.
+    pub fn has_selection_clipboard(&self) -> bool {
+        self.document.has_selection_clipboard()
+    }
+
     /// Serializes layers and capped undo/redo for document snapshots.
     pub fn export_state(&self) -> Vec<u8> {
         self.document.export_state()
@@ -2644,7 +2711,6 @@ fn parse_rgba_field(value: Option<&Value>) -> [u8; 4] {
     ]
 }
 
-/// Reads a layer-filter payload from a `Session::layer` command.
 fn parse_filter_op(command: &Value) -> Option<FilterOp> {
     let kind = command.get("filter").and_then(Value::as_str)?;
     match kind {

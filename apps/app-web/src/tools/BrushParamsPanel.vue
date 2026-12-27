@@ -16,6 +16,7 @@ import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "../board/board-ui";
 import { feelSettings, resetFeelSettings } from "../canvas/feel-settings";
 import { findEntry, type ToolEntry } from "./tool-set";
+import UiSwitch from "../ui/UiSwitch.vue";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -108,7 +109,11 @@ function place(): void {
   }
 
   // Float / mobile: align inside the safe canvas band so sliders never clip.
-  const left = (dockRect ? dockRect.right : viewLeft + 52) + PLACE_GAP_PX;
+  const topToolbar = document.documentElement.dataset.toolbar === "top";
+  const slidersRect = topToolbar ? laidOutRect(document.getElementById("soRailSliders")) : null;
+  const left = topToolbar
+    ? (slidersRect ? slidersRect.right : viewLeft + 44) + PLACE_GAP_PX
+    : (dockRect ? dockRect.right : viewLeft + 52) + PLACE_GAP_PX;
   const right = viewRight - PLACE_GAP_PX;
   const puckRect = laidOutRect(
     document.querySelector<HTMLElement>("#mobilePalettePuck, .mobile-palette-puck"),
@@ -132,9 +137,29 @@ function place(): void {
   if (Number.isFinite(shortcutTop)) bottom = Math.min(bottom, shortcutTop - PLACE_GAP_PX);
 
   const width = Math.min(PANEL_WIDTH_PX, Math.max(180, right - left));
+  let finalLeft = left;
+  if (topToolbar) {
+    if (dockRect) top = dockRect.bottom + PLACE_GAP_PX;
+    // Place beside the open library when it fits, otherwise center under the brush button.
+    if (libRect && libRect.right + PLACE_GAP_PX + width <= right) {
+      finalLeft = libRect.right + PLACE_GAP_PX;
+    } else if (libRect && libRect.left - PLACE_GAP_PX - width >= left) {
+      finalLeft = libRect.left - PLACE_GAP_PX - width;
+    } else {
+      const anchorRect = laidOutRect(
+        document.querySelector<HTMLElement>(
+          '[data-chrome-id="brush"] .chrome-btn, #toolRailMount .tool-rail-group[data-group="brush"], #toolRailMount .tool-rail-group-main',
+        ),
+      );
+      if (anchorRect) {
+        const centered = anchorRect.left + anchorRect.width / 2 - width / 2;
+        finalLeft = Math.min(Math.max(left, centered), Math.max(left, right - width));
+      }
+    }
+  }
   const maxHeight = Math.max(180, Math.floor(bottom - top));
   panelStyle.value = {
-    left: `${Math.round(left)}px`,
+    left: `${Math.round(finalLeft)}px`,
     top: `${Math.round(top)}px`,
     width: `${Math.round(width)}px`,
     maxHeight: `${maxHeight}px`,
@@ -480,7 +505,7 @@ onBeforeUnmount(() => {
 
             <label class="brush-params-row brush-params-check">
               <span class="brush-params-label">停笔成型</span>
-              <input v-model="feel.quickShape" type="checkbox" aria-label="停笔成型" />
+              <UiSwitch v-model="feel.quickShape" label="停笔成型" />
             </label>
 
             <label class="brush-params-row">
@@ -493,15 +518,15 @@ onBeforeUnmount(() => {
                 type="range"
                 class="brush-params-slider"
                 min="100"
-                max="1500"
-                step="10"
+                max="5000"
+                step="50"
                 aria-label="停笔毫秒"
               />
             </label>
 
             <label class="brush-params-row brush-params-check">
               <span class="brush-params-label">角度吸附</span>
-              <input v-model="feel.angleSnap" type="checkbox" aria-label="角度吸附" />
+              <UiSwitch v-model="feel.angleSnap" label="角度吸附" />
             </label>
           </section>
         </div>

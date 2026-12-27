@@ -11,6 +11,7 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { onMounted, onUnmounted, ref } from "vue";
 import { animationSnapshot, onAnimationChange, runAnimation, type AnimationSnapshot } from "./animation-state";
+import UiSwitch from "../ui/UiSwitch.vue";
 
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 let stopListen: (() => void) | null = null;
@@ -51,14 +52,14 @@ function setFps(value: number): void {
   void runAnimation({ op: "fps", value });
 }
 
-/** Saves one onion reach on both sides, keeping the current colors. */
-function setOnionReach(reach: number): void {
+/** Saves separate before/after onion reach while keeping saved tint colors. */
+function setOnionSideReach(side: "before" | "after", reach: number): void {
   const current = snap.value;
   if (!current) return;
   void runAnimation({
     op: "onion",
-    before: reach,
-    after: reach,
+    before: side === "before" ? reach : current.onionBefore,
+    after: side === "after" ? reach : current.onionAfter,
     prev: current.onionPrev,
     next: current.onionNext,
   });
@@ -105,42 +106,96 @@ function setOnionPreview(on: boolean): void {
     </div>
     <label class="anim-settings-row">
       <span>帧/秒</span>
-      <input type="range" min="1" max="60" :value="snap.fps" @input="setFps(Number(($event.target as HTMLInputElement).value))" />
-      <span>{{ snap.fps }}</span>
+      <input type="range" class="anim-range" min="1" max="60" :value="snap.fps" @input="setFps(Number(($event.target as HTMLInputElement).value))" />
+      <input
+        type="number"
+        inputmode="numeric"
+        class="anim-settings-val anim-settings-num"
+        min="1"
+        max="60"
+        :value="snap.fps"
+        aria-label="帧/秒数值"
+        @change="setFps(Math.min(60, Math.max(1, Number(($event.target as HTMLInputElement).value) || 1)))"
+      />
     </label>
     <label class="anim-settings-row">
-      <span>洋葱皮层数</span>
+      <span>前洋葱皮层数</span>
       <input
         type="range"
+        class="anim-range"
         min="0"
         max="8"
-        :value="Math.max(snap.onionBefore, snap.onionAfter)"
-        @input="setOnionReach(Number(($event.target as HTMLInputElement).value))"
+        :value="snap.onionBefore"
+        @input="setOnionSideReach('before', Number(($event.target as HTMLInputElement).value))"
       />
-      <span>{{ Math.max(snap.onionBefore, snap.onionAfter) === 8 ? "最大" : Math.max(snap.onionBefore, snap.onionAfter) }}</span>
+      <input
+        type="number"
+        inputmode="numeric"
+        class="anim-settings-val anim-settings-num"
+        min="0"
+        max="8"
+        :value="snap.onionBefore"
+        aria-label="前洋葱皮层数数值"
+        @change="setOnionSideReach('before', Math.min(8, Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)))"
+      />
+    </label>
+    <label class="anim-settings-row">
+      <span>后洋葱皮层数</span>
+      <input
+        type="range"
+        class="anim-range"
+        min="0"
+        max="8"
+        :value="snap.onionAfter"
+        @input="setOnionSideReach('after', Number(($event.target as HTMLInputElement).value))"
+      />
+      <input
+        type="number"
+        inputmode="numeric"
+        class="anim-settings-val anim-settings-num"
+        min="0"
+        max="8"
+        :value="snap.onionAfter"
+        aria-label="后洋葱皮层数数值"
+        @change="setOnionSideReach('after', Math.min(8, Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)))"
+      />
     </label>
     <label class="anim-settings-row">
       <span>洋葱皮不透明度</span>
       <input
         type="range"
+        class="anim-range"
         min="0"
         max="100"
         :value="snap.onionOpacity ?? 70"
         @input="setOnionLook(Number(($event.target as HTMLInputElement).value), snap.onionBlend ?? false)"
       />
-      <span>{{ snap.onionOpacity ?? 70 }}%</span>
+      <input
+        type="number"
+        inputmode="numeric"
+        class="anim-settings-val anim-settings-num"
+        min="0"
+        max="100"
+        :value="snap.onionOpacity ?? 70"
+        aria-label="洋葱皮不透明度数值"
+        @change="setOnionLook(Math.min(100, Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)), snap.onionBlend ?? false)"
+      />
     </label>
     <label class="anim-settings-row">
       <span>混合主帧</span>
-      <input
-        type="checkbox"
-        :checked="snap.onionBlend ?? false"
-        @change="setOnionLook(snap.onionOpacity ?? 70, ($event.target as HTMLInputElement).checked)"
+      <UiSwitch
+        :model-value="snap.onionBlend ?? false"
+        label="混合主帧"
+        @update:model-value="(on) => setOnionLook(snap?.onionOpacity ?? 70, on)"
       />
     </label>
     <label class="anim-settings-row">
       <span>洋葱皮</span>
-      <input type="checkbox" :checked="snap.onionOn" @change="setOnionPreview(($event.target as HTMLInputElement).checked)" />
+      <UiSwitch
+        :model-value="snap.onionOn"
+        label="洋葱皮"
+        @update:model-value="setOnionPreview"
+      />
     </label>
     <label class="anim-settings-row">
       <span>前一帧颜色</span>

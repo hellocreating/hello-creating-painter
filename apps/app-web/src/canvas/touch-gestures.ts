@@ -20,6 +20,22 @@
 
 /** Finger counts the host can bind to a discrete action. */
 export type TouchTapFingers = 2 | 3 | 4;
+/** Cardinal directions recognized for multi-finger swipe shortcuts. */
+export type TouchSwipeDir = "up" | "down" | "left" | "right";
+/** Customizable 2- and 3-finger gesture keys emitted by `onGesture`. */
+export type RecognizedTouchGesture =
+  | "two-tap"
+  | "two-double-tap"
+  | "two-swipe-up"
+  | "two-swipe-down"
+  | "two-swipe-left"
+  | "two-swipe-right"
+  | "three-tap"
+  | "three-double-tap"
+  | "three-swipe-up"
+  | "three-swipe-down"
+  | "three-swipe-left"
+  | "three-swipe-right";
 
 export type TouchGestureHandlers = {
   /**
@@ -50,6 +66,15 @@ export type TouchGestureHandlers = {
   /** A clean multi-finger tap was recognised. */
   onTap(fingers: TouchTapFingers): void;
   /**
+   * Optional predicate returning true when double-tap for `fingers` has a
+   * binding. When false (default), single tap fires with 0 ms delay.
+   */
+  shouldWaitForDoubleTap?(fingers: 2 | 3): boolean;
+  /** Optional predicate returning true when a swipe direction is bound. */
+  shouldRecognizeSwipe?(fingers: 2 | 3, dir: TouchSwipeDir): boolean;
+  /** Optional callback for customizable 2/3-finger tap, double-tap, or swipe. */
+  onGesture?(gesture: RecognizedTouchGesture): void;
+  /**
    * Every finger has lifted. `changed` is true when the gesture moved the view,
    * so the host can persist that zoom, pan, and rotation. A tap reports
    * `changed: false` because it has its own callback.
@@ -68,6 +93,16 @@ export type TouchGestureHandle = {
 const TAP_MAX_MS = 300;
 /** Furthest any finger may travel and still count as a tap (CSS px). */
 const TAP_SLOP_PX = 10;
+/** Window to wait for a second multi-finger tap when double-tap is bound. */
+const DOUBLE_TAP_MAX_MS = 280;
+/** Minimum straight-line travel (CSS px) to qualify as a multi-finger swipe. */
+const SWIPE_MIN_PX = 60;
+/** Maximum duration (ms) for a flick to count as a swipe instead of a pan. */
+const SWIPE_MAX_MS = 320;
+/** Dominant axis displacement must exceed cross axis by this factor. */
+const SWIPE_AXIS_RATIO = 1.6;
+/** Maximum two-finger spacing change (CSS px) still allowed for a 2-finger swipe. */
+const SWIPE_MAX_PINCH_DELTA_PX = 18;
 /** Twist (radians) before rotation is considered intentional; 3°. */
 const ROTATION_ARM_RAD = 0.052;
 
@@ -102,10 +137,74 @@ export function createTouchGestures(
   let pinchTravel = 0;
   let pinchRotating = false;
 
-  /** Timeline of the current touch sequence, for tap recognition. */
+  /** Timeline of the current touch sequence, for tap and swipe recognition. */
   let gestureStartedAt = 0;
   let gestureMaxFingers = 0;
   let gestureMoved = false;
+  let swipeStartMidX = 0;
+  let swipeStartMidY = 0;
+  let swipeStartDist = 0;
+  let lastEndX = 0;
+  let lastEndY = 0;
+  const endSamples = new Map<number, { x: number; y: number }>();
+  let pendingTapTimer = 0;
+  let pendingTapFingers: 2 | 3 | null = null;
+
+  /** Cancels a queued single tap waiting to see if a double tap follows. */
+  function clearPendingTap(): void {
+    if (pendingTapTimer) {
+      window.clearTimeout(pendingTapTimer);
+      pendingTapTimer = 0;
+    }
+    pendingTapFingers = null;
+  }
+
+  /** Emits a single or double tap for 2/3 fingers with 0 ms delay by default. */
+  function dispatchTap(fingers: TouchTapFingers): void {
+    if (fingers === 4) {
+      handlers.onTap(4);
+      return;
+    }
+    if (!handlers.onGesture) {
+      handlers.onTap(fingers);
+      return;
+    }
+    if (pendingTapFingers === fingers && pendingTapTimer) {
+      clearPendingTap();
+      handlers.onGesture(fingers === 2 ? "two-double-tap" : "three-double-tap");
+      return;
+    }
+    if (handlers.shouldWaitForDoubleTap?.(fingers)) {
+      clearPendingTap();
+      pendingTapFingers = fingers;
+      pendingTapTimer = window.setTimeout(() => {
+        const queued = pendingTapFingers;
+        clearPendingTap();
+        if (queued) handlers.onGesture?.(queued === 2 ? "two-tap" : "three-tap");
+      }, DOUBLE_TAP_MAX_MS);
+      return;
+    }
+    clearPendingTap();
+    handlers.onGesture(fingers === 2 ? "two-tap" : "three-tap");
+  }
+
+  /** Computes a cardinal swipe direction when movement matches a fast flick. */
+  function detectSwipeDir(fingers: 2 | 3, elapsed: number, dx: number, dy: number): TouchSwipeDir | null {
+    if (!handlers.onGesture || elapsed > SWIPE_MAX_MS) return null;
+    const ax = Math.abs(dx);
+    const ay = Math.abs(dy);
+    if (Math.max(ax, ay) < SWIPE_MIN_PX) return null;
+    if (fingers === 2 && pinchRotating) return null;
+    if (fingers === 2 && swipeStartDist > 0 && Math.abs(pinchDistance - swipeStartDist) > SWIPE_MAX_PINCH_DELTA_PX) {
+      return null;
+    }
+    let dir: TouchSwipeDir | null = null;
+    if (ax >= ay * SWIPE_AXIS_RATIO) dir = dx > 0 ? "right" : "left";
+    else if (ay >= ax * SWIPE_AXIS_RATIO) dir = dy > 0 ? "down" : "up";
+    if (!dir) return null;
+    if (handlers.shouldRecognizeSwipe && !handlers.shouldRecognizeSwipe(fingers, dir)) return null;
+    return dir;
+  }
 
   /** Samples both fingers into distance / angle / midpoint. */
   function readPinch(): { distance: number; angle: number; midX: number; midY: number } {
@@ -134,6 +233,10 @@ export function createTouchGestures(
     gestureStartedAt = 0;
     gestureMaxFingers = 0;
     gestureMoved = false;
+    swipeStartMidX = 0;
+    swipeStartMidY = 0;
+    swipeStartDist = 0;
+    endSamples.clear();
   }
 
   /** Capture-phase bookkeeping: the second finger cancels the stroke. */
@@ -157,6 +260,16 @@ export function createTouchGestures(
     pinching = true;
     handlers.onGestureStart();
     beginPinch();
+    if (points.size === 2) {
+      swipeStartMidX = pinchMidX;
+      swipeStartMidY = pinchMidY;
+      swipeStartDist = pinchDistance;
+    } else if (points.size === 3) {
+      const all = [...points.values()];
+      swipeStartMidX = all.reduce((s, p) => s + p.startX, 0) / all.length;
+      swipeStartMidY = all.reduce((s, p) => s + p.startY, 0) / all.length;
+      swipeStartDist = 0;
+    }
   }
 
   /**
@@ -239,7 +352,11 @@ export function createTouchGestures(
    * sequence is reported as a tap before the pinch state resets.
    */
   function onPointerUp(event: PointerEvent): void {
-    if (!points.has(event.pointerId)) return;
+    const ending = points.get(event.pointerId);
+    if (!ending) return;
+    endSamples.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    lastEndX = event.clientX;
+    lastEndY = event.clientY;
     points.delete(event.pointerId);
     if (quickShapeFinger) {
       if (points.size < 2) {
@@ -263,6 +380,15 @@ export function createTouchGestures(
       !moved &&
       elapsed < TAP_MAX_MS &&
       (fingers === 2 || fingers === 3 || fingers === 4);
+    let swipeDir: TouchSwipeDir | null = null;
+    if (!tapped && !quickShapeGesture && moved && (fingers === 2 || fingers === 3) && endSamples.size > 0) {
+      const vals = [...endSamples.values()];
+      const endMidX = vals.reduce((s, p) => s + p.x, 0) / vals.length;
+      const endMidY = vals.reduce((s, p) => s + p.y, 0) / vals.length;
+      swipeDir = detectSwipeDir(fingers, elapsed, endMidX - swipeStartMidX, endMidY - swipeStartMidY);
+      void lastEndX;
+      void lastEndY;
+    }
     pinching = false;
     quickShapeFinger = false;
     quickShapeGesture = false;
@@ -270,9 +396,12 @@ export function createTouchGestures(
     pinchTravel = 0;
     positionsFromTouch = false;
     resetTapState();
-    if (tapped) handlers.onTap(fingers);
+    if (tapped) dispatchTap(fingers);
+    else if (swipeDir && (fingers === 2 || fingers === 3)) {
+      handlers.onGesture?.(`${fingers === 2 ? "two" : "three"}-swipe-${swipeDir}`);
+    }
     // A finished pinch keeps its zoom. Fitting stays on the zoom badge and the 0 key.
-    handlers.onGestureEnd({ changed: moved && !tapped });
+    handlers.onGestureEnd({ changed: moved && !tapped && !swipeDir });
   }
 
   stage.addEventListener("pointerdown", onPointerDown, true);
@@ -284,6 +413,7 @@ export function createTouchGestures(
   return {
     isPinching: () => pinching,
     destroy(): void {
+      clearPendingTap();
       points.clear();
       stage.removeEventListener("pointerdown", onPointerDown, true);
       stage.removeEventListener("pointermove", onPointerMove, true);

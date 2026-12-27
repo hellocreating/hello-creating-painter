@@ -7,8 +7,10 @@
  */
 
 import { openDialog } from "../ui/dialog";
+import { mountUiSwitch } from "../ui/ui-switch";
 
-export type ExportFormat = "png" | "jpg" | "hcpcan" | "psd" | `plugin:${string}`;
+export type StillExportFormat = "png" | "jpg" | "hcpcan" | "psd";
+export type ExportFormat = StillExportFormat | "gif" | "mp4" | "png-zip" | `plugin:${string}`;
 
 export type ExportChoice = {
   format: ExportFormat;
@@ -17,16 +19,19 @@ export type ExportChoice = {
   frame: number;
 };
 
-const FORMATS: { id: ExportFormat; label: string; hint: string }[] = [
+const FORMATS: { id: ExportFormat; label: string; hint: string; animationOnly?: boolean }[] = [
   { id: "png", label: "PNG", hint: "合成图，保留透明" },
   { id: "jpg", label: "JPG", hint: "合成图，文件更小" },
   { id: "hcpcan", label: "HCPCAN", hint: "工程文件，含图层" },
   { id: "psd", label: "PSD", hint: "Photoshop 可读的分层文件" },
+  { id: "gif", label: "GIF", hint: "循环动图，保留透明", animationOnly: true },
+  { id: "mp4", label: "MP4", hint: "视频文件，兼容性好", animationOnly: true },
+  { id: "png-zip", label: "序列帧 ZIP", hint: "逐帧 PNG 打包下载", animationOnly: true },
 ];
 
 /**
  * Asks which file format to download.
- * Animation PNG and JPG can stay on the selected frame, or export every frame as a zip.
+ * Animation documents can limit PNG and JPG to the selected frame.
  * Resolves with the choice, or null when the dialog is cancelled.
  */
 export function openExportFormatDialog(
@@ -53,26 +58,22 @@ export function openExportFormatDialog(
   const frameInput = document.createElement("input");
   frameInput.type = "checkbox";
   frameInput.checked = true;
+  frameInput.setAttribute("aria-label", "仅导出当前选中的帧");
   const frameText = document.createElement("span");
   frameText.textContent = "仅导出当前选中的帧";
   frameRow.append(frameInput, frameText);
+  mountUiSwitch(frameInput);
   frameRow.hidden = !animation;
-
-  const frameHint = document.createElement("p");
-  frameHint.className = "timelapse-preview";
-  frameHint.hidden = true;
 
   /** Shows the current-frame option only for still image formats on an animation. */
   function syncFrameOption(): void {
     const still = format === "png" || format === "jpg";
     frameRow.hidden = !animation || !still;
     currentFrameOnly = Boolean(animation) && still && frameInput.checked;
-    const zipAll = Boolean(animation) && still && !frameInput.checked;
-    frameHint.hidden = !zipAll;
-    frameHint.textContent = zipAll ? "将下载包含全部帧的 zip，不含洋葱皮。" : "";
   }
 
   for (const info of formats) {
+    if ("animationOnly" in info && info.animationOnly && !animation) continue;
     const label = document.createElement("label");
     label.className = "timelapse-radio";
     const input = document.createElement("input");
@@ -94,7 +95,7 @@ export function openExportFormatDialog(
   frameInput.addEventListener("change", () => {
     syncFrameOption();
   });
-  body.append(row, hint, frameRow, frameHint);
+  body.append(row, hint, frameRow);
   syncFrameOption();
 
   const dialog = openDialog({

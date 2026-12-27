@@ -11,6 +11,7 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { iconHtml } from "../icons";
+import UiSwitch from "../ui/UiSwitch.vue";
 import { feelSettings, resetFeelSettings } from "./feel-settings";
 import {
   PRESSURE_GAIN_MAX,
@@ -270,11 +271,10 @@ onBeforeUnmount(() => {
     <div class="pressure-row">
       <span class="ws-btn-icon" v-html="iconHtml('gesture')"></span>
       <span class="pressure-label">压感</span>
-      <el-switch
+      <UiSwitch
         :model-value="s.enabled"
-        size="small"
-        aria-label="压感开关"
-        @change="(value: string | number | boolean) => (s.enabled = Boolean(value))"
+        label="压感开关"
+        @update:model-value="(value) => (s.enabled = value)"
       />
     </div>
 
@@ -456,11 +456,22 @@ onBeforeUnmount(() => {
           <span class="pressure-label">画布长按取色</span>
           <span class="feel-slider-note">关闭后落笔零死区、点画即时出墨</span>
         </div>
-        <el-switch
+        <UiSwitch
           :model-value="feel.longPressEyedropper"
-          size="small"
-          aria-label="画布长按取色开关"
-          @change="(value: string | number | boolean) => (feel.longPressEyedropper = Boolean(value))"
+          label="画布长按取色开关"
+          @update:model-value="(value) => (feel.longPressEyedropper = value)"
+        />
+      </div>
+
+      <div v-if="feel.longPressEyedropper" class="pressure-row feel-toggle-row">
+        <div class="feel-toggle-copy">
+          <span class="pressure-label">允许使用压感笔来长按取色</span>
+          <span class="feel-slider-note">关闭时压感笔落笔零死区；手指（压感保持中心值）仍可长按取色</span>
+        </div>
+        <UiSwitch
+          :model-value="feel.penLongPressEyedropper"
+          label="允许使用压感笔来长按取色开关"
+          @update:model-value="(value) => (feel.penLongPressEyedropper = value)"
         />
       </div>
 
@@ -469,11 +480,10 @@ onBeforeUnmount(() => {
           <span class="pressure-label">停笔成型</span>
           <span class="feel-slider-note">画完停住不抬笔，把这一笔修成直线、圆、椭圆或矩形</span>
         </div>
-        <el-switch
+        <UiSwitch
           :model-value="feel.quickShape"
-          size="small"
-          aria-label="停笔成型开关"
-          @change="(value: string | number | boolean) => (feel.quickShape = Boolean(value))"
+          label="停笔成型开关"
+          @update:model-value="(value) => (feel.quickShape = value)"
         />
       </div>
 
@@ -501,11 +511,10 @@ onBeforeUnmount(() => {
           <span class="pressure-label">角度吸附</span>
           <span class="feel-slider-note">接近水平、竖直或 45° 时轻轻贴齐；关掉后保持识别到的角度</span>
         </div>
-        <el-switch
+        <UiSwitch
           :model-value="feel.angleSnap"
-          size="small"
-          aria-label="角度吸附开关"
-          @change="(value: string | number | boolean) => (feel.angleSnap = Boolean(value))"
+          label="角度吸附开关"
+          @update:model-value="(value) => (feel.angleSnap = value)"
         />
       </div>
     </div>

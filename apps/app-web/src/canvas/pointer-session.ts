@@ -24,6 +24,7 @@ import {
   pluginToolActive,
   sendPluginPointer,
 } from "../plugins/plugin-input";
+import type { WetOverlayHandle } from "./wet-overlay";
 
 /** Strokes that should fade chrome they are about to draw through. */
 const PAINT_DODGE_TOOLS = new Set<BrushTool>([
@@ -121,14 +122,10 @@ export type CanvasPointerDeps = {
   onQuickShapePending?(): void;
   /** True while the edit handles own the canvas pointer. */
   quickShapeEditing?(): boolean;
+  /** Optional disposable zero-latency wet ink overlay aligned over `canvas`. */
+  wetOverlay?: WetOverlayHandle | null;
   /** Commits a shape that is waiting after pen-up. */
   commitQuickShape?(): void;
-  /** True while a filter preview owns the layer, so a dab must not start. */
-  paintBlocked?(): boolean;
-  /** True when the open filter lets the user drag a canvas center. */
-  filterCenterActive?(): boolean;
-  /** Writes a dragged center in document 0..1 coordinates. */
-  moveFilterCenter?(x: number, y: number): void;
 };
 
 export type CanvasPointerHandle = {
@@ -240,8 +237,6 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    * Remaining movement must not start a stroke.
    */
   let sizeDragSpentId: number | null = null;
-  /** Pointer currently dragging a filter center, or null. */
-  let filterCenterPointer: number | null = null;
   /**
    * Ring buffer of recent numeric samples to dedupe `pointerrawupdate` vs `pointermove`
    * without allocating per-sample strings at 120–240 Hz.
@@ -371,8 +366,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   /** Feeds every coalesced sample into the open stroke, in order. */
   function drawSamples(samples: PointerSample[]): void {
     if (samples.length === 0) return;
-    engine.beginStroke(samples[0]);
-    for (let i = 1; i < samples.length; i += 1) engine.addSample(samples[i]);
+    const params = engine.getParams();
+    deps.wetOverlay?.begin(samples[0]!, params);
+    engine.beginStroke(samples[0]!);
+    for (let i = 1; i < samples.length; i += 1) {
+      deps.wetOverlay?.move(samples[i]!, params);
+      engine.addSample(samples[i]!);
+    }
     quickMoved = samples.length > 1;
     quickLastSample = samples[samples.length - 1] ?? null;
   }
@@ -763,6 +763,49 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     endSizeDrag(true);
   }
 
+  /** True when a pointer event carries real stylus pressure (off the 0.5 center value). */
+  function isActivePressurePen(event: PointerEvent): boolean {
+    if (event.pointerType !== "pen") return false;
+    const p = event.pressure;
+    return Number.isFinite(p) && p > 0 && Math.abs(p - 0.5) > 0.002;
+  }
+
+  /**
+   * Commits any unfinished `armed` or active stroke before a rapid next `pointerdown`
+   * so overlapping tablet events never silently overwrite and drop short strokes.
+   */
+  function flushPendingStrokeBeforeDown(): void {
+    if (armed) {
+      const press = armed;
+      window.clearTimeout(press.timer);
+      armed = null;
+      if (press.picking) {
+        engine.setParams({ tool: press.tool });
+      } else if (press.samples.length > 0) {
+        const samples = press.samples;
+        const last = samples[samples.length - 1]!;
+        drawing = true;
+        if (samples.length > 1) drawSamples(samples);
+        else engine.beginStroke(last);
+        engine.endStroke(last);
+        drawing = false;
+        deps.commitEdit();
+      }
+    }
+    if (activePointerId != null && drawing) {
+      if (quickHoldTimer) {
+        window.clearTimeout(quickHoldTimer);
+        quickHoldTimer = 0;
+      }
+      engine.endStroke(quickLastSample ?? undefined);
+      resetSeenSamples();
+      resetQuickShape();
+      activePointerId = null;
+      drawing = false;
+      deps.commitEdit();
+    }
+  }
+
   /** Drops a pending long-press without sampling or painting. */
   function clearArmed(): void {
     if (!armed) return;
@@ -776,10 +819,6 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
    * Paint tools wait briefly: a still hold samples colour, movement draws.
    */
   function onPointerDown(event: PointerEvent): void {
-    if (consumePlaybackPaintSuppress()) {
-      event.preventDefault();
-      return;
-    }
     if (deps.isPinching()) return;
     if (deps.quickShapeEditing?.()) return;
     if (quickPending) commitQuickShape();
@@ -819,18 +858,6 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       viewport.beginGesture();
       deps.hideCursor();
       capturePointer(event.currentTarget, event.pointerId);
-      return;
-    }
-
-    // A filter session keeps pan and zoom, and may drag that filter's own center.
-    if (deps.paintBlocked?.()) {
-      if (event.button === 0 && deps.filterCenterActive?.()) {
-        event.preventDefault();
-        const sample = sampleFromEvent(event);
-        deps.moveFilterCenter?.(sample.x, sample.y);
-        filterCenterPointer = event.pointerId;
-        capturePointer(event.currentTarget, event.pointerId);
-      }
       return;
     }
 
@@ -875,6 +902,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     // Tablets (esp. iPadOS) cancel the pointer for scroll/zoom unless the down
     // is marked handled — touch-action alone is not always enough with capture.
     event.preventDefault();
+    flushPendingStrokeBeforeDown();
     capturePointer(event.currentTarget, event.pointerId);
     const tool = engine.getParams().tool;
     resetQuickShape();
@@ -887,7 +915,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       trackPaintDodge(event);
       return;
     }
-    if (LONG_PRESS_PICK_TOOLS.has(tool) && feelSettings.longPressEyedropper) {
+    const allowLongPress =
+      LONG_PRESS_PICK_TOOLS.has(tool) &&
+      feelSettings.longPressEyedropper &&
+      (feelSettings.penLongPressEyedropper || !isActivePressurePen(event));
+    if (allowLongPress) {
       // Delay the stroke so a still hold can sample colour instead of dotting.
       const sample = downSample;
       const pointerId = event.pointerId;
@@ -919,6 +951,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       engine.setSelectionMode?.(effectiveSelectionMode(event));
     }
     if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
+    deps.wetOverlay?.begin(downSample, engine.getParams());
     engine.beginStroke(downSample);
     offerStrokeSamples("down", [downSample]);
     trackPaintDodge(event);
@@ -944,11 +977,6 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const height = Math.abs(event.clientY - zoomDrag.y);
       if (width >= 4 || height >= 4) zoomDrag.moved = true;
       if (zoomDrag.moved) paintZoomMarquee(zoomDrag.x, zoomDrag.y, event.clientX, event.clientY);
-      return true;
-    }
-    if (filterCenterPointer === event.pointerId) {
-      const sample = sampleFromEvent(event);
-      deps.moveFilterCenter?.(sample.x, sample.y);
       return true;
     }
     if (panPointerId === event.pointerId) {
@@ -988,7 +1016,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       const tip = coalesced[coalesced.length - 1] ?? event;
       const moved = Math.hypot(tip.clientX - armed.x, tip.clientY - armed.y);
       const slop = event.pointerType === "pen" ? HOLD_PICK_SLOP_PEN : HOLD_PICK_SLOP;
-      if (moved < slop) {
+      const penPressureActive =
+        !feelSettings.penLongPressEyedropper && isActivePressurePen(tip);
+      if (moved < slop && !penPressureActive) {
         // Keep the samples that a later hold or a short tap should use.
         armed.samples.push(...incoming);
         return;
@@ -1056,8 +1086,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       trackPaintDodge(event);
       return;
     }
+    const activeParams = engine.getParams();
     const moved = freshSamples(samplesFromEvent(event));
-    for (const sample of moved) engine.addSample(sample);
+    for (const sample of moved) {
+      deps.wetOverlay?.move(sample, activeParams);
+      engine.addSample(sample);
+    }
     offerStrokeSamples("move", moved);
     quickMoved = true;
     quickLastSample = sampleFromEvent(event);
@@ -1137,10 +1171,6 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     }
     if (zoomDrag && zoomDrag.pointerId === event.pointerId) {
       finishZoomDrag(event);
-      return;
-    }
-    if (filterCenterPointer === event.pointerId) {
-      filterCenterPointer = null;
       return;
     }
     if (panPointerId === event.pointerId) {
@@ -1234,6 +1264,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       deps.commitEdit();
       return;
     }
+    deps.wetOverlay?.end();
     engine.endStroke(upSample);
     offerStrokeSamples(event.type === "pointercancel" ? "cancel" : "up", [upSample]);
     resetSeenSamples();
@@ -1304,8 +1335,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         clearZoomMarquee();
       }
       if (activePointerId != null) {
-        if (pluginToolActive()) cancelPluginPointer();
-        else engine.cancelStroke();
+        if (pluginToolActive()) {
+          cancelPluginPointer();
+        } else {
+          deps.wetOverlay?.clear();
+          engine.cancelStroke();
+        }
       }
       resetSeenSamples();
       activePointerId = null;

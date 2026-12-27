@@ -38,6 +38,15 @@ type StrokePayload = {
   samples?: { x: number; y: number; pressure?: number }[];
   /** Engine preset key used by the stroke; older logs only carry `dynamics`. */
   presetId?: string;
+  /** Symmetry recorded with the stroke. Older logs omit it and replay without copies. */
+  symmetry?: {
+    enabled: boolean;
+    mode: "axis" | "radial";
+    cx: number;
+    cy: number;
+    angle: number;
+    count: number;
+  };
 };
 
 type LayerPayload = {
@@ -159,6 +168,19 @@ function replayStroke(
     size: typeof payload.size === "number" && payload.size > 0 ? payload.size : 8,
     presetId: typeof payload.presetId === "string" ? payload.presetId : undefined,
   });
+  const symmetry = payload.symmetry;
+  engine.setSymmetry?.(
+    symmetry && symmetry.enabled
+      ? {
+          enabled: true,
+          mode: symmetry.mode === "radial" ? "radial" : "axis",
+          cx: symmetry.cx,
+          cy: symmetry.cy,
+          angle: symmetry.angle,
+          count: symmetry.count,
+        }
+      : { enabled: false, mode: "axis", cx: 0.5, cy: 0.5, angle: 0, count: 6 },
+  );
   if (payload.layerId) {
     try {
       engine.setActiveLayer(payload.layerId);

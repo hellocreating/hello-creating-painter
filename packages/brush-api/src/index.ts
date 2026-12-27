@@ -293,6 +293,18 @@ export interface BrushEngine {
   endStroke(sample?: PointerSample): void;
   cancelStroke(): void;
   /**
+   * Optional: mirror or rotate later paint copies around a session axis.
+   * Centre is normalized 0..1. Angle 0 is a vertical axis, in radians.
+   */
+  setSymmetry?(settings: {
+    enabled: boolean;
+    mode: "axis" | "radial";
+    cx: number;
+    cy: number;
+    angle: number;
+    count: number;
+  }): void;
+  /**
    * Optional: after a freehand brush/eraser stroke pauses, ask the core to
    * redraw it as a recognized shape. The shell does not classify.
    * `perfect` snaps ellipses, rectangles, and triangles. Holds leave it false
@@ -393,6 +405,14 @@ export interface BrushEngine {
   invertSelection?(): boolean;
   /** Optional: clear the document selection. */
   clearSelection?(): boolean;
+  /** Optional: copy the active layer's selected pixels into the session clipboard. */
+  copySelection?(): boolean;
+  /** Optional: copy the selection, then clear those pixels. The selection stays. */
+  cutSelection?(): boolean;
+  /** Optional: paste the session clipboard onto the active layer at the copied position. */
+  pasteSelection?(): boolean;
+  /** Optional: true when a copied selection can be pasted onto the current canvas. */
+  hasSelectionClipboard?(): boolean;
   /**
    * Optional: select a screen-aligned rectangle.
    * `corners` are document fractions (0–1), four corners in order.

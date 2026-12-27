@@ -673,7 +673,7 @@ function revert(): void {
             step="1"
             :aria-label="ch.label"
             :value="channelVals[i]"
-            :style="{ background: channelRamps[i], '--channel-thumb': channelThumbColors[i] }"
+            :style="{ backgroundImage: channelRamps[i], '--channel-thumb': channelThumbColors[i] }"
             @input="onChannelRange(i, $event)"
             @change="noteCommit"
           />

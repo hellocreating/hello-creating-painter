@@ -76,6 +76,8 @@ const panelStyle = ref<{
   maxHeight: "calc(100svh - 64px)",
 });
 
+/** Cap shared by dock and float. Wider windows do not stretch the stroke previews. */
+const LIBRARY_MAX_WIDTH_PX = 396;
 const PLACE_GAP_PX = 8;
 const PLACE_DOCK_GAP_PX = 16;
 const TOUCH_DRAG_SLOP_PX = 8;
@@ -254,7 +256,7 @@ function laidOutRect(el: HTMLElement | null | undefined): DOMRect | null {
   return rect;
 }
 
-/** Places the brush library in dock (desktop) or float (phone/tablet) chrome. */
+/** Places the brush library in dock (desktop) or float (phone/tablet) chrome. Width stops at LIBRARY_MAX_WIDTH_PX. */
 function place(): void {
   const gap = PLACE_GAP_PX;
   const vv = window.visualViewport;
@@ -268,11 +270,16 @@ function place(): void {
 
   const dock = document.getElementById("dockLeft");
   const dockRect = laidOutRect(dock);
+  const topToolbar = float && document.documentElement.dataset.toolbar === "top";
+  const slidersRect = topToolbar ? laidOutRect(document.getElementById("soRailSliders")) : null;
   const edgeGap = float ? gap : PLACE_DOCK_GAP_PX;
-  const left = (dockRect ? dockRect.right : viewLeft + 56) + edgeGap;
+  const minLeft = topToolbar
+    ? (slidersRect ? slidersRect.right : viewLeft + 44) + edgeGap
+    : (dockRect ? dockRect.right : viewLeft + 56) + edgeGap;
+  const left = minLeft;
 
   if (!float) {
-    const width = Math.min(396, Math.max(180, viewWidth - left - gap));
+    const width = Math.min(LIBRARY_MAX_WIDTH_PX, Math.max(180, viewWidth - left - gap));
     const scale = shellScale();
     const visible = viewHeight / scale;
     const top = viewTop + 52;
@@ -309,10 +316,24 @@ function place(): void {
   }
   if (Number.isFinite(shortcutTop)) bottom = Math.min(bottom, shortcutTop - gap);
 
-  const width = Math.max(180, right - left);
+  const width = Math.min(LIBRARY_MAX_WIDTH_PX, Math.max(180, right - left));
+  let finalLeft = left;
+  if (topToolbar) {
+    // Anchor the library directly below the brush button in top-toolbar mode.
+    const anchorRect = laidOutRect(
+      document.querySelector<HTMLElement>(
+        '[data-chrome-id="brush"] .chrome-btn, #toolRailMount .tool-rail-group[data-group="brush"], #toolRailMount .tool-rail-group-main',
+      ),
+    );
+    if (anchorRect) {
+      const centered = anchorRect.left + anchorRect.width / 2 - width / 2;
+      finalLeft = Math.min(Math.max(minLeft, centered), Math.max(minLeft, right - width));
+    }
+    if (dockRect) top = dockRect.bottom + gap;
+  }
   const height = Math.max(180, bottom - top);
   panelStyle.value = {
-    left: `${Math.round(left)}px`,
+    left: `${Math.round(finalLeft)}px`,
     top: `${Math.round(top)}px`,
     width: `${Math.round(width)}px`,
     maxHeight: `${Math.round(height)}px`,
@@ -814,6 +835,7 @@ function onDocPointer(event: PointerEvent): void {
   }
   if (target.closest(".brush-params-panel")) return;
   if (target.closest("[data-chrome-id='library']")) return;
+  if (target.closest("[data-chrome-id='brush']")) return;
   if (target.closest('.tool-rail-group[data-group="brush"]')) return;
   close();
 }
