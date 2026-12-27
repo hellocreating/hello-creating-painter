@@ -152,6 +152,48 @@ pub fn memory_audio_ops() -> Vec<String> {
     MEMORY.with(|shell| shell.borrow().audio_ops.clone())
 }
 
+/// Number of timeline markers currently stored in the memory shell.
+pub fn memory_marker_count() -> usize {
+    MEMORY.with(|shell| shell.borrow().markers.len())
+}
+
+/// Number of linked cel mappings currently stored in the memory shell.
+pub fn memory_linked_cel_count() -> usize {
+    MEMORY.with(|shell| shell.borrow().linked_cels.len())
+}
+
+/// Number of frame tags currently stored in the memory shell.
+pub fn memory_tag_count() -> usize {
+    MEMORY.with(|shell| shell.borrow().tags.len())
+}
+
+/// Configures the memory shell's animation metadata for plugin unit tests.
+pub fn memory_set_animation(fps: u32, frame_count: u32, audio_offset_ms: i64) {
+    MEMORY.with(|shell| {
+        let mut s = shell.borrow_mut();
+        s.anim_enabled = true;
+        s.anim_fps = fps.max(1);
+        s.anim_frame_count = frame_count.max(1);
+        s.anim_audio_offset_ms = audio_offset_ms;
+    });
+}
+
+#[derive(Clone)]
+struct MarkerRec {
+    frame: u32,
+    label: String,
+    color: Option<String>,
+}
+
+#[derive(Clone)]
+struct TagRec {
+    id: String,
+    name: String,
+    start: u32,
+    end_frame: u32,
+    color: Option<String>,
+}
+
 #[derive(Clone)]
 struct LayerRec {
     id: String,
@@ -185,6 +227,14 @@ struct MemoryShell {
     task_cancel: bool,
     task_title: String,
     chosen: Option<(String, Vec<u8>)>,
+    anim_enabled: bool,
+    anim_fps: u32,
+    anim_frame_count: u32,
+    anim_current: u32,
+    anim_audio_offset_ms: i64,
+    markers: BTreeMap<u32, MarkerRec>,
+    tags: BTreeMap<String, TagRec>,
+    linked_cels: BTreeMap<(usize, u32), u32>,
 }
 
 impl MemoryShell {
@@ -219,6 +269,14 @@ impl MemoryShell {
             task_cancel: false,
             task_title: String::new(),
             chosen: Some(("picked.txt".into(), b"picked".to_vec())),
+            anim_enabled: false,
+            anim_fps: 12,
+            anim_frame_count: 1,
+            anim_current: 0,
+            anim_audio_offset_ms: 0,
+            markers: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            linked_cels: BTreeMap::new(),
         }
     }
 
@@ -227,6 +285,94 @@ impl MemoryShell {
         let op = value.get("op").and_then(Value::as_str).unwrap_or("");
         match op {
             "document.snapshot" => ok(self.snapshot()),
+            "animation.info" => {
+                let markers: Vec<Value> = self
+                    .markers
+                    .values()
+                    .map(|m| json!({ "frame": m.frame, "label": m.label, "color": m.color }))
+                    .collect();
+                let tags: Vec<Value> = self
+                    .tags
+                    .values()
+                    .map(|t| json!({ "id": t.id, "name": t.name, "start": t.start, "end": t.end_frame, "color": t.color }))
+                    .collect();
+                ok(json!({
+                    "enabled": self.anim_enabled,
+                    "fps": self.anim_fps,
+                    "frame_count": self.anim_frame_count,
+                    "current": self.anim_current,
+                    "audio": { "offset_ms": self.anim_audio_offset_ms },
+                    "markers": markers,
+                    "tags": tags,
+                }))
+            }
+            "animation.marker.set" => {
+                let frame = value
+                    .get("frame")
+                    .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0).round() as u64)))
+                    .unwrap_or(0) as u32;
+                let frame = frame.min(self.anim_frame_count.saturating_sub(1));
+                let label = value.get("label").and_then(Value::as_str).unwrap_or("").to_string();
+                let color = value.get("color").and_then(Value::as_str).map(ToString::to_string);
+                self.markers.insert(frame, MarkerRec { frame, label, color });
+                ok(json!({ "frame": frame }))
+            }
+            "animation.marker.delete" => {
+                let frame = value
+                    .get("frame")
+                    .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0).round() as u64)))
+                    .unwrap_or(0) as u32;
+                self.markers.remove(&frame);
+                ok(json!({}))
+            }
+            "animation.tag.set" => {
+                let id = value
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| {
+                        let next = format!("tag-{}", self.next_id);
+                        self.next_id += 1;
+                        next
+                    });
+                let name = value.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let start = value
+                    .get("start")
+                    .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0).round() as u64)))
+                    .unwrap_or(0) as u32;
+                let end_frame = value
+                    .get("end_frame")
+                    .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0).round() as u64)))
+                    .unwrap_or(start as u64) as u32;
+                let color = value.get("color").and_then(Value::as_str).map(ToString::to_string);
+                self.tags.insert(id.clone(), TagRec { id: id.clone(), name, start, end_frame, color });
+                ok(json!({ "id": id }))
+            }
+            "animation.tag.delete" => {
+                let id = value.get("id").and_then(Value::as_str).unwrap_or("");
+                self.tags.remove(id);
+                ok(json!({}))
+            }
+            "animation.cel.link" => {
+                let layer_index = value
+                    .get("layer_index")
+                    .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0).round() as u64)))
+                    .unwrap_or(0) as usize;
+                let source_frame = value
+                    .get("source_frame")
+                    .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0).round() as u64)))
+                    .unwrap_or(0) as u32;
+                let target_frame = value
+                    .get("target_frame")
+                    .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0).round() as u64)))
+                    .unwrap_or(0) as u32;
+                if target_frame >= self.anim_frame_count || source_frame >= self.anim_frame_count {
+                    return err("帧索引超出范围");
+                }
+                self.linked_cels.insert((layer_index, target_frame), source_frame);
+                ok(json!({ "layer_index": layer_index, "source_frame": source_frame, "target_frame": target_frame }))
+            }
             "transaction.begin" => {
                 if self.txn_depth == 0 {
                     self.txn = Some(self.layers.clone());

@@ -23,8 +23,9 @@ pub use host::{
 };
 pub use manifest::{inspect_manifest, permission_label, HostError, Manifest, HOST_API};
 pub use shell::{
-    memory_audio_ops, memory_cancel_task, memory_created_docs, memory_fill_quota, memory_layer_count, memory_opened_panel,
-    memory_selected_tool, memory_stroke_samples, memory_undo_depth, package_file_bytes, reset_memory_shell, set_shell,
+    memory_audio_ops, memory_cancel_task, memory_created_docs, memory_fill_quota, memory_layer_count,
+    memory_linked_cel_count, memory_marker_count, memory_opened_panel, memory_selected_tool, memory_set_animation,
+    memory_stroke_samples, memory_tag_count, memory_undo_depth, package_file_bytes, reset_memory_shell, set_shell,
 };
 
 /// Reads one `.hcp-plugin` or `.zip` and returns the checked manifest as JSON.

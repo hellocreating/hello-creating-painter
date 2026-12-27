@@ -211,3 +211,99 @@ fn events_tools_formats_and_panels_work_in_lua() {
     )
     .unwrap();
 }
+
+#[test]
+fn animation_api_and_sample_plugins_work() {
+    use hcp_plugin_host::{
+        memory_linked_cel_count, memory_marker_count, memory_set_animation, memory_tag_count,
+        reset_memory_shell,
+    };
+
+    reset_memory_shell();
+    memory_set_animation(12, 48, 0);
+
+    let lrc_pkg = build_zip(&[
+        (
+            "plugin.json",
+            include_bytes!("../../../plugins/lrc-markers/plugin.json"),
+        ),
+        (
+            "main.lua",
+            include_bytes!("../../../plugins/lrc-markers/main.lua"),
+        ),
+    ]);
+    let bpm_pkg = build_zip(&[
+        (
+            "plugin.json",
+            include_bytes!("../../../plugins/bpm-markers/plugin.json"),
+        ),
+        (
+            "main.lua",
+            include_bytes!("../../../plugins/bpm-markers/main.lua"),
+        ),
+    ]);
+    let loop_pkg = build_zip(&[
+        (
+            "plugin.json",
+            include_bytes!("../../../plugins/loop-cel-filler/plugin.json"),
+        ),
+        (
+            "main.lua",
+            include_bytes!("../../../plugins/loop-cel-filler/main.lua"),
+        ),
+    ]);
+
+    let granted = vec!["document.read".to_string(), "document.write".to_string()];
+    let mut host = PluginHost::new();
+
+    let lrc = host
+        .activate(ActivateRequest {
+            bytes: &lrc_pkg,
+            granted: &granted,
+        })
+        .unwrap();
+    host.run_command(&lrc.id, "org.hellocreating.lrc-markers.import")
+        .unwrap();
+    host.check_script(
+        &lrc.id,
+        r#"
+          local f0 = app.document.animation.frame_for_ms(0)
+          local f1 = app.document.animation.frame_for_ms(1000)
+          assert(f0 == 0 and f1 == 12, "got f0=" .. tostring(f0) .. " f1=" .. tostring(f1))
+        "#,
+    )
+    .unwrap();
+    assert_eq!(memory_marker_count(), 2);
+
+    let bpm = host
+        .activate(ActivateRequest {
+            bytes: &bpm_pkg,
+            granted: &granted,
+        })
+        .unwrap();
+    host.run_command(&bpm.id, "org.hellocreating.bpm-markers.generate")
+        .unwrap();
+    assert!(memory_marker_count() >= 4);
+
+    let filler = host
+        .activate(ActivateRequest {
+            bytes: &loop_pkg,
+            granted: &granted,
+        })
+        .unwrap();
+    host.run_command(&filler.id, "org.hellocreating.loop-cel-filler.fill")
+        .unwrap();
+    assert!(memory_linked_cel_count() >= 1);
+
+    // Verify tag set/delete helper directly via script check.
+    host.check_script(
+        &filler.id,
+        r##"
+          local t = app.document.animation.set_tag({ name = "Chorus", start = 0, end_frame = 11, color = "#10b981" })
+          assert(t.id ~= nil)
+          app.document.animation.delete_tag(t.id)
+        "##,
+    )
+    .unwrap();
+    assert_eq!(memory_tag_count(), 0);
+}

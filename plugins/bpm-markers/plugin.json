@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "org.hellocreating.bpm-markers",
+  "name": "BPM Markers",
+  "version": "1.0.0",
+  "api": "1.5.0",
+  "runtime": "lua",
+  "entry": "main.lua",
+  "permissions": ["document.read", "document.write"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "org.hellocreating.bpm-markers.generate",
+        "title": "Generate BPM Beat Markers"
+      }
+    ]
+  },
+  "description": "Generates periodic beat markers on the timeline from a BPM tempo and bar signature."
+}
