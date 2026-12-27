@@ -13,6 +13,7 @@ members = [
   "crates/hcp-gallery",
   "crates/hcp-file",
   "crates/hcp-ffi",
+  "crates/hcp-platform-api",
   "crates/hcp-wasm",
 ]
 

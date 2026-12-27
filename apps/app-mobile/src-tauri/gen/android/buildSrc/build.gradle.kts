@@ -12,12 +12,14 @@ gradlePlugin {
 }
 
 repositories {
+    maven { url = uri("https://maven.aliyun.com/repository/google") }
+    maven { url = uri("https://maven.aliyun.com/repository/central") }
     google()
     mavenCentral()
 }
 
 dependencies {
     compileOnly(gradleApi())
-    implementation("com.android.tools.build:gradle:9.5.2")
+    implementation("com.android.tools.build:gradle:9.3.1")
 }
 

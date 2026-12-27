@@ -157,6 +157,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hcp-platform-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "hcp-wasm"
 version = "0.1.0"
 dependencies = [

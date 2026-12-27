@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-25 18:46 +0800  
+> **更新时间：** 2026-12-26 10:30 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -214,7 +214,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 
 对照树，**当前仓库没有：**
 
-- `apps/app-mobile`：Tauri v2 Mobile 壳（独立 Rust workspace，一期打包 `apps/app-web/dist` 复用 Worker + WASM）
+- `apps/app-mobile`：当前为早期 Tauri v2 验证壳（已暴露 WebView 画布延迟与键前缀路径冲突）；目标态按方针 v0.19 改为「原生画布禁 Web + Rust `hcp-platform-api` 依赖倒置单点适配」（非画布 UI 可选复用 Web 或原生）
 - `crates/hcp-plugin-host` / 插件运行时
 - 动图导出 GIF / 视频（第一期只做时间轴、播放、洋葱皮和保存）
 - 云账号 / 联机业务实现（`hcp-collab-api` 仅为占位）

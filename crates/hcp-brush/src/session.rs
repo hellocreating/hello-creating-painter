@@ -1501,10 +1501,13 @@ impl Session {
                 self.document.paint_unclipped(|pixels, w, _h| {
                     painted = self.stroke.surface.flush_color_into(pixels, w);
                 });
-                // Selection restore walks each painted band, never the layer.
-                for rect in &painted {
-                    self.document
-                        .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                let needs_clip = self.document.needs_open_clip();
+                if needs_clip {
+                    // Selection restore walks each painted band, never the layer.
+                    for rect in &painted {
+                        self.document
+                            .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                    }
                 }
                 if let Some(pixels) = self.document.active_layer_pixels_arc() {
                     self.stroke.surface.reattach_base(pixels);
@@ -1520,9 +1523,11 @@ impl Session {
                 self.document.paint_mask_unclipped(|mask, w, _h| {
                     painted = self.stroke.surface.flush_mask_into(mask, w);
                 });
-                for rect in &painted {
-                    self.document
-                        .clip_open_mask(Some((rect.x, rect.y, rect.width, rect.height)));
+                if self.document.needs_open_clip() {
+                    for rect in &painted {
+                        self.document
+                            .clip_open_mask(Some((rect.x, rect.y, rect.width, rect.height)));
+                    }
                 }
                 if let Some(mask) = self.document.active_layer_mask_arc() {
                     self.stroke.surface.reattach_base(mask);
@@ -1538,9 +1543,11 @@ impl Session {
                 self.document.paint_unclipped(|pixels, w, _h| {
                     painted = self.stroke.surface.flush_erase_into(pixels, w);
                 });
-                for rect in &painted {
-                    self.document
-                        .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                if self.document.needs_open_clip() {
+                    for rect in &painted {
+                        self.document
+                            .clip_open_color(Some((rect.x, rect.y, rect.width, rect.height)));
+                    }
                 }
                 painted
             }

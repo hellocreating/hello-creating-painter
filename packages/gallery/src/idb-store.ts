@@ -8,6 +8,7 @@
  */
 
 import type { BatchBlobOp, GalleryByteStore, StoredBytes } from "./store";
+import { hasTauriStore, openTauriStore } from "./tauri-store";
 
 const DB_NAME = "hcp";
 const DB_VERSION = 1;
@@ -101,8 +102,14 @@ function transaction<T>(store: string, mode: IDBTransactionMode, run: (objectSto
   );
 }
 
-/** Web library store. Callers keep the revision they last read. */
+/**
+ * Library byte store. Inside Tauri Mobile it uses native device-filesystem
+ * storage (`app_data_dir/hcp`); ordinary web browsers keep IndexedDB.
+ */
 export function openHcpStore(): Promise<GalleryByteStore> {
+  if (hasTauriStore()) {
+    return openTauriStore();
+  }
   return openDb().then(
     () => ({
       readIndex() {

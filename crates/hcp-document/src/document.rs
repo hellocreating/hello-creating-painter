@@ -1626,6 +1626,15 @@ impl Document {
         self.write_color(None, false, paint)
     }
 
+    /// Returns true when the active stroke needs selection clipping or alpha-lock enforcement.
+    pub fn needs_open_clip(&self) -> bool {
+        self.selection.is_some()
+            || self
+                .layers
+                .get(self.active)
+                .is_some_and(|layer| layer.alpha_lock)
+    }
+
     /// Restores the open stroke's color outside the selection (and alpha when alpha-locked), limited to `bounds`.
     pub fn clip_open_color(&mut self, bounds: Option<(u32, u32, u32, u32)>) {
         let Some(live) = self.live.as_ref() else {
