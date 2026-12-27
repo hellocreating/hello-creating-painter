@@ -650,6 +650,7 @@ fn seed_tile_from_base(
                 let off = i * 4;
                 let a = src_row[off + 3];
                 if a == 0 {
+                    *dst = [0, 0, 0, 0];
                     continue;
                 }
                 *dst = srgb8_to_fix15_premul([
@@ -721,6 +722,25 @@ fn fix15_premul_to_srgb8(px: [u16; 4]) -> [u8; 4] {
 mod tests {
     use super::*;
     use hokusai::tile::TILE_SIZE;
+
+    #[test]
+    fn recycled_tile_never_leaks_previous_stroke_pixels() {
+        let mut surface = LayerTileSurface::new();
+        // Stroke 1 paints opaque red at (10, 10) inside tile (0, 0).
+        let mut base1 = vec![0u8; 64 * 64 * 4];
+        let idx = (10 * 64 + 10) * 4;
+        base1[idx..idx + 4].copy_from_slice(&[255, 0, 0, 255]);
+        surface.begin_color_stroke(Arc::new(base1), 64, 64);
+        let tile = surface.tile_request_start(0, 0);
+        assert!(tile[10][10][3] > 0);
+        surface.clear();
+
+        // Stroke 2 starts on a completely transparent layer reusing the pooled tile.
+        let base2 = vec![0u8; 64 * 64 * 4];
+        surface.begin_color_stroke(Arc::new(base2), 64, 64);
+        let tile2 = surface.tile_request_start(0, 0);
+        assert_eq!(tile2[10][10], [0, 0, 0, 0], "recycled tile must not leak stale pixels");
+    }
 
     #[test]
     fn round_trip_opaque_red_through_fix15() {
