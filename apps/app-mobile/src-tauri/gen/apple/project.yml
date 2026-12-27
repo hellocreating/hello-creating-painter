@@ -10,7 +10,7 @@ configs:
 settingGroups:
   app:
     base:
-      PRODUCT_NAME: HCP Mobile
+      PRODUCT_NAME: HCP
       PRODUCT_BUNDLE_IDENTIFIER: top.potatoblock.hcp.mobile
 targetTemplates:
   app:
@@ -44,6 +44,7 @@ targets:
     info:
       path: hcp-mobile_iOS/Info.plist
       properties:
+        CFBundleDisplayName: HCP
         LSRequiresIPhoneOS: true
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: true
@@ -68,9 +69,11 @@ targets:
         RUST_LOG: info
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_BITCODE: false
         ARCHS: [arm64]
         VALID_ARCHS: arm64 
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks"]
         LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
         LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
         ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true
@@ -88,6 +91,11 @@ targets:
       - sdk: WebKit.framework
     preBuildScripts:
       - script: |
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          if [ -n "${HCP_SKIP_TAURI_XCODE_SCRIPT:-}" ]; then
+            echo "HCP_SKIP_TAURI_XCODE_SCRIPT set; using prebuilt Externals/${ARCHS%% *}/${CONFIGURATION}/libapp.a"
+            exit 0
+          fi
           npm run -- tauri ios xcode-script -v --platform "${PLATFORM_DISPLAY_NAME:?}" --sdk-root "${SDKROOT:?}" --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration "${CONFIGURATION:?}" ${ARCHS:?}
         name: Build Rust Code
         basedOnDependencyAnalysis: false

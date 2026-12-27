@@ -123,3 +123,68 @@ pub fn apply_mobile_status_bar_hidden(app: &tauri::AppHandle, hidden: bool) {
 pub fn hcp_platform_set_status_bar_hidden(app: tauri::AppHandle, hidden: bool) {
     apply_mobile_status_bar_hidden(&app, hidden);
 }
+
+/// Sanitizes an exported file name and picks a non-colliding path inside `dir`.
+fn resolve_unique_download_path(dir: &std::path::Path, suggested_name: &str) -> std::path::PathBuf {
+    let raw_name = std::path::Path::new(suggested_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export.bin");
+    let clean_name: String = raw_name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '_',
+            _ => c,
+        })
+        .collect();
+    let base_name = if clean_name.trim().is_empty() {
+        "export.bin"
+    } else {
+        clean_name.trim()
+    };
+
+    let candidate = dir.join(base_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+
+    let path_obj = std::path::Path::new(base_name);
+    let stem = path_obj
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export");
+    let ext = path_obj.extension().and_then(|s| s.to_str());
+    for idx in 1..10_000u32 {
+        let numbered = match ext {
+            Some(e) if !e.is_empty() => format!("{stem} ({idx}).{e}"),
+            _ => format!("{stem} ({idx})"),
+        };
+        let next = dir.join(numbered);
+        if !next.exists() {
+            return next;
+        }
+    }
+    dir.join(format!("{stem}-export"))
+}
+
+/// Desktop / Tauri fallback `FileDialogPort::save_file` writing exported bytes to the OS Downloads folder.
+#[tauri::command]
+pub fn hcp_platform_save_file(
+    app: tauri::AppHandle,
+    suggested_name: String,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    use tauri::Manager;
+    let download_dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|e| format!("failed to resolve export directory: {e}"))?;
+    std::fs::create_dir_all(&download_dir)
+        .map_err(|e| format!("failed to create export directory: {e}"))?;
+    let dest = resolve_unique_download_path(&download_dir, &suggested_name);
+    std::fs::write(&dest, &bytes)
+        .map_err(|e| format!("failed to write exported file {}: {e}", dest.display()))?;
+    Ok(dest.to_string_lossy().into_owned())
+}

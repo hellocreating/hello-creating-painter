@@ -30,6 +30,7 @@ pub fn run() {
             adapter::hcp_store_delete,
             adapter::hcp_platform_get_safe_insets,
             adapter::hcp_platform_set_status_bar_hidden,
+            adapter::hcp_platform_save_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HCP Mobile Tauri application");
