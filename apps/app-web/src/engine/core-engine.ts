@@ -50,6 +50,7 @@ import {
   core_paper_hex,
   core_set_brush,
   core_set_feel,
+  core_set_ink_wetness,
   core_set_tolerance,
   core_set_sample_all_layers,
   core_set_selection_mode,
@@ -419,18 +420,24 @@ class CoreBrushEngine implements WebBrushEngine {
    * the Rust brush session. Values are normalized into `0..=1`.
    */
   setFeel(config: EngineFeelConfig): void {
+    const wetness =
+      typeof config.inkWetness === "number" && Number.isFinite(config.inkWetness)
+        ? Math.max(-1, Math.min(1, config.inkWetness))
+        : 0;
     const next: EngineFeelConfig = {
       posSmoothing: clampUnit(config.posSmoothing),
       pressureSmoothing: clampUnit(config.pressureSmoothing),
       startTaper: clampUnit(config.startTaper),
       endTaper: clampUnit(config.endTaper),
+      inkWetness: wetness,
     };
     if (
       this.feelApplied &&
       next.posSmoothing === this.feelConfig.posSmoothing &&
       next.pressureSmoothing === this.feelConfig.pressureSmoothing &&
       next.startTaper === this.feelConfig.startTaper &&
-      next.endTaper === this.feelConfig.endTaper
+      next.endTaper === this.feelConfig.endTaper &&
+      next.inkWetness === this.feelConfig.inkWetness
     ) {
       return;
     }
@@ -439,21 +446,26 @@ class CoreBrushEngine implements WebBrushEngine {
     void this.pushFeel();
   }
 
-  /** Sends the stored feel config to the live session (worker or main thread). */
+  /** Sends the stored feel and ink-wetness config to the live session (worker or main thread). */
   private pushFeel(direct = false): Promise<void> {
     const { posSmoothing, pressureSmoothing, startTaper, endTaper } = this.feelConfig;
+    const inkWetness = this.feelConfig.inkWetness ?? 0;
     if (!this.remote) {
       core_set_feel(posSmoothing, pressureSmoothing, startTaper, endTaper);
+      core_set_ink_wetness(inkWetness);
       return Promise.resolve();
     }
     const send = (): Promise<void> =>
-      this.post({
-        op: "setFeel",
-        posSmoothing,
-        pressureSmoothing,
-        startTaper,
-        endTaper,
-      }).then(() => undefined);
+      Promise.all([
+        this.post({
+          op: "setFeel",
+          posSmoothing,
+          pressureSmoothing,
+          startTaper,
+          endTaper,
+        }),
+        this.post({ op: "setInkWetness", wetness: inkWetness }),
+      ]).then(() => undefined);
     return direct ? send() : this.enqueue(send);
   }
 

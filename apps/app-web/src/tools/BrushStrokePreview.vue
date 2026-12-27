@@ -44,6 +44,8 @@ const PRESET_LOOK: Record<string, PresetLook> = {
   "classic/gpen": { base: 6.2, alpha: 1, taper: 0.92 },
   "classic/fineliner": { base: 4.0, alpha: 1, taper: 0.0 },
   "classic/speed": { base: 5.0, alpha: 0.95, taper: 0.8 },
+  "classic/dry-ink": { base: 6.0, alpha: 0.92, taper: 0.55, grain: 0.92 },
+  "classic/wet-ink": { base: 7.4, alpha: 0.62, taper: 0.45, blur: 2.8, flowFade: true },
   "classic/airbrush-soft": { base: 11.5, alpha: 0.42, taper: 0.12, blur: 9, flowFade: true },
   "classic/airbrush-flow": { base: 9.5, alpha: 0.62, taper: 0.06, blur: 5.5, flowFade: true },
   "classic/airbrush-hard": { base: 8.5, alpha: 0.78, taper: 0.05, blur: 1.2, flowFade: true },

@@ -320,6 +320,19 @@ mod bind {
         true
     }
 
+    /// Sets the user's dry/wet ink medium offset (`-1.0` = dry flying-white, `0.0` = preset default, `+1.0` = wet rim).
+    #[wasm_bindgen]
+    pub fn core_set_ink_wetness(wetness: f32) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_ink_wetness(wetness);
+        true
+    }
+
     /// Sets the shared fill and magic-wand tolerance (clamped to 1..=255).
     #[wasm_bindgen]
     pub fn core_set_tolerance(value: u8) -> bool {

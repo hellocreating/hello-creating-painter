@@ -22,6 +22,7 @@ import init, {
   core_selection_outline,
   core_set_brush,
   core_set_feel,
+  core_set_ink_wetness,
   core_set_tolerance,
   core_set_sample_all_layers,
   core_set_selection_mode,
@@ -144,6 +145,7 @@ export type WorkerRequest =
       startTaper: number;
       endTaper: number;
     }
+  | { id: number; op: "setInkWetness"; wetness: number }
   | { id: number; op: "setTolerance"; value: number }
   | { id: number; op: "setSampleAllLayers"; allLayers: boolean }
   | { id: number; op: "setSelectionMode"; mode: number }
@@ -362,6 +364,12 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
             msg.startTaper,
             msg.endTaper,
           ),
+        };
+      case "setInkWetness":
+        return {
+          id: msg.id,
+          ok: true,
+          result: core_set_ink_wetness(msg.wetness),
         };
       case "setTolerance":
         return { id: msg.id, ok: true, result: core_set_tolerance(msg.value) };

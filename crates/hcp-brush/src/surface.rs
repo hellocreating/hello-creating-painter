@@ -129,6 +129,8 @@ pub struct LayerTileSurface {
     reveal: bool,
     /// Optional seamless paper/canvas grain applied to dab masks.
     grain: Option<GrainBinding>,
+    /// Wet-edge watercolor/ink rim deposition strength (`0.0` = off, `1.0` = strong dark rim).
+    wet_edge: f32,
 }
 
 impl Default for LayerTileSurface {
@@ -154,12 +156,46 @@ impl LayerTileSurface {
             base_bpp: 4,
             reveal: false,
             grain: None,
+            wet_edge: 0.0,
         }
     }
 
     /// Attaches or clears the active brush grain texture for subsequent dabs.
     pub fn set_grain(&mut self, grain: Option<GrainBinding>) {
         self.grain = grain;
+    }
+
+    /// Updates the active grain's dry-ink valley cutoff in-place during a stroke.
+    pub fn set_grain_dry_cutoff(&mut self, dry_cutoff: f32) {
+        if let Some(grain) = self.grain.as_mut() {
+            grain.dry_cutoff = dry_cutoff.clamp(0.0, 0.82);
+        }
+    }
+
+    /// Sets the wet-edge watercolor/ink rim strength (`0.0` = off, up to `1.0`).
+    pub fn set_wet_edge(&mut self, wet_edge: f32) {
+        self.wet_edge = if wet_edge.is_finite() {
+            wet_edge.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
+    /// Reads fix15 alpha at `(wx, wy)` across tile boundaries for wet-edge rim detection.
+    #[inline]
+    fn tile_alpha_at(&self, wx: i32, wy: i32) -> u16 {
+        if wx < 0 || wy < 0 || wx >= self.width as i32 || wy >= self.height as i32 {
+            return 0;
+        }
+        let ts = TILE_SIZE as i32;
+        let tx = wx.div_euclid(ts);
+        let ty = wy.div_euclid(ts);
+        if let Some(tile) = self.tiles.get(&(tx, ty)) {
+            let lx = wx.rem_euclid(ts) as usize;
+            let ly = wy.rem_euclid(ts) as usize;
+            return tile[ly][lx][3];
+        }
+        0
     }
 
     /// Reads one pixel in premultiplied linear fix15 without allocating or dirtying tiles.
@@ -339,17 +375,49 @@ impl LayerTileSurface {
             let base_lx = (x0 as i32 - tx * ts) as usize;
             let base_ly = (y0 as i32 - ty * ts) as usize;
             for wy in y0..y1 {
-                let row = &tile[base_ly + (wy - y0) as usize];
+                let ly = base_ly + (wy - y0) as usize;
+                let row = &tile[ly];
                 let row_start = ((wy * width + x0) as usize) * 4;
                 let row_len = (x1 - x0) as usize * 4;
                 if row_start + row_len > pixels.len() {
                     break;
                 }
                 let dst_row = &mut pixels[row_start..row_start + row_len];
-                for (i, &px) in row[base_lx..base_lx + (x1 - x0) as usize].iter().enumerate() {
-                    let out = fix15_premul_to_srgb8(px);
-                    let off = i * 4;
-                    dst_row[off..off + 4].copy_from_slice(&out);
+                if self.wet_edge <= 0.01 {
+                    for (i, &px) in row[base_lx..base_lx + (x1 - x0) as usize].iter().enumerate() {
+                        let out = fix15_premul_to_srgb8(px);
+                        let off = i * 4;
+                        dst_row[off..off + 4].copy_from_slice(&out);
+                    }
+                } else {
+                    let wet = self.wet_edge;
+                    for (i, &px) in row[base_lx..base_lx + (x1 - x0) as usize].iter().enumerate() {
+                        let mut out = fix15_premul_to_srgb8(px);
+                        if out[3] > 0 {
+                            let wx = x0 as i32 + i as i32;
+                            let wy_i = wy as i32;
+                            let a_c = px[3];
+                            // Sample 2px-strided 4-neighborhood across tile boundaries for
+                            // a visible, seam-free wet-ink meniscus rim.
+                            let min_n = self
+                                .tile_alpha_at(wx - 2, wy_i)
+                                .min(self.tile_alpha_at(wx + 2, wy_i))
+                                .min(self.tile_alpha_at(wx, wy_i - 2))
+                                .min(self.tile_alpha_at(wx, wy_i + 2));
+                            if a_c > min_n {
+                                let grad = (a_c - min_n) as f32 * (1.0 / 32768.0);
+                                let rim = (grad * 2.6).clamp(0.0, 1.0) * wet;
+                                let darken = 1.0 - rim * 0.44;
+                                out[0] = (out[0] as f32 * darken).round() as u8;
+                                out[1] = (out[1] as f32 * darken).round() as u8;
+                                out[2] = (out[2] as f32 * darken).round() as u8;
+                                let a_f = out[3] as f32;
+                                out[3] = (a_f + (255.0 - a_f) * rim * 0.34).min(255.0).round() as u8;
+                            }
+                        }
+                        let off = i * 4;
+                        dst_row[off..off + 4].copy_from_slice(&out);
+                    }
                 }
             }
         }

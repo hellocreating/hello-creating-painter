@@ -11,6 +11,7 @@
 mod feel;
 mod fill;
 mod grain;
+mod medium;
 mod mypaint_stroke;
 mod presets;
 mod quick_shape;
@@ -28,7 +29,9 @@ pub use feel::FeelConfig;
 pub use fill::flood_fill;
 pub use grain::{builtin_grain, GrainBinding, GrainMap};
 pub use hcp_document::SelectionMode;
-pub use presets::{load_preset, preset_eats, preset_grain_spec, ALL_BUILTIN_PRESET_IDS};
+pub use presets::{
+    load_preset, preset_default_wetness, preset_eats, preset_grain_spec, ALL_BUILTIN_PRESET_IDS,
+};
 pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use symmetry::{SymmetryMode, SymmetrySettings};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
@@ -83,6 +86,7 @@ fn willow_preview_grain(preset_id: &str, style: willow::LeafStyle) -> Option<Gra
         map: builtin_grain(grain_id)?,
         scale,
         strength,
+        dry_cutoff: 0.0,
     })
 }
 
@@ -1277,5 +1281,83 @@ mod feel_regression {
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         let avg_ms = elapsed_ms / 10.0;
         println!("sub_10ms_batch_latency_check: 10 batches total={elapsed_ms:.2}ms avg={avg_ms:.2}ms/batch");
+    }
+
+    /// Dry ink (`classic/dry-ink`) must exhibit progressive depletion + flying-white pores,
+    /// whereas wet ink (`classic/wet-ink`) must produce a darker outer wet-edge rim.
+    #[test]
+    fn dry_ink_vs_wet_ink_show_distinct_depletion_and_wet_rim() {
+        let paint_long_bar = |preset: &str, color: [u8; 4]| -> Vec<u8> {
+            let mut session = Session::open(256, 64, [255, 255, 255]).unwrap();
+            assert!(session.set_brush(preset));
+            let id = session.active_id().to_string();
+            let mut s0 = mk_sample(Phase::Begin, 0.08, 0.5, 0.55, 18.0, 6.0);
+            s0.color = color;
+            assert!(session.stroke(s0));
+            for step in 1..=24 {
+                let x = 0.08 + (step as f32 / 24.0) * 0.84;
+                let mut sm = mk_sample(Phase::Move, x, 0.5, 0.55, 18.0, 0.012);
+                sm.color = color;
+                assert!(session.stroke(sm));
+            }
+            let mut se = mk_sample(Phase::End, 0.92, 0.5, 0.0, 18.0, 0.012);
+            se.color = color;
+            assert!(session.stroke(se));
+            session.layer_rgba(&id).unwrap()
+        };
+
+        let dry = paint_long_bar("classic/dry-ink", [40, 90, 180, 255]);
+        let wet = paint_long_bar("classic/wet-ink", [40, 90, 180, 255]);
+
+        // 1. Dry ink depletes along stroke travel (first quarter vs last quarter).
+        let region_alpha_sum = |buf: &[u8], x0: usize, x1: usize| -> u64 {
+            let mut sum = 0u64;
+            for y in 24..40 {
+                for x in x0..x1 {
+                    sum += alpha_at(buf, 256, x, y) as u64;
+                }
+            }
+            sum
+        };
+        let dry_start = region_alpha_sum(&dry, 30, 80);
+        let dry_end = region_alpha_sum(&dry, 170, 220);
+        assert!(
+            dry_start > dry_end + 800,
+            "dry ink should deplete along stroke: start={dry_start} end={dry_end}"
+        );
+
+        // 2. Dry ink leaves flying-white zero/low-alpha pores inside the stroke core.
+        let mut dry_pores = 0usize;
+        for x in 40..210 {
+            if alpha_at(&dry, 256, x, 32) < 40 {
+                dry_pores += 1;
+            }
+        }
+        assert!(dry_pores > 15, "dry ink must leave flying-white paper pores, got {dry_pores}");
+
+        // 3. Wet ink deposits a visibly darker outer wet-edge rim than its interior.
+        let mut center_luma_sum = 0u64;
+        let mut center_n = 0u64;
+        let mut rim_min_luma = 255u32;
+        for x in 60..190 {
+            let ci = (32 * 256 + x) * 4;
+            if dry[ci + 3] > 0 || wet[ci + 3] > 20 {
+                let l = (wet[ci] as u32 + wet[ci + 1] as u32 + wet[ci + 2] as u32) / 3;
+                center_luma_sum += l as u64;
+                center_n += 1;
+            }
+            for y in 20..44 {
+                let i = (y * 256 + x) * 4;
+                if wet[i + 3] > 25 {
+                    let l = (wet[i] as u32 + wet[i + 1] as u32 + wet[i + 2] as u32) / 3;
+                    rim_min_luma = rim_min_luma.min(l);
+                }
+            }
+        }
+        let center_avg_luma = (center_luma_sum / center_n.max(1)) as u32;
+        assert!(
+            rim_min_luma + 8 < center_avg_luma,
+            "wet ink outer rim (min luma={rim_min_luma}) must be darker than interior avg ({center_avg_luma})"
+        );
     }
 }

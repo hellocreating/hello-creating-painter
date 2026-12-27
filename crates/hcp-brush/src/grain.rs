@@ -31,6 +31,8 @@ pub struct GrainBinding {
     pub scale: f32,
     /// Tooth strength in `0.0..=1.0` (`0` = smooth, `1` = deep dry-media tooth).
     pub strength: f32,
+    /// Hard dry-ink valley cutoff in `0.0..=0.80` (`0` = off; >0 creates flying-white pores).
+    pub dry_cutoff: f32,
 }
 
 impl GrainMap {
@@ -214,7 +216,18 @@ impl GrainBinding {
         // (`grain` near 1.0); firm heavy strokes push ink into valleys (`valley_fill`).
         let valley_floor = (1.0 - grain) * strength;
         let press_fill = op * op * geo * 0.58;
-        let effective_tooth = (1.0 - (valley_floor - press_fill).max(0.0) * 1.35).clamp(0.0, 1.0);
+        let mut effective_tooth = (1.0 - (valley_floor - press_fill).max(0.0) * 1.35).clamp(0.0, 1.0);
+        // Dry-ink flying-white cutoff: valleys below `dry_cutoff` drop cleanly to 0,
+        // leaving crisp exposed paper pores rather than flat muddy grey.
+        let cutoff = self.dry_cutoff.clamp(0.0, 0.82);
+        if cutoff > 1e-3 {
+            let lifted = (grain - cutoff) / (1.0 - cutoff).max(0.05);
+            if lifted <= 0.0 {
+                return 0;
+            }
+            let dry_mask = lifted.clamp(0.0, 1.0);
+            effective_tooth *= dry_mask * dry_mask * (3.0 - 2.0 * dry_mask);
+        }
         // Contrast shaping so dry media exhibits crisp paper pores instead of flat grey.
         let shaped = effective_tooth * effective_tooth * (3.0 - 2.0 * effective_tooth);
         let out = (geo * shaped * FIX15_ONE as f32) as u32;

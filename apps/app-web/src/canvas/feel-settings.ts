@@ -21,6 +21,8 @@ export type FeelSettingsState = {
   startTaper: number;
   /** End-of-stroke flick taper (0 = off). */
   endTaper: number;
+  /** Dry/wet ink medium offset (-100 = very dry flying-white, 0 = preset default, +100 = wet rim). */
+  inkWetness: number;
   /** Hold still on canvas to eyedropper; turn off for zero-deadzone sketching. */
   longPressEyedropper: boolean;
   /** Allow pressure-sensitive stylus tips to trigger long-press eyedropper. */
@@ -39,6 +41,7 @@ export type EngineFeelConfig = {
   pressureSmoothing: number;
   startTaper: number;
   endTaper: number;
+  inkWetness?: number;
 };
 
 const DEFAULT_FEEL: FeelSettingsState = {
@@ -46,6 +49,7 @@ const DEFAULT_FEEL: FeelSettingsState = {
   pressureSmoothing: 0,
   startTaper: 0,
   endTaper: 25,
+  inkWetness: 0,
   longPressEyedropper: true,
   penLongPressEyedropper: false,
   quickShape: true,
@@ -67,6 +71,13 @@ function clampPct(value: unknown, fallback: number): number {
   return Math.min(100, Math.max(0, Math.round(n)));
 }
 
+/** Clamps a bipolar percentage into `-100..=100`. */
+function clampBipolarPct(value: unknown, fallback: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(100, Math.max(-100, Math.round(n)));
+}
+
 /** Loads persisted feel knobs, falling back cleanly on corrupt or missing storage. */
 function loadFeel(): FeelSettingsState {
   try {
@@ -78,6 +89,7 @@ function loadFeel(): FeelSettingsState {
       pressureSmoothing: clampPct(parsed.pressureSmoothing, DEFAULT_FEEL.pressureSmoothing),
       startTaper: clampPct(parsed.startTaper, DEFAULT_FEEL.startTaper),
       endTaper: clampPct(parsed.endTaper, DEFAULT_FEEL.endTaper),
+      inkWetness: clampBipolarPct(parsed.inkWetness, DEFAULT_FEEL.inkWetness),
       longPressEyedropper:
         typeof parsed.longPressEyedropper === "boolean"
           ? parsed.longPressEyedropper
@@ -108,6 +120,7 @@ watch(
     );
     feelSettings.startTaper = clampPct(feelSettings.startTaper, DEFAULT_FEEL.startTaper);
     feelSettings.endTaper = clampPct(feelSettings.endTaper, DEFAULT_FEEL.endTaper);
+    feelSettings.inkWetness = clampBipolarPct(feelSettings.inkWetness, DEFAULT_FEEL.inkWetness);
     feelSettings.quickShapeHoldMs = clampHoldMs(feelSettings.quickShapeHoldMs, DEFAULT_FEEL.quickShapeHoldMs);
     try {
       window.localStorage.setItem(
@@ -117,6 +130,7 @@ watch(
           pressureSmoothing: feelSettings.pressureSmoothing,
           startTaper: feelSettings.startTaper,
           endTaper: feelSettings.endTaper,
+          inkWetness: feelSettings.inkWetness,
           longPressEyedropper: feelSettings.longPressEyedropper,
           penLongPressEyedropper: feelSettings.penLongPressEyedropper,
           quickShape: feelSettings.quickShape,
@@ -138,6 +152,7 @@ export function currentEngineFeel(): EngineFeelConfig {
     pressureSmoothing: feelSettings.pressureSmoothing / 100,
     startTaper: feelSettings.startTaper / 100,
     endTaper: feelSettings.endTaper / 100,
+    inkWetness: feelSettings.inkWetness / 100,
   };
 }
 
@@ -150,6 +165,7 @@ export function watchEngineFeel(apply: (config: EngineFeelConfig) => void): () =
       feelSettings.pressureSmoothing,
       feelSettings.startTaper,
       feelSettings.endTaper,
+      feelSettings.inkWetness,
     ],
     () => {
       apply(currentEngineFeel());
@@ -164,6 +180,7 @@ export function resetFeelSettings(): void {
   feelSettings.pressureSmoothing = DEFAULT_FEEL.pressureSmoothing;
   feelSettings.startTaper = DEFAULT_FEEL.startTaper;
   feelSettings.endTaper = DEFAULT_FEEL.endTaper;
+  feelSettings.inkWetness = DEFAULT_FEEL.inkWetness;
   feelSettings.longPressEyedropper = DEFAULT_FEEL.longPressEyedropper;
   feelSettings.penLongPressEyedropper = DEFAULT_FEEL.penLongPressEyedropper;
   feelSettings.quickShape = DEFAULT_FEEL.quickShape;

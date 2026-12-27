@@ -24,6 +24,8 @@ pub const ALL_BUILTIN_PRESET_IDS: &[&str] = &[
     "classic/gpen",
     "classic/fineliner",
     "classic/speed",
+    "classic/dry-ink",
+    "classic/wet-ink",
     "classic/airbrush-soft",
     "classic/airbrush-flow",
     "classic/airbrush-hard",
@@ -56,6 +58,8 @@ pub fn preset_grain_spec(id: &str) -> Option<(&'static str, f32, f32)> {
         "classic/airbrush-grain" => Some(("fine-noise", 1.0, 0.54)),
         "classic/impasto-flat" => Some(("canvas-weave", 1.0, 0.24)),
         "classic/canvas-dry" => Some(("canvas-weave", 0.95, 0.76)),
+        "classic/dry-ink" => Some(("rough-charcoal", 0.90, 0.84)),
+        "classic/wet-ink" => Some(("fine-paper", 0.85, 0.24)),
         "classic/watercolor" => Some(("rough-charcoal", 0.8, 0.28)),
         _ => None,
     }
@@ -87,6 +91,8 @@ pub fn load_preset(id: &str) -> Option<Brush> {
         "classic/calligraphy" => CALLIGRAPHY,
         "classic/marker" | "classic/marker_fat" => MARKER,
         "classic/speed" => return Some(speed_brush()),
+        "classic/dry-ink" => return Some(dry_ink_brush()),
+        "classic/wet-ink" => return Some(wet_ink_brush()),
         "classic/tilt" => return Some(tilt_brush()),
         "classic/airbrush-soft" => return Some(airbrush_soft()),
         "classic/airbrush-flow" => return Some(airbrush_flow()),
@@ -121,7 +127,11 @@ pub fn preset_eats(id: &str) -> &'static str {
         | "classic/airbrush-flow"
         | "classic/airbrush-hard"
         | "classic/airbrush-grain" => "压感控流量",
-        "classic/blender-soft" | "classic/watercolor" | "classic/impasto-flat" => "混色吃压力",
+        "classic/blender-soft"
+        | "classic/watercolor"
+        | "classic/wet-ink"
+        | "classic/impasto-flat" => "混色吃压力",
+        "classic/dry-ink" => "干墨飞白",
         "classic/pen"
         | "classic/gpen"
         | "classic/soft-round"
@@ -139,6 +149,18 @@ pub fn preset_eats(id: &str) -> &'static str {
         | "classic/willow-dual"
         | "classic/willow-blur" => "定宽",
         _ => "",
+    }
+}
+
+/// Built-in default ink wetness (`-1.0` = very dry flying-white, `0.0` = neutral, `+1.0` = wet rim).
+pub fn preset_default_wetness(id: &str) -> f32 {
+    match id {
+        "classic/dry-ink" => -0.85,
+        "classic/canvas-dry" => -0.55,
+        "classic/chalk" => -0.35,
+        "classic/wet-ink" => 0.85,
+        "classic/watercolor" => 0.65,
+        _ => 0.0,
     }
 }
 
@@ -435,6 +457,57 @@ fn impasto_flat_brush() -> Brush {
         vec![(0.0, 0.30), (0.6, 0.0), (1.0, -0.22)],
     );
     set_const(&mut brush, BrushSetting::SmudgeLength, 0.55);
+    brush
+}
+
+/// Dry Ink (干墨 · 枯笔飞白): crisp hard-edged inking nib with zero smudge,
+/// strong paper tooth cutoff, and progressive stroke depletion.
+fn dry_ink_brush() -> Brush {
+    let mut brush = hokusai::myb::from_str(PEN).expect("pen");
+    set_const(&mut brush, BrushSetting::Hardness, 0.86);
+    set_const(&mut brush, BrushSetting::DabsPerActualRadius, 3.2);
+    set_const(&mut brush, BrushSetting::DabsPerBasicRadius, 0.0);
+    set_const(&mut brush, BrushSetting::Smudge, 0.0);
+    set_const(&mut brush, BrushSetting::Opaque, 0.96);
+    push_curve(
+        &mut brush,
+        BrushSetting::Opaque,
+        BrushInput::Pressure,
+        vec![(0.0, -0.38), (0.55, -0.04), (1.0, 0.08)],
+    );
+    brush
+}
+
+/// Wet Ink (湿墨 · 晕染水痕): luminous translucent ink that pools on slow strokes,
+/// picks up underlying wet pigment, and deposits a darker watercolor/wet-ink rim.
+fn wet_ink_brush() -> Brush {
+    let mut brush = hokusai::myb::from_str(PEN).expect("pen");
+    set_const(&mut brush, BrushSetting::Hardness, 0.46);
+    set_const(&mut brush, BrushSetting::DabsPerActualRadius, 4.0);
+    set_const(&mut brush, BrushSetting::DabsPerBasicRadius, 0.0);
+    set_const(&mut brush, BrushSetting::OpaqueLinearize, 0.85);
+    set_const(&mut brush, BrushSetting::Opaque, 0.58);
+    push_curve(
+        &mut brush,
+        BrushSetting::Opaque,
+        BrushInput::Pressure,
+        vec![(0.0, -0.18), (0.5, 0.0), (1.0, 0.24)],
+    );
+    set_const(&mut brush, BrushSetting::OpaqueMultiply, 0.55);
+    push_curve(
+        &mut brush,
+        BrushSetting::OpaqueMultiply,
+        BrushInput::Pressure,
+        vec![(0.0, 0.35), (0.3, 0.72), (1.0, 1.0)],
+    );
+    set_const(&mut brush, BrushSetting::Smudge, 0.18);
+    push_curve(
+        &mut brush,
+        BrushSetting::Smudge,
+        BrushInput::Pressure,
+        vec![(0.0, 0.12), (1.0, -0.08)],
+    );
+    set_const(&mut brush, BrushSetting::SmudgeLength, 0.68);
     brush
 }
 
