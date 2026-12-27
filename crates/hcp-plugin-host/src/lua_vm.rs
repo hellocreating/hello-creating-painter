@@ -13,6 +13,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use mlua::{Error as LuaError, HookTriggers, Lua, LuaOptions, StdLib, Value, VmState};
@@ -76,26 +77,27 @@ impl Vm {
             .create_table()
             .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
         let os_time = lua
-            .create_function(|_lua, ()| {
-                let secs = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-                Ok(secs)
-            })
+            .create_function(|_lua, ()| Ok(unix_time_secs()))
             .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
+        #[cfg(not(target_arch = "wasm32"))]
         let started_at = Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        let started_ms = wasm_now_ms();
         let os_clock = lua
-            .create_function(move |_lua, ()| Ok(started_at.elapsed().as_secs_f64()))
+            .create_function(move |_lua, ()| {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    Ok(started_at.elapsed().as_secs_f64())
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    Ok(((wasm_now_ms() - started_ms).max(0.0)) / 1000.0)
+                }
+            })
             .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
         let os_date = lua
             .create_function(|_lua, (fmt, ts): (Option<String>, Option<i64>)| {
-                let secs = ts.unwrap_or_else(|| {
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map(|d| d.as_secs() as i64)
-                        .unwrap_or(0)
-                });
+                let secs = ts.unwrap_or_else(unix_time_secs);
                 let pattern = fmt.as_deref().unwrap_or("%Y-%m-%dT%H:%M:%SZ");
                 if pattern == "*t" {
                     let secs_in_day = secs.rem_euclid(86_400);
@@ -322,6 +324,38 @@ impl Vm {
         let script =
             format!("if _hcp_main and _hcp_main.{method} then _hcp_main:{method}(plugin) end");
         self.exec(&script, method)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "wasi_snapshot_preview1")]
+extern "C" {
+    fn clock_time_get(clock_id: u32, precision: u64, time_ptr: *mut u64) -> u16;
+}
+
+#[cfg(target_arch = "wasm32")]
+fn wasm_now_ms() -> f64 {
+    let mut ns: u64 = 0;
+    // Calls the host's existing WASI clock_time_get shim (backed by Date.now()).
+    let err = unsafe { clock_time_get(0, 0, &mut ns as *mut u64) };
+    if err == 0 {
+        (ns as f64) / 1_000_000.0
+    } else {
+        0.0
+    }
+}
+
+fn unix_time_secs() -> i64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        (wasm_now_ms() / 1000.0) as i64
     }
 }
 
