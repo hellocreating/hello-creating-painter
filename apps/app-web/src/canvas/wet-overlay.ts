@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -26,6 +27,12 @@ export type WetOverlayHandle = {
   /** Removes the overlay element from the DOM. */
   destroy(): void;
 };
+
+/**
+ * Disabled by default so fast strokes never show a flat 2D preview line that
+ * disagrees with authoritative Rust brush texture, grain, wet-edge, and blend.
+ */
+const WET_OVERLAY_ENABLED = false;
 
 /** Maximum brush diameter that uses lightweight wet preview (larger soft brushes stay dry-only). */
 const MAX_WET_SIZE = 64;
@@ -76,6 +83,7 @@ export function createWetOverlay(drawCanvas: HTMLCanvasElement): WetOverlayHandl
 
   /** True when the active brush parameters are eligible for lightweight wet preview. */
   function canPreview(params: BrushParams): boolean {
+    if (!WET_OVERLAY_ENABLED) return false;
     if (!ctx) return false;
     if (params.tool !== "brush") return false;
     if (params.size > MAX_WET_SIZE) return false;
