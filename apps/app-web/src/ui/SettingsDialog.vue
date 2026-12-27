@@ -36,6 +36,9 @@ import {
 } from "../color/color-settings";
 import type { ToolbarPlacement, TopToolbarDirection } from "../chrome/toolbar-layout";
 
+declare const __HCP_BUILD_COMMIT__: string;
+const buildCommit = typeof __HCP_BUILD_COMMIT__ === "string" ? __HCP_BUILD_COMMIT__ : "dev";
+
 type SettingsCategory = { id: string; label: string; icon: string };
 
 /** Board-only entries need the bridge; the gallery gets app-wide settings only. */
@@ -253,6 +256,10 @@ onBeforeUnmount(() => {
               </template>
               <p v-else class="settings-section-text">
                 这个浏览器不能直接弹出安装。在 Safari 里点分享，再选「添加到主屏幕」。
+              </p>
+              <h3 class="settings-section-title">构建版本</h3>
+              <p class="settings-section-text">
+                当前提交：<code>{{ buildCommit }}</code>
               </p>
             </section>
             <section v-else-if="active === 'appearance'" class="settings-section">
