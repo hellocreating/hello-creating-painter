@@ -81,6 +81,8 @@ impl Vm {
             .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
         #[cfg(not(target_arch = "wasm32"))]
         let started_at = Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        let started_ms = wasm_now_ms();
         let os_clock = lua
             .create_function(move |_lua, ()| {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -89,7 +91,7 @@ impl Vm {
                 }
                 #[cfg(target_arch = "wasm32")]
                 {
-                    Ok(0.0_f64)
+                    Ok(((wasm_now_ms() - started_ms).max(0.0)) / 1000.0)
                 }
             })
             .map_err(|err| HostError::new(format!("无法创建 Lua 运行时：{err}")))?;
@@ -325,6 +327,24 @@ impl Vm {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "wasi_snapshot_preview1")]
+extern "C" {
+    fn clock_time_get(clock_id: u32, precision: u64, time_ptr: *mut u64) -> u16;
+}
+
+#[cfg(target_arch = "wasm32")]
+fn wasm_now_ms() -> f64 {
+    let mut ns: u64 = 0;
+    // Calls the host's existing WASI clock_time_get shim (backed by Date.now()).
+    let err = unsafe { clock_time_get(0, 0, &mut ns as *mut u64) };
+    if err == 0 {
+        (ns as f64) / 1_000_000.0
+    } else {
+        0.0
+    }
+}
+
 fn unix_time_secs() -> i64 {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -335,7 +355,7 @@ fn unix_time_secs() -> i64 {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        0
+        (wasm_now_ms() / 1000.0) as i64
     }
 }
 
