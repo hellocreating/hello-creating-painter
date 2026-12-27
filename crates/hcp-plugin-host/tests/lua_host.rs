@@ -100,17 +100,40 @@ fn sandbox_blocks_dangerous_globals() {
           title = "Check",
           run = function()
             assert(io == nil, "io must be nil")
-            assert(os == nil, "os must be nil")
-            assert(debug == nil, "debug must be nil")
             assert(package == nil, "package must be nil")
-            assert(require == nil, "require must be nil")
             assert(loadfile == nil, "loadfile must be nil")
             assert(dofile == nil, "dofile must be nil")
+
+            -- Safe read-only os helpers are allowed; dangerous ones stay nil.
+            assert(type(os.time) == "function", "os.time must exist")
+            assert(type(os.clock) == "function", "os.clock must exist")
+            assert(type(os.date) == "function", "os.date must exist")
+            assert(os.execute == nil, "os.execute must be nil")
+            assert(os.remove == nil, "os.remove must be nil")
+            assert(os.exit == nil, "os.exit must be nil")
+            assert(os.getenv == nil, "os.getenv must be nil")
+
+            -- Safe debug.traceback is allowed; dangerous hooks stay nil.
+            assert(type(debug.traceback) == "function", "debug.traceback must exist")
+            assert(debug.sethook == nil, "debug.sethook must be nil")
+            assert(debug.getupvalue == nil, "debug.getupvalue must be nil")
+            assert(string.find(debug.traceback("boom"), "stack traceback") ~= nil)
+
+            -- Package-local require works and rejects traversal.
+            local helper = require("util.math")
+            assert(helper.double(21) == 42, "require should load package module")
+            local ok = pcall(require, "../evil")
+            assert(not ok, "require must reject path traversal")
           end,
         }))
       end
     "#;
-    let pkg = build_zip(&[("plugin.json", manifest.as_bytes()), ("main.lua", script.as_bytes())]);
+    let helper = b"return { double = function(x) return x * 2 end }";
+    let pkg = build_zip(&[
+        ("plugin.json", manifest.as_bytes()),
+        ("main.lua", script.as_bytes()),
+        ("util/math.lua", helper),
+    ]);
     let mut host = PluginHost::new();
     let m = host.activate(ActivateRequest { bytes: &pkg, granted: &[] }).unwrap();
     host.run_command(&m.id, "s.check").expect("sandbox globals should be nil");
