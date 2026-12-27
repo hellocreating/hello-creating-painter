@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "org.hellocreate.hello-lua",
+  "name": "Hello Lua",
+  "version": "1.0.0",
+  "api": ">=1.0 <2",
+  "runtime": "lua",
+  "entry": "main.lua",
+  "permissions": ["document.read", "document.write"],
+  "contributes": {
+    "commands": [
+      { "id": "hello.addLayer", "title": "新建测试图层" }
+    ]
+  }
+}

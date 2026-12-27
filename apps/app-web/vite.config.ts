@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -23,6 +24,8 @@ export default defineConfig({
       manifest: false,
       workbox: {
         globPatterns: ["**/*.{js,css,html,wasm,png,svg,ico,webmanifest}"],
+        // The Lua runtime is compiled into the same wasm, which is larger than the 2 MiB default.
+        maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
       },
       devOptions: { enabled: false },
     }),
@@ -32,6 +35,12 @@ export default defineConfig({
     port: 5173,
     open: false,
     // Enable SharedArrayBuffer for optional sync worker bridges in local dev.
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
+  },
+  preview: {
     headers: {
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Embedder-Policy": "require-corp",

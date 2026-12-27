@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -10,7 +11,7 @@ import { openDialog } from "../ui/dialog";
 import { mountUiSwitch } from "../ui/ui-switch";
 
 export type StillExportFormat = "png" | "jpg" | "hcpcan" | "psd";
-export type ExportFormat = StillExportFormat | "gif" | "mp4" | "png-zip";
+export type ExportFormat = StillExportFormat | "gif" | "mp4" | "png-zip" | `plugin:${string}`;
 
 export type ExportChoice = {
   format: ExportFormat;
@@ -34,8 +35,12 @@ const FORMATS: { id: ExportFormat; label: string; hint: string; animationOnly?: 
  * Animation documents can limit PNG and JPG to the selected frame.
  * Resolves with the choice, or null when the dialog is cancelled.
  */
-export function openExportFormatDialog(animation?: { frame: number }): Promise<ExportChoice | null> {
+export function openExportFormatDialog(
+  animation?: { frame: number },
+  extraFormats: { id: ExportFormat; label: string; hint: string }[] = [],
+): Promise<ExportChoice | null> {
   let format: ExportFormat = "png";
+  const formats = [...FORMATS, ...extraFormats];
   let currentFrameOnly = Boolean(animation);
   const body = document.createElement("div");
   body.className = "ui-dialog-field";
@@ -47,7 +52,7 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
 
   const hint = document.createElement("p");
   hint.className = "timelapse-preview";
-  hint.textContent = FORMATS[0]!.hint;
+  hint.textContent = formats[0]!.hint;
 
   const frameRow = document.createElement("label");
   frameRow.className = "timelapse-radio";
@@ -68,8 +73,8 @@ export function openExportFormatDialog(animation?: { frame: number }): Promise<E
     currentFrameOnly = Boolean(animation) && still && frameInput.checked;
   }
 
-  for (const info of FORMATS) {
-    if (info.animationOnly && !animation) continue;
+  for (const info of formats) {
+    if ("animationOnly" in info && info.animationOnly && !animation) continue;
     const label = document.createElement("label");
     label.className = "timelapse-radio";
     const input = document.createElement("input");

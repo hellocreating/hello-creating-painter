@@ -11,7 +11,8 @@
 - **[笔刷引擎改进提纲](docs/architecture/brush-engine-improve.md)**
 - **[笔刷手感调研](docs/architecture/brush-feel.md)**（用户「手感好」要求与实现原因，改引擎对照）
 - **[笔刷运行时检查](docs/architecture/brush-runtime-check.md)**
-- **[插件 API 设计（草案）](docs/architecture/plugin-api.md)**
+- **[编写插件](docs/plugins/writing-plugins.md)**（社区怎么写、怎么打包、怎么安装）
+- **[插件 API](docs/architecture/plugin-api.md)**（接口约定。v0 已接，像素等仍未接）
 - **[Web UI 设计语言](docs/web-ui-design-language.md)**
 - **[UI 路线图](docs/ui-roadmap.md)**
 - **[动图 UI 规划](docs/animation-ui.md)**
@@ -19,12 +20,17 @@
 
 ## 本地运行（Web 画板）
 
+首次构建需要 Rust 的 `wasm32-unknown-unknown` 目标、wasm-bindgen 0.2.130，以及 WASI libc（插件宿主内置 Lua 5.4）。Ubuntu / Debian：
+
 ```bash
+sudo apt-get install -y clang llvm wasi-libc
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130
 npm install
 npm run dev
 ```
 
-浏览器打开终端提示的本地地址。默认引擎是 `core`（唯一产品路径）。`/?engine=stub` 只用于换引擎调试。
+其他系统可以安装 WASI SDK，并把 `WASI_SDK_PATH` 指向解压目录。浏览器打开终端提示的本地地址。默认引擎是 `core`（唯一产品路径）。`/?engine=stub` 只用于换引擎调试。
 
 ## 网站发布
 

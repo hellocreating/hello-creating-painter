@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -26,7 +27,7 @@ pub use document::{
 };
 pub use filters::{EdgeMode, FilterOp};
 pub use outline::mask_outline;
-pub use persist::PERSIST_UNDO_CAP;
+pub use persist::{plugin_data_json_from_snapshot, PERSIST_UNDO_CAP};
 pub use selection::SelectionMode;
 pub use view::{contain_layout, CanvasView, ViewFrame, ViewMetrics};
 

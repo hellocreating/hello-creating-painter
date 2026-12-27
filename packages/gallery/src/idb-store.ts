@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -11,9 +12,10 @@ import type { BatchBlobOp, GalleryByteStore, StoredBytes } from "./store";
 import { hasTauriStore, openTauriStore } from "./tauri-store";
 
 const DB_NAME = "hcp";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const INDEX_STORE = "index";
 const BLOB_STORE = "blobs";
+export const PLUGIN_STORE = "plugins";
 const INDEX_KEY = "library";
 
 type IndexRow = { json: string; rev: number };
@@ -40,7 +42,7 @@ let cachedDb: Promise<IDBDatabase> | null = null;
  * reopen without a version so the existing stores stay readable instead of
  * failing boot with `VersionError`.
  */
-function openDb(): Promise<IDBDatabase> {
+export function openHcpDatabase(): Promise<IDBDatabase> {
   if (cachedDb) return cachedDb;
   cachedDb = openDbAt(DB_VERSION)
     .catch((error) => {
@@ -70,6 +72,7 @@ function openDbAt(version: number | undefined): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains(INDEX_STORE)) db.createObjectStore(INDEX_STORE);
       if (!db.objectStoreNames.contains(BLOB_STORE)) db.createObjectStore(BLOB_STORE);
+      if (!db.objectStoreNames.contains(PLUGIN_STORE)) db.createObjectStore(PLUGIN_STORE);
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -89,7 +92,7 @@ function openDbAt(version: number | undefined): Promise<IDBDatabase> {
 
 /** Runs one read-write or readonly transaction and surfaces quota errors. */
 function transaction<T>(store: string, mode: IDBTransactionMode, run: (objectStore: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return openDb().then(
+  return openHcpDatabase().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
         const tx = db.transaction(store, mode);
@@ -110,7 +113,7 @@ export function openHcpStore(): Promise<GalleryByteStore> {
   if (hasTauriStore()) {
     return openTauriStore();
   }
-  return openDb().then(
+  return openHcpDatabase().then(
     () => ({
       readIndex() {
         return transaction<IndexRow | undefined>(INDEX_STORE, "readonly", (objectStore) => objectStore.get(INDEX_KEY)).then(
@@ -130,7 +133,7 @@ export function openHcpStore(): Promise<GalleryByteStore> {
       readMany(keys: string[]) {
         const unique = [...new Set(keys)];
         if (unique.length === 0) return Promise.resolve({});
-        return openDb().then(
+        return openHcpDatabase().then(
           (db) =>
             new Promise<Record<string, StoredBytes | null>>((resolve, reject) => {
               const tx = db.transaction(BLOB_STORE, "readonly");
@@ -168,7 +171,7 @@ export function openHcpStore(): Promise<GalleryByteStore> {
       },
       writeBatch(ops: BatchBlobOp[]) {
         if (ops.length === 0) return Promise.resolve({});
-        return openDb().then(
+        return openHcpDatabase().then(
           (db) =>
             new Promise<Record<string, number>>((resolve, reject) => {
               const tx = db.transaction(BLOB_STORE, "readwrite");
