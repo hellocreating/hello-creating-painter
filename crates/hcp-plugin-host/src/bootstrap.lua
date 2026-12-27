@@ -19,6 +19,35 @@ local _task_items = {}
 local _preferences = {}
 local _plugin_data = {}
 
+if type(tonumber) ~= "function" then
+  local _digits = { ["0"]=0,["1"]=1,["2"]=2,["3"]=3,["4"]=4,["5"]=5,["6"]=6,["7"]=7,["8"]=8,["9"]=9 }
+  function tonumber(v)
+    if type(v) == "number" then return v end
+    if type(v) ~= "string" then return nil end
+    local neg = false
+    local i = 1
+    local len = #v
+    if i <= len and string.sub(v, i, i) == "-" then
+      neg = true
+      i = i + 1
+    end
+    local n = 0
+    local seen = false
+    while i <= len do
+      local d = _digits[string.sub(v, i, i)]
+      if d ~= nil then
+        n = n * 10 + d
+        seen = true
+        i = i + 1
+      else
+        break
+      end
+    end
+    if not seen then return nil end
+    return neg and -n or n
+  end
+end
+
 local function _shell(payload)
   local raw = _hcp_shell(_json_dumps(payload))
   local result = _json_loads(raw)
@@ -122,6 +151,80 @@ app = {
       _hcp_require("document.write")
       return _shell({ op = "documents.create", width = width or 1024, height = height or 1024 })
     end,
+    animation = {
+      -- Returns the document animation state snapshot (fps, frame_count, current, audio, markers, tags).
+      info = function()
+        _hcp_require("document.read")
+        return _shell({ op = "animation.info" })
+      end,
+      -- Lists all timeline markers sorted by frame index.
+      list_markers = function()
+        _hcp_require("document.read")
+        local res = _shell({ op = "animation.info" })
+        return res.markers or {}
+      end,
+      -- Creates or updates a timeline marker at `frame` with optional `label` and hex `color`.
+      set_marker = function(frame, label, color)
+        _hcp_require("document.write")
+        return _shell({
+          op = "animation.marker.set",
+          frame = (tonumber(frame) or 0) // 1,
+          label = tostring(label or ""),
+          color = color and tostring(color) or nil,
+        })
+      end,
+      -- Deletes the timeline marker at `frame`, if present.
+      delete_marker = function(frame)
+        _hcp_require("document.write")
+        return _shell({
+          op = "animation.marker.delete",
+          frame = (tonumber(frame) or 0) // 1,
+        })
+      end,
+      -- Creates or updates a named frame tag covering `[start, end_frame]`.
+      set_tag = function(spec)
+        _hcp_require("document.write")
+        spec = spec or {}
+        return _shell({
+          op = "animation.tag.set",
+          id = spec.id and tostring(spec.id) or nil,
+          name = tostring(spec.name or ""),
+          start = (tonumber(spec.start) or 0) // 1,
+          end_frame = (tonumber(spec.end_frame or spec["end"]) or 0) // 1,
+          color = spec.color and tostring(spec.color) or nil,
+        })
+      end,
+      -- Deletes a frame tag by `id`.
+      delete_tag = function(id)
+        _hcp_require("document.write")
+        return _shell({ op = "animation.tag.delete", id = tostring(id or "") })
+      end,
+      -- Links `target_frame` to share the pixel buffer of `source_frame` on `layer_index`.
+      link_cel = function(layer_index, source_frame, target_frame)
+        _hcp_require("document.write")
+        return _shell({
+          op = "animation.cel.link",
+          layer_index = (tonumber(layer_index) or 0) // 1,
+          source_frame = (tonumber(source_frame) or 0) // 1,
+          target_frame = (tonumber(target_frame) or 0) // 1,
+        })
+      end,
+      -- Converts a timestamp in milliseconds to a clamped frame index using current fps and audio offset.
+      frame_for_ms = function(ms)
+        _hcp_require("document.read")
+        local info = _shell({ op = "animation.info" })
+        local fps = tonumber(info.fps) or 12
+        local count = tonumber(info.frame_count) or 1
+        local offset = 0
+        if type(info.audio) == "table" and info.audio.offset_ms ~= nil then
+          offset = tonumber(info.audio.offset_ms) or 0
+        end
+        local frame = (((tonumber(ms) or 0) - offset) * fps / 1000.0 + 0.5) // 1
+        if frame < 0 then return 0 end
+        if frame >= count then return count - 1 end
+        return frame
+      end,
+    },
   },
   tools = {
     select = function(id)

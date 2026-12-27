@@ -866,5 +866,22 @@ HCP 的插件是整个应用一份。不为每张作品建一套插件配置。�
 
 ---
 
+## 15. `app.document.animation.*`（Lua 5.4 通用动画接口）
+
+供插件读写文档动画元数据的通用接口，复用 `document.read` / `document.write` 权限，不包含垂直业务命名：
+
+- `app.document.animation.info()`（`document.read`）：返回 `{ enabled, fps, frame_count, current, audio, markers, tags }`。
+- `app.document.animation.list_markers()`（`document.read`）：返回按帧号排序的时间轴标记列表。
+- `app.document.animation.frame_for_ms(ms)`（`document.read`）：按当前 `fps` 与 `audio.offset_ms` 将毫秒时间戳换算为钳位后的帧索引。
+- `app.document.animation.set_marker(frame, label, color)`（`document.write`）：创建或更新指定帧的时间轴标记。
+- `app.document.animation.delete_marker(frame)`（`document.write`）：删除指定帧的时间轴标记。
+- `app.document.animation.set_tag(spec)`（`document.write`）：创建或更新命名帧段 Tag（`{ id?, name, start, end_frame, color? }`）。
+- `app.document.animation.delete_tag(id)`（`document.write`）：删除指定 `id` 的帧段 Tag。
+- `app.document.animation.link_cel(layer_index, source_frame, target_frame)`（`document.write`）：将 `target_frame` 链接至 `source_frame` 的像素缓冲（引用赛璐璐）。
+
+示例插件位于仓库根目录 `plugins/`：`lrc-markers`（LRC 歌词打点）、`bpm-markers`（BPM 节拍打点）、`loop-cel-filler`（循环引用铺帧）。
+
+---
+
 **文档版本：** 1.6  
 **日期：** 2026-12-22
