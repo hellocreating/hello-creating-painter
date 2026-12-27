@@ -14,10 +14,16 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val sdkRootDir = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+val keystorePathEnv = System.getenv("ANDROID_KEYSTORE_PATH")
+val customKeystoreFile = if (!keystorePathEnv.isNullOrBlank()) file(keystorePathEnv) else null
+
 android {
     compileSdk = 36
-    buildToolsVersion = "36.1.0"
-    ndkVersion = "28.2.13676358"
+    if (sdkRootDir != null && file("$sdkRootDir/build-tools/36.1.0").isDirectory) {
+        buildToolsVersion = "36.1.0"
+    }
+    ndkVersion = System.getenv("ANDROID_NDK_VERSION")?.takeIf { it.isNotBlank() } ?: "28.2.13676358"
     namespace = "top.potatoblock.hcp.mobile"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
@@ -25,7 +31,19 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.1.0")
+    }
+    signingConfigs {
+        if (customKeystoreFile != null && customKeystoreFile.exists()) {
+            create("release") {
+                storeFile = customKeystoreFile
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                    ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                    ?: ""
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -41,6 +59,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             optimization {
                enable = true
             }

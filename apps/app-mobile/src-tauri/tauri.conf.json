@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "HCP Mobile",
+  "productName": "HCP",
   "version": "0.1.0",
   "identifier": "top.potatoblock.hcp.mobile",
   "build": {
@@ -11,8 +11,8 @@
     "windows": [
       {
         "title": "Hello Creating! Painter",
-        "width": 1024,
-        "height": 768
+        "width": 1280,
+        "height": 840
       }
     ],
     "security": {

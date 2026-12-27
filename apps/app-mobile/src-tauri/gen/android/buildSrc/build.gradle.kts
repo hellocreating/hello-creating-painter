@@ -11,9 +11,13 @@ gradlePlugin {
     }
 }
 
+val preferMirror = System.getenv("CI").isNullOrBlank()
+
 repositories {
-    maven { url = uri("https://maven.aliyun.com/repository/google") }
-    maven { url = uri("https://maven.aliyun.com/repository/central") }
+    if (preferMirror) {
+        maven { url = uri("https://maven.aliyun.com/repository/google") }
+        maven { url = uri("https://maven.aliyun.com/repository/central") }
+    }
     google()
     mavenCentral()
 }

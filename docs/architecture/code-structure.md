@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-26 10:30 +0800  
+> **更新时间：** 2026-12-27 12:20 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -206,6 +206,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 |------|------|
 | `.github/workflows/quality.yml` | PR / main 质量检查 |
 | `.github/workflows/deploy.yml` | 合并 `main` 后编静态站 → Release `hcp` |
+| `.github/workflows/build-apps.yml` | 合并 `main`（或手动触发）自动编译 iOS / Android / Windows / macOS / Linux 五端可运行安装包 → 滚动 Pre-release `hcp-nightly`（可选 Secrets：`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`；`APPLE_CERTIFICATE_BASE64` / `APPLE_CERTIFICATE_PASSWORD` / `APPLE_PROVISIONING_PROFILE_BASE64` / `APPLE_DEVELOPMENT_TEAM`） |
 | `deploy/pull_release.py` 等 | 服务器拉包更新 https://hcp.potatoblock.top |
 
 ---
