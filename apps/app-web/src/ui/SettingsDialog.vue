@@ -13,6 +13,7 @@ SPDX-License-Identifier: MPL-2.0
  * or the × button. Escape/focus-trap/scroll-lock come from the shared
  * `dialog-shell` (same as `ui/dialog.ts`).
  */
+import { PRESSURE_LABEL_CLASS, PRESSURE_ROW_CLASS } from "../canvas/pressure-tw";
 import {
   SETTINGS_BACKDROP_CLASS,
   SETTINGS_BODY_CLASS,
@@ -252,8 +253,8 @@ onBeforeUnmount(() => {
               <p :class="SETTINGS_SECTION_TEXT_CLASS">
                 双指旋转接近 0°、90°、180°、270° 时吸住。转得很慢（大约三秒才过一度）时不吸，方便把角度停在任意位置。
               </p>
-              <div class="pressure-row">
-                <span class="pressure-label">吸附到直角</span>
+              <div :class="PRESSURE_ROW_CLASS">
+                <span :class="PRESSURE_LABEL_CLASS">吸附到直角</span>
                 <UiSwitch
                   :model-value="rotationSnapSettings.enabled"
                   label="角度吸附开关"
