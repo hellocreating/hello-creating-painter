@@ -304,7 +304,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
   <section class="settings-section plugin-settings">
     <input
       ref="fileInput"
-      class="plugin-file"
+      class="plugin-file [display:none]"
       type="file"
       accept=".hcp-plugin,.zip,application/zip"
       @change="onFile"
@@ -326,7 +326,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
           <li v-for="label in confirm.permissionLabels" :key="label">{{ label }}</li>
           <li>可以使用自己的插件数据</li>
         </ul>
-        <div class="plugin-actions">
+        <div class="plugin-actions flex items-center gap-2">
           <button type="button" :class="[UI_BTN_CLASS, 'is-primary !rounded-lg']" @click="install(true)">{{ replacing ? "更新并启用" : "安装并启用" }}</button>
           <button type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="install(false)">{{ replacing ? "更新" : "安装" }}</button>
           <button type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="cancelConfirm">取消</button>
@@ -354,7 +354,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
             <span class="block text-xs text-[var(--ui-muted)]">{{ plugin.error ? "出错" : plugin.enabled ? "已启用" : "已关闭" }}</span>
             <span v-if="plugin.error" class="block text-xs text-[var(--ui-muted)]">{{ plugin.error }}</span>
           </div>
-          <div class="plugin-actions">
+          <div class="plugin-actions flex items-center gap-2">
             <el-switch
               :model-value="plugin.enabled"
               size="small"

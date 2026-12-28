@@ -47,6 +47,11 @@ import {
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
 import {
+  LAYOUT_EDIT_BAR_CLASS,
+  LAYOUT_EDIT_BAR_TEXT_CLASS,
+  LAYOUT_EDIT_DONE_CLASS,
+} from "./layout-edit-tw";
+import {
   BRUSH_PACK_BTN_CLASS,
   BRUSH_PACK_ROW_CLASS,
   ENGINE_SELECT_CLASS,
@@ -358,14 +363,14 @@ defineExpose({ rootEl });
           </select>
         </label>
       </div>
-      <div id="layoutEditBar" class="layout-edit-bar" role="status" :hidden="!bridge.ui.layoutEdit">
-        <p>拖动排序，收纳可收放，角落可放快捷操作。此时不能绘画。</p>
-        <button type="button" id="layoutEditDone" class="ws-btn">完成</button>
+      <div id="layoutEditBar" :class="LAYOUT_EDIT_BAR_CLASS" role="status" :hidden="!bridge.ui.layoutEdit">
+        <p :class="LAYOUT_EDIT_BAR_TEXT_CLASS">拖动排序，收纳可收放，角落可放快捷操作。此时不能绘画。</p>
+        <button type="button" id="layoutEditDone" class="ws-btn" :class="LAYOUT_EDIT_DONE_CLASS">完成</button>
       </div>
       <p v-if="debugStatus" id="statusText" class="status-text"></p>
 
       <div id="collabWorkspace" class="workspace drawing-board">
-        <aside id="dockLeft" data-dock-slot="left">
+        <aside id="dockLeft" data-dock-slot="left" class="[[data-layout-edit='1']_&]:pointer-events-auto">
           <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
           <!-- Float S/O stay inside the left rail, under the tools. -->
@@ -429,7 +434,7 @@ defineExpose({ rootEl });
         </div>
 
         <div id="dockCenter" data-dock-slot="center" :class="DOCK_CENTER_CONTAINER_CLASS">
-          <div class="studio-cluster" id="studioCluster">
+          <div class="studio-cluster [[data-layout-edit='1']_&]:pointer-events-none" id="studioCluster">
             <span
               class="autosave-state m-0 mx-1.5 h-[7px] w-[7px] shrink-0 rounded-full bg-transparent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ui-line)_80%,transparent)] [transition:background_160ms_ease] data-[state=saving]:animate-pulse data-[state=saving]:bg-[var(--ui-accent)] data-[state=saved]:bg-[var(--ui-ok)] data-[state=error]:bg-[var(--ui-danger)]"
               data-autosave-state
@@ -629,8 +634,8 @@ defineExpose({ rootEl });
             <div class="canvas-stage-wrap">
               <!-- Corners sit on the canvas, so a desktop timeline below the stage lifts the bottom shortcuts. -->
               <CanvasCorners :bridge="bridge" />
-              <div id="canvasStage" class="canvas-stage [&.is-zoom-marquee]:!cursor-crosshair [&.is-zoom-marquee_*]:!cursor-crosshair">
-                <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
+              <div id="canvasStage" class="canvas-stage [[data-layout-edit='1']_&]:pointer-events-none [&.is-zoom-marquee]:!cursor-crosshair [&.is-zoom-marquee_*]:!cursor-crosshair">
+                <div class="canvas-zoom-badge [[data-layout-edit='1']_&]:pointer-events-none" data-zoom-badge title="双击适配画布">100%</div>
                 <button
                   type="button"
                   class="canvas-mask-badge absolute right-[calc(8px+env(safe-area-inset-right))] top-2 z-30 inline-flex h-6 cursor-pointer items-center gap-1 border border-[var(--ui-accent)] bg-[var(--ui-panel-glass)] px-2 py-0 text-[length:var(--ui-font-xs)] font-semibold text-[var(--ui-accent-strong)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [&[hidden]]:hidden"
@@ -674,8 +679,8 @@ defineExpose({ rootEl });
           </div>
         </div>
 
-        <aside id="dockRight" data-dock-slot="right" data-context="brush">
-          <button type="button" class="dock-collapse" data-dock-collapse="right" aria-label="收起右栏">
+        <aside id="dockRight" data-dock-slot="right" data-context="brush" class="[[data-layout-edit='1']_&]:pointer-events-none">
+          <button type="button" class="dock-collapse [[data-layout-edit='1']_&]:pointer-events-none" data-dock-collapse="right" aria-label="收起右栏">
             <span class="dock-collapse-icon" v-html="iconHtml('chevron_right')"></span>
           </button>
           <div id="dockRightTop" data-dock-slot="rightTop">
@@ -725,7 +730,7 @@ defineExpose({ rootEl });
 
         <MobileLayers :bridge="bridge" />
 
-        <div id="mobileSizeBar" class="mobile-size-bar">
+        <div id="mobileSizeBar" class="mobile-size-bar [[data-layout-edit='1']_&]:pointer-events-none">
           <input id="handsetBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
         </div>
 
