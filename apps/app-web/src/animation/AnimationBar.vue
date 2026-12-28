@@ -309,7 +309,7 @@ function moveSelectedFrame(delta: number): void {
     <div
       v-if="(snap?.frameCount ?? 0) > 1"
       ref="scrubRail"
-      class="anim-scrub-rail"
+      class="anim-scrub-rail flex h-[18px] cursor-pointer items-center px-1.5 [touch-action:none]"
       role="slider"
       aria-label="帧进度预览"
       :aria-valuemin="1"
@@ -317,9 +317,9 @@ function moveSelectedFrame(delta: number): void {
       :aria-valuenow="(snap?.current ?? 0) + 1"
       @pointerdown="onScrubDown"
     >
-      <div class="anim-scrub-track">
-        <div class="anim-scrub-fill" :style="{ width: `${scrubPercent}%` }"></div>
-        <div class="anim-scrub-thumb" :style="{ left: `${scrubPercent}%` }"></div>
+      <div class="anim-scrub-track relative h-1 w-full rounded-[var(--ui-radius-pill)] bg-[var(--ui-panel-3)]">
+        <div class="anim-scrub-fill absolute bottom-0 left-0 top-0 rounded-[var(--ui-radius-pill)] bg-[var(--ui-accent)]" :style="{ width: `${scrubPercent}%` }"></div>
+        <div class="anim-scrub-thumb absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-[var(--ui-accent)] bg-[var(--ui-paper)] shadow-[var(--ui-shadow-1)]" :style="{ left: `${scrubPercent}%` }"></div>
       </div>
     </div>
     <div
@@ -338,6 +338,9 @@ function moveSelectedFrame(delta: number): void {
             'is-drop-before': dropFrame?.index === frame && !dropFrame.after,
             'is-drop-after': dropFrame?.index === frame && dropFrame.after,
             '!shadow-[0_0_0_6px_#3b82f6]': frame === snap?.current,
+            'opacity-55 scale-[0.95]': frame === draggingFrame,
+            'shadow-[-3px_0_0_0_var(--ui-accent)]': dropFrame?.index === frame && !dropFrame.after,
+            'shadow-[3px_0_0_0_var(--ui-accent)]': dropFrame?.index === frame && dropFrame.after,
           }"
           @click="onThumb(frame)"
           @pointerdown="onPressStart(frame, $event)"
