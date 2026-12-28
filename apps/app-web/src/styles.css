@@ -13,6 +13,21 @@
 @import "./vendor/ink-ui/collab-workspace.css";
 @import "./vendor/ink-ui/drawing-board.css";
 
+/* Marching-ants dash travel for selection previews and outlines. */
+@theme {
+  --animate-selection-march: selection-march 12s linear infinite;
+  --animate-selection-march-offset: selection-march-offset 12s linear infinite;
+
+  @keyframes selection-march {
+    from { stroke-dashoffset: 0; }
+    to { stroke-dashoffset: -8; }
+  }
+  @keyframes selection-march-offset {
+    from { stroke-dashoffset: 4; }
+    to { stroke-dashoffset: -4; }
+  }
+}
+
 /* Dock collapse: animate column widths (content still toggles display). */
 #collabWorkspace {
   transition: grid-template-columns var(--ui-dur) var(--ui-ease);
@@ -866,238 +881,6 @@ html[data-chrome="float"] {
   #collabWorkspace[data-dock-left="collapsed"] #dockRight {
     display: none;
   }
-}
-
-.zoom-marquee {
-  position: fixed;
-  box-sizing: border-box;
-  border: 1px solid var(--ui-accent);
-  background: var(--ui-accent-weak);
-  pointer-events: none;
-  z-index: var(--ui-z-float);
-}
-
-/* Screen-aligned box while a selection drag is still down. */
-.select-marquee {
-  position: fixed;
-  box-sizing: border-box;
-  border: 1px dashed #fff;
-  outline: 1px dashed #111;
-  outline-offset: -1px;
-  pointer-events: none;
-  z-index: var(--ui-z-float);
-}
-
-/* Freehand lasso while the pointer is down. Path plus the straight close
-   back to the start. One SVG write per frame; the mask waits for release. */
-.select-lasso-preview {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-  z-index: var(--ui-z-float);
-}
-
-.select-lasso-preview polyline {
-  fill: none;
-  stroke-width: 1px;
-  stroke-linejoin: round;
-  stroke-linecap: butt;
-  stroke-dasharray: 4 4;
-  animation: selection-march 12s linear infinite;
-}
-
-.select-lasso-preview .lasso-dark { stroke: #111; }
-
-.select-lasso-preview .lasso-light {
-  stroke: #fff;
-  animation-name: selection-march-offset;
-}
-
-.selection-overlay {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 4;
-}
-
-.selection-shade {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.selection-shade span {
-  position: absolute;
-  background: var(--ui-selection-shade);
-}
-
-.selection-overlay-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.selection-ants {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.selection-ants path {
-  fill: none;
-  stroke-width: 1px;
-  vector-effect: non-scaling-stroke;
-  stroke-dasharray: 4 4;
-  animation: selection-march 12s linear infinite;
-}
-
-.selection-ants .ants-dark { stroke: #111; }
-
-.selection-ants .ants-light { stroke: #fff; animation-name: selection-march-offset; }
-
-@keyframes selection-march {
-  from { stroke-dashoffset: 0; }
-  to { stroke-dashoffset: -8; }
-}
-
-@keyframes selection-march-offset {
-  from { stroke-dashoffset: 4; }
-  to { stroke-dashoffset: -4; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .select-lasso-preview polyline,
-  .selection-ants path { animation: none; }
-}
-
-.selection-actions-bar {
-  position: absolute;
-  display: flex;
-  gap: 2px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--ui-panel-glass);
-  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
-  box-shadow: var(--ui-shadow-2);
-  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  pointer-events: auto;
-  /* Above the paper, tile canvas, zoom badge, and quick-shape bar. */
-  z-index: 34;
-}
-
-/* `display: flex` would otherwise beat the hidden attribute and leave the bar on screen. */
-.selection-actions-bar[hidden] {
-  display: none;
-}
-
-.selection-actions-btn {
-  min-width: 44px;
-  height: auto;
-  padding: 4px 6px 3px;
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--ui-text);
-  font-size: 11px;
-  line-height: 1.2;
-  cursor: pointer;
-}
-
-/* Beat `.room-screen button { border-radius: var(--ui-radius-control) }` without touching the hover fill. */
-.room-screen button.selection-actions-btn {
-  border-radius: 10px;
-}
-
-.selection-actions-btn:hover {
-  background: var(--ui-wash);
-}
-
-.selection-actions-btn svg {
-  width: 18px;
-  height: 18px;
-}
-
-.selection-actions-btn[hidden] {
-  display: none;
-}
-
-.selection-actions-btn.is-open,
-.selection-actions-btn.is-active {
-  background: var(--ui-wash);
-}
-
-/* Same 4px corner mark as the tool rail: these two buttons open a menu. */
-.selection-actions-btn.has-flyout {
-  position: relative;
-}
-
-.selection-actions-btn.has-flyout::after {
-  content: "";
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 0;
-  height: 0;
-  border-style: solid;
-  border-width: 0 0 4px 4px;
-  border-color: transparent transparent currentColor transparent;
-  pointer-events: none;
-}
-
-/* Mode and style lists sit on their buttons. The bar is already upright on the stage. */
-.selection-mode-pop {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 6px);
-  transform: translateX(-50%);
-  display: flex;
-  gap: 2px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--ui-panel-glass);
-  border: 1px solid color-mix(in srgb, var(--ui-line) 70%, transparent);
-  box-shadow: var(--ui-shadow-2);
-  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  z-index: 6;
-}
-
-.selection-mode-pop.is-below {
-  bottom: auto;
-  top: calc(100% + 6px);
-}
-
-.selection-mode-pop[hidden] {
-  display: none;
-}
-
-.selection-mode-pop .selection-actions-btn.is-active {
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-}
-
-.canvas-stage.is-zoom-marquee,
-.canvas-stage.is-zoom-marquee * {
-  cursor: crosshair !important;
-}
-
-[data-theme="light"] .canvas-stage-surface {
-  box-shadow: 0 0 0 1px var(--ui-line-strong);
 }
 
 /* 浮窗底边：粗细条在按钮上方，避免和左右两簇抢同一行。 */

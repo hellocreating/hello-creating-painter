@@ -12,6 +12,15 @@
  * combined selections all show their real shape. There is no dimming mask.
  */
 
+import {
+  ANTS_DARK_CLASS,
+  ANTS_LIGHT_CLASS,
+  SELECTION_ACTIONS_BAR_CLASS,
+  SELECTION_ACTIONS_BTN_CLASS,
+  SELECTION_ANTS_CLASS,
+  SELECTION_MODE_POP_CLASS,
+  SELECTION_OVERLAY_CLASS,
+} from "./selection-tw";
 import type { SelectionLoop, SelectionMode, WebBrushEngine } from "@hcp/brush-api";
 import { iconHtml } from "../icons";
 import { shellScale } from "../shell-scale";
@@ -62,7 +71,7 @@ const MODE_CHOICES: { id: SelectionMode; icon: string; label: string; hint: stri
 
 /** One labeled action on the floating selection menu. */
 function actionButton(action: string, icon: string, label: string): string {
-  return `<button type="button" class="selection-actions-btn" data-sel-action="${action}" title="${label}" aria-label="${label}">${iconHtml(icon)}<span>${label}</span></button>`;
+  return `<button type="button" class="${SELECTION_ACTIONS_BTN_CLASS}" data-sel-action="${action}" title="${label}" aria-label="${label}">${iconHtml(icon)}<span>${label}</span></button>`;
 }
 
 /** Looks up the short label and icon for a combine mode. Unknown values fall back to replace. */
@@ -91,20 +100,20 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   /** Stage around the paper. The floating menu is clipped by this box, not by the paper. */
   const stage = surface.parentElement ?? surface;
   const root = document.createElement("div");
-  root.className = "selection-overlay";
+  root.className = SELECTION_OVERLAY_CLASS;
   root.hidden = true;
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "selection-ants");
+  svg.setAttribute("class", SELECTION_ANTS_CLASS);
   const antsDark = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  antsDark.setAttribute("class", "ants-dark");
+  antsDark.setAttribute("class", ANTS_DARK_CLASS);
   const antsLight = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  antsLight.setAttribute("class", "ants-light");
+  antsLight.setAttribute("class", ANTS_LIGHT_CLASS);
   svg.append(antsDark, antsLight);
   root.appendChild(svg);
 
   const bar = document.createElement("div");
-  bar.className = "selection-actions-bar [.is-tiled-viewport_&]:pointer-events-auto";
+  bar.className = SELECTION_ACTIONS_BAR_CLASS;
   bar.innerHTML = [
     actionButton("style", "selection_lasso", "套索"),
     actionButton("mode", "selection_replace", "替换"),
@@ -129,23 +138,23 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     modeButton.setAttribute("aria-expanded", "false");
   }
   const stylePop = document.createElement("div");
-  stylePop.className = "selection-mode-pop";
+  stylePop.className = SELECTION_MODE_POP_CLASS;
   stylePop.hidden = true;
   stylePop.setAttribute("role", "menu");
   stylePop.setAttribute("aria-label", "选区样式");
   stylePop.innerHTML = STYLE_CHOICES.map(
     (choice) =>
-      `<button type="button" class="selection-actions-btn" role="menuitemradio" data-sel-style="${choice.id}" title="${choice.hint}" aria-label="${choice.hint}">${iconHtml(choice.icon)}<span>${choice.label}</span></button>`,
+      `<button type="button" class="${SELECTION_ACTIONS_BTN_CLASS}" role="menuitemradio" data-sel-style="${choice.id}" title="${choice.hint}" aria-label="${choice.hint}">${iconHtml(choice.icon)}<span>${choice.label}</span></button>`,
   ).join("");
   bar.appendChild(stylePop);
   const modePop = document.createElement("div");
-  modePop.className = "selection-mode-pop";
+  modePop.className = SELECTION_MODE_POP_CLASS;
   modePop.hidden = true;
   modePop.setAttribute("role", "menu");
   modePop.setAttribute("aria-label", "选区模式");
   modePop.innerHTML = MODE_CHOICES.map(
     (choice) =>
-      `<button type="button" class="selection-actions-btn" role="menuitemradio" data-sel-mode="${choice.id}" title="${choice.hint}" aria-label="${choice.hint}">${iconHtml(choice.icon)}<span>${choice.label}</span></button>`,
+      `<button type="button" class="${SELECTION_ACTIONS_BTN_CLASS}" role="menuitemradio" data-sel-mode="${choice.id}" title="${choice.hint}" aria-label="${choice.hint}">${iconHtml(choice.icon)}<span>${choice.label}</span></button>`,
   ).join("");
   bar.appendChild(modePop);
   bar.hidden = true;

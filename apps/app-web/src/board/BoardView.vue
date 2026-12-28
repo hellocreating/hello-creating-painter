@@ -602,7 +602,7 @@ defineExpose({ rootEl });
             <div class="canvas-stage-wrap">
               <!-- Corners sit on the canvas, so a desktop timeline below the stage lifts the bottom shortcuts. -->
               <CanvasCorners :bridge="bridge" />
-              <div id="canvasStage" class="canvas-stage">
+              <div id="canvasStage" class="canvas-stage [&.is-zoom-marquee]:!cursor-crosshair [&.is-zoom-marquee_*]:!cursor-crosshair">
                 <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
                 <button
                   type="button"
@@ -620,7 +620,7 @@ defineExpose({ rootEl });
                 ></div>
                 <div
                   id="canvasStageSurface"
-                  class="canvas-stage-surface [[data-mask-editing='true']_&]:[outline:2px_solid_var(--ui-accent)] [[data-mask-editing='true']_&]:[outline-offset:-2px] [.is-tiled-viewport_&]:!bg-transparent [.is-tiled-viewport_&]:!shadow-none [.is-tiled-viewport_&]:pointer-events-none [.is-tiled-viewport_&]:z-[2]"
+                  class="canvas-stage-surface [[data-mask-editing='true']_&]:[outline:2px_solid_var(--ui-accent)] [[data-mask-editing='true']_&]:[outline-offset:-2px] [.is-tiled-viewport_&]:!bg-transparent [.is-tiled-viewport_&]:!shadow-none [.is-tiled-viewport_&]:pointer-events-none [.is-tiled-viewport_&]:z-[2] [[data-theme=light]_&]:shadow-[0_0_0_1px_var(--ui-line-strong)]"
                 >
                   <canvas id="drawCanvas" width="1920" height="1080" class="[.is-tiled-viewport_&]:hidden!"></canvas>
                   <div id="quickShapeLayer" class="quick-shape-layer pointer-events-none absolute inset-0 z-[4] [&[hidden]]:hidden" hidden></div>

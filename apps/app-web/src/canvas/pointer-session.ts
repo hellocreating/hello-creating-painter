@@ -11,6 +11,13 @@
  * pointer on the canvas means, and tells the host when a view or a stroke settled.
  */
 
+import {
+  LASSO_DARK_CLASS,
+  LASSO_LIGHT_CLASS,
+  SELECT_LASSO_PREVIEW_CLASS,
+  SELECT_MARQUEE_CLASS,
+  ZOOM_MARQUEE_CLASS,
+} from "./selection-tw";
 import { watch } from "vue";
 import type { BrushEngine, BrushTool, PointerSample, SelectionMode } from "@hcp/brush-api";
 import { feelSettings } from "./feel-settings";
@@ -519,7 +526,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function paintSelectMarquee(x0: number, y0: number, x1: number, y1: number): void {
     if (!selectMarquee) {
       selectMarquee = document.createElement("div");
-      selectMarquee.className = "select-marquee";
+      selectMarquee.className = SELECT_MARQUEE_CLASS;
       document.body.appendChild(selectMarquee);
     }
     const inv = 1 / shellScale();
@@ -559,11 +566,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function beginLassoPreview(pointerId: number, x: number, y: number): void {
     clearLassoPreview();
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "select-lasso-preview");
+    svg.setAttribute("class", SELECT_LASSO_PREVIEW_CLASS);
     const dark = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    dark.setAttribute("class", "lasso-dark");
+    dark.setAttribute("class", LASSO_DARK_CLASS);
     const light = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    light.setAttribute("class", "lasso-light");
+    light.setAttribute("class", LASSO_LIGHT_CLASS);
     svg.append(dark, light);
     document.body.appendChild(svg);
     const inv = 1 / shellScale();
@@ -647,7 +654,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function paintZoomMarquee(x0: number, y0: number, x1: number, y1: number): void {
     if (!zoomMarquee) {
       zoomMarquee = document.createElement("div");
-      zoomMarquee.className = "zoom-marquee";
+      zoomMarquee.className = ZOOM_MARQUEE_CLASS;
       document.body.appendChild(zoomMarquee);
       stage.classList.add("is-zoom-marquee");
     }
