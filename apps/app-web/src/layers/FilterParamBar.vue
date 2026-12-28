@@ -12,6 +12,7 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, reactive, watch } from "vue";
 import { iconHtml } from "../icons";
+import { LAYER_DETAIL_SLIDER_CLASS } from "./layer-detail-tw";
 import {
   defaultParamState,
   filterEntry,
@@ -315,7 +316,7 @@ const filterHasCenterHint = computed(() => filterHasCenter(props.filterId));
               />
             </span>
             <input
-              class="layer-detail-slider"
+              :class="LAYER_DETAIL_SLIDER_CLASS"
               type="range"
               :min="control.min"
               :max="control.max"
