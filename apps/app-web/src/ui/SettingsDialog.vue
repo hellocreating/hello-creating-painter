@@ -193,7 +193,7 @@ onBeforeUnmount(() => {
                 <p class="settings-section-text">
                   选择经典的左侧工具栏，或参考 Procreate 的顶部工具栏（左侧仅保留两条粗细/不透明度大滑条，撤销与重做移至左上角）。
                 </p>
-                <div class="settings-segmented" role="radiogroup" aria-label="工具栏位置">
+                <div class="mb-[var(--ui-space-4)] inline-flex flex-wrap gap-[var(--ui-space-2)]" role="radiogroup" aria-label="工具栏位置">
                   <button
                     type="button"
                     role="radio"

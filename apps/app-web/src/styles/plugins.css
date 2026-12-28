@@ -27,7 +27,6 @@
   flex-direction: column;
   align-items: stretch;
 }
-.anim-timeline-transport { display: flex; align-items: center; gap: 8px; }
 .anim-bar {
   flex-direction: row;
   flex-wrap: wrap;
@@ -42,9 +41,6 @@
   background: var(--ui-panel-2, #222);
   color: inherit;
 }
-.anim-timeline-grid { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow: auto; }
-.anim-ruler,
-.anim-layer-row { display: flex; align-items: center; gap: 2px; }
 .anim-frame-no,
 .anim-cell { width: 44px; height: 44px; padding: 0; border: 1px solid #555; background: transparent; }
 .anim-frame-no { font-size: 16px; }
@@ -55,7 +51,6 @@
 .anim-cell.is-hold { box-shadow: inset 0 -2px 0 #c4b48a; }
 .anim-cell.is-current,
 .anim-frame-no.is-current { outline: 1px solid var(--ui-accent); }
-.anim-layer-row.is-active { outline: 1px solid var(--ui-accent); outline-offset: 1px; }
 /* Overlay the stage so showing or hiding the strip does not resize the canvas. */
 .canvas-column { position: relative; }
 html[data-chrome="float"] .canvas-column { overflow: visible; }

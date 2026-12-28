@@ -169,7 +169,7 @@ const activeAnimated = computed(() => {
   >
     <div class="anim-timeline-tools">
       <div class="anim-bar-head">
-        <div class="anim-timeline-transport">
+        <div class="flex items-center gap-2">
           <button type="button" class="anim-bar-action" @click="collapseTimeline">折叠</button>
           <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
           <span class="anim-frame-readout">{{ (snap?.current ?? 0) + 1 }} / {{ snap?.frameCount ?? 0 }}</span>
@@ -195,8 +195,8 @@ const activeAnimated = computed(() => {
       </Transition>
       <AnimationSettings v-if="settingsOpen" />
     </div>
-    <div class="anim-timeline-grid">
-      <div class="anim-ruler">
+    <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto">
+      <div class="flex items-center gap-0.5">
         <button
           v-for="frame in frames"
           :key="frame"
@@ -211,8 +211,8 @@ const activeAnimated = computed(() => {
       <div
         v-for="layer in rows"
         :key="layer.id"
-        class="anim-layer-row"
-        :class="{ 'is-active': layer.id === snap?.active }"
+        class="flex items-center gap-0.5"
+        :class="layer.id === snap?.active ? 'outline outline-1 outline-offset-1 outline-[var(--ui-accent)]' : ''"
       >
         <button
           v-for="frame in frames"
