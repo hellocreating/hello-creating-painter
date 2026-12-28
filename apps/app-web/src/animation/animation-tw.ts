@@ -5,8 +5,10 @@
 
 /** Tailwind utility bundles for the animation bar, timeline, and frame menus. */
 
+import { PROXIMITY_HIDE_CLASS } from "../ui/shell-tw";
+
 export const ANIM_BAR_CLASS =
-  "anim-bar absolute inset-x-0 bottom-2.5 z-[4] mx-auto box-border flex w-fit min-w-[min(320px,calc(100%-24px))] max-w-[min(760px,calc(100%-24px))] max-h-none flex-col items-stretch gap-1.5 overflow-visible rounded-2xl border border-[color-mix(in_srgb,var(--ui-line)_70%,transparent)] bg-[color-mix(in_srgb,var(--ui-panel)_25%,transparent)] p-[8px_10px_10px] text-[var(--ui-text)] shadow-[var(--ui-shadow-2)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%]";
+  "anim-bar absolute inset-x-0 bottom-2.5 z-[4] mx-auto box-border flex w-fit min-w-[min(320px,calc(100%-24px))] max-w-[min(760px,calc(100%-24px))] max-h-none flex-col items-stretch gap-1.5 overflow-visible rounded-2xl border border-[color-mix(in_srgb,var(--ui-line)_70%,transparent)] bg-[color-mix(in_srgb,var(--ui-panel)_25%,transparent)] p-[8px_10px_10px] text-[var(--ui-text)] shadow-[var(--ui-shadow-2)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] ${PROXIMITY_HIDE_CLASS}";
 
 export const ANIM_TIMELINE_CLASS =
   "anim-timeline relative flex max-h-[33vh] flex-col gap-1.5 overflow-visible border-t border-[var(--ui-line,#333)] bg-[var(--ui-panel)] px-2 py-1.5 text-[var(--ui-text)]";

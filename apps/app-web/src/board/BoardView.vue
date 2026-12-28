@@ -72,6 +72,27 @@ import {
   SO_VIRTUAL_VALUE_CLASS,
 } from "./so-bar-tw";
 import {
+  SO_MARK_POP_BTN_CLASS,
+  SO_MARK_POP_CLASS,
+  SO_RAIL_FILL_CLASS,
+  SO_RAIL_MARKS_CLASS,
+  SO_RAIL_MODIFY_CLASS,
+  SO_RAIL_SLIDER_CLASS,
+  SO_RAIL_SLIDERS_CLASS,
+  SO_RAIL_THUMB_CLASS,
+  SO_RAIL_TRACK_CLASS,
+  SO_RAIL_VALUE_CLASS,
+} from "./so-rail-tw";
+import {
+  STUDIO_CLUSTER_BTN_HANDSET_CLASS,
+  STUDIO_CLUSTER_HANDSET_CLASS,
+  STUDIO_CLUSTER_SEP_TOP_TOOLBAR_CLASS,
+  STUDIO_CLUSTER_TOP_TOOLBAR_CLASS,
+  STUDIO_HISTORY_TOP_TOOLBAR_CLASS,
+  TOOLBAR_DOCK_LEFT_CLASS,
+  TOOLBAR_MOUNT_CLASS,
+} from "./top-toolbar-tw";
+import {
   LAYOUT_EDIT_BAR_CLASS,
   LAYOUT_EDIT_BAR_TEXT_CLASS,
   LAYOUT_EDIT_DONE_CLASS,
@@ -397,9 +418,9 @@ defineExpose({ rootEl });
       <p v-if="debugStatus" id="statusText" class="status-text"></p>
 
       <div id="collabWorkspace" class="workspace drawing-board" :class="COLLAB_WORKSPACE_UI_HIDDEN_CLASS">
-        <aside id="dockLeft" data-dock-slot="left" class="[[data-layout-edit='1']_&]:pointer-events-auto" :class="[SHELL_HIDE_FADE_CLASS, DOCK_LEFT_UI_HIDDEN_CLASS, PAINT_DODGE_CLASS]">
+        <aside id="dockLeft" data-dock-slot="left" class="[[data-layout-edit='1']_&]:pointer-events-auto" :class="[SHELL_HIDE_FADE_CLASS, DOCK_LEFT_UI_HIDDEN_CLASS, PAINT_DODGE_CLASS, TOOLBAR_DOCK_LEFT_CLASS]">
           <ToolRail :bridge="bridge" />
-          <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
+          <div id="chromeShelfMount" :class="TOOLBAR_MOUNT_CLASS"><ChromeShelf :bridge="bridge" /></div>
           <!-- Float S/O stay inside the left rail, under the tools. -->
           <div id="soFloat" :class="SO_FLOAT_CLASS">
             <button type="button" :class="SO_VIRTUAL_CLASS" data-so="size" aria-label="粗细">
@@ -425,34 +446,34 @@ defineExpose({ rootEl });
         </aside>
 
         <!-- Procreate-style vertical double sliders stay outside the frosted rail so backdrop-filter cannot clip them. -->
-        <div id="soRailSliders" class="so-rail-sliders" aria-label="画笔粗细与不透明度">
-          <div class="so-rail-slider" data-so-rail="size" role="slider" aria-label="粗细" aria-valuemin="1" aria-valuemax="128" tabindex="0">
-            <div class="so-rail-track">
-              <div class="so-rail-marks" data-so-rail-marks aria-hidden="true"></div>
-              <div class="so-rail-fill" data-so-rail-fill></div>
-              <div class="so-rail-thumb" data-so-rail-thumb></div>
+        <div id="soRailSliders" :class="SO_RAIL_SLIDERS_CLASS" aria-label="画笔粗细与不透明度">
+          <div :class="SO_RAIL_SLIDER_CLASS" data-so-rail="size" role="slider" aria-label="粗细" aria-valuemin="1" aria-valuemax="128" tabindex="0">
+            <div :class="SO_RAIL_TRACK_CLASS">
+              <div :class="SO_RAIL_MARKS_CLASS" data-so-rail-marks aria-hidden="true"></div>
+              <div :class="SO_RAIL_FILL_CLASS" data-so-rail-fill></div>
+              <div :class="SO_RAIL_THUMB_CLASS" data-so-rail-thumb></div>
             </div>
-            <span class="so-rail-value" data-so-rail-value>8</span>
+            <span :class="SO_RAIL_VALUE_CLASS" data-so-rail-value>8</span>
           </div>
           <button
             type="button"
             id="soRailModifyBtn"
-            class="so-rail-modify"
+            :class="SO_RAIL_MODIFY_CLASS"
             aria-label="快捷修饰键"
             title="快捷修饰键"
           ></button>
-          <div class="so-rail-slider" data-so-rail="opacity" role="slider" aria-label="不透明度" aria-valuemin="1" aria-valuemax="100" tabindex="0">
-            <div class="so-rail-track">
-              <div class="so-rail-marks" data-so-rail-marks aria-hidden="true"></div>
-              <div class="so-rail-fill" data-so-rail-fill></div>
-              <div class="so-rail-thumb" data-so-rail-thumb></div>
+          <div :class="SO_RAIL_SLIDER_CLASS" data-so-rail="opacity" role="slider" aria-label="不透明度" aria-valuemin="1" aria-valuemax="100" tabindex="0">
+            <div :class="SO_RAIL_TRACK_CLASS">
+              <div :class="SO_RAIL_MARKS_CLASS" data-so-rail-marks aria-hidden="true"></div>
+              <div :class="SO_RAIL_FILL_CLASS" data-so-rail-fill></div>
+              <div :class="SO_RAIL_THUMB_CLASS" data-so-rail-thumb></div>
             </div>
-            <span class="so-rail-value" data-so-rail-value>100%</span>
+            <span :class="SO_RAIL_VALUE_CLASS" data-so-rail-value>100%</span>
           </div>
         </div>
-        <div id="soMarkPop" class="so-mark-pop" hidden>
+        <div id="soMarkPop" :class="SO_MARK_POP_CLASS" hidden>
           <span class="so-mark-pop-val" data-so-mark-val>8</span>
-          <button type="button" class="so-mark-pop-btn" data-so-mark-btn aria-label="保存当前刻度">+</button>
+          <button type="button" :class="SO_MARK_POP_BTN_CLASS" data-so-mark-btn aria-label="保存当前刻度">+</button>
         </div>
         <!-- Precise slider stays outside the frosted rail so overflow and backdrop-filter cannot clip or shift it. -->
         <div id="soPrecise" :class="SO_PRECISE_CLASS" hidden>
@@ -462,7 +483,7 @@ defineExpose({ rootEl });
         </div>
 
         <div id="dockCenter" data-dock-slot="center" :class="DOCK_CENTER_CONTAINER_CLASS">
-          <div class="studio-cluster [[data-layout-edit='1']_&]:pointer-events-none" id="studioCluster" :class="[SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
+          <div class="studio-cluster [[data-layout-edit='1']_&]:pointer-events-none" id="studioCluster" :class="[STUDIO_CLUSTER_HANDSET_CLASS, STUDIO_CLUSTER_TOP_TOOLBAR_CLASS, SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
             <span
               class="autosave-state m-0 mx-1.5 h-[7px] w-[7px] shrink-0 rounded-full bg-transparent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ui-line)_80%,transparent)] [transition:background_160ms_ease] data-[state=saving]:animate-pulse data-[state=saving]:bg-[var(--ui-accent)] data-[state=saved]:bg-[var(--ui-ok)] data-[state=error]:bg-[var(--ui-danger)]"
               data-autosave-state
@@ -470,16 +491,16 @@ defineExpose({ rootEl });
               role="status"
               aria-label="自动保存状态"
             ></span>
-            <span class="studio-history-group">
-              <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" :class="FLOAT_ICON_18_CLASS" data-tooltip="撤销" aria-label="撤销">
+            <span :class="STUDIO_HISTORY_TOP_TOOLBAR_CLASS">
+              <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]" data-tooltip="撤销" aria-label="撤销">
                 <span v-html="iconHtml('undo')"></span>
               </button>
-              <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" :class="FLOAT_ICON_18_CLASS" data-tooltip="重做" aria-label="重做">
+              <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]" data-tooltip="重做" aria-label="重做">
                 <span v-html="iconHtml('redo')"></span>
               </button>
             </span>
-            <span class="studio-cluster-sep" aria-hidden="true"></span>
-            <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" :class="FLOAT_ICON_18_CLASS" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
+            <span class="studio-cluster-sep" :class="STUDIO_CLUSTER_SEP_TOP_TOOLBAR_CLASS" aria-hidden="true"></span>
+            <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>
             </button>
             <div class="studio-wrench relative">
@@ -487,7 +508,7 @@ defineExpose({ rootEl });
                 type="button"
                 id="studioWrenchBtn"
                 class="ws-btn studio-cluster-btn"
-                :class="FLOAT_ICON_18_CLASS"
+                :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]"
                 data-tooltip="操作"
                 aria-label="操作"
                 aria-haspopup="true"
@@ -527,7 +548,7 @@ defineExpose({ rootEl });
                 type="button"
                 id="studioMoreBtn"
                 class="ws-btn studio-cluster-btn"
-                :class="FLOAT_ICON_18_CLASS"
+                :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]"
                 data-tooltip="更多"
                 aria-label="更多"
                 aria-haspopup="true"

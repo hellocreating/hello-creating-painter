@@ -20,6 +20,7 @@ import {
   TOOL_RAIL_FLYOUT_ITEM_CLASS,
   TOOL_RAIL_FLYOUT_LABEL_CLASS,
 } from "./tool-rail-tw";
+import { TOOLBAR_MOUNT_CLASS, TOOLBAR_TOOL_RAIL_ACTIVE_CLASS } from "./top-toolbar-tw";
 import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
 import {
   entryOfGroup,
@@ -197,13 +198,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="toolRailMount">
+  <div id="toolRailMount" :class="TOOLBAR_MOUNT_CLASS">
     <template v-for="group in groups" :key="group.id">
       <button
         v-if="group.entries.length <= 1"
         type="button"
         class="tool-rail-btn"
-        :class="{ 'is-active': isGroupActive(group) }"
+        :class="[TOOLBAR_TOOL_RAIL_ACTIVE_CLASS, { 'is-active': isGroupActive(group) }]"
         :data-entry="groupEntry(group).id"
         :data-tooltip="groupEntry(group).label"
         :aria-label="groupEntry(group).label"
@@ -214,7 +215,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="tool-rail-btn tool-rail-group-main"
-          :class="{ 'is-active': isGroupActive(group) }"
+          :class="[TOOLBAR_TOOL_RAIL_ACTIVE_CLASS, { 'is-active': isGroupActive(group) }]"
           :data-entry="groupEntry(group).id"
           :data-group="group.id"
           :data-tooltip="groupEntry(group).label"
