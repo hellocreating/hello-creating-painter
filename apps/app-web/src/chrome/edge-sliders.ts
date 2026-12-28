@@ -12,6 +12,16 @@
  */
 
 import {
+  SO_LABEL_CLASS,
+  SO_MENU_BTN_CLASS,
+  SO_MENU_CLASS,
+  SO_MENU_ITEM_CLASS,
+  SO_MENU_POP_CLASS,
+  SO_NUM_CLASS,
+  SO_RANGE_CLASS,
+  SO_ROW_CLASS,
+} from "../board/so-bar-tw";
+import {
   BRUSH_PREVIEW_CARD_CLASS,
   BRUSH_PREVIEW_DOT_CLASS,
   BRUSH_PREVIEW_LABEL_CLASS,
@@ -176,14 +186,14 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
   /** Fills one dock row: label, log or linear range, and an editable number. */
   function buildRow(kind: SoSlot): HTMLElement {
     const row = document.createElement("div");
-    row.className = "so-row";
+    row.className = SO_ROW_CLASS;
     row.dataset.so = kind;
     const label = document.createElement("span");
-    label.className = "so-label";
+    label.className = SO_LABEL_CLASS;
     label.textContent = slotLabel(kind);
     const range = document.createElement("input");
     range.type = "range";
-    range.className = "so-range";
+    range.className = SO_RANGE_CLASS;
     range.dataset.soRange = kind;
     if (kind === "size") {
       range.min = "0";
@@ -198,7 +208,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     }
     const num = document.createElement("input");
     num.type = "number";
-    num.className = "so-num";
+    num.className = SO_NUM_CLASS;
     num.dataset.soNum = kind;
     num.setAttribute("aria-label", kind === "size" ? "粗细像素" : "不透明度百分比");
     if (kind === "size") {
@@ -314,12 +324,12 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     toolbar.replaceChildren();
     for (const kind of slots) toolbar.append(buildRow(kind));
     const menu = document.createElement("div");
-    menu.className = "so-menu";
+    menu.className = SO_MENU_CLASS;
     menu.innerHTML = `
-      <button type="button" class="so-menu-btn" aria-haspopup="true" aria-expanded="false" aria-label="显示哪些滑条">···</button>
-      <div class="so-menu-pop" hidden>
-        <label class="so-menu-item"><input type="checkbox" data-so-toggle="size" />粗细</label>
-        <label class="so-menu-item"><input type="checkbox" data-so-toggle="opacity" />不透明度</label>
+      <button type="button" class="${SO_MENU_BTN_CLASS}" aria-haspopup="true" aria-expanded="false" aria-label="显示哪些滑条">···</button>
+      <div class="${SO_MENU_POP_CLASS}" hidden>
+        <label class="${SO_MENU_ITEM_CLASS}"><input type="checkbox" data-so-toggle="size" />粗细</label>
+        <label class="${SO_MENU_ITEM_CLASS}"><input type="checkbox" data-so-toggle="opacity" />不透明度</label>
       </div>
     `;
     toolbar.append(menu);

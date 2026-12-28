@@ -47,6 +47,20 @@ import {
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
 import {
+  ANGLE_SNAP_BTN_DESKTOP_CLASS,
+  ANGLE_SNAP_BTN_MOBILE_CLASS,
+  ANGLE_SNAP_ICON_DESKTOP_CLASS,
+  ANGLE_SNAP_ICON_MOBILE_CLASS,
+  BOARD_TOOLSTRIP_CLASS,
+  SO_FLOAT_CLASS,
+  SO_PRECISE_CLASS,
+  SO_RANGE_CLASS,
+  SO_TOOLBAR_CLASS,
+  SO_VIRTUAL_CLASS,
+  SO_VIRTUAL_MARK_CLASS,
+  SO_VIRTUAL_VALUE_CLASS,
+} from "./so-bar-tw";
+import {
   LAYOUT_EDIT_BAR_CLASS,
   LAYOUT_EDIT_BAR_TEXT_CLASS,
   LAYOUT_EDIT_DONE_CLASS,
@@ -342,17 +356,18 @@ defineExpose({ rootEl });
   <div ref="rootEl" class="hcp-shell room-screen">
     <div class="collab-shell">
       <!-- Desktop only: brush size replaces the old title bar. Float chrome hides this strip. -->
-      <div class="board-toolstrip">
-        <div id="soToolbar" class="so-toolbar" role="toolbar" aria-label="粗细和不透明度"></div>
+      <div :class="BOARD_TOOLSTRIP_CLASS">
+        <div id="soToolbar" :class="SO_TOOLBAR_CLASS" role="toolbar" aria-label="粗细和不透明度"></div>
         <button
           type="button"
           id="angleSnapBtn"
-          class="ws-btn angle-snap-btn"
+          class="ws-btn"
+          :class="ANGLE_SNAP_BTN_DESKTOP_CLASS"
           aria-pressed="true"
           aria-label="角度吸附"
           data-tooltip="角度吸附"
         >
-          <span class="angle-snap-icon" v-html="iconHtml('lock')"></span>
+          <span :class="ANGLE_SNAP_ICON_DESKTOP_CLASS" v-html="iconHtml('lock')"></span>
         </button>
         <label class="ws-btn engine-switch">
           <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>
@@ -374,24 +389,25 @@ defineExpose({ rootEl });
           <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
           <!-- Float S/O stay inside the left rail, under the tools. -->
-          <div id="soFloat" class="so-float">
-            <button type="button" class="so-virtual" data-so="size" aria-label="粗细">
-              <span class="so-virtual-value" data-so-value>8</span>
-              <span class="so-virtual-mark" aria-hidden="true">px</span>
+          <div id="soFloat" :class="SO_FLOAT_CLASS">
+            <button type="button" :class="SO_VIRTUAL_CLASS" data-so="size" aria-label="粗细">
+              <span :class="SO_VIRTUAL_VALUE_CLASS" data-so-value>8</span>
+              <span :class="SO_VIRTUAL_MARK_CLASS" aria-hidden="true">px</span>
             </button>
-            <button type="button" class="so-virtual" data-so="opacity" aria-label="不透明度">
-              <span class="so-virtual-value" data-so-value>100</span>
-              <span class="so-virtual-mark" aria-hidden="true">%</span>
+            <button type="button" :class="SO_VIRTUAL_CLASS" data-so="opacity" aria-label="不透明度">
+              <span :class="SO_VIRTUAL_VALUE_CLASS" data-so-value>100</span>
+              <span :class="SO_VIRTUAL_MARK_CLASS" aria-hidden="true">%</span>
             </button>
             <button
               type="button"
               id="mobileAngleSnapBtn"
-              class="ws-btn angle-snap-btn"
+              class="ws-btn"
+              :class="ANGLE_SNAP_BTN_MOBILE_CLASS"
               aria-pressed="true"
               aria-label="角度吸附"
               data-tooltip="角度吸附"
             >
-              <span class="angle-snap-icon" v-html="iconHtml('lock')"></span>
+              <span :class="ANGLE_SNAP_ICON_MOBILE_CLASS" v-html="iconHtml('lock')"></span>
             </button>
           </div>
         </aside>
@@ -427,10 +443,10 @@ defineExpose({ rootEl });
           <button type="button" class="so-mark-pop-btn" data-so-mark-btn aria-label="保存当前刻度">+</button>
         </div>
         <!-- Precise slider stays outside the frosted rail so overflow and backdrop-filter cannot clip or shift it. -->
-        <div id="soPrecise" class="so-precise" hidden>
+        <div id="soPrecise" :class="SO_PRECISE_CLASS" hidden>
           <span data-so-precise-label>粗细</span>
-          <input type="range" data-so-precise-range min="0" max="1000" step="1" aria-label="粗细" />
-          <input type="number" data-so-precise-num min="1" max="128" step="1" aria-label="精确数值" />
+          <input type="range" :class="SO_RANGE_CLASS" data-so-precise-range min="0" max="1000" step="1" aria-label="粗细" />
+          <input type="number" class="w-12" data-so-precise-num min="1" max="128" step="1" aria-label="精确数值" />
         </div>
 
         <div id="dockCenter" data-dock-slot="center" :class="DOCK_CENTER_CONTAINER_CLASS">
