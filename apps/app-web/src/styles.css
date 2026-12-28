@@ -555,5 +555,3 @@ html[data-handset="1"] #dockCenter {
 #collabWorkspace[data-dock-left="collapsed"] #chromeShelfMount {
   display: none;
 }
-
-@import "./styles/toolbar.css";

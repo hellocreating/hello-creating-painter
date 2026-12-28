@@ -49,6 +49,7 @@ import {
   readMarks,
   removeMark,
 } from "./so-marks";
+import { SO_RAIL_MARK_CLASS } from "../board/so-rail-tw";
 
 export type EdgeSliderOptions = {
   /** Current brush diameter in pixels. */
@@ -269,7 +270,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
         marksEl.replaceChildren(
           ...marks.map((markVal) => {
             const tick = document.createElement("span");
-            tick.className = "so-rail-mark";
+            tick.className = SO_RAIL_MARK_CLASS;
             if (matched !== null && (kind === "size" ? markVal === matched : Math.abs(markVal - matched) < 0.01)) {
               tick.classList.add("is-active");
             }

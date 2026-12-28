@@ -28,6 +28,7 @@ import {
   CHROME_SHELF_EMPTY_CLASS,
   CHROME_SHELF_GRID_CLASS,
 } from "./chrome-shelf-tw";
+import { TOOLBAR_TOOL_RAIL_ACTIVE_CLASS } from "../board/top-toolbar-tw";
 import { setScaledDragImage, shellScale } from "../shell-scale";
 import { entryOfGroup, findGroup, railIconEntryOfGroup, resolveGroupEntryId } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
@@ -759,7 +760,7 @@ function cleanupTouchDrag(): void {
     <button
       type="button"
       class="tool-rail-btn"
-      :class="[CHROME_BTN_CLASS, { 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }]"
+      :class="[TOOLBAR_TOOL_RAIL_ACTIVE_CLASS, CHROME_BTN_CLASS, { 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }]"
       :data-chrome-id="id"
       :aria-label="itemOf(id).label"
       :data-tooltip="itemOf(id).label"
@@ -783,7 +784,7 @@ function cleanupTouchDrag(): void {
     ref="shelfBtnEl"
     type="button"
     class="tool-rail-btn"
-    :class="[CHROME_SHELF_BTN_CLASS, { 'is-drop': dropTarget === 'shelf-btn', 'is-active': shelfHoldsActive }]"
+    :class="[TOOLBAR_TOOL_RAIL_ACTIVE_CLASS, CHROME_SHELF_BTN_CLASS, { 'is-drop': dropTarget === 'shelf-btn', 'is-active': shelfHoldsActive }]"
     data-chrome-shelf="1"
     aria-label="收纳"
     data-tooltip="收纳"
