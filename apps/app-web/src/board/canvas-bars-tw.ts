@@ -39,6 +39,7 @@ export const TOLERANCE_SLIDER_THUMB_CLASS =
 export const TOLERANCE_SAMPLE_CLASS =
   "tolerance-sample inline-flex h-7 w-7 flex-none cursor-pointer items-center justify-center border-0 !rounded-[4px] bg-transparent p-0 text-inherit hover:bg-[var(--ui-wash)] aria-pressed:bg-[var(--ui-wash)] [&_svg]:!h-[18px] [&_svg]:!w-[18px]";
 
-export const DOCK_CENTER_CONTAINER_CLASS = "[html[data-chrome=dock]_&]:[container-type:inline-size]";
+export const DOCK_CENTER_CONTAINER_CLASS =
+  "relative [html[data-chrome=dock]_&]:[container-type:inline-size] [html[data-chrome=float]_&]:!col-start-1 [html[data-handset='1']_&]:!col-start-1";
 export const MOBILE_PALETTE_TOLERANCE_OFFSET_CLASS =
   "[html[data-chrome=float]_#dockCenter:has(.tolerance-bar.is-on)_.mobile-palette:not(.is-left)_&]:max-[640px]:!top-[calc(36px_+_8px_+_46px_+_8px_+_46px_+_8px)]";
