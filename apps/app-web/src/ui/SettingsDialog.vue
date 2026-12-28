@@ -13,7 +13,7 @@ SPDX-License-Identifier: MPL-2.0
  * or the × button. Escape/focus-trap/scroll-lock come from the shared
  * `dialog-shell` (same as `ui/dialog.ts`).
  */
-import { UI_BTN_CLASS } from "./ui-tw";
+import { UI_BTN_CLASS, WS_BTN_ICON_CLASS } from "./ui-tw";
 import { PRESSURE_LABEL_CLASS, PRESSURE_ROW_CLASS } from "../canvas/pressure-tw";
 import {
   SETTINGS_BACKDROP_CLASS,
@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
     aria-label="设置"
     @click="show"
   >
-    <span class="ws-btn-icon" v-html="iconHtml('settings_applications')"></span><span>设置</span>
+    <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('settings_applications')"></span><span>设置</span>
   </button>
   <Teleport to="body">
     <Transition v-bind="EXPAND_SCRIM_TRANSITION">

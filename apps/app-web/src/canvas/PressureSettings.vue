@@ -9,7 +9,7 @@ SPDX-License-Identifier: MPL-2.0
  * 压感 switch, curve editor, sensitivity gain, live meters, and a scratch pad
  * for testing strokes inside the settings window without touching the board.
  */
-import { UI_BTN_CLASS } from "../ui/ui-tw";
+import { UI_BTN_CLASS, WS_BTN_ICON_CLASS } from "../ui/ui-tw";
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { iconHtml } from "../icons";
 import UiSwitch from "../ui/UiSwitch.vue";
@@ -300,7 +300,7 @@ onBeforeUnmount(() => {
 <template>
   <div :class="PRESSURE_SETTINGS_CLASS">
     <div :class="PRESSURE_ROW_CLASS">
-      <span class="ws-btn-icon" v-html="iconHtml('gesture')"></span>
+      <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('gesture')"></span>
       <span :class="PRESSURE_LABEL_CLASS">压感</span>
       <UiSwitch
         :model-value="s.enabled"

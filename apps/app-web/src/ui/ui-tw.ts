@@ -22,3 +22,8 @@ export const BRUSH_PACK_ROW_CLASS =
   "brush-pack-row flex gap-[var(--ui-space-2)] px-[var(--ui-space-3)] pb-0 pt-[var(--ui-space-1)]";
 export const BRUSH_PACK_BTN_CLASS =
   "brush-pack-btn flex-[1_1_0] justify-center !px-[6px] !py-[4px] !text-[length:var(--ui-font-xs)]";
+
+export const WS_BTN_ICON_CLASS =
+  "ws-btn-icon mr-0.5 text-[length:var(--ui-icon-sm)]";
+export const POPUP_PALETTE_TOOL_ICON_CLASS =
+  "popup-palette-tool-icon [&_svg]:!h-5 [&_svg]:!w-5";

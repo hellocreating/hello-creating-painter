@@ -8,6 +8,7 @@
  */
 
 import { iconHtml, setIcon } from "../icons";
+import { WS_BTN_ICON_CLASS } from "./ui-tw";
 import { resolveTheme, setTheme } from "../platform";
 
 /** Theme currently painted on the document element. */
@@ -17,7 +18,7 @@ function currentTheme(): "dark" | "light" {
 
 /** Topbar button. `bindThemeToggle` fills the label for the theme it will enter. */
 export function themeToggleHtml(): string {
-  return `<button type="button" class="ws-btn" data-theme-toggle>${iconHtml("light_mode", "ws-btn-icon")}<span data-theme-label>浅色</span></button>`;
+  return `<button type="button" class="ws-btn" data-theme-toggle>${iconHtml("light_mode", WS_BTN_ICON_CLASS)}<span data-theme-label>浅色</span></button>`;
 }
 
 /**

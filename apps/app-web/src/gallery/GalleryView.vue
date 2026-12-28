@@ -11,6 +11,7 @@ SPDX-License-Identifier: MPL-2.0
  * recent strip, trash and multi-select. Visual classes match the old DOM
  * gallery so styles.css keeps working unchanged.
  */
+import { WS_BTN_ICON_CLASS } from "../ui/ui-tw";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   ALLOW_CROSS_FOLDER_COVER,
@@ -753,7 +754,7 @@ defineExpose({ refresh });
       <div class="gallery-topbar-right flex min-w-0 flex-nowrap justify-end gap-1.5 overflow-x-auto">
         <SettingsDialog :library="library" rounded />
         <button type="button" class="ws-btn !rounded-lg" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
-          <span class="ws-btn-icon" v-html="iconHtml('history')"></span><span>清除最近</span>
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('history')"></span><span>清除最近</span>
         </button>
         <button
           v-show="inTrash"
@@ -763,7 +764,7 @@ defineExpose({ refresh });
           aria-label="清空回收站"
           @click="emptyTrashFlow"
         >
-          <span class="ws-btn-icon" v-html="iconHtml('delete_forever')"></span><span>清空回收站</span>
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('delete_forever')"></span><span>清空回收站</span>
         </button>
         <button
           type="button"
@@ -773,7 +774,7 @@ defineExpose({ refresh });
           aria-label="选择"
           @click="toggleSelectMode"
         >
-          <span class="ws-btn-icon" v-html="iconHtml('checklist')"></span><span>{{ selectMode ? "取消选择" : "选择" }}</span>
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('checklist')"></span><span>{{ selectMode ? "取消选择" : "选择" }}</span>
         </button>
         <button
           type="button"
@@ -782,7 +783,7 @@ defineExpose({ refresh });
           aria-label="新建画布"
           @click="newDocumentFlow"
         >
-          <span class="ws-btn-icon" v-html="iconHtml('add')"></span><span class="[html[data-chrome=float]_&]:hidden">新建画布</span>
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('add')"></span><span class="[html[data-chrome=float]_&]:hidden">新建画布</span>
         </button>
         <input
           ref="importInput"
@@ -935,20 +936,20 @@ defineExpose({ refresh });
         {{ allVisibleSelected ? "取消全选" : "全选" }}
       </button>
       <button v-if="!inTrash && selectedIds.length === 1" type="button" class="ws-btn" @click="renameSelectedFlow">
-        <span class="ws-btn-icon" v-html="iconHtml('edit')"></span><span>重命名</span>
+        <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('edit')"></span><span>重命名</span>
       </button>
       <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="moveSelectedFlow">
-        <span class="ws-btn-icon" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>
+        <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>
       </button>
       <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="trashSelected">
-        <span class="ws-btn-icon" v-html="iconHtml('delete')"></span><span>移入回收站</span>
+        <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('delete')"></span><span>移入回收站</span>
       </button>
       <template v-else-if="selectedIds.length">
         <button type="button" class="ws-btn" @click="restoreSelected">
-          <span class="ws-btn-icon" v-html="iconHtml('restore_from_trash')"></span><span>恢复</span>
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('restore_from_trash')"></span><span>恢复</span>
         </button>
         <button type="button" class="ws-btn" @click="deleteSelectedForever">
-          <span class="ws-btn-icon" v-html="iconHtml('delete_forever')"></span><span>永久删除</span>
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('delete_forever')"></span><span>永久删除</span>
         </button>
       </template>
     </div>

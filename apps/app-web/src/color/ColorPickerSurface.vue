@@ -639,7 +639,7 @@ function revert(): void {
       <div class="krita-picker-history">
         <button
           type="button"
-          class="krita-history-clear"
+          class="krita-history-clear [&_svg]:!h-3.5 [&_svg]:!w-3.5"
           aria-label="清空最近颜色"
           @click="clearSwatches"
         >
@@ -659,7 +659,7 @@ function revert(): void {
         </div>
       </div>
       <div class="krita-picker-channels">
-        <button type="button" class="krita-revert" aria-label="还原颜色" @click="revert">
+        <button type="button" class="krita-revert [&_svg]:!h-3.5 [&_svg]:!w-3.5" aria-label="还原颜色" @click="revert">
           <span v-html="iconHtml('refresh')"></span>
         </button>
         <div class="krita-channel-stack">
