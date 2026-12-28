@@ -104,7 +104,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
   root.appendChild(svg);
 
   const bar = document.createElement("div");
-  bar.className = "selection-actions-bar";
+  bar.className = "selection-actions-bar [.is-tiled-viewport_&]:pointer-events-auto";
   bar.innerHTML = [
     actionButton("style", "selection_lasso", "套索"),
     actionButton("mode", "selection_replace", "替换"),

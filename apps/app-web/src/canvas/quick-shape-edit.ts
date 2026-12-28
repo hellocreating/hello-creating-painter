@@ -11,6 +11,11 @@
 
 import type { BrushEngine } from "@hcp/brush-api";
 
+const QUICK_SHAPE_EDIT_BTN_CLASS =
+  "quick-shape-edit-btn h-6 cursor-pointer border border-[var(--ui-line)] bg-[var(--ui-panel)] px-2 py-0 text-[length:var(--ui-font-xs)] text-[var(--ui-text)] [font:inherit] data-[active=true]:border-[var(--ui-accent)] data-[active=true]:text-[var(--ui-accent-strong)]";
+const QUICK_SHAPE_NODE_CLASS =
+  "quick-shape-node pointer-events-auto absolute -ml-[7px] -mt-[7px] h-3.5 w-3.5 cursor-grab rounded-full border-2 border-[var(--ui-accent)] bg-[var(--ui-panel)] p-0";
+
 export type QuickShapeEditHandle = {
   /** Shows the edit entry after a shaped stroke is released. */
   showPending(): void;
@@ -154,7 +159,7 @@ export function createQuickShapeEdit(options: {
     if (!editing) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "quick-shape-edit-btn";
+      button.className = QUICK_SHAPE_EDIT_BTN_CLASS;
       button.textContent = "编辑形状";
       button.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -169,7 +174,7 @@ export function createQuickShapeEdit(options: {
     for (const item of kinds) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "quick-shape-edit-btn";
+      button.className = QUICK_SHAPE_EDIT_BTN_CLASS;
       button.textContent = item.label;
       if (item.kind === snapshot?.kind) button.dataset.active = "true";
       button.addEventListener("click", (event) => {
@@ -191,7 +196,7 @@ export function createQuickShapeEdit(options: {
     snapshot.nodes.forEach((node, index) => {
       const handle = document.createElement("button");
       handle.type = "button";
-      handle.className = "quick-shape-node";
+      handle.className = QUICK_SHAPE_NODE_CLASS;
       handle.style.left = `${node[0] * 100}%`;
       handle.style.top = `${node[1] * 100}%`;
       handle.addEventListener("pointerdown", (event) => {

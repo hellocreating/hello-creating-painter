@@ -402,7 +402,13 @@ defineExpose({ rootEl });
 
         <div id="dockCenter" data-dock-slot="center">
           <div class="studio-cluster" id="studioCluster">
-            <span class="autosave-state" data-autosave-state data-state="idle" role="status" aria-label="自动保存状态"></span>
+            <span
+              class="autosave-state m-0 mx-1.5 h-[7px] w-[7px] shrink-0 rounded-full bg-transparent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ui-line)_80%,transparent)] [transition:background_160ms_ease] data-[state=saving]:animate-pulse data-[state=saving]:bg-[var(--ui-accent)] data-[state=saved]:bg-[var(--ui-ok)] data-[state=error]:bg-[var(--ui-danger)]"
+              data-autosave-state
+              data-state="idle"
+              role="status"
+              aria-label="自动保存状态"
+            ></span>
             <span class="studio-history-group">
               <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
                 <span v-html="iconHtml('undo')"></span>
@@ -598,15 +604,32 @@ defineExpose({ rootEl });
               <CanvasCorners :bridge="bridge" />
               <div id="canvasStage" class="canvas-stage">
                 <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
-                <button type="button" class="canvas-mask-badge" data-mask-badge title="点击退出蒙版编辑" hidden>
-                  <span class="canvas-mask-badge-icon" v-html="iconHtml('contrast')"></span><span>蒙版</span>
+                <button
+                  type="button"
+                  class="canvas-mask-badge absolute right-[calc(8px+env(safe-area-inset-right))] top-2 z-30 inline-flex h-6 cursor-pointer items-center gap-1 border border-[var(--ui-accent)] bg-[var(--ui-panel-glass)] px-2 py-0 text-[length:var(--ui-font-xs)] font-semibold text-[var(--ui-accent-strong)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [&[hidden]]:hidden"
+                  data-mask-badge
+                  title="点击退出蒙版编辑"
+                  hidden
+                >
+                  <span class="canvas-mask-badge-icon text-[length:var(--ui-icon-sm)]" v-html="iconHtml('contrast')"></span><span>蒙版</span>
                 </button>
-                <div id="quickShapeBar" class="quick-shape-bar" hidden></div>
-                <div id="canvasStageSurface" class="canvas-stage-surface">
-                  <canvas id="drawCanvas" width="1920" height="1080"></canvas>
-                  <div id="quickShapeLayer" class="quick-shape-layer" hidden></div>
+                <div
+                  id="quickShapeBar"
+                  class="quick-shape-bar absolute left-1/2 top-2 z-[32] flex -translate-x-1/2 gap-1.5 border border-[var(--ui-line-strong)] bg-[var(--ui-panel-glass)] p-1 backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [&[hidden]]:hidden"
+                  hidden
+                ></div>
+                <div
+                  id="canvasStageSurface"
+                  class="canvas-stage-surface [[data-mask-editing='true']_&]:[outline:2px_solid_var(--ui-accent)] [[data-mask-editing='true']_&]:[outline-offset:-2px] [.is-tiled-viewport_&]:!bg-transparent [.is-tiled-viewport_&]:!shadow-none [.is-tiled-viewport_&]:pointer-events-none [.is-tiled-viewport_&]:z-[2]"
+                >
+                  <canvas id="drawCanvas" width="1920" height="1080" class="[.is-tiled-viewport_&]:hidden!"></canvas>
+                  <div id="quickShapeLayer" class="quick-shape-layer pointer-events-none absolute inset-0 z-[4] [&[hidden]]:hidden" hidden></div>
                 </div>
-                <canvas id="tileViewportCanvas" class="tile-viewport-canvas" hidden></canvas>
+                <canvas
+                  id="tileViewportCanvas"
+                  class="tile-viewport-canvas absolute inset-0 z-[1] block h-full w-full select-none [touch-action:none] [-webkit-touch-callout:none] [&[hidden]]:hidden [.has-brush-cursor_&]:cursor-none [.is-pan-ready_&]:cursor-grab [.is-pan-ready.is-panning_&]:cursor-grabbing"
+                  hidden
+                ></canvas>
               </div>
             </div>
             <Transition
@@ -691,8 +714,13 @@ defineExpose({ rootEl });
         </div>
       </div>
     </div>
-    <button type="button" id="uiRestoreBtn" class="ui-restore-badge" aria-label="显示界面">
-      <span class="ui-restore-icon" v-html="iconHtml('fullscreen_exit')"></span><span>显示界面</span>
+    <button
+      type="button"
+      id="uiRestoreBtn"
+      class="ui-restore-badge fixed bottom-[calc(12px+env(safe-area-inset-bottom))] left-[calc(12px+env(safe-area-inset-left))] z-[var(--ui-z-sheet)] hidden h-9 cursor-pointer items-center gap-[var(--ui-space-2)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-2)] py-0 pl-[var(--ui-space-2)] pr-[var(--ui-space-3)] text-[length:var(--ui-font-sm)] font-semibold text-[var(--ui-muted)] opacity-55 [transition:opacity_var(--ui-dur)_var(--ui-ease)] hover:text-[var(--ui-text)] hover:opacity-100 [[data-ui-hidden='true']_&]:inline-flex"
+      aria-label="显示界面"
+    >
+      <span class="ui-restore-icon text-[length:var(--ui-icon-sm)]" v-html="iconHtml('fullscreen_exit')"></span><span>显示界面</span>
     </button>
     <BrushLibrary :bridge="bridge" />
     <BrushParamsPanel :bridge="bridge" />
