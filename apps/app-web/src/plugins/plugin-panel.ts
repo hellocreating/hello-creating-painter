@@ -50,6 +50,17 @@ export type PanelRequest = {
 
 type PanelMode = "window" | "page" | "popup" | "modal";
 
+/** Shared glass card chrome for floating and popup plugin panels. */
+const PANEL_BASE_CLASS =
+  "plugin-panel box-border z-[var(--ui-z-float)] rounded-[var(--ui-radius-card)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-glass,var(--ui-panel))] text-[var(--ui-text)] shadow-[var(--ui-shadow-3)] backdrop-blur-[var(--ui-glass-blur,12px)]";
+
+/** Hides the board shell while a full-viewport plugin page is open. */
+function setBoardShellHidden(hidden: boolean): void {
+  document.querySelectorAll(".hcp-shell.room-screen").forEach((el) => {
+    el.classList.toggle("invisible", hidden);
+  });
+}
+
 type OpenPanel = {
   plugin: string;
   id: string;
@@ -118,7 +129,7 @@ export function openPluginPanel(request: PanelRequest): void {
 function openModalPanel(request: PanelRequest): void {
   const values: Record<string, unknown> = {};
   const body = document.createElement("div");
-  body.className = "plugin-dialog-body";
+  body.className = "plugin-dialog-body mt-2 flex max-h-[min(60vh,460px)] flex-col gap-2.5 overflow-auto";
   renderPluginTree(request.tree, body, values, (controlId, tabId) => {
     void sendLivePanelEvent(request, body, values, controlId, tabId);
   });
@@ -150,26 +161,27 @@ function openModalPanel(request: PanelRequest): void {
 /** Opens a draggable, resizable floating window card with bounds persistence and popover motion. */
 function openFloatingPanel(request: PanelRequest): void {
   const root = document.createElement("section");
-  root.className = "plugin-panel plugin-panel-window";
+  root.className = `${PANEL_BASE_CLASS} plugin-panel-window fixed flex min-h-0 min-w-0 flex-col overflow-hidden`;
   root.dataset.pluginPanel = request.plugin;
   root.setAttribute("role", "region");
   root.setAttribute("aria-label", panelTitleText(request));
 
   const head = document.createElement("header");
-  head.className = "plugin-panel-head";
+  head.className =
+    "plugin-panel-head flex cursor-move select-none items-center justify-between gap-2 border-b border-[var(--ui-line)] py-2 pl-3.5 pr-2.5 [touch-action:none]";
   const title = document.createElement("span");
-  title.className = "plugin-panel-title";
+  title.className = "plugin-panel-title min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold";
   title.textContent = panelTitleText(request);
   const close = document.createElement("button");
   close.type = "button";
-  close.className = "ui-btn is-icon plugin-panel-close";
+  close.className = "ui-btn is-icon plugin-panel-close h-7 w-7 shrink-0 rounded-[var(--ui-radius-card)] p-0";
   close.setAttribute("aria-label", "关闭");
   close.innerHTML = iconHtml("close");
   close.addEventListener("click", () => closePluginPanel(request.plugin));
   head.append(title, close);
 
   const body = document.createElement("div");
-  body.className = "plugin-dialog-body";
+  body.className = "plugin-dialog-body flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-3.5 py-3";
   const values: Record<string, unknown> = {};
   renderPluginTree(request.tree, body, values, (controlId, tabId) => {
     void sendLivePanelEvent(request, body, values, controlId, tabId);
@@ -182,7 +194,8 @@ function openFloatingPanel(request: PanelRequest): void {
   let handle: HTMLElement | null = null;
   if (canResize) {
     handle = document.createElement("div");
-    handle.className = "plugin-panel-resize";
+    handle.className =
+      "plugin-panel-resize absolute bottom-0.5 right-0.5 h-4 w-4 cursor-nwse-resize rounded-br-[var(--ui-radius-card)] opacity-55 [touch-action:none] [background:linear-gradient(135deg,transparent_45%,var(--ui-line-strong)_45%,var(--ui-line-strong)_55%,transparent_55%,transparent_70%,var(--ui-line-strong)_70%,var(--ui-line-strong)_80%,transparent_80%)] hover:opacity-100";
     handle.setAttribute("aria-hidden", "true");
     root.append(handle);
   }
@@ -224,17 +237,18 @@ function openFloatingPanel(request: PanelRequest): void {
 /** Opens a full-viewport page window reusing `SettingsDialog` header/nav/body classes. */
 function openPagePanel(request: PanelRequest): void {
   const root = document.createElement("section");
-  root.className = "plugin-page";
+  root.className = "plugin-page fixed inset-0 z-[var(--ui-z-modal)] flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)]";
   root.dataset.pluginPanel = request.plugin;
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
   root.setAttribute("aria-label", panelTitleText(request));
 
   const head = document.createElement("header");
-  head.className = "settings-head plugin-page-head";
+  head.className = "settings-head plugin-page-head !justify-start !gap-2.5 !bg-[var(--ui-panel)]";
   const back = document.createElement("button");
   back.type = "button";
-  back.className = "plugin-page-back";
+  back.className =
+    "plugin-page-back inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--ui-radius-card)] border-0 bg-transparent px-2.5 py-1.5 text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-panel-3)]";
   back.setAttribute("aria-label", "返回");
   const backIcon = document.createElement("span");
   backIcon.innerHTML = iconHtml("arrow_back");
@@ -249,16 +263,18 @@ function openPagePanel(request: PanelRequest): void {
   head.append(back, title);
 
   const body = document.createElement("div");
-  body.className = "settings-body plugin-dialog-body";
+  body.className =
+    "settings-body plugin-dialog-body !flex !min-h-0 !flex-1 !flex-col !gap-2.5 !overflow-auto !px-5 !py-4";
   const values: Record<string, unknown> = {};
   const extracted = extractPageTabs(request.tree);
   let pageTabs: OpenPanel["pageTabs"] = null;
 
   if (extracted) {
     const main = document.createElement("div");
-    main.className = "settings-main plugin-page-main";
+    main.className = "settings-main plugin-page-main !flex !min-h-0 !flex-1 max-[640px]:!flex-col";
     const nav = document.createElement("nav");
-    nav.className = "settings-nav plugin-page-nav";
+    nav.className =
+      "settings-nav plugin-page-nav !w-[160px] !bg-[var(--ui-panel)] max-[640px]:!w-auto max-[640px]:!flex-row max-[640px]:!overflow-x-auto max-[640px]:!border-r-0 max-[640px]:!border-b max-[640px]:!border-[var(--ui-line)] max-[640px]:!px-2 max-[640px]:!py-1.5";
     nav.setAttribute("aria-label", "页面分类");
     pageTabs = { id: extracted.id, activeId: extracted.activeId, nav };
     renderPageTabs(request, extracted, nav, body, values, pageTabs);
@@ -272,7 +288,7 @@ function openPagePanel(request: PanelRequest): void {
   }
   bindPanelControls(request, body, values);
 
-  document.documentElement.dataset.pluginPage = "1";
+  setBoardShellHidden(true);
   document.body.append(root);
   mountExpandOpen(root, "modal");
 
@@ -292,7 +308,7 @@ function openPagePanel(request: PanelRequest): void {
     pageTabs,
     dispose: () => {
       shell.release();
-      delete document.documentElement.dataset.pluginPage;
+      setBoardShellHidden(false);
     },
   };
 }
@@ -354,27 +370,29 @@ function renderPageTabs(
 /** Opens a small button-anchored popover with smart edge placement and expand-motion enter/leave. */
 function openPopupPanel(request: PanelRequest): void {
   const host = document.createElement("div");
-  host.className = "plugin-popup";
+  host.className = "plugin-popup pointer-events-none fixed inset-0 z-[var(--ui-z-ring)]";
 
   const backdrop = document.createElement("div");
-  backdrop.className = "plugin-popup-backdrop";
+  backdrop.className = "plugin-popup-backdrop pointer-events-auto absolute inset-0 bg-transparent";
   backdrop.addEventListener("click", () => closePluginPanel(request.plugin));
 
   const root = document.createElement("section");
-  root.className = "plugin-panel plugin-popup-panel";
+  root.className = `${PANEL_BASE_CLASS} plugin-popup-panel pointer-events-auto absolute max-w-[300px] min-w-[200px] overflow-hidden`;
   root.dataset.pluginPanel = request.plugin;
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-label", panelTitleText(request));
 
   const head = document.createElement("header");
-  head.className = "plugin-panel-head plugin-popup-head";
+  head.className =
+    "plugin-panel-head plugin-popup-head flex cursor-default select-none items-center justify-between gap-2 border-b border-[var(--ui-line)] px-3 py-2";
   const title = document.createElement("span");
-  title.className = "plugin-panel-title";
+  title.className = "plugin-panel-title min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold";
   title.textContent = panelTitleText(request);
   head.append(title);
 
   const body = document.createElement("div");
-  body.className = "plugin-dialog-body";
+  body.className =
+    "plugin-dialog-body flex max-h-[min(60vh,420px)] flex-col gap-2.5 overflow-auto px-3 pb-3 pt-2.5";
   const values: Record<string, unknown> = {};
   renderPluginTree(request.tree, body, values, (controlId, tabId) => {
     void sendLivePanelEvent(request, body, values, controlId, tabId);

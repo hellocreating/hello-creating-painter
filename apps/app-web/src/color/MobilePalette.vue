@@ -28,6 +28,7 @@ import {
 import type { BoardBridge, MobilePaletteSide } from "../board/board-ui";
 import ColorPairSwatches from "./ColorPairSwatches.vue";
 import ColorPickerPanel from "./ColorPickerPanel.vue";
+import { EXPAND_SHEET_CLASS } from "../ui/expand-motion-tw";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -179,7 +180,8 @@ onBeforeUnmount(() => {
     <div
       id="mobilePaletteSheet"
       ref="sheetEl"
-      class="mobile-palette-sheet ui-expand is-sheet"
+      class="mobile-palette-sheet"
+      :class="EXPAND_SHEET_CLASS"
       role="dialog"
       aria-label="调色板"
       :aria-hidden="!open"

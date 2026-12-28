@@ -13,6 +13,16 @@ import { onMounted, onUnmounted, ref } from "vue";
 import { animationSnapshot, onAnimationChange, runAnimation, type AnimationSnapshot } from "./animation-state";
 import UiSwitch from "../ui/UiSwitch.vue";
 
+const SETTINGS_ROOT_CLASS =
+  "anim-settings absolute bottom-[calc(100%+8px)] right-0 z-[4] flex w-[min(280px,78vw)] flex-col gap-1.5 rounded-2xl border border-[var(--ui-line)] bg-[var(--ui-panel-glass-dense)] p-3 shadow-[var(--ui-shadow-2)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%]";
+const SETTINGS_ROW_CLASS = "anim-settings-row flex items-center justify-between gap-2 text-[13px]";
+const SETTINGS_MODE_CLASS =
+  "anim-settings-mode flex min-h-8 flex-1 items-center justify-center rounded-md border-0 px-1.5 text-center";
+const SETTINGS_NUM_CLASS =
+  "anim-settings-val anim-settings-num w-[42px] min-w-[34px] rounded-[var(--ui-radius-card)] border border-[var(--ui-line)] bg-[var(--ui-panel-2)] px-1 py-0.5 text-right text-[length:var(--ui-font-xs)] tabular-nums text-[var(--ui-text)] focus:border-[var(--ui-accent)] focus:outline-none";
+const SETTINGS_RANGE_CLASS =
+  "anim-range h-4 flex-1 cursor-pointer appearance-none bg-transparent [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[1.5px] [&::-moz-range-thumb]:border-solid [&::-moz-range-thumb]:border-[var(--ui-paper)] [&::-moz-range-thumb]:bg-[var(--ui-accent)] [&::-moz-range-thumb]:shadow-[var(--ui-shadow-1)] [&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-[var(--ui-panel-3)] [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[var(--ui-panel-3)] [&::-webkit-slider-thumb]:mt-[-5px] [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[1.5px] [&::-webkit-slider-thumb]:border-solid [&::-webkit-slider-thumb]:border-[var(--ui-paper)] [&::-webkit-slider-thumb]:bg-[var(--ui-accent)] [&::-webkit-slider-thumb]:shadow-[var(--ui-shadow-1)]";
+
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 let stopListen: (() => void) | null = null;
 
@@ -91,26 +101,44 @@ function setOnionPreview(on: boolean): void {
 </script>
 
 <template>
-  <div v-if="snap?.animation" class="anim-settings" role="dialog" aria-label="动画设置">
-    <h2>设置</h2>
-    <div class="anim-settings-modes" role="radiogroup" aria-label="播放方式">
-      <button type="button" role="radio" class="anim-settings-mode" :aria-checked="(snap.playMode ?? 1) === 1" :class="{ 'is-on': (snap.playMode ?? 1) === 1 }" @click="setPlayMode(1)">
+  <div v-if="snap?.animation" :class="SETTINGS_ROOT_CLASS" role="dialog" aria-label="动画设置">
+    <h2 class="mb-1 mt-0 text-base font-bold">设置</h2>
+    <div class="anim-settings-modes flex gap-0.5 rounded-lg bg-[var(--ui-panel-2)] p-0.5" role="radiogroup" aria-label="播放方式">
+      <button
+        type="button"
+        role="radio"
+        :class="[SETTINGS_MODE_CLASS, (snap.playMode ?? 1) === 1 ? 'bg-[#2f6fed] text-white' : 'bg-transparent text-inherit']"
+        :aria-checked="(snap.playMode ?? 1) === 1"
+        @click="setPlayMode(1)"
+      >
         循环
       </button>
-      <button type="button" role="radio" class="anim-settings-mode" :aria-checked="snap.playMode === 2" :class="{ 'is-on': snap.playMode === 2 }" @click="setPlayMode(2)">
+      <button
+        type="button"
+        role="radio"
+        :class="[SETTINGS_MODE_CLASS, snap.playMode === 2 ? 'bg-[#2f6fed] text-white' : 'bg-transparent text-inherit']"
+        :aria-checked="snap.playMode === 2"
+        @click="setPlayMode(2)"
+      >
         来回
       </button>
-      <button type="button" role="radio" class="anim-settings-mode" :aria-checked="snap.playMode === 0" :class="{ 'is-on': snap.playMode === 0 }" @click="setPlayMode(0)">
+      <button
+        type="button"
+        role="radio"
+        :class="[SETTINGS_MODE_CLASS, snap.playMode === 0 ? 'bg-[#2f6fed] text-white' : 'bg-transparent text-inherit']"
+        :aria-checked="snap.playMode === 0"
+        @click="setPlayMode(0)"
+      >
         单次
       </button>
     </div>
-    <label class="anim-settings-row">
+    <label :class="SETTINGS_ROW_CLASS">
       <span>帧/秒</span>
-      <input type="range" class="anim-range" min="1" max="60" :value="snap.fps" @input="setFps(Number(($event.target as HTMLInputElement).value))" />
+      <input type="range" :class="SETTINGS_RANGE_CLASS" min="1" max="60" :value="snap.fps" @input="setFps(Number(($event.target as HTMLInputElement).value))" />
       <input
         type="number"
         inputmode="numeric"
-        class="anim-settings-val anim-settings-num"
+        :class="SETTINGS_NUM_CLASS"
         min="1"
         max="60"
         :value="snap.fps"
@@ -118,11 +146,11 @@ function setOnionPreview(on: boolean): void {
         @change="setFps(Math.min(60, Math.max(1, Number(($event.target as HTMLInputElement).value) || 1)))"
       />
     </label>
-    <label class="anim-settings-row">
+    <label :class="SETTINGS_ROW_CLASS">
       <span>前洋葱皮层数</span>
       <input
         type="range"
-        class="anim-range"
+        :class="SETTINGS_RANGE_CLASS"
         min="0"
         max="8"
         :value="snap.onionBefore"
@@ -131,7 +159,7 @@ function setOnionPreview(on: boolean): void {
       <input
         type="number"
         inputmode="numeric"
-        class="anim-settings-val anim-settings-num"
+        :class="SETTINGS_NUM_CLASS"
         min="0"
         max="8"
         :value="snap.onionBefore"
@@ -139,11 +167,11 @@ function setOnionPreview(on: boolean): void {
         @change="setOnionSideReach('before', Math.min(8, Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)))"
       />
     </label>
-    <label class="anim-settings-row">
+    <label :class="SETTINGS_ROW_CLASS">
       <span>后洋葱皮层数</span>
       <input
         type="range"
-        class="anim-range"
+        :class="SETTINGS_RANGE_CLASS"
         min="0"
         max="8"
         :value="snap.onionAfter"
@@ -152,7 +180,7 @@ function setOnionPreview(on: boolean): void {
       <input
         type="number"
         inputmode="numeric"
-        class="anim-settings-val anim-settings-num"
+        :class="SETTINGS_NUM_CLASS"
         min="0"
         max="8"
         :value="snap.onionAfter"
@@ -160,11 +188,11 @@ function setOnionPreview(on: boolean): void {
         @change="setOnionSideReach('after', Math.min(8, Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)))"
       />
     </label>
-    <label class="anim-settings-row">
+    <label :class="SETTINGS_ROW_CLASS">
       <span>洋葱皮不透明度</span>
       <input
         type="range"
-        class="anim-range"
+        :class="SETTINGS_RANGE_CLASS"
         min="0"
         max="100"
         :value="snap.onionOpacity ?? 70"
@@ -173,7 +201,7 @@ function setOnionPreview(on: boolean): void {
       <input
         type="number"
         inputmode="numeric"
-        class="anim-settings-val anim-settings-num"
+        :class="SETTINGS_NUM_CLASS"
         min="0"
         max="100"
         :value="snap.onionOpacity ?? 70"
@@ -181,7 +209,7 @@ function setOnionPreview(on: boolean): void {
         @change="setOnionLook(Math.min(100, Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)), snap.onionBlend ?? false)"
       />
     </label>
-    <label class="anim-settings-row">
+    <label :class="SETTINGS_ROW_CLASS">
       <span>混合主帧</span>
       <UiSwitch
         :model-value="snap.onionBlend ?? false"
@@ -189,7 +217,7 @@ function setOnionPreview(on: boolean): void {
         @update:model-value="(on) => setOnionLook(snap?.onionOpacity ?? 70, on)"
       />
     </label>
-    <label class="anim-settings-row">
+    <label :class="SETTINGS_ROW_CLASS">
       <span>洋葱皮</span>
       <UiSwitch
         :model-value="snap.onionOn"
@@ -197,11 +225,11 @@ function setOnionPreview(on: boolean): void {
         @update:model-value="setOnionPreview"
       />
     </label>
-    <label class="anim-settings-row">
+    <label :class="SETTINGS_ROW_CLASS">
       <span>前一帧颜色</span>
       <input type="color" :value="tintCss(snap.onionPrev, '#dc4040')" @input="setOnionColor('prev', ($event.target as HTMLInputElement).value)" />
     </label>
-    <label class="anim-settings-row">
+    <label :class="SETTINGS_ROW_CLASS">
       <span>后一帧颜色</span>
       <input type="color" :value="tintCss(snap.onionNext, '#40b460')" @input="setOnionColor('next', ($event.target as HTMLInputElement).value)" />
     </label>

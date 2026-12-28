@@ -166,10 +166,10 @@ onMounted(() => {
   <p class="settings-section-text">
     导入一张作品或图片作为图库背景。背景按比例完整放入页面，可以留白，也可以缩放和移动。亮度 100 是原图，0 与没有背景图时相同。
   </p>
-  <div class="gallery-bg-actions">
-    <button type="button" class="ui-btn is-primary" @click="onImportClick">导入</button>
-    <button v-if="hasImage" type="button" class="ui-btn" @click="onClear">清除</button>
-    <button v-if="hasImage" type="button" class="ui-btn" @click="onAdjustClick">移动背景</button>
+  <div class="mb-3 flex gap-2">
+    <button type="button" class="ui-btn is-primary !rounded-lg" @click="onImportClick">导入</button>
+    <button v-if="hasImage" type="button" class="ui-btn !rounded-lg" @click="onClear">清除</button>
+    <button v-if="hasImage" type="button" class="ui-btn !rounded-lg" @click="onAdjustClick">移动背景</button>
   </div>
   <label class="settings-field gallery-bg-brightness">
     <span class="settings-field-label">背景亮度</span>

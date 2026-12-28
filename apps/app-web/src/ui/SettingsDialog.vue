@@ -19,6 +19,7 @@ import ShortcutSettings from "./ShortcutSettings.vue";
 import TouchGestureSettings from "./TouchGestureSettings.vue";
 import StorageSettings from "./StorageSettings.vue";
 import { iconHtml } from "../icons";
+import { EXPAND_MODAL_PANEL_CLASS, EXPAND_SCRIM_TRANSITION } from "./expand-motion-tw";
 import ThemeToggle from "./ThemeToggle.vue";
 import UiSwitch from "./UiSwitch.vue";
 import AccentSettings from "./AccentSettings.vue";
@@ -163,9 +164,17 @@ onBeforeUnmount(() => {
     <span class="ws-btn-icon" v-html="iconHtml('settings_applications')"></span><span>设置</span>
   </button>
   <Teleport to="body">
-    <Transition name="ui-expand-scrim">
+    <Transition v-bind="EXPAND_SCRIM_TRANSITION">
     <div v-if="open" class="settings-backdrop" @click="hide">
-      <div ref="dialogEl" class="settings-dialog ui-expand-modal-panel" role="dialog" aria-modal="true" aria-label="设置" @click.stop>
+      <div
+        ref="dialogEl"
+        class="settings-dialog"
+        :class="EXPAND_MODAL_PANEL_CLASS"
+        role="dialog"
+        aria-modal="true"
+        aria-label="设置"
+        @click.stop
+      >
         <header class="settings-head">
           <span class="settings-title">设置</span>
           <button type="button" class="ui-btn is-icon" aria-label="关闭设置" @click="hide">
@@ -193,7 +202,7 @@ onBeforeUnmount(() => {
                 <p class="settings-section-text">
                   选择经典的左侧工具栏，或参考 Procreate 的顶部工具栏（左侧仅保留两条粗细/不透明度大滑条，撤销与重做移至左上角）。
                 </p>
-                <div class="settings-segmented" role="radiogroup" aria-label="工具栏位置">
+                <div class="mb-[var(--ui-space-4)] inline-flex flex-wrap gap-[var(--ui-space-2)]" role="radiogroup" aria-label="工具栏位置">
                   <button
                     type="button"
                     role="radio"

@@ -12,6 +12,7 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { iconHtml } from "../icons";
+import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
 import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "../board/board-ui";
 import { feelSettings, resetFeelSettings } from "../canvas/feel-settings";
@@ -356,7 +357,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <Transition name="ui-expand-popover">
+    <Transition v-bind="EXPAND_POPOVER_TRANSITION">
       <div
         v-if="mountedOnce"
         v-show="isOpen"

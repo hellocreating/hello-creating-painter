@@ -12,7 +12,6 @@
 @import "./vendor/ink-ui/ui-tokens.css";
 @import "./vendor/ink-ui/collab-workspace.css";
 @import "./vendor/ink-ui/drawing-board.css";
-@import "./ui/expand-motion.css";
 
 /* Dock collapse: animate column widths (content still toggles display). */
 #collabWorkspace {
@@ -3106,8 +3105,7 @@ html[data-handset="1"] .so-toolbar {
 }
 
 .so-range,
-.so-precise input[type="range"],
-.anim-range {
+.so-precise input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   height: 22px;
@@ -3123,8 +3121,7 @@ html[data-handset="1"] .so-toolbar {
 }
 
 .so-range::-webkit-slider-runnable-track,
-.so-precise input[type="range"]::-webkit-slider-runnable-track,
-.anim-range::-webkit-slider-runnable-track {
+.so-precise input[type="range"]::-webkit-slider-runnable-track {
   height: 8px;
   border-radius: var(--ui-radius-pill);
   border: 1px solid var(--ui-line);
@@ -3137,8 +3134,7 @@ html[data-handset="1"] .so-toolbar {
 }
 
 .so-range::-webkit-slider-thumb,
-.so-precise input[type="range"]::-webkit-slider-thumb,
-.anim-range::-webkit-slider-thumb {
+.so-precise input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 12px;
@@ -3152,8 +3148,7 @@ html[data-handset="1"] .so-toolbar {
 }
 
 .so-range::-moz-range-track,
-.so-precise input[type="range"]::-moz-range-track,
-.anim-range::-moz-range-track {
+.so-precise input[type="range"]::-moz-range-track {
   height: 8px;
   border-radius: var(--ui-radius-pill);
   border: 1px solid var(--ui-line);
@@ -3166,8 +3161,7 @@ html[data-handset="1"] .so-toolbar {
 }
 
 .so-range::-moz-range-thumb,
-.so-precise input[type="range"]::-moz-range-thumb,
-.anim-range::-moz-range-thumb {
+.so-precise input[type="range"]::-moz-range-thumb {
   width: 12px;
   height: 20px;
   border-radius: var(--ui-radius-pill);
@@ -4147,5 +4141,4 @@ html[data-handset="1"] .canvas-corner.is-bottom-left {
   gap: 8px;
 }
 
-@import "./styles/plugins.css";
 @import "./styles/toolbar.css";

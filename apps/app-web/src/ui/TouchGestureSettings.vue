@@ -77,36 +77,49 @@ function isBound(id: TouchGestureId): boolean {
 
 <template>
   <section class="settings-section gesture-settings">
-    <div class="gesture-head">
+    <div class="gesture-head flex items-start justify-between gap-[var(--ui-space-3)] border-b border-[var(--ui-line)] pb-[var(--ui-space-3)]">
       <div>
         <h3 class="settings-section-title">多指手势</h3>
-        <p class="settings-section-text">
+        <p class="settings-section-text !mb-0">
           自定义画布上的双指 / 三指快捷操作。四指单击固定为隐藏 / 显示界面。
         </p>
       </div>
       <button type="button" class="ui-btn is-sm" @click="resetTouchGestures">恢复默认</button>
     </div>
 
-    <div class="gesture-group-grid">
-      <article v-for="group in GROUPS" :key="group.key" class="gesture-card">
-        <header class="gesture-card-head">
-          <h4 class="gesture-card-title">{{ group.title }}</h4>
-          <p class="gesture-card-sub">{{ group.subtitle }}</p>
+    <div class="gesture-group-grid grid grid-cols-2 gap-0 max-[560px]:grid-cols-1">
+      <article
+        v-for="group in GROUPS"
+        :key="group.key"
+        class="gesture-card flex flex-col gap-0 border-0 rounded-none bg-transparent"
+        :class="
+          group.key === 'two'
+            ? 'pb-[var(--ui-space-2)] pl-0 pr-[var(--ui-space-3)] pt-[var(--ui-space-3)] max-[560px]:px-0 max-[560px]:py-[var(--ui-space-3)]'
+            : 'border-l border-[var(--ui-line)] pb-[var(--ui-space-2)] pl-[var(--ui-space-3)] pr-0 pt-[var(--ui-space-3)] max-[560px]:!border-l-0 max-[560px]:border-t max-[560px]:border-[var(--ui-line)] max-[560px]:px-0 max-[560px]:py-[var(--ui-space-3)]'
+        "
+      >
+        <header class="gesture-card-head flex flex-col gap-0.5 border-b border-[var(--ui-line)] pb-[var(--ui-space-2)]">
+          <h4 class="gesture-card-title m-0 text-[length:var(--ui-font-sm)] font-bold text-[var(--ui-text)]">{{ group.title }}</h4>
+          <p class="gesture-card-sub m-0 text-[length:var(--ui-font-xs)] text-[var(--ui-muted)]">{{ group.subtitle }}</p>
         </header>
 
-        <div class="gesture-tap-list">
+        <div class="gesture-tap-list flex flex-col gap-0 border-b border-[var(--ui-line)]">
           <label
             v-for="row in group.taps"
             :key="row.id"
-            class="gesture-row"
+            class="gesture-row flex items-center justify-between gap-[var(--ui-space-2)] border-0 rounded-none bg-transparent py-2 [&+.gesture-row]:border-t [&+.gesture-row]:border-[var(--ui-line)]"
             :class="{ 'is-bound': isBound(row.id) }"
           >
-            <span class="gesture-row-meta">
-              <span class="gesture-icon" v-html="iconHtml(row.icon)"></span>
-              <span class="gesture-label">{{ row.label }}</span>
+            <span
+              class="gesture-row-meta inline-flex min-w-0 items-center gap-1.5 text-[length:var(--ui-font-xs)] font-semibold text-[var(--ui-muted)]"
+              :class="isBound(row.id) ? '!text-[var(--ui-text)]' : ''"
+            >
+              <span class="gesture-icon inline-flex items-center text-[15px]" v-html="iconHtml(row.icon)"></span>
+              <span class="gesture-label whitespace-nowrap">{{ row.label }}</span>
             </span>
             <select
-              class="gesture-select"
+              class="gesture-select h-7 w-full min-w-0 max-w-[148px] rounded-[var(--ui-radius-card)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-2)] px-1.5 text-[length:var(--ui-font-xs)] text-[var(--ui-muted)] font-[inherit]"
+              :class="isBound(row.id) ? '!border-[var(--ui-accent)] !bg-[var(--ui-accent-weak)] !text-[var(--ui-text)]' : ''"
               :value="touchGestureBindings[row.id]"
               :aria-label="`${group.title}${row.label}`"
               @change="onChange(row.id, $event)"
@@ -118,19 +131,23 @@ function isBound(id: TouchGestureId): boolean {
           </label>
         </div>
 
-        <div class="gesture-swipe-grid">
+        <div class="gesture-swipe-grid grid grid-cols-2 gap-x-[var(--ui-space-3)] gap-y-0 pt-[var(--ui-space-2)]">
           <label
             v-for="row in group.swipes"
             :key="row.id"
-            class="gesture-swipe-cell"
+            class="gesture-swipe-cell flex flex-col items-stretch justify-between gap-1 border-0 rounded-none bg-transparent px-0 py-1.5"
             :class="{ 'is-bound': isBound(row.id) }"
           >
-            <span class="gesture-row-meta">
-              <span class="gesture-icon" v-html="iconHtml(row.icon)"></span>
-              <span class="gesture-label">{{ row.label }}</span>
+            <span
+              class="gesture-row-meta inline-flex min-w-0 items-center gap-1.5 text-[length:var(--ui-font-xs)] font-semibold text-[var(--ui-muted)]"
+              :class="isBound(row.id) ? '!text-[var(--ui-text)]' : ''"
+            >
+              <span class="gesture-icon inline-flex items-center text-[15px]" v-html="iconHtml(row.icon)"></span>
+              <span class="gesture-label whitespace-nowrap">{{ row.label }}</span>
             </span>
             <select
-              class="gesture-select"
+              class="gesture-select h-7 w-full max-w-none min-w-0 rounded-[var(--ui-radius-card)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-2)] px-1.5 text-[length:var(--ui-font-xs)] text-[var(--ui-muted)] font-[inherit]"
+              :class="isBound(row.id) ? '!border-[var(--ui-accent)] !bg-[var(--ui-accent-weak)] !text-[var(--ui-text)]' : ''"
               :value="touchGestureBindings[row.id]"
               :aria-label="`${group.title}${row.label}`"
               @change="onChange(row.id, $event)"

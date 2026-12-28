@@ -20,6 +20,7 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { LAYER_BLEND_MODES, type LayerBlendMode, type LayerTagColor } from "@hcp/brush-api";
 import { iconHtml } from "../icons";
+import { EXPAND_POP_TRANSITION } from "../ui/expand-motion-tw";
 import { shellScale } from "../shell-scale";
 import { startInlineEdit } from "../ui/inline-edit";
 import type { BoardBridge } from "../board/board-ui";
@@ -865,7 +866,7 @@ onBeforeUnmount(() => {
     </div>
 
     <Teleport to="body">
-      <Transition name="ui-expand-pop">
+      <Transition v-bind="EXPAND_POP_TRANSITION">
         <LayerPropertiesPopover
           v-if="detailView"
           ref="detailComp"

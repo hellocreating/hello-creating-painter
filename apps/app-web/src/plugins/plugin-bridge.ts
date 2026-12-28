@@ -732,7 +732,8 @@ function showTaskBar(title: string): void {
   hideTaskBar();
   const bar = document.createElement("div");
   bar.id = "pluginTaskBar";
-  bar.className = "plugin-task-bar";
+  bar.className =
+    "plugin-task-bar fixed bottom-3 right-3 z-[6] flex items-center gap-2 border border-[var(--ui-line)] bg-[var(--ui-panel)] px-2.5 py-2 text-[var(--ui-text)]";
   bar.textContent = title;
   const cancel = document.createElement("button");
   cancel.type = "button";

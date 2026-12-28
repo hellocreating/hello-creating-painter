@@ -40,17 +40,6 @@
   z-index: 1;
 }
 
-.gallery-bg-actions {
-  display: flex;
-  gap: 8px;
-  margin: 0 0 12px;
-}
-
-/* Gallery background import and clear: rounded to match the appearance select. */
-.gallery-bg-actions .ui-btn {
-  border-radius: 8px;
-}
-
 .gallery-bg-brightness input[type="range"] {
   flex: 1;
   min-width: 0;
