@@ -423,12 +423,3 @@ html[data-chrome="float"][data-handset="1"][data-toolbar="top"] #dockLeft #chrom
     top: calc(48px + 8px + 46px + 6px + var(--hcp-safe-top));
   }
 }
-.layer-detail-static-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ui-space-2);
-  padding: 6px 2px;
-  font-size: var(--ui-font-xs);
-  color: var(--ui-text);
-}
