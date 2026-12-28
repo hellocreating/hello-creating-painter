@@ -29,6 +29,19 @@ import {
 import type { ColorPickerHost } from "./color-picker-host";
 import type { ColorPickerMode, PopupPickerShape } from "./color-settings";
 import { iconHtml } from "../icons";
+import {
+  MOBILE_COLOR_SLIDERS_CLASS,
+  MOBILE_KRITA_CHANNEL_CLASS,
+  MOBILE_KRITA_CHANNEL_STACK_CLASS,
+  MOBILE_KRITA_CHANNELS_CLASS,
+  MOBILE_KRITA_FIELD_CLASS,
+  MOBILE_KRITA_HISTORY_CLASS,
+  MOBILE_KRITA_PICKER_CLASS,
+  MOBILE_PICKER_BODY_CLASS,
+  MOBILE_SV_AREA_CLASS,
+  MOBILE_TRIANGLE_WRAP_CLASS,
+  MOBILE_WHEEL_WRAP_CLASS,
+} from "./mobile-palette-tw";
 
 /** Modes the surface can show, including the popup-only HSV triangle. */
 type DisplayMode = ColorPickerMode | "triangle";
@@ -611,10 +624,10 @@ function revert(): void {
 </script>
 
 <template>
-  <div data-mode-body :class="{ 'is-compact': compact }">
+  <div data-mode-body :class="[MOBILE_PICKER_BODY_CLASS, { 'is-compact': compact }]">
     <!-- Artistic: hue bar + SV square + history strip + channel bars. -->
-    <div v-if="isArtistic" class="krita-picker">
-      <div class="krita-picker-field">
+    <div v-if="isArtistic" :class="MOBILE_KRITA_PICKER_CLASS">
+      <div :class="MOBILE_KRITA_FIELD_CLASS">
         <div
           class="color-hue-bar"
           :style="hueBarStyle"
@@ -626,7 +639,7 @@ function revert(): void {
           <span class="color-hue-cursor" :style="hueCursorStyle" aria-hidden="true"></span>
         </div>
         <div
-          class="color-sv-area"
+          :class="MOBILE_SV_AREA_CLASS"
           :style="svAreaStyle"
           @pointerdown="svDrag.down"
           @pointermove="svDrag.move"
@@ -636,7 +649,7 @@ function revert(): void {
           <span class="color-sv-cursor" :style="svCursorStyle" aria-hidden="true"></span>
         </div>
       </div>
-      <div class="krita-picker-history">
+      <div :class="MOBILE_KRITA_HISTORY_CLASS">
         <button
           type="button"
           class="krita-history-clear [&_svg]:!h-3.5 [&_svg]:!w-3.5"
@@ -658,15 +671,15 @@ function revert(): void {
           ></button>
         </div>
       </div>
-      <div class="krita-picker-channels">
+      <div :class="MOBILE_KRITA_CHANNELS_CLASS">
         <button type="button" class="krita-revert [&_svg]:!h-3.5 [&_svg]:!w-3.5" aria-label="还原颜色" @click="revert">
           <span v-html="iconHtml('refresh')"></span>
         </button>
-        <div class="krita-channel-stack">
+        <div :class="MOBILE_KRITA_CHANNEL_STACK_CLASS">
           <input
             v-for="(ch, i) in channelDefs"
             :key="ch.key"
-            class="krita-channel"
+            :class="MOBILE_KRITA_CHANNEL_CLASS"
             type="range"
             min="0"
             :max="ch.max"
@@ -684,7 +697,7 @@ function revert(): void {
     <!-- Plain HSV: stacked SV square over hue bar (popup palette). -->
     <template v-else-if="mode === 'hsv'">
       <div
-        class="color-sv-area"
+        :class="MOBILE_SV_AREA_CLASS"
         :style="svAreaStyle"
         @pointerdown="svDrag.down"
         @pointermove="svDrag.move"
@@ -706,7 +719,7 @@ function revert(): void {
     </template>
 
     <!-- Wheel mode: canvas hue/sat wheel painted at current brightness. -->
-    <div v-else-if="mode === 'wheel'" class="color-wheel-wrap">
+    <div v-else-if="mode === 'wheel'" :class="MOBILE_WHEEL_WRAP_CLASS">
       <div class="color-wheel-stage">
         <canvas
           ref="wheelCanvas"
@@ -723,7 +736,7 @@ function revert(): void {
     </div>
 
     <!-- Popup triangle: hue ring + SV triangle (Krita-style). -->
-    <div v-else-if="mode === 'triangle'" class="color-triangle-wrap">
+    <div v-else-if="mode === 'triangle'" :class="MOBILE_TRIANGLE_WRAP_CLASS">
       <div class="color-triangle-stage">
         <canvas
           ref="triangleCanvas"
@@ -741,7 +754,7 @@ function revert(): void {
     </div>
 
     <!-- Plain RGB / HSL: slider rows with number fields. -->
-    <div v-else class="color-sliders">
+    <div v-else :class="MOBILE_COLOR_SLIDERS_CLASS">
       <div v-for="(ch, i) in channelDefs" :key="ch.key" class="color-slider-row">
         <label>{{ ch.plain }}</label>
         <input

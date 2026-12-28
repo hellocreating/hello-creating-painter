@@ -13,6 +13,7 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, ref, watch } from "vue";
 import type { ColorPickerHost } from "./color-picker-host";
 import ColorPickerSurface from "./ColorPickerSurface.vue";
+import { MOBILE_PICKER_PREVIEW_CLASS, MOBILE_PICKER_ROOT_CLASS } from "./mobile-palette-tw";
 
 const props = withDefaults(
   defineProps<{ bridge: ColorPickerHost; compact?: boolean }>(),
@@ -47,11 +48,10 @@ function applyHex(): void {
 
 <template>
   <div
-    class="color-picker-root"
-    :class="{ 'is-artistic': isArtistic }"
+    :class="[MOBILE_PICKER_ROOT_CLASS, { 'is-artistic': isArtistic }]"
     :data-picker-layout="isArtistic ? 'artistic' : 'plain'"
   >
-    <div class="color-swatch-preview">
+    <div :class="MOBILE_PICKER_PREVIEW_CLASS">
       <div class="color-swatch-box" :style="{ background: color }"></div>
       <input
         v-model="hexText"
