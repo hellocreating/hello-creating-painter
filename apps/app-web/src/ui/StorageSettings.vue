@@ -55,17 +55,17 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="storage-settings">
-    <div class="storage-summary">
+  <section class="flex flex-col gap-2.5">
+    <div class="flex items-center justify-between gap-3 rounded-lg bg-[var(--ui-surface-2,rgba(255,255,255,0.06))] px-3 py-2.5">
       <div>
-        <div class="storage-title">已下载字体存储</div>
-        <div class="storage-meta">
+        <div class="text-[13px] font-semibold">已下载字体存储</div>
+        <div class="text-xs opacity-72">
           共 {{ downloadedFonts.length }} 个 · 占用 {{ formatFontBytes(downloadedBytes) }}
         </div>
       </div>
       <button
         type="button"
-        class="storage-danger-btn"
+        class="cursor-pointer rounded-md border border-[rgba(255,90,90,0.45)] bg-[rgba(255,70,70,0.14)] px-2.5 py-1.5 text-xs text-[#ff8a8a] disabled:cursor-not-allowed disabled:opacity-40"
         :disabled="loading || downloadedFonts.length === 0"
         @click="clearAllDownloaded"
       >
@@ -73,98 +73,39 @@ onMounted(() => {
       </button>
     </div>
 
-    <p v-if="message" class="storage-note">{{ message }}</p>
+    <p v-if="message" class="m-0 text-xs opacity-80">{{ message }}</p>
 
-    <div v-if="downloadedFonts.length > 0" class="storage-list">
-      <div v-for="font in downloadedFonts" :key="font.id" class="storage-row">
+    <div v-if="downloadedFonts.length > 0" class="flex flex-col gap-1.5">
+      <div
+        v-for="font in downloadedFonts"
+        :key="font.id"
+        class="flex items-center justify-between rounded-md bg-[var(--ui-surface-2,rgba(255,255,255,0.04))] px-2.5 py-1.5 text-xs"
+      >
         <div>
-          <span class="storage-font-name">{{ font.label }}</span>
-          <span class="storage-font-size">{{ formatFontBytes(font.sizeBytes) }}</span>
+          <span class="mr-2">{{ font.label }}</span>
+          <span class="opacity-65">{{ formatFontBytes(font.sizeBytes) }}</span>
         </div>
-        <button type="button" class="storage-row-del" @click="removeOne(font)">删除</button>
+        <button type="button" class="cursor-pointer border-0 bg-transparent text-xs text-[#ff8a8a]" @click="removeOne(font)">
+          删除
+        </button>
       </div>
     </div>
 
-    <div v-if="importedFonts.length > 0" class="storage-imported">
-      <div class="storage-meta">用户导入字体（{{ importedFonts.length }} 个，批量清理时保留）</div>
-      <div v-for="font in importedFonts" :key="font.id" class="storage-row">
+    <div v-if="importedFonts.length > 0" class="flex flex-col gap-1.5">
+      <div class="text-xs opacity-72">用户导入字体（{{ importedFonts.length }} 个，批量清理时保留）</div>
+      <div
+        v-for="font in importedFonts"
+        :key="font.id"
+        class="flex items-center justify-between rounded-md bg-[var(--ui-surface-2,rgba(255,255,255,0.04))] px-2.5 py-1.5 text-xs"
+      >
         <div>
-          <span class="storage-font-name">{{ font.label }}</span>
-          <span class="storage-font-size">{{ formatFontBytes(font.sizeBytes) }}</span>
+          <span class="mr-2">{{ font.label }}</span>
+          <span class="opacity-65">{{ formatFontBytes(font.sizeBytes) }}</span>
         </div>
-        <button type="button" class="storage-row-del" @click="removeOne(font)">删除</button>
+        <button type="button" class="cursor-pointer border-0 bg-transparent text-xs text-[#ff8a8a]" @click="removeOne(font)">
+          删除
+        </button>
       </div>
     </div>
   </section>
 </template>
-
-<style scoped>
-.storage-settings {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.storage-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--ui-surface-2, rgba(255, 255, 255, 0.06));
-}
-.storage-title {
-  font-size: 13px;
-  font-weight: 600;
-}
-.storage-meta {
-  font-size: 12px;
-  opacity: 0.72;
-}
-.storage-danger-btn {
-  padding: 6px 10px;
-  border: 1px solid rgba(255, 90, 90, 0.45);
-  border-radius: 6px;
-  background: rgba(255, 70, 70, 0.14);
-  color: #ff8a8a;
-  font-size: 12px;
-  cursor: pointer;
-}
-.storage-danger-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.storage-list,
-.storage-imported {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.storage-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px;
-  border-radius: 6px;
-  background: var(--ui-surface-2, rgba(255, 255, 255, 0.04));
-  font-size: 12px;
-}
-.storage-font-name {
-  margin-right: 8px;
-}
-.storage-font-size {
-  opacity: 0.65;
-}
-.storage-row-del {
-  background: transparent;
-  border: 0;
-  color: #ff8a8a;
-  font-size: 12px;
-  cursor: pointer;
-}
-.storage-note {
-  margin: 0;
-  font-size: 12px;
-  opacity: 0.8;
-}
-</style>

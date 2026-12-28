@@ -211,9 +211,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="bootError" class="boot-error">
+  <div v-if="bootError" class="m-6 text-[var(--ui-text)]">
     <p>{{ bootError }}</p>
-    <button type="button" class="boot-retry" @click="reloadApp">重新加载</button>
+    <button
+      type="button"
+      class="mt-3 block cursor-pointer rounded-md border-0 bg-[var(--ui-accent)] px-3 py-1.5 text-[var(--ui-on-accent)]"
+      @click="reloadApp"
+    >
+      重新加载
+    </button>
   </div>
   <template v-else-if="ready && library">
     <GalleryView ref="galleryView" v-show="mode === 'gallery'" :library="library" @open-board="openBoard" />
@@ -226,20 +232,3 @@ onBeforeUnmount(() => {
     />
   </template>
 </template>
-
-<style scoped>
-.boot-error {
-  margin: 24px;
-  color: var(--ui-text);
-}
-.boot-retry {
-  display: block;
-  margin-top: 12px;
-  padding: 6px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-  cursor: pointer;
-}
-</style>

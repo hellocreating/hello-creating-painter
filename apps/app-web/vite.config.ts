@@ -5,6 +5,7 @@
 
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
+import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "node:path";
 import { execSync } from "node:child_process";
@@ -34,6 +35,7 @@ export default defineConfig({
     __HCP_BUILD_COMMIT__: JSON.stringify(BUILD_COMMIT),
   },
   plugins: [
+    tailwindcss(),
     vue(),
     VitePWA({
       registerType: "autoUpdate",
