@@ -367,17 +367,17 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div class="feel-section">
-      <div class="feel-section-head">
+    <div class="mt-1 flex flex-col gap-2.5 border-t border-[var(--ui-line)] pt-3">
+      <div class="flex items-baseline justify-between gap-2">
         <span class="pressure-label">笔触手感</span>
-        <span class="feel-section-hint">全笔刷生效 · 与压感独立</span>
+        <span class="text-[11px] text-[var(--ui-muted)]">全笔刷生效 · 与压感独立</span>
       </div>
 
-      <div class="feel-sliders">
-        <div class="feel-slider">
-          <div class="feel-slider-head">
+      <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-3.5 gap-y-2.5">
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center justify-between text-xs text-[var(--ui-text)]">
             <label for="feel-pos-smoothing">位置防抖</label>
-            <span class="feel-slider-val">{{ feel.posSmoothing }}%</span>
+            <span class="tabular-nums text-[var(--ui-muted)]">{{ feel.posSmoothing }}%</span>
           </div>
           <input
             id="feel-pos-smoothing"
@@ -390,13 +390,13 @@ onBeforeUnmount(() => {
             aria-label="位置防抖"
             @input="onFeelRange('posSmoothing', $event)"
           />
-          <span class="feel-slider-note">0% 原始跟随；提高可滤除抖动并保留急转角</span>
+          <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">0% 原始跟随；提高可滤除抖动并保留急转角</span>
         </div>
 
-        <div class="feel-slider">
-          <div class="feel-slider-head">
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center justify-between text-xs text-[var(--ui-text)]">
             <label for="feel-pressure-smoothing">压感平滑</label>
-            <span class="feel-slider-val">{{ feel.pressureSmoothing }}%</span>
+            <span class="tabular-nums text-[var(--ui-muted)]">{{ feel.pressureSmoothing }}%</span>
           </div>
           <input
             id="feel-pressure-smoothing"
@@ -409,13 +409,13 @@ onBeforeUnmount(() => {
             aria-label="压感平滑"
             @input="onFeelRange('pressureSmoothing', $event)"
           />
-          <span class="feel-slider-note">仅平滑力度波动，不拖慢轨迹、不削弱抬笔收尖</span>
+          <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">仅平滑力度波动，不拖慢轨迹、不削弱抬笔收尖</span>
         </div>
 
-        <div class="feel-slider">
-          <div class="feel-slider-head">
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center justify-between text-xs text-[var(--ui-text)]">
             <label for="feel-start-taper">起笔尖灭</label>
-            <span class="feel-slider-val">{{ feel.startTaper }}%</span>
+            <span class="tabular-nums text-[var(--ui-muted)]">{{ feel.startTaper }}%</span>
           </div>
           <input
             id="feel-start-taper"
@@ -428,13 +428,13 @@ onBeforeUnmount(() => {
             aria-label="起笔尖灭"
             @input="onFeelRange('startTaper', $event)"
           />
-          <span class="feel-slider-note">起笔渐入出锋（原地轻点仍保持完整落点）</span>
+          <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">起笔渐入出锋（原地轻点仍保持完整落点）</span>
         </div>
 
-        <div class="feel-slider">
-          <div class="feel-slider-head">
+        <div class="flex flex-col gap-1">
+          <div class="flex items-center justify-between text-xs text-[var(--ui-text)]">
             <label for="feel-end-taper">收笔笔锋</label>
-            <span class="feel-slider-val">{{ feel.endTaper }}%</span>
+            <span class="tabular-nums text-[var(--ui-muted)]">{{ feel.endTaper }}%</span>
           </div>
           <input
             id="feel-end-taper"
@@ -447,14 +447,14 @@ onBeforeUnmount(() => {
             aria-label="收笔笔锋"
             @input="onFeelRange('endTaper', $event)"
           />
-          <span class="feel-slider-note">快速甩笔抬笔时自然收尖；停稳抬笔不生尾巴</span>
+          <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">快速甩笔抬笔时自然收尖；停稳抬笔不生尾巴</span>
         </div>
       </div>
 
-      <div class="pressure-row feel-toggle-row">
-        <div class="feel-toggle-copy">
+      <div class="pressure-row justify-between pt-0.5">
+        <div class="flex flex-col gap-0.5">
           <span class="pressure-label">画布长按取色</span>
-          <span class="feel-slider-note">关闭后落笔零死区、点画即时出墨</span>
+          <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">关闭后落笔零死区、点画即时出墨</span>
         </div>
         <UiSwitch
           :model-value="feel.longPressEyedropper"
@@ -463,10 +463,10 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <div v-if="feel.longPressEyedropper" class="pressure-row feel-toggle-row">
-        <div class="feel-toggle-copy">
+      <div v-if="feel.longPressEyedropper" class="pressure-row justify-between pt-0.5">
+        <div class="flex flex-col gap-0.5">
           <span class="pressure-label">允许使用压感笔来长按取色</span>
-          <span class="feel-slider-note">关闭时压感笔落笔零死区；手指（压感保持中心值）仍可长按取色</span>
+          <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">关闭时压感笔落笔零死区；手指（压感保持中心值）仍可长按取色</span>
         </div>
         <UiSwitch
           :model-value="feel.penLongPressEyedropper"
@@ -475,10 +475,10 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <div class="pressure-row feel-toggle-row">
-        <div class="feel-toggle-copy">
+      <div class="pressure-row justify-between pt-0.5">
+        <div class="flex flex-col gap-0.5">
           <span class="pressure-label">停笔成型</span>
-          <span class="feel-slider-note">画完停住不抬笔，把这一笔修成直线、圆、椭圆或矩形</span>
+          <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">画完停住不抬笔，把这一笔修成直线、圆、椭圆或矩形</span>
         </div>
         <UiSwitch
           :model-value="feel.quickShape"
@@ -487,10 +487,10 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <div class="feel-slider">
-        <div class="feel-slider-head">
+      <div class="flex flex-col gap-1">
+        <div class="flex items-center justify-between text-xs text-[var(--ui-text)]">
           <label for="feel-quick-hold">停笔毫秒</label>
-          <span class="feel-slider-val">{{ feel.quickShapeHoldMs }} ms</span>
+          <span class="tabular-nums text-[var(--ui-muted)]">{{ feel.quickShapeHoldMs }} ms</span>
         </div>
         <input
           id="feel-quick-hold"
@@ -503,13 +503,13 @@ onBeforeUnmount(() => {
           aria-label="停笔毫秒"
           @input="onQuickHoldRange"
         />
-        <span class="feel-slider-note">画出一段之后停住这么久才成型，默认约 650ms；原地按住仍走长按取色</span>
+        <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">画出一段之后停住这么久才成型，默认约 650ms；原地按住仍走长按取色</span>
       </div>
 
-      <div class="pressure-row feel-toggle-row">
-        <div class="feel-toggle-copy">
+      <div class="pressure-row justify-between pt-0.5">
+        <div class="flex flex-col gap-0.5">
           <span class="pressure-label">角度吸附</span>
-          <span class="feel-slider-note">接近水平、竖直或 45° 时轻轻贴齐；关掉后保持识别到的角度</span>
+          <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">接近水平、竖直或 45° 时轻轻贴齐；关掉后保持识别到的角度</span>
         </div>
         <UiSwitch
           :model-value="feel.angleSnap"
@@ -525,68 +525,3 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
-
-<style scoped>
-.feel-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 12px;
-  margin-top: 4px;
-  border-top: 1px solid var(--ui-line);
-}
-
-.feel-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.feel-section-hint {
-  font-size: 11px;
-  color: var(--ui-muted);
-}
-
-.feel-sliders {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 10px 14px;
-}
-
-.feel-slider {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.feel-slider-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--ui-text);
-}
-
-.feel-slider-val {
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-muted);
-}
-
-.feel-slider-note {
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--ui-muted);
-}
-
-.feel-toggle-row {
-  justify-content: space-between;
-  padding-top: 2px;
-}
-
-.feel-toggle-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-</style>
