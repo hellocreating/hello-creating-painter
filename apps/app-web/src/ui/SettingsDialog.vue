@@ -43,7 +43,7 @@ const buildCommit = typeof __HCP_BUILD_COMMIT__ === "string" ? __HCP_BUILD_COMMI
 type SettingsCategory = { id: string; label: string; icon: string };
 
 /** Board-only entries need the bridge; the gallery gets app-wide settings only. */
-const props = defineProps<{ bridge?: BoardBridge; library?: GalleryLibrary; menuItem?: boolean }>();
+const props = defineProps<{ bridge?: BoardBridge; library?: GalleryLibrary; menuItem?: boolean; rounded?: boolean }>();
 
 /** True in dock chrome (desktop); false in float chrome (phone/tablet/touch-only). */
 const isDesktop = computed(
@@ -156,7 +156,7 @@ onBeforeUnmount(() => {
     type="button"
     id="settingsBtn"
     class="ws-btn"
-    :class="{ 'studio-more-item': menuItem }"
+    :class="{ 'studio-more-item': menuItem, '!rounded-lg': rounded }"
     data-tooltip="压感等应用设置"
     aria-label="设置"
     @click="show"
