@@ -56,7 +56,7 @@ const GALLERY_THUMB_PAPER_CLASS =
 const GALLERY_FOLDER_CHIP_CLASS =
   "gallery-folder-chip inline-flex cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--ui-line)] bg-[color-mix(in_srgb,var(--ui-panel-2)_5%,transparent)] px-3 py-2 text-[length:var(--ui-font-sm)] text-inherit backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [-webkit-touch-callout:none] [-webkit-user-select:none]";
 const GALLERY_BAR_CLASS =
-  "gallery-bg-pick-bar fixed left-1/2 bottom-[calc(16px+env(safe-area-inset-bottom))] z-[var(--ui-z-float)] flex -translate-x-1/2 items-center gap-2 border border-[var(--ui-line)] bg-[var(--ui-panel)] px-3 py-2 text-[length:var(--ui-font-sm)] [html[data-chrome=float]_&]:!bottom-[calc(80px+env(safe-area-inset-bottom))]";
+  "gallery-bg-pick-bar fixed left-1/2 bottom-[calc(16px+env(safe-area-inset-bottom))] z-[var(--ui-z-float)] flex max-w-[calc(100vw-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 border border-[var(--ui-line)] bg-[var(--ui-panel)] px-3 py-2 text-[length:var(--ui-font-sm)] [html[data-chrome=float]_&]:!bottom-[calc(80px+env(safe-area-inset-bottom))]";
 const GALLERY_TOP_ACTIVE_BTN_CLASS =
   "!border-[var(--ui-accent)] !bg-[var(--ui-accent)] !text-[var(--ui-on-accent)] hover:!border-[var(--ui-accent)] hover:!bg-[var(--ui-accent)] hover:!text-[var(--ui-on-accent)] hover:!shadow-none focus-visible:!border-[var(--ui-accent)] focus-visible:!bg-[var(--ui-accent)] focus-visible:!text-[var(--ui-on-accent)] focus-visible:!shadow-none active:!border-[var(--ui-accent)] active:!bg-[var(--ui-accent)] active:!text-[var(--ui-on-accent)] active:!shadow-none";
 const GALLERY_NEW_PRIMARY_CLASS =
@@ -898,7 +898,7 @@ defineExpose({ refresh });
     </div>
 
     <div v-if="backgroundPickActive" :class="GALLERY_BAR_CLASS">
-      <span>点一张作品作为图库背景</span>
+      <span class="whitespace-nowrap">点一张作品作为图库背景</span>
       <button type="button" class="ws-btn" @click="endBackgroundPick">取消</button>
     </div>
 
@@ -912,9 +912,9 @@ defineExpose({ refresh });
       @wheel.prevent="onAdjustWheel"
     ></div>
     <div v-if="backgroundAdjustActive" :class="[GALLERY_BAR_CLASS, '!z-[calc(var(--ui-z-float)+1)]']">
-      <span>拖动移动背景，滚轮缩放</span>
+      <span class="whitespace-nowrap">拖动移动背景，滚轮缩放</span>
       <label class="gallery-bg-adjust-scale flex items-center gap-1.5">
-        <span>缩放</span>
+        <span class="whitespace-nowrap">缩放</span>
         <input
           type="range"
           min="25"
