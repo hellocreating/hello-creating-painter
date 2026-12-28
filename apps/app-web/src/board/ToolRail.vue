@@ -13,6 +13,7 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { toolIconHtml } from "../icons";
+import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
 import {
   entryOfGroup,
   findGroup,
@@ -220,7 +221,7 @@ onBeforeUnmount(() => {
     </template>
 
     <Teleport to="body">
-      <Transition name="ui-expand-popover">
+      <Transition v-bind="EXPAND_POPOVER_TRANSITION">
         <div
           v-if="flyoutGroup"
           ref="flyoutEl"

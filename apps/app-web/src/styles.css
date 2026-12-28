@@ -12,7 +12,6 @@
 @import "./vendor/ink-ui/ui-tokens.css";
 @import "./vendor/ink-ui/collab-workspace.css";
 @import "./vendor/ink-ui/drawing-board.css";
-@import "./ui/expand-motion.css";
 
 /* Dock collapse: animate column widths (content still toggles display). */
 #collabWorkspace {

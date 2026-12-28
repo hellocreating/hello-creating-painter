@@ -16,6 +16,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { watchChrome } from "../platform";
 import { iconHtml } from "../icons";
 import type { BoardBridge } from "../board/board-ui";
+import { EXPAND_SHEET_CLASS } from "../ui/expand-motion-tw";
 import LayerStrip from "./LayerStrip.vue";
 
 const props = defineProps<{ bridge: BoardBridge }>();
@@ -178,7 +179,8 @@ onBeforeUnmount(() => {
     <div
       id="mobileLayersSheet"
       ref="sheetEl"
-      class="mobile-layers-sheet ui-expand is-sheet"
+      class="mobile-layers-sheet"
+      :class="EXPAND_SHEET_CLASS"
       role="dialog"
       aria-label="图层"
       :aria-hidden="!open"

@@ -47,6 +47,7 @@ import {
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
 import { notify } from "../ui/feedback";
+import { EXPAND_FOLD_CLASS, EXPAND_SHEET_CLASS } from "../ui/expand-motion-tw";
 import { shellScale } from "../shell-scale";
 import { findEntry } from "../tools/tool-set";
 import type { BoardBridge } from "./board-ui";
@@ -466,7 +467,14 @@ defineExpose({ rootEl });
               >
                 <span v-html="iconHtml('menu')"></span>
               </button>
-              <div id="studioMoreFold" class="studio-more-menu ui-expand is-sheet" data-expand="closed" aria-hidden="true" inert>
+              <div
+                id="studioMoreFold"
+                class="studio-more-menu"
+                :class="EXPAND_SHEET_CLASS"
+                data-expand="closed"
+                aria-hidden="true"
+                inert
+              >
                 <button type="button" id="saveBtn" class="ws-btn studio-more-item" data-tooltip="保存" aria-label="保存">
                   <span v-html="iconHtml('save')"></span><span>保存</span>
                 </button>
@@ -538,10 +546,11 @@ defineExpose({ rootEl });
           <div class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }">
             <span class="tolerance-bar-label">容差</span>
             <div
-              class="tolerance-fold-slot ui-expand is-fold"
+              class="tolerance-fold-slot"
+              :class="EXPAND_FOLD_CLASS"
               :data-expand="toleranceCollapsed ? 'closed' : 'open'"
             >
-              <div class="ui-expand-fold-inner">
+              <div class="ui-expand-fold-inner min-h-0 overflow-hidden">
                 <div
                   class="tolerance-slider"
                   role="slider"

@@ -16,6 +16,7 @@ SPDX-License-Identifier: MPL-2.0
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
+import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
 import { setScaledDragImage, shellScale } from "../shell-scale";
 import { entryOfGroup, findGroup, railIconEntryOfGroup, resolveGroupEntryId } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
@@ -788,7 +789,7 @@ function cleanupTouchDrag(): void {
 
   <!-- Shelf popover: shelved rows with labels, teleported beside the button. -->
   <Teleport to="body">
-    <Transition name="ui-expand-popover">
+    <Transition v-bind="EXPAND_POPOVER_TRANSITION">
     <div
       v-if="shelfOpen && showShelfBtn"
       ref="popoverEl"
