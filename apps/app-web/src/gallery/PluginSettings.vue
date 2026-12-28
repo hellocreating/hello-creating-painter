@@ -304,7 +304,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
       accept=".hcp-plugin,.zip,application/zip"
       @change="onFile"
     />
-    <div v-if="confirm || confirmError" class="plugin-confirm">
+    <div v-if="confirm || confirmError">
       <h3 class="settings-section-title">{{ confirm ? (replacing ? "更新" : "安装插件") : "无法安装" }}</h3>
       <p v-if="confirmError" class="settings-section-text">{{ confirmError }}</p>
       <template v-if="confirm">
@@ -317,31 +317,37 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
           将增加：
           {{ contributeSummary(confirm.manifest.contributes) }}
         </p>
-        <ul class="plugin-permissions">
+        <ul class="my-2 mb-3 pl-[18px]">
           <li v-for="label in confirm.permissionLabels" :key="label">{{ label }}</li>
           <li>可以使用自己的插件数据</li>
         </ul>
         <div class="plugin-actions">
-          <button type="button" class="ui-btn is-primary" @click="install(true)">{{ replacing ? "更新并启用" : "安装并启用" }}</button>
-          <button type="button" class="ui-btn" @click="install(false)">{{ replacing ? "更新" : "安装" }}</button>
-          <button type="button" class="ui-btn" @click="cancelConfirm">取消</button>
+          <button type="button" class="ui-btn is-primary !rounded-lg" @click="install(true)">{{ replacing ? "更新并启用" : "安装并启用" }}</button>
+          <button type="button" class="ui-btn !rounded-lg" @click="install(false)">{{ replacing ? "更新" : "安装" }}</button>
+          <button type="button" class="ui-btn !rounded-lg" @click="cancelConfirm">取消</button>
         </div>
       </template>
-      <button v-else type="button" class="ui-btn" @click="cancelConfirm">取消</button>
+      <button v-else type="button" class="ui-btn !rounded-lg" @click="cancelConfirm">取消</button>
     </div>
     <template v-else>
-      <div class="plugin-toolbar">
-        <input v-model="query" class="plugin-search" type="search" placeholder="搜索名称或作者" aria-label="搜索插件" />
-        <button type="button" class="ui-btn is-primary" @click="pickFile">安装插件</button>
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <input
+          v-model="query"
+          class="h-8 min-w-0 flex-1 rounded-[var(--ui-radius-card)] border border-[var(--ui-line)] bg-[var(--ui-panel)] px-2 text-inherit"
+          type="search"
+          placeholder="搜索名称或作者"
+          aria-label="搜索插件"
+        />
+        <button type="button" class="ui-btn is-primary !rounded-[var(--ui-radius-card)]" @click="pickFile">安装插件</button>
       </div>
       <p v-if="plugins.length === 0" class="settings-section-text">还没有插件</p>
-      <ul v-else class="plugin-list">
-        <li v-for="plugin in visible" :key="plugin.id" class="plugin-row">
+      <ul v-else class="m-0 list-none p-0">
+        <li v-for="plugin in visible" :key="plugin.id" class="flex items-center justify-between border-b border-[var(--ui-line)] py-2">
           <div>
             <strong>{{ plugin.name }}</strong>
-            <span class="plugin-meta">{{ plugin.version }} · {{ plugin.author || "未验证" }}</span>
-            <span class="plugin-meta">{{ plugin.error ? "出错" : plugin.enabled ? "已启用" : "已关闭" }}</span>
-            <span v-if="plugin.error" class="plugin-meta">{{ plugin.error }}</span>
+            <span class="block text-xs text-[var(--ui-muted)]">{{ plugin.version }} · {{ plugin.author || "未验证" }}</span>
+            <span class="block text-xs text-[var(--ui-muted)]">{{ plugin.error ? "出错" : plugin.enabled ? "已启用" : "已关闭" }}</span>
+            <span v-if="plugin.error" class="block text-xs text-[var(--ui-muted)]">{{ plugin.error }}</span>
           </div>
           <div class="plugin-actions">
             <el-switch
