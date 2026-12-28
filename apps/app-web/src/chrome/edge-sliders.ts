@@ -11,6 +11,11 @@
  * Both skins write the same brush size and opacity the host already owns.
  */
 
+import {
+  BRUSH_PREVIEW_CARD_CLASS,
+  BRUSH_PREVIEW_DOT_CLASS,
+  BRUSH_PREVIEW_LABEL_CLASS,
+} from "../tools/brush-chrome-tw";
 import { shellScale } from "../shell-scale";
 import { mountUiSwitch } from "../ui/ui-switch";
 import {
@@ -119,9 +124,9 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
   function showCard(kind: SoSlot, anchor: HTMLElement): void {
     if (!card) {
       card = document.createElement("div");
-      card.className = "brush-preview-card";
+      card.className = BRUSH_PREVIEW_CARD_CLASS;
       card.innerHTML =
-        `<span class="brush-preview-label" data-preview-label></span><span class="brush-preview-dot" data-preview-dot></span>`;
+        `<span class="${BRUSH_PREVIEW_LABEL_CLASS}" data-preview-label></span><span class="${BRUSH_PREVIEW_DOT_CLASS}" data-preview-dot></span>`;
       document.body.appendChild(card);
     }
     const rect = anchor.getBoundingClientRect();

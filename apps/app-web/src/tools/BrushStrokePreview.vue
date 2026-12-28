@@ -17,6 +17,7 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { core_willow_preview } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
 import type { ToolEntry } from "./tool-set";
+import { BRUSH_LIBRARY_STROKE_CLASS } from "./brush-chrome-tw";
 
 const props = defineProps<{ entry: ToolEntry }>();
 
@@ -269,8 +270,7 @@ const leafPreview = computed(() => {
 
 <template>
   <img
-    class="brush-library-stroke"
-    :class="{ 'is-leaf': leafPreview }"
+    :class="[BRUSH_LIBRARY_STROKE_CLASS, { 'is-leaf': leafPreview }]"
     :src="previewSrc"
     alt=""
     aria-hidden="true"
