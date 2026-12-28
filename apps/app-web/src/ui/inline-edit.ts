@@ -14,6 +14,8 @@
  * called when the trimmed value actually changed and isn't empty.
  */
 
+import { INLINE_EDIT_HOST_CLASS, INLINE_INPUT_CLASS } from "./ui-chrome-tw";
+
 export interface InlineEditOptions {
   /** Current text; the input starts with this value and selects it. */
   value: string;
@@ -33,7 +35,7 @@ export function startInlineEdit(host: HTMLElement, options: InlineEditOptions): 
   const originalText = host.textContent ?? "";
   const input = document.createElement("input");
   input.type = "text";
-  input.className = options.className ? `ui-inline-input ${options.className}` : "ui-inline-input";
+  input.className = options.className ? `${INLINE_INPUT_CLASS} ${options.className}` : INLINE_INPUT_CLASS;
   input.value = options.value;
   // Keep the row from collapsing or the canvas from starting a stroke under it.
   input.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -46,7 +48,7 @@ export function startInlineEdit(host: HTMLElement, options: InlineEditOptions): 
     settled = true;
     const next = input.value.trim();
     input.remove();
-    host.classList.remove("is-editing");
+    host.classList.remove("is-editing", INLINE_EDIT_HOST_CLASS);
 
     if (commit && next && next !== options.value) {
       options.onCommit(next);
@@ -70,7 +72,7 @@ export function startInlineEdit(host: HTMLElement, options: InlineEditOptions): 
   input.addEventListener("blur", () => finish(true));
 
   host.textContent = "";
-  host.classList.add("is-editing");
+  host.classList.add("is-editing", INLINE_EDIT_HOST_CLASS);
   host.append(input);
   input.focus();
   input.select();
