@@ -13,6 +13,13 @@ SPDX-License-Identifier: MPL-2.0
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { iconHtml } from "../icons";
+import {
+  CANVAS_CORNER_CLASS,
+  CANVAS_CORNER_ICON_CLASS,
+  CORNER_PICKER_BACKDROP_CLASS,
+  CORNER_PICKER_CLASS,
+  CORNER_PICKER_TITLE_CLASS,
+} from "./layout-edit-tw";
 import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "./board-ui";
 import { pluginCommandAvailable, pluginCommandId, pluginCommands } from "../plugins/plugin-state";
@@ -224,8 +231,8 @@ onBeforeUnmount(() => {
     v-show="visible(corner.id)"
     :key="corner.id"
     type="button"
-    class="canvas-corner"
     :class="[
+      CANVAS_CORNER_CLASS,
       `is-${corner.id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
       {
         'is-empty': slots[corner.id] == null,
@@ -240,23 +247,22 @@ onBeforeUnmount(() => {
     @click="onClick(corner.id, $event)"
   >
     <span
-      class="canvas-corner-icon"
+      :class="CANVAS_CORNER_ICON_CLASS"
       v-html="iconHtml(slots[corner.id] ? actionOf(slots[corner.id]!).icon : 'add')"
     ></span>
   </button>
   <Teleport to="body">
-    <div v-if="pickerSlot" class="corner-picker-backdrop" @click="closePicker">
+    <div v-if="pickerSlot" :class="CORNER_PICKER_BACKDROP_CLASS" @click="closePicker">
       <div
         ref="pickerEl"
-        class="corner-picker"
-        :class="{ 'is-placed': pickerPlaced }"
+        :class="[CORNER_PICKER_CLASS, { 'is-placed': pickerPlaced }]"
         :style="pickerStyle"
         role="dialog"
         aria-modal="true"
         aria-label="选择功能"
         @click.stop
       >
-        <p class="corner-picker-title">{{ CORNERS.find((corner) => corner.id === pickerSlot)?.label }}</p>
+        <p :class="CORNER_PICKER_TITLE_CLASS">{{ CORNERS.find((corner) => corner.id === pickerSlot)?.label }}</p>
         <button
           v-for="action in ACTIONS"
           :key="action.id"
