@@ -56,3 +56,7 @@ export const LAYER_STRIP_MASK_CLASS =
 export const LAYER_STRIP_MASK_ICON_CLASS = "layer-strip-mask-icon text-[length:var(--ui-font-sm)]";
 export const LAYER_STRIP_OPACITY_CLASS =
   "layer-strip-opacity text-[length:var(--ui-font-xs)] opacity-70";
+
+export const LAYER_CLIP_ICON_CLASS = "layer-clip-icon [&_svg]:!h-3.5 [&_svg]:!w-3.5";
+export const LAYER_ALPHA_LOCK_ICON_CLASS = "layer-alpha-lock-icon [&_svg]:!h-4 [&_svg]:!w-4";
+export const LAYER_SETTINGS_ICON_CLASS = "layer-settings-icon [&_svg]:!h-4 [&_svg]:!w-4";

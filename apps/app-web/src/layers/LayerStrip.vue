@@ -28,6 +28,8 @@ import LayerPropertiesPopover from "./LayerPropertiesPopover.vue";
 import { LAYER_TAG_COLORS, type LayerView } from "./layer-types";
 import {
   LAYER_ALPHA_LOCK_BTN_CLASS,
+  LAYER_ALPHA_LOCK_ICON_CLASS,
+  LAYER_CLIP_ICON_CLASS,
   LAYER_CLIP_MARK_CLASS,
   LAYER_DROP_LINE_CLASS,
   LAYER_EYE_CLASS,
@@ -35,6 +37,7 @@ import {
   LAYER_FOLD_CLASS,
   LAYER_FOLD_ICON_CLASS,
   LAYER_SETTINGS_BTN_CLASS,
+  LAYER_SETTINGS_ICON_CLASS,
   LAYER_STRIP_ADD_CLASS,
   LAYER_STRIP_ADD_ICON_CLASS,
   LAYER_STRIP_BLEND_CLASS,
@@ -805,7 +808,7 @@ onBeforeUnmount(() => {
             ></span>
           </button>
           <span v-if="row.view.clipping" :class="LAYER_CLIP_MARK_CLASS" title="剪贴蒙版" aria-hidden="true">
-            <span v-html="iconHtml('clipping_mask', 'layer-clip-icon')"></span>
+            <span v-html="iconHtml('clipping_mask', LAYER_CLIP_ICON_CLASS)"></span>
           </span>
           <button
             type="button"
@@ -871,7 +874,7 @@ onBeforeUnmount(() => {
             :aria-pressed="row.view.alphaLock"
             :title="row.view.alphaLock ? '已锁定透明度' : '锁定透明度'"
           >
-            <span v-html="iconHtml('alpha_lock', 'layer-alpha-lock-icon')"></span>
+            <span v-html="iconHtml('alpha_lock', LAYER_ALPHA_LOCK_ICON_CLASS)"></span>
           </button>
           <button
             type="button"
@@ -881,7 +884,7 @@ onBeforeUnmount(() => {
             :aria-expanded="detailId === row.view.id ? 'true' : 'false'"
             title="图层属性"
           >
-            <span v-html="iconHtml('settings', 'layer-settings-icon')"></span>
+            <span v-html="iconHtml('settings', LAYER_SETTINGS_ICON_CLASS)"></span>
           </button>
         </div>
         <div
