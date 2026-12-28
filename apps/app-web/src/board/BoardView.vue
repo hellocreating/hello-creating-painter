@@ -414,7 +414,7 @@ defineExpose({ rootEl });
             <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>
             </button>
-            <div class="studio-wrench">
+            <div class="studio-wrench relative">
               <button
                 type="button"
                 id="studioWrenchBtn"
@@ -427,9 +427,28 @@ defineExpose({ rootEl });
               >
                 <span v-html="iconHtml('wrench')"></span>
               </button>
-              <div v-if="wrenchOpen" class="studio-wrench-menu" role="menu">
-                <button v-if="!animationOn" type="button" role="menuitem" @click="onEnableAnimation">转为动画</button>
-                <button v-else type="button" role="menuitem" :aria-pressed="frameStripOn" @click="onToggleFrameStrip">
+              <div
+                v-if="wrenchOpen"
+                class="studio-wrench-menu absolute right-0 top-[calc(100%+6px)] z-[6] flex min-w-[132px] flex-col rounded-xl bg-[var(--ui-panel)] p-1.5"
+                role="menu"
+              >
+                <button
+                  v-if="!animationOn"
+                  type="button"
+                  role="menuitem"
+                  class="min-h-8 border-0 bg-transparent text-left text-inherit"
+                  @click="onEnableAnimation"
+                >
+                  转为动画
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  role="menuitem"
+                  class="min-h-8 border-0 bg-transparent text-left text-inherit"
+                  :aria-pressed="frameStripOn"
+                  @click="onToggleFrameStrip"
+                >
                   {{ frameStripOn ? "隐藏帧序列" : "显示帧序列" }}
                 </button>
               </div>
@@ -482,7 +501,7 @@ defineExpose({ rootEl });
                       v-for="command in commandsFor(pluginId)"
                       :key="command.id"
                       type="button"
-                      class="ws-btn studio-more-item plugin-command"
+                      class="ws-btn studio-more-item plugin-command disabled:opacity-[0.45]"
                       :disabled="!command.enabled"
                       :data-tooltip="command.title"
                       :aria-label="command.title"
@@ -493,7 +512,7 @@ defineExpose({ rootEl });
                     <button
                       v-if="!commandsFor(pluginId).length"
                       type="button"
-                      class="ws-btn studio-more-item plugin-command"
+                      class="ws-btn studio-more-item plugin-command disabled:opacity-[0.45]"
                       disabled
                       :aria-label="pluginNames[pluginId] || pluginId"
                     >
@@ -563,8 +582,8 @@ defineExpose({ rootEl });
               <span v-html="iconHtml(toleranceCollapsed ? 'chevron_right' : 'chevron_left')"></span>
             </button>
           </div>
-          <div class="canvas-column">
-            <div id="pluginPanelMount" class="plugin-panel-mount"></div>
+          <div class="canvas-column relative" :class="chrome === 'float' ? 'overflow-visible!' : ''">
+            <div id="pluginPanelMount" class="plugin-panel-mount contents"></div>
             <div class="canvas-stage-wrap">
               <!-- Corners sit on the canvas, so a desktop timeline below the stage lifts the bottom shortcuts. -->
               <CanvasCorners :bridge="bridge" />
@@ -581,7 +600,15 @@ defineExpose({ rootEl });
                 <canvas id="tileViewportCanvas" class="tile-viewport-canvas" hidden></canvas>
               </div>
             </div>
-            <Transition name="anim-timeline-fold" @after-enter="refitDockStage" @after-leave="refitDockStage">
+            <Transition
+              name="anim-timeline-fold"
+              enter-active-class="[transition:opacity_var(--ui-spring),translate_var(--ui-spring)] motion-reduce:transition-none"
+              leave-active-class="pointer-events-none [transition:opacity_var(--ui-spring),translate_var(--ui-spring)] motion-reduce:transition-none"
+              enter-from-class="translate-y-[18px] opacity-0"
+              leave-to-class="translate-y-[18px] opacity-0"
+              @after-enter="refitDockStage"
+              @after-leave="refitDockStage"
+            >
               <Timeline v-if="animationOn && chrome === 'dock' && frameStripOn" />
             </Transition>
             <AnimationBar v-if="animationOn && chrome === 'float'" />

@@ -227,7 +227,11 @@ onBeforeUnmount(() => {
     class="canvas-corner"
     :class="[
       `is-${corner.id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
-      { 'is-empty': slots[corner.id] == null, 'is-disabled': !cornerEnabled(corner.id) },
+      {
+        'is-empty': slots[corner.id] == null,
+        'is-disabled': !cornerEnabled(corner.id),
+        'opacity-[0.45]': !cornerEnabled(corner.id),
+      },
     ]"
     :disabled="!props.bridge.ui.layoutEdit && !cornerEnabled(corner.id)"
     :aria-label="slots[corner.id] ? actionOf(slots[corner.id]!).label : `为${corner.label}选择功能`"

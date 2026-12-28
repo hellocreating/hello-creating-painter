@@ -124,7 +124,7 @@ export async function showPluginDialog(tree: unknown): Promise<{ confirmed: bool
   const root = asControl(tree);
   if (!root) return { confirmed: false, values: {} };
   const body = document.createElement("div");
-  body.className = "plugin-dialog-body";
+  body.className = "plugin-dialog-body flex flex-col gap-2.5";
   const values: Record<string, unknown> = {};
   renderPluginTree(root, body, values);
   const handle = openDialog({
@@ -165,7 +165,10 @@ function renderControl(
 
   if (type === "row" || type === "column") {
     const box = document.createElement("div");
-    box.className = type === "row" ? "plugin-dialog-row" : "plugin-dialog-column";
+    box.className =
+      type === "row"
+        ? "plugin-dialog-row flex flex-wrap items-center gap-2"
+        : "plugin-dialog-column flex flex-col gap-2.5";
     for (const child of control.children ?? []) renderControl(child, box, values, onTabChange);
     parent.append(box);
     return;
@@ -182,7 +185,7 @@ function renderControl(
     const current = typeof control.value === "number" ? control.value : Number(control.value ?? min);
     const ratio = max > min ? Math.min(1, Math.max(0, (current - min) / (max - min))) : 0;
     const wrap = document.createElement("div");
-    wrap.className = "plugin-meter";
+    wrap.className = "plugin-meter flex flex-col gap-1";
     if (control.id) wrap.dataset.pluginMeter = control.id;
     wrap.dataset.min = String(min);
     wrap.dataset.max = String(max);
@@ -193,19 +196,22 @@ function renderControl(
 
     const labelText = controlLabel(control);
     const head = document.createElement("div");
-    head.className = "plugin-dialog-slider-head";
+    head.className = "plugin-dialog-slider-head flex items-center justify-between gap-2";
     const lbl = document.createElement("span");
-    lbl.className = "plugin-dialog-field-label";
+    lbl.className = "plugin-dialog-field-label text-xs leading-[1.3] text-[var(--ui-muted)]";
     lbl.textContent = labelText;
     const readout = document.createElement("span");
-    readout.className = "plugin-dialog-slider-value";
+    readout.className =
+      "plugin-dialog-slider-value min-w-[2.5ch] text-right text-xs tabular-nums text-[var(--ui-text)]";
     readout.textContent = max <= 1 ? `${Math.round(ratio * 100)}%` : current.toFixed(1);
     head.append(lbl, readout);
 
     const track = document.createElement("div");
-    track.className = "plugin-meter-track";
+    track.className =
+      "plugin-meter-track h-1.5 w-full overflow-hidden rounded-full border border-[var(--ui-line)] bg-[var(--ui-panel-2)]";
     const fill = document.createElement("div");
-    fill.className = "plugin-meter-fill";
+    fill.className =
+      "plugin-meter-fill h-full rounded-[inherit] bg-[var(--ui-accent)] [transition:width_60ms_linear]";
     fill.style.width = `${(ratio * 100).toFixed(1)}%`;
     track.append(fill);
 
@@ -216,14 +222,15 @@ function renderControl(
 
   if (type === "separator") {
     const line = document.createElement("hr");
-    line.className = "plugin-dialog-separator";
+    line.className = "plugin-dialog-separator my-1 border-0 border-t border-[var(--ui-line)]";
     parent.append(line);
     return;
   }
 
   if (type === "label") {
     const node = document.createElement("p");
-    node.className = "plugin-dialog-label";
+    node.className =
+      "plugin-dialog-label m-0 text-[length:var(--ui-font-md,13px)] leading-[1.45] text-[var(--ui-text)]";
     node.textContent = controlLabel(control);
     if (control.id) node.dataset.pluginField = control.id;
     parent.append(node);
@@ -248,10 +255,10 @@ function renderControl(
 
   if (type === "checkbox" || type === "radio") {
     const wrap = document.createElement("label");
-    wrap.className = "plugin-dialog-check";
+    wrap.className = "plugin-dialog-check inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--ui-text)]";
     const field = document.createElement("input");
     field.type = type;
-    field.className = "plugin-dialog-check-input";
+    field.className = "plugin-dialog-check-input m-0 [accent-color:var(--ui-accent)]";
     if (control.name) field.name = control.name;
     if (control.id) field.dataset.pluginField = control.id;
     field.checked = Boolean(control.value);
@@ -267,21 +274,22 @@ function renderControl(
   const labelText = controlLabel(control);
   if (type === "slider") {
     const wrap = document.createElement("div");
-    wrap.className = "plugin-dialog-slider-group";
+    wrap.className = "plugin-dialog-slider-group flex flex-col gap-1";
     const readout = document.createElement("span");
-    readout.className = "plugin-dialog-slider-value";
+    readout.className =
+      "plugin-dialog-slider-value min-w-[2.5ch] text-right text-xs tabular-nums text-[var(--ui-text)]";
     if (labelText) {
       const head = document.createElement("div");
-      head.className = "plugin-dialog-slider-head";
+      head.className = "plugin-dialog-slider-head flex items-center justify-between gap-2";
       const lbl = document.createElement("span");
-      lbl.className = "plugin-dialog-field-label";
+      lbl.className = "plugin-dialog-field-label text-xs leading-[1.3] text-[var(--ui-muted)]";
       lbl.textContent = labelText;
       head.append(lbl, readout);
       wrap.append(head);
     }
     const field = document.createElement("input");
     field.type = "range";
-    field.className = "plugin-dialog-slider";
+    field.className = "plugin-dialog-slider min-w-0 w-full flex-1 [accent-color:var(--ui-accent)]";
     if (control.id) field.dataset.pluginField = control.id;
     if (control.min != null) field.min = String(control.min);
     if (control.max != null) field.max = String(control.max);
@@ -294,7 +302,7 @@ function renderControl(
     if (labelText) wrap.append(field);
     else {
       const row = document.createElement("div");
-      row.className = "plugin-dialog-slider-inline";
+      row.className = "plugin-dialog-slider-inline flex items-center justify-between gap-2";
       row.append(field, readout);
       wrap.append(row);
     }
@@ -304,7 +312,10 @@ function renderControl(
   }
 
   const field = document.createElement(type === "select" ? "select" : "input");
-  field.className = type === "color" ? "plugin-dialog-color" : "plugin-dialog-field";
+  field.className =
+    type === "color"
+      ? "plugin-dialog-color box-border h-8 w-full cursor-pointer rounded-[var(--ui-radius-card)] border border-[var(--ui-line-control,var(--ui-line-strong))] bg-[var(--ui-panel-2)] p-0.5"
+      : "plugin-dialog-field box-border min-h-8 w-full min-w-0 rounded-[var(--ui-radius-card)] border border-[var(--ui-line-control,var(--ui-line-strong))] bg-[var(--ui-panel-2)] px-2 py-1 text-[13px] text-[var(--ui-text)] outline-none [transition:border-color_var(--ui-dur-fast)_var(--ui-ease)] focus:border-[var(--ui-accent)]";
   if (control.id) field.dataset.pluginField = control.id;
   if (field instanceof HTMLInputElement) {
     if (type === "number") {
@@ -333,9 +344,9 @@ function renderControl(
 
   if (labelText) {
     const group = document.createElement("label");
-    group.className = "plugin-dialog-field-group";
+    group.className = "plugin-dialog-field-group flex flex-col gap-1";
     const lbl = document.createElement("span");
-    lbl.className = "plugin-dialog-field-label";
+    lbl.className = "plugin-dialog-field-label text-xs leading-[1.3] text-[var(--ui-muted)]";
     lbl.textContent = labelText;
     group.append(lbl, field);
     parent.append(group);
@@ -359,16 +370,16 @@ function renderTabs(
   let activeId = tabs.some((tab) => tab.id === requested) ? requested : tabs[0].id;
 
   const container = document.createElement("div");
-  container.className = "plugin-tabs";
+  container.className = "plugin-tabs flex flex-col gap-2.5";
   if (controlId) container.dataset.pluginField = controlId;
   container.dataset.pluginTabsActive = activeId;
 
   const bar = document.createElement("div");
-  bar.className = "plugin-tabs-bar";
+  bar.className = "plugin-tabs-bar flex flex-wrap gap-1 border-b border-[var(--ui-line)] pb-1.5";
   bar.setAttribute("role", "tablist");
 
   const content = document.createElement("div");
-  content.className = "plugin-tabs-content";
+  content.className = "plugin-tabs-content flex flex-col gap-2.5";
   content.setAttribute("role", "tabpanel");
 
   const buttons = new Map<string, HTMLButtonElement>();
@@ -395,7 +406,8 @@ function renderTabs(
   for (const tab of tabs) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "plugin-tab-btn";
+    btn.className =
+      "plugin-tab-btn inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--ui-radius-card)] border-0 bg-transparent px-2.5 py-1.5 text-[13px] text-[var(--ui-muted)] [transition:background_var(--ui-dur-fast)_var(--ui-ease),color_var(--ui-dur-fast)_var(--ui-ease)] hover:bg-[var(--ui-panel-3)] hover:text-[var(--ui-text)] aria-selected:bg-[var(--ui-accent)] aria-selected:text-[var(--ui-on-accent)]";
     btn.setAttribute("role", "tab");
     if (tab.icon) {
       const icon = document.createElement("span");

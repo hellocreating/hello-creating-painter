@@ -12,6 +12,18 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import AnimationSettings from "./AnimationSettings.vue";
 import {
+  ANIM_ACTION_BTN_CLASS,
+  ANIM_BAR_CLASS,
+  ANIM_BAR_POP_ENTER_ACTIVE_CLASS,
+  ANIM_BAR_POP_FROM_CLASS,
+  ANIM_BAR_POP_LEAVE_ACTIVE_CLASS,
+  ANIM_FRAME_POP_ENTER_ACTIVE_CLASS,
+  ANIM_FRAME_POP_FROM_CLASS,
+  ANIM_FRAME_POP_LEAVE_ACTIVE_CLASS,
+  ANIM_MENU_BTN_CLASS,
+  ANIM_MENU_CLASS,
+} from "./animation-tw";
+import {
   animationFrameStripVisible,
   animationPlaying,
   animationSnapshot,
@@ -278,13 +290,19 @@ function moveSelectedFrame(delta: number): void {
 </script>
 
 <template>
-  <Transition name="anim-bar-pop">
-  <section v-if="snap?.animation && stripVisible" class="anim-bar" aria-label="动画条">
+  <Transition
+    name="anim-bar-pop"
+    :enter-active-class="ANIM_BAR_POP_ENTER_ACTIVE_CLASS"
+    :leave-active-class="ANIM_BAR_POP_LEAVE_ACTIVE_CLASS"
+    :enter-from-class="ANIM_BAR_POP_FROM_CLASS"
+    :leave-to-class="ANIM_BAR_POP_FROM_CLASS"
+  >
+  <section v-if="snap?.animation && stripVisible" :class="ANIM_BAR_CLASS" aria-label="动画条">
     <div class="flex items-center justify-between gap-2">
-      <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
+      <button type="button" :class="ANIM_ACTION_BTN_CLASS" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
       <div class="flex gap-2">
-        <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
-        <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
+        <button type="button" :class="ANIM_ACTION_BTN_CLASS" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
+        <button type="button" :class="ANIM_ACTION_BTN_CLASS" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
       </div>
     </div>
     <!-- Thin flipbook scrub rail above the thumbnail strip. -->
@@ -305,20 +323,21 @@ function moveSelectedFrame(delta: number): void {
       </div>
     </div>
     <div
-      class="anim-bar-strip-wrap"
+      class="anim-bar-strip-wrap relative max-w-full overflow-hidden rounded-[10px] before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-[2] before:w-7 before:content-[''] before:bg-[linear-gradient(to_right,rgb(0_0_0/0.42),transparent)] before:opacity-[var(--edge-left,0)] after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:z-[2] after:w-7 after:content-[''] after:bg-[linear-gradient(to_left,rgb(0_0_0/0.42),transparent)] after:opacity-[var(--edge-right,0)]"
       :style="{ '--edge-left': edgeLeft.toFixed(3), '--edge-right': edgeRight.toFixed(3) }"
     >
-      <div ref="strip" class="anim-bar-strip" @wheel="onStripWheel" @scroll="syncStripEdges">
+      <div ref="strip" class="anim-bar-strip flex max-w-full gap-2.5 overflow-x-auto overflow-y-hidden [justify-content:safe_center] px-2 pb-2 pt-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" @wheel="onStripWheel" @scroll="syncStripEdges">
         <button
           v-for="(thumb, frame) in thumbs"
           :key="frame"
           type="button"
-          class="anim-thumb"
+          class="anim-thumb h-[52px] w-[52px] min-h-[52px] shrink-0 rounded-[10px] border-0 bg-white p-0"
           :class="{
             'is-current': frame === snap?.current,
             'is-dragging': frame === draggingFrame,
             'is-drop-before': dropFrame?.index === frame && !dropFrame.after,
             'is-drop-after': dropFrame?.index === frame && dropFrame.after,
+            '!shadow-[0_0_0_6px_#3b82f6]': frame === snap?.current,
           }"
           @click="onThumb(frame)"
           @pointerdown="onPressStart(frame, $event)"
@@ -326,24 +345,30 @@ function moveSelectedFrame(delta: number): void {
           @pointerup="onPressEnd"
           @pointercancel="onPressEnd"
         >
-          <img v-if="thumb" :src="thumb" alt="" />
+          <img v-if="thumb" :src="thumb" alt="" class="block h-full w-full rounded-[10px] object-contain" />
           <span v-else>{{ frame + 1 }}</span>
         </button>
       </div>
     </div>
-    <Transition name="anim-frame-pop">
-      <div v-if="menu" class="anim-frame-menu" role="menu" aria-label="帧操作">
-        <div v-if="activeAnimLayer" class="anim-frame-hold">
-          <span class="anim-frame-hold-label">停留</span>
-          <button type="button" role="menuitem" :disabled="currentHold <= 1" @click="adjustHold(-1)">−</button>
-          <span class="anim-frame-hold-val">{{ currentHold }}</span>
-          <button type="button" role="menuitem" @click="adjustHold(1)">+</button>
+    <Transition
+      name="anim-frame-pop"
+      :enter-active-class="ANIM_FRAME_POP_ENTER_ACTIVE_CLASS"
+      :leave-active-class="ANIM_FRAME_POP_LEAVE_ACTIVE_CLASS"
+      :enter-from-class="ANIM_FRAME_POP_FROM_CLASS"
+      :leave-to-class="ANIM_FRAME_POP_FROM_CLASS"
+    >
+      <div v-if="menu" :class="ANIM_MENU_CLASS" role="menu" aria-label="帧操作">
+        <div v-if="activeAnimLayer" class="anim-frame-hold inline-flex items-center gap-1 border-r border-[var(--ui-line)] px-1">
+          <span class="anim-frame-hold-label text-[length:var(--ui-font-xs)] tabular-nums">停留</span>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="currentHold <= 1" @click="adjustHold(-1)">−</button>
+          <span class="anim-frame-hold-val text-[length:var(--ui-font-xs)] tabular-nums">{{ currentHold }}</span>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="adjustHold(1)">+</button>
         </div>
-        <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
-        <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
-        <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
-        <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
-        <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
       </div>
     </Transition>
     <AnimationSettings v-if="settingsOpen" />
