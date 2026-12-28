@@ -21,6 +21,7 @@ import {
   TOOL_RAIL_FLYOUT_LABEL_CLASS,
 } from "./tool-rail-tw";
 import { TOOLBAR_MOUNT_CLASS, TOOLBAR_TOOL_RAIL_ACTIVE_CLASS } from "./top-toolbar-tw";
+import { TOOL_RAIL_MOUNT_CLASS } from "./dock-shell-tw";
 import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
 import {
   entryOfGroup,
@@ -198,7 +199,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="toolRailMount" :class="TOOLBAR_MOUNT_CLASS">
+  <div id="toolRailMount" :class="[TOOL_RAIL_MOUNT_CLASS, TOOLBAR_MOUNT_CLASS]">
     <template v-for="group in groups" :key="group.id">
       <button
         v-if="group.entries.length <= 1"

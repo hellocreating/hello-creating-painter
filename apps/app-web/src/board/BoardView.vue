@@ -93,6 +93,24 @@ import {
   TOOLBAR_MOUNT_CLASS,
 } from "./top-toolbar-tw";
 import {
+  CHROME_SHELF_MOUNT_CLASS,
+  COLLAB_WORKSPACE_LAYOUT_CLASS,
+  DOCK_COLLAPSE_CLASS,
+  DOCK_COLLAPSE_ICON_CLASS,
+  DOCK_LEFT_LAYOUT_CLASS,
+  DOCK_RIGHT_BOTTOM_CLASS,
+  DOCK_RIGHT_CLASS,
+  DOCK_RIGHT_TOP_CLASS,
+  ENGINE_SWITCH_CLASS,
+  STUDIO_CLUSTER_BTN_CLASS,
+  STUDIO_CLUSTER_CLASS,
+  STUDIO_CLUSTER_SEP_CLASS,
+  STUDIO_MORE_CLASS,
+  STUDIO_MORE_ITEM_CLASS,
+  STUDIO_MORE_MENU_CLASS,
+  STUDIO_PLUGIN_MENU_CLASS,
+} from "./dock-shell-tw";
+import {
   LAYOUT_EDIT_BAR_CLASS,
   LAYOUT_EDIT_BAR_TEXT_CLASS,
   LAYOUT_EDIT_DONE_CLASS,
@@ -386,7 +404,7 @@ defineExpose({ rootEl });
 </script>
 
 <template>
-  <div ref="rootEl" class="hcp-shell room-screen">
+  <div ref="rootEl" class="hcp-shell room-screen flex h-full min-h-0 flex-col overscroll-none select-none !bg-[var(--ui-bg)]">
     <div class="collab-shell">
       <!-- Desktop only: brush size replaces the old title bar. Float chrome hides this strip. -->
       <div :class="BOARD_TOOLSTRIP_CLASS">
@@ -402,7 +420,7 @@ defineExpose({ rootEl });
         >
           <span :class="ANGLE_SNAP_ICON_DESKTOP_CLASS" v-html="iconHtml('lock')"></span>
         </button>
-        <label class="ws-btn engine-switch">
+        <label class="ws-btn" :class="ENGINE_SWITCH_CLASS">
           <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('tune')"></span>
           <span>引擎</span>
           <select id="engineSelect" v-model="engineChoice" :class="ENGINE_SELECT_CLASS" aria-label="笔刷引擎">
@@ -417,10 +435,10 @@ defineExpose({ rootEl });
       </div>
       <p v-if="debugStatus" id="statusText" class="status-text"></p>
 
-      <div id="collabWorkspace" class="workspace drawing-board" :class="COLLAB_WORKSPACE_UI_HIDDEN_CLASS">
-        <aside id="dockLeft" data-dock-slot="left" class="[[data-layout-edit='1']_&]:pointer-events-auto" :class="[SHELL_HIDE_FADE_CLASS, DOCK_LEFT_UI_HIDDEN_CLASS, PAINT_DODGE_CLASS, TOOLBAR_DOCK_LEFT_CLASS]">
+      <div id="collabWorkspace" class="workspace drawing-board" :class="[COLLAB_WORKSPACE_UI_HIDDEN_CLASS, COLLAB_WORKSPACE_LAYOUT_CLASS]">
+        <aside id="dockLeft" data-dock-slot="left" class="[[data-layout-edit='1']_&]:pointer-events-auto" :class="[SHELL_HIDE_FADE_CLASS, DOCK_LEFT_UI_HIDDEN_CLASS, PAINT_DODGE_CLASS, TOOLBAR_DOCK_LEFT_CLASS, DOCK_LEFT_LAYOUT_CLASS]">
           <ToolRail :bridge="bridge" />
-          <div id="chromeShelfMount" :class="TOOLBAR_MOUNT_CLASS"><ChromeShelf :bridge="bridge" /></div>
+          <div id="chromeShelfMount" :class="[CHROME_SHELF_MOUNT_CLASS, TOOLBAR_MOUNT_CLASS]"><ChromeShelf :bridge="bridge" /></div>
           <!-- Float S/O stay inside the left rail, under the tools. -->
           <div id="soFloat" :class="SO_FLOAT_CLASS">
             <button type="button" :class="SO_VIRTUAL_CLASS" data-so="size" aria-label="粗细">
@@ -483,7 +501,7 @@ defineExpose({ rootEl });
         </div>
 
         <div id="dockCenter" data-dock-slot="center" :class="DOCK_CENTER_CONTAINER_CLASS">
-          <div class="studio-cluster [[data-layout-edit='1']_&]:pointer-events-none" id="studioCluster" :class="[STUDIO_CLUSTER_HANDSET_CLASS, STUDIO_CLUSTER_TOP_TOOLBAR_CLASS, SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
+          <div id="studioCluster" :class="[STUDIO_CLUSTER_CLASS, STUDIO_CLUSTER_HANDSET_CLASS, STUDIO_CLUSTER_TOP_TOOLBAR_CLASS, SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
             <span
               class="autosave-state m-0 mx-1.5 h-[7px] w-[7px] shrink-0 rounded-full bg-transparent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ui-line)_80%,transparent)] [transition:background_160ms_ease] data-[state=saving]:animate-pulse data-[state=saving]:bg-[var(--ui-accent)] data-[state=saved]:bg-[var(--ui-ok)] data-[state=error]:bg-[var(--ui-danger)]"
               data-autosave-state
@@ -492,23 +510,22 @@ defineExpose({ rootEl });
               aria-label="自动保存状态"
             ></span>
             <span :class="STUDIO_HISTORY_TOP_TOOLBAR_CLASS">
-              <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]" data-tooltip="撤销" aria-label="撤销">
+              <button type="button" id="undoBtn" :class="[STUDIO_CLUSTER_BTN_CLASS, FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]" data-tooltip="撤销" aria-label="撤销">
                 <span v-html="iconHtml('undo')"></span>
               </button>
-              <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]" data-tooltip="重做" aria-label="重做">
+              <button type="button" id="redoBtn" :class="[STUDIO_CLUSTER_BTN_CLASS, FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]" data-tooltip="重做" aria-label="重做">
                 <span v-html="iconHtml('redo')"></span>
               </button>
             </span>
-            <span class="studio-cluster-sep" :class="STUDIO_CLUSTER_SEP_TOP_TOOLBAR_CLASS" aria-hidden="true"></span>
-            <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
+            <span :class="[STUDIO_CLUSTER_SEP_CLASS, STUDIO_CLUSTER_SEP_TOP_TOOLBAR_CLASS]" aria-hidden="true"></span>
+            <button type="button" id="cornerLayersBtn" :class="[STUDIO_CLUSTER_BTN_CLASS, FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS, '[html[data-chrome=dock]_&]:!hidden']" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>
             </button>
             <div class="studio-wrench relative">
               <button
                 type="button"
                 id="studioWrenchBtn"
-                class="ws-btn studio-cluster-btn"
-                :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]"
+                :class="[STUDIO_CLUSTER_BTN_CLASS, FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]"
                 data-tooltip="操作"
                 aria-label="操作"
                 aria-haspopup="true"
@@ -543,12 +560,11 @@ defineExpose({ rootEl });
                 </button>
               </div>
             </div>
-            <div class="studio-more">
+            <div :class="STUDIO_MORE_CLASS">
               <button
                 type="button"
                 id="studioMoreBtn"
-                class="ws-btn studio-cluster-btn"
-                :class="[FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]"
+                :class="[STUDIO_CLUSTER_BTN_CLASS, FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]"
                 data-tooltip="更多"
                 aria-label="更多"
                 aria-haspopup="true"
@@ -559,33 +575,32 @@ defineExpose({ rootEl });
               </button>
               <div
                 id="studioMoreFold"
-                class="studio-more-menu"
-                :class="EXPAND_SHEET_CLASS"
+                :class="[STUDIO_MORE_MENU_CLASS, EXPAND_SHEET_CLASS]"
                 data-expand="closed"
                 aria-hidden="true"
                 inert
               >
-                <button type="button" id="saveBtn" class="ws-btn studio-more-item" data-tooltip="保存" aria-label="保存">
+                <button type="button" id="saveBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="保存" aria-label="保存">
                   <span v-html="iconHtml('save')"></span><span>保存</span>
                 </button>
-                <button type="button" id="enableAnimationBtn" class="ws-btn studio-more-item [&[hidden]]:!hidden" data-tooltip="把当前静图转成动画" aria-label="转为动画" hidden>
+                <button type="button" id="enableAnimationBtn" class="ws-btn studio-more-item [&[hidden]]:!hidden" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="把当前静图转成动画" aria-label="转为动画" hidden>
                   <span v-html="iconHtml('wrench')"></span><span>转为动画</span>
                 </button>
-                <button type="button" id="exportBtn" class="ws-btn studio-more-item" data-tooltip="选择格式并下载当前作品" aria-label="导出">
+                <button type="button" id="exportBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="选择格式并下载当前作品" aria-label="导出">
                   <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('download')"></span><span>导出</span>
                 </button>
-                <button type="button" id="timelapseExportBtn" class="ws-btn studio-more-item" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
+                <button type="button" id="timelapseExportBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
                   <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('movie')"></span><span>延时摄影</span>
                 </button>
                 <SettingsDialog :bridge="bridge" menu-item />
-                <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
+                <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
                   <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
                 <button
                   v-if="pluginActiveIds.length"
                   type="button"
                   id="pluginMoreBtn"
-                  class="ws-btn studio-more-item"
+                  class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS"
                   data-tooltip="已安装的插件"
                   aria-label="插件"
                   :aria-expanded="pluginMenuOpen"
@@ -593,13 +608,13 @@ defineExpose({ rootEl });
                 >
                   <span v-html="iconHtml('apps')"></span><span>插件</span>
                 </button>
-                <div v-if="pluginMenuOpen && pluginActiveIds.length" class="studio-plugin-menu">
+                <div v-if="pluginMenuOpen && pluginActiveIds.length" :class="STUDIO_PLUGIN_MENU_CLASS">
                   <template v-for="pluginId in pluginActiveIds" :key="pluginId">
                     <button
                       v-for="command in commandsFor(pluginId)"
                       :key="command.id"
                       type="button"
-                      class="ws-btn studio-more-item plugin-command disabled:opacity-[0.45]"
+                      class="ws-btn studio-more-item plugin-command disabled:opacity-[0.45]" :class="STUDIO_MORE_ITEM_CLASS"
                       :disabled="!command.enabled"
                       :data-tooltip="command.title"
                       :aria-label="command.title"
@@ -610,7 +625,7 @@ defineExpose({ rootEl });
                     <button
                       v-if="!commandsFor(pluginId).length"
                       type="button"
-                      class="ws-btn studio-more-item plugin-command disabled:opacity-[0.45]"
+                      class="ws-btn studio-more-item plugin-command disabled:opacity-[0.45]" :class="STUDIO_MORE_ITEM_CLASS"
                       disabled
                       :aria-label="pluginNames[pluginId] || pluginId"
                     >
@@ -618,7 +633,7 @@ defineExpose({ rootEl });
                     </button>
                   </template>
                 </div>
-                <button type="button" id="backGalleryBtn" class="ws-btn studio-more-item" data-tooltip="返回图库" aria-label="返回图库">
+                <button type="button" id="backGalleryBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="返回图库" aria-label="返回图库">
                   <span v-html="iconHtml('arrow_back')"></span><span>返回图库</span>
                 </button>
               </div>
@@ -730,11 +745,11 @@ defineExpose({ rootEl });
           </div>
         </div>
 
-        <aside id="dockRight" data-dock-slot="right" data-context="brush" class="[[data-layout-edit='1']_&]:pointer-events-none" :class="[SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
-          <button type="button" class="dock-collapse [[data-layout-edit='1']_&]:pointer-events-none" data-dock-collapse="right" aria-label="收起右栏">
-            <span class="dock-collapse-icon" :class="FLOAT_ICON_18_CLASS" v-html="iconHtml('chevron_right')"></span>
+        <aside id="dockRight" data-dock-slot="right" data-context="brush" class="[[data-layout-edit='1']_&]:pointer-events-none" :class="[SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS, DOCK_RIGHT_CLASS]">
+          <button type="button" :class="DOCK_COLLAPSE_CLASS" data-dock-collapse="right" aria-label="收起右栏">
+            <span :class="[DOCK_COLLAPSE_ICON_CLASS, FLOAT_ICON_18_CLASS]" v-html="iconHtml('chevron_right')"></span>
           </button>
-          <div id="dockRightTop" data-dock-slot="rightTop">
+          <div id="dockRightTop" data-dock-slot="rightTop" :class="DOCK_RIGHT_TOP_CLASS">
             <div class="ws-panel-head">调色 / 工具</div>
             <div class="ws-panel-body">
               <div :class="COLOR_TOP_ROW_CLASS">
@@ -754,8 +769,8 @@ defineExpose({ rootEl });
               </div>
               <div id="colorPickerMount"><ColorPickerPanel :bridge="bridge" /></div>
               <!-- Recent colors live in the artistic picker history strip; size is the S edge slider. -->
-              <details class="brush-pack">
-                <summary class="brush-pack-summary">笔刷包</summary>
+              <details class="brush-pack mt-2 [[data-context=view]_&]:hidden [[data-context=shape]_&]:hidden">
+                <summary class="brush-pack-summary cursor-pointer text-[length:var(--ui-font-xs)] font-bold text-[var(--ui-muted)]">笔刷包</summary>
                 <div :class="BRUSH_PACK_ROW_CLASS">
                   <button type="button" id="brushImportBtn" class="ws-btn" :class="BRUSH_PACK_BTN_CLASS" data-tooltip="导入 .abcbru 笔刷包" aria-label="导入笔刷包">
                     <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('upload')"></span><span>导入笔刷</span>
@@ -768,8 +783,8 @@ defineExpose({ rootEl });
               </details>
             </div>
           </div>
-          <div id="dockSplitter" role="separator" aria-orientation="horizontal" aria-hidden="true"></div>
-          <div id="dockRightBottom" data-dock-slot="rightBottom">
+          <div id="dockSplitter" class="hidden" role="separator" aria-orientation="horizontal" aria-hidden="true"></div>
+          <div id="dockRightBottom" data-dock-slot="rightBottom" :class="DOCK_RIGHT_BOTTOM_CLASS">
             <div class="dock-bottom-tabs">
               <button type="button" class="dock-bottom-tab is-active" data-bottom-tab="layers">图层</button>
             </div>
@@ -781,12 +796,12 @@ defineExpose({ rootEl });
 
         <MobileLayers :bridge="bridge" />
 
-        <div id="mobileSizeBar" class="mobile-size-bar [[data-layout-edit='1']_&]:pointer-events-none" :class="[SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
-          <input id="handsetBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
+        <div id="mobileSizeBar" class="mobile-size-bar [[data-layout-edit='1']_&]:pointer-events-none hidden" :class="[SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
+          <input id="handsetBrushSize" class="m-0 w-full" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
         </div>
 
         <div id="mobileCornerLeft" :class="MOBILE_CORNER_CLASS">
-          <button type="button" id="mobileToolBtn" :class="MOBILE_CORNER_BTN_CLASS" aria-label="工具" aria-expanded="false" aria-controls="dockLeft" v-html="mobileToolIcon">
+          <button type="button" id="mobileToolBtn" class="!hidden" :class="MOBILE_CORNER_BTN_CLASS" aria-label="工具" aria-expanded="false" aria-controls="dockLeft" v-html="mobileToolIcon">
           </button>
           <button type="button" id="mobileUndoBtn" :class="MOBILE_CORNER_BTN_HIDDEN_CLASS" aria-label="撤销" data-tooltip="撤销">
             <span :class="MOBILE_CORNER_ICON_CLASS" v-html="iconHtml('undo')"></span>
