@@ -280,9 +280,9 @@ function moveSelectedFrame(delta: number): void {
 <template>
   <Transition name="anim-bar-pop">
   <section v-if="snap?.animation && stripVisible" class="anim-bar" aria-label="动画条">
-    <div class="anim-bar-head">
+    <div class="flex items-center justify-between gap-2">
       <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
-      <div class="anim-bar-head-end">
+      <div class="flex gap-2">
         <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
         <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
       </div>

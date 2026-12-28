@@ -168,13 +168,13 @@ const activeAnimated = computed(() => {
     aria-label="动画时间轴"
   >
     <div class="anim-timeline-tools">
-      <div class="anim-bar-head">
+      <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <button type="button" class="anim-bar-action" @click="collapseTimeline">折叠</button>
           <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
           <span class="anim-frame-readout">{{ (snap?.current ?? 0) + 1 }} / {{ snap?.frameCount ?? 0 }}</span>
         </div>
-        <div class="anim-bar-head-end">
+        <div class="flex gap-2">
           <button type="button" class="anim-bar-action" :aria-expanded="menu" aria-haspopup="menu" @click="toggleFrameMenu">帧</button>
           <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
           <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>

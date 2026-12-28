@@ -95,8 +95,6 @@ html[data-chrome="float"] .canvas-column { overflow: visible; }
   .anim-bar-pop-enter-active,
   .anim-bar-pop-leave-active { transition: none; }
 }
-.anim-bar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.anim-bar-head-end { display: flex; gap: 8px; }
 /* Local radius only; do not change the global --ui-radius-control. */
 .anim-bar .anim-bar-action,
 .anim-timeline .anim-bar-action {
