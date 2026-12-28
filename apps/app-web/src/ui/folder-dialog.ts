@@ -11,6 +11,7 @@
  */
 
 import { openDialog, type DialogButton } from "./dialog";
+import { FOLDER_LIST_CLASS, FOLDER_OPTION_CLASS } from "./gallery-dialog-tw";
 
 export type FolderDialogOption = {
   id: string;
@@ -40,7 +41,7 @@ export type FolderDialogResult =
  */
 export function pickFolder(options: FolderDialogOptions): Promise<FolderDialogResult> {
   const list = document.createElement("div");
-  list.className = "ui-folder-list";
+  list.className = FOLDER_LIST_CLASS;
   list.setAttribute("role", "radiogroup");
   list.setAttribute("aria-label", "目标文件夹");
 
@@ -52,7 +53,7 @@ export function pickFolder(options: FolderDialogOptions): Promise<FolderDialogRe
   );
   options.folders.forEach((folder, index) => {
     const row = document.createElement("label");
-    row.className = "ui-folder-option";
+    row.className = FOLDER_OPTION_CLASS;
 
     const radio = document.createElement("input");
     radio.type = "radio";

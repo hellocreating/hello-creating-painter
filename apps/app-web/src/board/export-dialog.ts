@@ -10,6 +10,12 @@
 import { openDialog } from "../ui/dialog";
 import { mountUiSwitch } from "../ui/ui-switch";
 import { DIALOG_FIELD_CLASS } from "../ui/ui-chrome-tw";
+import {
+  TIMELAPSE_DIALOG_CLASS,
+  TIMELAPSE_PREVIEW_CLASS,
+  TIMELAPSE_RADIO_CLASS,
+  TIMELAPSE_RADIO_ROW_CLASS,
+} from "../ui/gallery-dialog-tw";
 
 export type StillExportFormat = "png" | "jpg" | "hcpcan" | "psd";
 export type ExportFormat = StillExportFormat | "gif" | "mp4" | "png-zip" | `plugin:${string}`;
@@ -47,16 +53,16 @@ export function openExportFormatDialog(
   body.className = DIALOG_FIELD_CLASS;
 
   const row = document.createElement("div");
-  row.className = "timelapse-radio-row";
+  row.className = TIMELAPSE_RADIO_ROW_CLASS;
   row.setAttribute("role", "radiogroup");
   row.setAttribute("aria-label", "导出格式");
 
   const hint = document.createElement("p");
-  hint.className = "timelapse-preview";
+  hint.className = TIMELAPSE_PREVIEW_CLASS;
   hint.textContent = formats[0]!.hint;
 
   const frameRow = document.createElement("label");
-  frameRow.className = "timelapse-radio";
+  frameRow.className = TIMELAPSE_RADIO_CLASS;
   const frameInput = document.createElement("input");
   frameInput.type = "checkbox";
   frameInput.checked = true;
@@ -77,7 +83,7 @@ export function openExportFormatDialog(
   for (const info of formats) {
     if ("animationOnly" in info && info.animationOnly && !animation) continue;
     const label = document.createElement("label");
-    label.className = "timelapse-radio";
+    label.className = TIMELAPSE_RADIO_CLASS;
     const input = document.createElement("input");
     input.type = "radio";
     input.name = "export-format";
@@ -104,7 +110,7 @@ export function openExportFormatDialog(
     title: "导出",
     message: "选择要下载的文件格式。",
     body,
-    className: "ui-dialog-timelapse",
+    className: TIMELAPSE_DIALOG_CLASS,
     buttons: [
       { label: "取消", value: "cancel" },
       { label: "导出", value: "export", primary: true },
