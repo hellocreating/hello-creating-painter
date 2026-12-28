@@ -9,6 +9,15 @@ SPDX-License-Identifier: MPL-2.0
  * Appearance control for the shared impression color. The swatch opens the
  * same picker as the board (HSV, wheel, RGB, HSL) without changing paint color.
  */
+import {
+  ACCENT_PICKER_CLASS,
+  ACCENT_PICKER_MODE_CLASS,
+  ACCENT_SETTINGS_SWATCH_CLASS,
+  SETTINGS_FIELD_CLASS,
+  SETTINGS_FIELD_LABEL_CLASS,
+  SETTINGS_SECTION_TEXT_CLASS,
+  SETTINGS_SECTION_TITLE_CLASS,
+} from "./settings-tw";
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import ColorPickerPanel from "../color/ColorPickerPanel.vue";
 import type { ColorPickerHost } from "../color/color-picker-host";
@@ -157,37 +166,37 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <h3 class="settings-section-title">调整印象色</h3>
-  <p class="settings-section-text">
+  <h3 :class="SETTINGS_SECTION_TITLE_CLASS">调整印象色</h3>
+  <p :class="SETTINGS_SECTION_TEXT_CLASS">
     替换现在的蓝色印象色。深色和浅色共用，选择会记住。
   </p>
-  <div class="settings-field accent-settings">
-    <span class="settings-field-label">印象色</span>
+  <div :class="[SETTINGS_FIELD_CLASS, 'accent-settings']">
+    <span :class="SETTINGS_FIELD_LABEL_CLASS">印象色</span>
     <button
       ref="swatchEl"
       type="button"
-      class="accent-settings-swatch"
+      :class="ACCENT_SETTINGS_SWATCH_CLASS"
       :style="{ background: color }"
       aria-label="调整印象色"
       :aria-expanded="open"
       @click="openPicker"
     ></button>
-    <button type="button" class="ui-btn" :disabled="!custom" @click="onReset">恢复默认</button>
+    <button type="button" class="ui-btn !rounded-[8px]" :disabled="!custom" @click="onReset">恢复默认</button>
   </div>
   <Teleport to="body">
     <div
       v-if="open"
       ref="panelEl"
-      class="accent-picker"
+      :class="ACCENT_PICKER_CLASS"
       role="dialog"
       aria-label="调整印象色"
       :style="panelStyle"
       @pointerdown.stop
     >
-      <label class="accent-picker-mode">
+      <label :class="ACCENT_PICKER_MODE_CLASS">
         <span>模式</span>
         <select
-          class="color-mode-select"
+          class="color-mode-select flex-1 min-w-0"
           aria-label="取色模式"
           :value="host.ui.pickerMode"
           @change="onModeChange"

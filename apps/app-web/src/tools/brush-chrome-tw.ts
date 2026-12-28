@@ -78,7 +78,7 @@ export const BRUSH_LIBRARY_FOOT_HINT_CLASS =
 export const BRUSH_LIBRARY_CHECK_CLASS =
   "brush-library-check absolute right-2 top-1.5 text-[var(--ui-muted)] [.brush-library-card.is-picked_&]:text-[var(--ui-accent)]";
 export const BRUSH_LIBRARY_STROKE_CLASS =
-  "brush-library-stroke block h-14 w-full rounded-[2px] bg-[var(--ui-panel-2)] [&.is-leaf]:mx-auto [&.is-leaf]:h-20 [&.is-leaf]:w-[min(100%,280px)] [&.is-leaf]:object-fill";
+  "brush-library-stroke block h-14 w-full rounded-[2px] bg-[var(--ui-panel-2)] [&.is-leaf]:mx-auto [&.is-leaf]:!h-20 [&.is-leaf]:w-[min(100%,280px)] [&.is-leaf]:object-fill [.popup-slot-brush-card_&]:h-12";
 export const BRUSH_LIBRARY_META_CLASS =
   "brush-library-meta flex justify-between gap-2 text-[length:12px]";
 export const BRUSH_LIBRARY_SIZE_CLASS = "brush-library-size text-[var(--ui-muted)]";

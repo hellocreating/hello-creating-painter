@@ -10,6 +10,25 @@ SPDX-License-Identifier: MPL-2.0
  * to open a picker beside it, drag a sector onto another to change order, and
  * keep between 1 and 10 sectors. Brush choices sit in a submenu under 画笔.
  */
+import { SETTINGS_SECTION_TEXT_CLASS, SHORTCUT_CATEGORY_CLASS } from "./settings-tw";
+import {
+  POPUP_SLOT_ACTIONS_CLASS,
+  POPUP_SLOT_BRUSH_CARD_CLASS,
+  POPUP_SLOT_CHOICE_CLASS,
+  POPUP_SLOT_CHOICE_ICON_CLASS,
+  POPUP_SLOT_CHOICE_MORE_CLASS,
+  POPUP_SLOT_CHOICES_CLASS,
+  POPUP_SLOT_EDITOR_CLASS,
+  POPUP_SLOT_PICKER_CLASS,
+  POPUP_SLOT_PICKER_MAIN_CLASS,
+  POPUP_SLOT_PICKER_TITLE_CLASS,
+  POPUP_SLOT_SETTINGS_CLASS,
+  POPUP_SLOT_SUBMENU_CLASS,
+  POPUP_SLOT_WHEEL_CENTER_CLASS,
+  POPUP_SLOT_WHEEL_CLASS,
+  POPUP_SLOT_WHEEL_CURRENT_CLASS,
+  POPUP_SLOT_WHEEL_HINT_CLASS,
+} from "./popup-slot-tw";
 import { BRUSH_LIBRARY_META_CLASS, BRUSH_LIBRARY_SIZE_CLASS } from "../tools/brush-chrome-tw";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
@@ -158,10 +177,10 @@ function choiceIcon(slot: PopupSlot): string {
     const group = findGroup(slot.groupId);
     if (!group) return "";
     const entry = entryOfGroup(group, props.bridge?.ui.groupEntries[group.id]);
-    return toolIconHtml(entry, "popup-slot-choice-icon");
+    return toolIconHtml(entry, POPUP_SLOT_CHOICE_ICON_CLASS);
   }
   const entry = findEntry(slot.entryId);
-  return entry ? toolIconHtml(entry, "popup-slot-choice-icon") : "";
+  return entry ? toolIconHtml(entry, POPUP_SLOT_CHOICE_ICON_CLASS) : "";
 }
 
 /** Closes the beside-slot picker and its brush submenu. */
@@ -354,15 +373,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="popup-slot-settings">
-    <h4 class="shortcut-category">轮盘槽位</h4>
-    <p class="settings-section-text">
+  <section :class="POPUP_SLOT_SETTINGS_CLASS">
+    <h4 :class="SHORTCUT_CATEGORY_CLASS">轮盘槽位</h4>
+    <p :class="SETTINGS_SECTION_TEXT_CLASS">
       直接在轮盘上改。左键一格，在旁边选择工具或笔刷。同一工具或同一支笔刷只能占一格。把一格拖到另一格上可以换顺序。最多 10 格，从正上方顺时针排列。
     </p>
-    <div class="popup-slot-editor">
+    <div :class="POPUP_SLOT_EDITOR_CLASS">
       <div
         ref="wheelEl"
-        class="popup-slot-wheel popup-palette-wheel"
+        :class="POPUP_SLOT_WHEEL_CLASS"
         :style="{ width: `${SIZE}px`, height: `${SIZE}px` }"
       >
         <div class="popup-palette-tools" :class="{ 'is-dense': segs.length > 8 }">
@@ -419,13 +438,13 @@ onBeforeUnmount(() => {
             v-html="seg.glyph.icon"
           ></span>
         </div>
-        <div class="popup-slot-wheel-center">
-          <p class="popup-slot-wheel-current">{{ resolved[selected]?.entry.label ?? "选择一格" }}</p>
-          <p class="popup-slot-wheel-hint">第 {{ selected + 1 }} 格</p>
+        <div :class="POPUP_SLOT_WHEEL_CENTER_CLASS">
+          <p :class="POPUP_SLOT_WHEEL_CURRENT_CLASS">{{ resolved[selected]?.entry.label ?? "选择一格" }}</p>
+          <p :class="POPUP_SLOT_WHEEL_HINT_CLASS">第 {{ selected + 1 }} 格</p>
         </div>
       </div>
     </div>
-    <div class="popup-slot-actions">
+    <div :class="POPUP_SLOT_ACTIONS_CLASS">
       <button type="button" class="ui-btn" :disabled="popupSlots.length >= POPUP_SLOT_MAX" @click="onAdd">
         添加槽位
       </button>
@@ -438,26 +457,25 @@ onBeforeUnmount(() => {
       <div
         v-if="pickerOpen"
         ref="pickerEl"
-        class="popup-slot-picker"
+        :class="POPUP_SLOT_PICKER_CLASS"
         :style="pickerStyle"
         role="dialog"
         :aria-label="`第 ${selected + 1} 格显示内容`"
         @pointerdown.stop
       >
-        <div class="popup-slot-picker-main">
-          <p class="popup-slot-picker-title">第 {{ selected + 1 }} 格</p>
-          <div class="popup-slot-choices" aria-label="更换所选槽位">
+        <div :class="POPUP_SLOT_PICKER_MAIN_CLASS">
+          <p :class="POPUP_SLOT_PICKER_TITLE_CLASS">第 {{ selected + 1 }} 格</p>
+          <div :class="POPUP_SLOT_CHOICES_CLASS" aria-label="更换所选槽位">
             <button
               v-for="tool in choices.tools"
               :key="`group:${tool.groupId}`"
               type="button"
-              class="popup-slot-choice"
-              :class="{
+              :class="[POPUP_SLOT_CHOICE_CLASS, {
                 'is-on': tool.groupId === 'brush'
                   ? brushSlotSelected()
                   : popupSlotValue(popupSlots[selected]) === `group:${tool.groupId}`,
                 'is-taken': tool.groupId !== 'brush' && takenByOther({ kind: 'group', groupId: tool.groupId }),
-              }"
+              }]"
               :aria-haspopup="tool.groupId === 'brush' ? 'menu' : undefined"
               :aria-expanded="tool.groupId === 'brush' ? brushMenuOpen : undefined"
               @click="tool.groupId === 'brush' ? openBrushMenu() : assign({ kind: 'group', groupId: tool.groupId })"
@@ -466,7 +484,7 @@ onBeforeUnmount(() => {
               <span>{{ tool.label }}</span>
               <span
                 v-if="tool.groupId === 'brush'"
-                class="popup-slot-choice-more"
+                :class="POPUP_SLOT_CHOICE_MORE_CLASS"
                 v-html="iconHtml('chevron_right')"
               ></span>
             </button>
@@ -474,18 +492,16 @@ onBeforeUnmount(() => {
         </div>
         <div
           v-if="brushMenuOpen"
-          class="popup-slot-submenu"
-          :class="{ 'is-left': submenuOnLeft }"
+          :class="[POPUP_SLOT_SUBMENU_CLASS, { 'is-left': submenuOnLeft }]"
           role="menu"
           aria-label="画笔"
         >
           <button
             type="button"
-            class="popup-slot-choice"
-            :class="{
+            :class="[POPUP_SLOT_CHOICE_CLASS, {
               'is-on': popupSlotValue(popupSlots[selected]) === 'group:brush',
               'is-taken': takenByOther({ kind: 'group', groupId: 'brush' }),
-            }"
+            }]"
             @click="assign({ kind: 'group', groupId: 'brush' })"
           >
             <span v-html="choiceIcon({ kind: 'group', groupId: 'brush' })"></span>
@@ -495,11 +511,10 @@ onBeforeUnmount(() => {
             v-for="brush in brushChoices"
             :key="brush.entryId"
             type="button"
-            class="popup-slot-brush-card"
-            :class="{
+            :class="[POPUP_SLOT_BRUSH_CARD_CLASS, {
               'is-on': popupSlotValue(popupSlots[selected]) === `entry:${brush.entryId}`,
               'is-taken': takenByOther({ kind: 'entry', entryId: brush.entryId }),
-            }"
+            }]"
             :aria-label="brush.label"
             @click="assign({ kind: 'entry', entryId: brush.entryId })"
           >
