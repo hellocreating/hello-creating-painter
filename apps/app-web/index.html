@@ -29,8 +29,8 @@ SPDX-License-Identifier: MPL-2.0
       放在 #app 外面，查看源代码时不用跑脚本也能看到。
       画板工作区用 html[data-app-mode=board] 隐藏本条，图库（主页）仍显示。
     -->
-    <footer class="site-footer">
-      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">沪ICP备2026061322号-1</a>
+    <footer class="site-footer flex shrink-0 items-center justify-center bg-[var(--ui-bg)] px-4 pb-2 pt-1.5 text-[12px] leading-[1.4] text-[var(--ui-muted)] [html[data-app-mode=board]_&]:hidden">
+      <a class="text-inherit no-underline hover:text-[var(--ui-text)] hover:underline" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">沪ICP备2026061322号-1</a>
     </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>

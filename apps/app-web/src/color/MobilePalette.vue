@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="mobilePalette" class="mobile-palette" :class="{ 'is-open': open, 'is-left': side === 'left' }">
+  <div id="mobilePalette" class="mobile-palette [display:none]" :class="{ 'is-open': open, 'is-left': side === 'left' }">
     <div
       id="mobilePaletteSheet"
       ref="sheetEl"

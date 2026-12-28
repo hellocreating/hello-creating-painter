@@ -44,7 +44,7 @@ export const DIALOG_CANVAS_SIZE_CONTENT_CLASS =
 export const TIMELAPSE_DIALOG_CLASS = "ui-dialog-timelapse w-[min(420px,calc(100vw-32px))]!";
 export const TIMELAPSE_RADIO_ROW_CLASS = "timelapse-radio-row flex flex-wrap gap-[var(--ui-space-3)]";
 export const TIMELAPSE_RADIO_CLASS =
-  "timelapse-radio inline-flex min-h-[var(--ui-hit-touch)] cursor-pointer items-center gap-[var(--ui-space-2)] text-[length:var(--ui-font-md)] text-[var(--ui-text)] [&_input]:m-0";
+  "timelapse-radio inline-flex min-h-[var(--ui-hit-touch)] cursor-pointer items-center gap-[var(--ui-space-2)] text-[length:var(--ui-font-md)] text-[var(--ui-text)] [&_input]:m-0 [&[hidden]]:hidden";
 export const TIMELAPSE_PREVIEW_CLASS =
   "timelapse-preview mb-0 mt-[var(--ui-space-2)] text-[length:var(--ui-font-sm)] text-[var(--ui-muted)]";
 

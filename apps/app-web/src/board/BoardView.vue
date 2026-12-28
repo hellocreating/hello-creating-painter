@@ -72,6 +72,7 @@ import {
   UI_SWITCH_CLASS,
   UI_SWITCH_INPUT_CLASS,
   UI_SWITCH_TRACK_CLASS,
+  WS_BTN_ICON_CLASS,
 } from "../ui/ui-tw";
 import {
   COLOR_MODE_FIELD_CLASS,
@@ -370,7 +371,7 @@ defineExpose({ rootEl });
           <span :class="ANGLE_SNAP_ICON_DESKTOP_CLASS" v-html="iconHtml('lock')"></span>
         </button>
         <label class="ws-btn engine-switch">
-          <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('tune')"></span>
           <span>引擎</span>
           <select id="engineSelect" v-model="engineChoice" :class="ENGINE_SELECT_CLASS" aria-label="笔刷引擎">
             <option value="core">core</option>
@@ -533,18 +534,18 @@ defineExpose({ rootEl });
                 <button type="button" id="saveBtn" class="ws-btn studio-more-item" data-tooltip="保存" aria-label="保存">
                   <span v-html="iconHtml('save')"></span><span>保存</span>
                 </button>
-                <button type="button" id="enableAnimationBtn" class="ws-btn studio-more-item" data-tooltip="把当前静图转成动画" aria-label="转为动画" hidden>
+                <button type="button" id="enableAnimationBtn" class="ws-btn studio-more-item [&[hidden]]:!hidden" data-tooltip="把当前静图转成动画" aria-label="转为动画" hidden>
                   <span v-html="iconHtml('wrench')"></span><span>转为动画</span>
                 </button>
                 <button type="button" id="exportBtn" class="ws-btn studio-more-item" data-tooltip="选择格式并下载当前作品" aria-label="导出">
-                  <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出</span>
+                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('download')"></span><span>导出</span>
                 </button>
                 <button type="button" id="timelapseExportBtn" class="ws-btn studio-more-item" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
-                  <span class="ws-btn-icon" v-html="iconHtml('movie')"></span><span>延时摄影</span>
+                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('movie')"></span><span>延时摄影</span>
                 </button>
                 <SettingsDialog :bridge="bridge" menu-item />
                 <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
-                  <span class="ws-btn-icon" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
+                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
                 <button
                   v-if="pluginActiveIds.length"
@@ -723,10 +724,10 @@ defineExpose({ rootEl });
                 <summary class="brush-pack-summary">笔刷包</summary>
                 <div :class="BRUSH_PACK_ROW_CLASS">
                   <button type="button" id="brushImportBtn" class="ws-btn" :class="BRUSH_PACK_BTN_CLASS" data-tooltip="导入 .abcbru 笔刷包" aria-label="导入笔刷包">
-                    <span class="ws-btn-icon" v-html="iconHtml('upload')"></span><span>导入笔刷</span>
+                    <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('upload')"></span><span>导入笔刷</span>
                   </button>
                   <button type="button" id="brushExportBtn" class="ws-btn" :class="BRUSH_PACK_BTN_CLASS" data-tooltip="导出当前笔刷为 .abcbru" aria-label="导出笔刷包">
-                    <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出笔刷</span>
+                    <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('download')"></span><span>导出笔刷</span>
                   </button>
                   <input id="brushFileInput" type="file" accept=".abcbru,application/json" hidden />
                 </div>

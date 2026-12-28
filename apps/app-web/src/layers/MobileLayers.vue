@@ -175,7 +175,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside id="mobileLayers" class="mobile-panel-rail" :class="{ 'is-open': open, 'is-pinned': locked }">
+  <aside id="mobileLayers" class="mobile-panel-rail [display:none]" :class="{ 'is-open': open, 'is-pinned': locked }">
     <div
       id="mobileLayersSheet"
       ref="sheetEl"

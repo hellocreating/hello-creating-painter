@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * to open a picker beside it, drag a sector onto another to change order, and
  * keep between 1 and 10 sectors. Brush choices sit in a submenu under 画笔.
  */
-import { UI_BTN_CLASS } from "./ui-tw";
+import { POPUP_PALETTE_TOOL_ICON_CLASS, UI_BTN_CLASS } from "./ui-tw";
 import { SETTINGS_SECTION_TEXT_CLASS, SHORTCUT_CATEGORY_CLASS } from "./settings-tw";
 import {
   POPUP_SLOT_ACTIONS_CLASS,
@@ -166,7 +166,7 @@ const segs = computed(() => {
       glyph: {
         x: CENTER + Math.cos(mid) * iconR,
         y: CENTER + Math.sin(mid) * iconR,
-        icon: toolIconHtml(slot.entry, "popup-palette-tool-icon"),
+        icon: toolIconHtml(slot.entry, POPUP_PALETTE_TOOL_ICON_CLASS),
       },
     };
   });

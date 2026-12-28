@@ -69,10 +69,6 @@ body,
   padding-right: var(--hcp-safe-right);
 }
 
-.collab-topbar {
-  padding-top: var(--hcp-safe-top);
-}
-
 /* Homepage ICP strip. #app keeps the rest of the viewport. */
 body {
   display: flex;
@@ -92,75 +88,6 @@ select,
   flex: 1 1 auto;
   min-height: 0;
   height: auto;
-}
-
-.site-footer {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px 16px 8px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--ui-muted);
-  background: var(--ui-bg);
-}
-
-/* Board is not the filing homepage; keep ICP on gallery only. */
-html[data-app-mode="board"] .site-footer {
-  display: none;
-}
-
-.site-footer a {
-  color: inherit;
-  text-decoration: none;
-}
-
-.site-footer a:hover {
-  color: var(--ui-text);
-  text-decoration: underline;
-}
-
-/* Homepage ICP strip. #app keeps the rest of the viewport. */
-body {
-  display: flex;
-  flex-direction: column;
-}
-
-#app {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto;
-}
-
-.site-footer {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px 16px 8px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--ui-muted);
-  background: var(--ui-bg);
-}
-
-.site-footer a {
-  color: inherit;
-  text-decoration: none;
-}
-
-.site-footer a:hover {
-  color: var(--ui-text);
-  text-decoration: underline;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-.hidden {
-  display: none !important;
 }
 
 .hcp-shell {
@@ -199,15 +126,6 @@ html[data-chrome="dock"] body {
   display: none;
 }
 
-.ws-btn-icon {
-  font-size: var(--ui-icon-sm);
-  margin-right: 2px;
-}
-
-.ws-btn-icon-only .ws-btn-icon {
-  margin-right: 0;
-}
-
 /* Lucide / shape SVG tool icons (currentColor stroke or fill). */
 .tool-lucide-icon,
 .tool-shape-icon {
@@ -225,30 +143,10 @@ html[data-chrome="dock"] body {
   height: 22px;
 }
 
-.krita-history-clear svg,
-.krita-revert svg {
-  width: 14px;
-  height: 14px;
-}
-
-.popup-palette-tool-icon.tool-lucide-icon svg,
-.popup-palette-tool-icon.tool-shape-icon svg {
-  width: 20px;
-  height: 20px;
-}
-
 /* —— Mobile palette floater (Sketchbook-style) ——
  * Phones, tablets, and a computer window at or below 900px hide the right dock
  * and use a compact colour puck. A wider computer window keeps the dock. */
-.mobile-palette {
-  display: none;
-}
-
 /* Right-edge panel rail (layer drawer); same rule: mobile only. */
-.mobile-panel-rail {
-  display: none;
-}
-
 @import "./styles/layers.css";
 
 /* 工具轨单独滚动，底部的收起按钮留在栏内。 */
@@ -479,12 +377,6 @@ html[data-debug="1"] .engine-switch {
   flex-direction: column;
   gap: 4px;
   padding-left: 12px;
-}
-
-/* Author display beats the hidden attribute, so these controls need an explicit hide. */
-#enableAnimationBtn[hidden],
-.timelapse-radio[hidden] {
-  display: none;
 }
 
 /* Dock chrome already lists layers in the right pane; the corner button is the float-sheet trigger. */
