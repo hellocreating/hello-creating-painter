@@ -26,6 +26,38 @@ import { startInlineEdit } from "../ui/inline-edit";
 import type { BoardBridge } from "../board/board-ui";
 import LayerPropertiesPopover from "./LayerPropertiesPopover.vue";
 import { LAYER_TAG_COLORS, type LayerView } from "./layer-types";
+import {
+  LAYER_ALPHA_LOCK_BTN_CLASS,
+  LAYER_CLIP_MARK_CLASS,
+  LAYER_DROP_LINE_CLASS,
+  LAYER_EYE_CLASS,
+  LAYER_EYE_ICON_CLASS,
+  LAYER_FOLD_CLASS,
+  LAYER_FOLD_ICON_CLASS,
+  LAYER_SETTINGS_BTN_CLASS,
+  LAYER_STRIP_ADD_CLASS,
+  LAYER_STRIP_ADD_ICON_CLASS,
+  LAYER_STRIP_BLEND_CLASS,
+  LAYER_STRIP_CLASS,
+  LAYER_STRIP_LIST_CLASS,
+  LAYER_STRIP_MASK_CLASS,
+  LAYER_STRIP_MASK_ICON_CLASS,
+  LAYER_STRIP_META_CLASS,
+  LAYER_STRIP_NAME_CLASS,
+  LAYER_STRIP_OPACITY_CLASS,
+  LAYER_STRIP_REF_CLASS,
+  LAYER_STRIP_ROW_CLASS,
+  LAYER_STRIP_TITLE_CLASS,
+  LAYER_STRIP_TOOLS_CLASS,
+  LAYER_TAG_BAR_CLASS,
+  LAYER_THUMB_ALPHA_LOCK_CLASS,
+  LAYER_THUMB_CLASS,
+  LAYER_THUMB_GROUP_CLASS,
+  LAYER_THUMB_GROUP_ICON_CLASS,
+  LAYER_THUMB_IMAGE_CLASS,
+  LAYER_THUMB_LOCK_CLASS,
+  LAYER_THUMB_LOCK_ICON_CLASS,
+} from "./layer-strip-tw";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -689,25 +721,24 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootEl" class="layer-strip">
-    <div class="layer-strip-tools">
-      <button type="button" class="layer-strip-add" data-layer-add @click="ops?.action('add')">
-        <span v-html="iconHtml('add', 'layer-strip-add-icon')"></span><span>新建图层</span>
+  <div ref="rootEl" :class="LAYER_STRIP_CLASS">
+    <div :class="LAYER_STRIP_TOOLS_CLASS">
+      <button type="button" :class="LAYER_STRIP_ADD_CLASS" data-layer-add @click="ops?.action('add')">
+        <span v-html="iconHtml('add', LAYER_STRIP_ADD_ICON_CLASS)"></span><span>新建图层</span>
       </button>
       <button
         v-show="caps.groups"
         type="button"
-        class="layer-strip-add layer-strip-group-add"
+        :class="LAYER_STRIP_ADD_CLASS"
         data-layer-group-add
         @click="ops?.createGroup()"
       >
-        <span v-html="iconHtml('create_new_folder', 'layer-strip-add-icon')"></span><span>新建组</span>
+        <span v-html="iconHtml('create_new_folder', LAYER_STRIP_ADD_ICON_CLASS)"></span><span>新建组</span>
       </button>
     </div>
     <div
       ref="listEl"
-      class="layer-strip-list"
-      :class="{ 'is-drag-active': dragActive }"
+      :class="[LAYER_STRIP_LIST_CLASS, { 'is-drag-active': dragActive }]"
       data-layer-list
       role="listbox"
       aria-label="图层列表"
@@ -724,13 +755,12 @@ onBeforeUnmount(() => {
       <template v-for="row in displayRows" :key="row.view.id">
         <div
           v-if="dropTarget && dropTarget.mode === 'above' && dropTarget.rowId === row.view.id"
-          class="layer-drop-line"
+          :class="LAYER_DROP_LINE_CLASS"
           aria-hidden="true"
           :style="{ marginLeft: `calc(2px + ${row.depth} * 14px)` }"
         ></div>
         <div
-          class="layer-strip-row"
-          :class="{
+          :class="[LAYER_STRIP_ROW_CLASS, {
             'is-active': row.view.id === activeId,
             'is-multi': multi.size > 1 && multi.has(row.view.id),
             'is-hidden': !row.view.visible,
@@ -739,7 +769,7 @@ onBeforeUnmount(() => {
             'has-tag': row.view.tagColor > 0,
             'is-drag-source': dragSourceIds.includes(row.view.id),
             'is-drop-inside': dropTarget?.mode === 'inside' && dropTarget.rowId === row.view.id,
-          }"
+          }]"
           :data-layer-id="row.view.id"
           :data-layer-kind="row.view.kind"
           role="option"
@@ -749,94 +779,93 @@ onBeforeUnmount(() => {
             ...(tagColorCss(row.view.tagColor) ? { '--layer-tag-color': tagColorCss(row.view.tagColor)! } : {}),
           }"
         >
-          <span v-if="row.view.tagColor > 0" class="layer-tag-bar" aria-hidden="true"></span>
+          <span v-if="row.view.tagColor > 0" :class="LAYER_TAG_BAR_CLASS" aria-hidden="true"></span>
           <button
             v-if="row.view.kind === 'group'"
             type="button"
-            class="layer-fold"
+            :class="LAYER_FOLD_CLASS"
             data-layer-fold
             :aria-label="collapsed.has(row.view.id) ? '展开组' : '折叠组'"
             :aria-expanded="!collapsed.has(row.view.id)"
           >
             <span
-              v-html="iconHtml(collapsed.has(row.view.id) ? 'chevron_right' : 'expand_more', 'layer-fold-icon')"
+              v-html="iconHtml(collapsed.has(row.view.id) ? 'chevron_right' : 'expand_more', LAYER_FOLD_ICON_CLASS)"
             ></span>
           </button>
-          <span v-else class="layer-fold layer-fold-spacer" aria-hidden="true"></span>
+          <span v-else :class="[LAYER_FOLD_CLASS, 'layer-fold-spacer']" aria-hidden="true"></span>
           <button
             type="button"
-            class="layer-eye"
+            :class="LAYER_EYE_CLASS"
             data-layer-eye
             :aria-label="row.view.visible ? '隐藏图层' : '显示图层'"
             :aria-pressed="row.view.visible"
           >
             <span
-              v-html="iconHtml(row.view.visible ? 'visibility' : 'visibility_off', 'layer-eye-icon')"
+              v-html="iconHtml(row.view.visible ? 'visibility' : 'visibility_off', LAYER_EYE_ICON_CLASS)"
             ></span>
           </button>
-          <span v-if="row.view.clipping" class="layer-clip-mark" title="剪贴蒙版" aria-hidden="true">
+          <span v-if="row.view.clipping" :class="LAYER_CLIP_MARK_CLASS" title="剪贴蒙版" aria-hidden="true">
             <span v-html="iconHtml('clipping_mask', 'layer-clip-icon')"></span>
           </span>
           <button
             type="button"
-            class="layer-thumb"
+            :class="LAYER_THUMB_CLASS"
             data-layer-thumb
             :aria-label="`图层预览 ${row.view.name}`"
             :aria-expanded="detailId === row.view.id ? 'true' : 'false'"
           >
             <img
               v-if="row.view.thumbnail"
-              class="layer-thumb-image"
+              :class="LAYER_THUMB_IMAGE_CLASS"
               :src="row.view.thumbnail"
               alt=""
               draggable="false"
             />
-            <span v-if="row.view.kind === 'group'" class="layer-thumb-group" aria-hidden="true">
-              <span v-html="iconHtml('folder', 'layer-thumb-group-icon')"></span>
+            <span v-if="row.view.kind === 'group'" :class="LAYER_THUMB_GROUP_CLASS" aria-hidden="true">
+              <span v-html="iconHtml('folder', LAYER_THUMB_GROUP_ICON_CLASS)"></span>
             </span>
-            <span v-if="row.view.locked" class="layer-thumb-lock" aria-hidden="true">
-              <span v-html="iconHtml('lock', 'layer-thumb-lock-icon')"></span>
+            <span v-if="row.view.locked" :class="LAYER_THUMB_LOCK_CLASS" aria-hidden="true">
+              <span v-html="iconHtml('lock', LAYER_THUMB_LOCK_ICON_CLASS)"></span>
             </span>
             <span
               v-else-if="row.view.alphaLock"
-              class="layer-thumb-alpha-lock"
+              :class="LAYER_THUMB_ALPHA_LOCK_CLASS"
               title="已锁定透明度"
               aria-hidden="true"
             >
-              <span v-html="iconHtml('alpha_lock', 'layer-thumb-lock-icon')"></span>
+              <span v-html="iconHtml('alpha_lock', LAYER_THUMB_LOCK_ICON_CLASS)"></span>
             </span>
           </button>
-          <span class="layer-strip-meta">
-            <span class="layer-strip-title">
-              <span class="layer-strip-name" title="双击重命名">{{ row.view.name }}</span>
+          <span :class="LAYER_STRIP_META_CLASS">
+            <span :class="LAYER_STRIP_TITLE_CLASS">
+              <span :class="LAYER_STRIP_NAME_CLASS" title="双击重命名">{{ row.view.name }}</span>
               <span
                 v-if="row.view.kind === 'paint' && row.view.blend !== 'source-over'"
-                class="layer-strip-blend"
+                :class="LAYER_STRIP_BLEND_CLASS"
                 >{{ blendLabel(row.view.blend) }}</span
               >
               <span
                 v-if="row.view.kind === 'paint' && row.view.reference"
-                class="layer-strip-ref"
+                :class="LAYER_STRIP_REF_CLASS"
                 title="参考图层"
                 >参考</span
               >
               <span
                 v-if="row.view.kind === 'paint' && row.view.maskEnabled"
-                class="layer-strip-mask"
+                :class="LAYER_STRIP_MASK_CLASS"
                 title="已附加蒙版"
               >
-                <span v-html="iconHtml('contrast', 'layer-strip-mask-icon')"></span>
+                <span v-html="iconHtml('contrast', LAYER_STRIP_MASK_ICON_CLASS)"></span>
               </span>
             </span>
-            <span class="layer-strip-opacity">{{
+            <span :class="LAYER_STRIP_OPACITY_CLASS">{{
               row.view.kind === "group" ? "组" : `${Math.round(row.view.opacity * 100)}%`
             }}</span>
           </span>
           <button
             v-if="row.view.kind === 'paint'"
             type="button"
-            class="layer-alpha-lock-btn"
-            :class="{ 'is-on': row.view.alphaLock }"
+            :class="[LAYER_ALPHA_LOCK_BTN_CLASS, { 'is-on': row.view.alphaLock }]"
             data-layer-alpha-lock
             :aria-label="row.view.alphaLock ? '解除透明度锁定' : '锁定透明度'"
             :aria-pressed="row.view.alphaLock"
@@ -846,8 +875,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="layer-settings-btn"
-            :class="{ 'is-open': detailId === row.view.id }"
+            :class="[LAYER_SETTINGS_BTN_CLASS, { 'is-open': detailId === row.view.id }]"
             data-layer-settings
             :aria-label="`图层属性 ${row.view.name}`"
             :aria-expanded="detailId === row.view.id ? 'true' : 'false'"
@@ -858,7 +886,7 @@ onBeforeUnmount(() => {
         </div>
         <div
           v-if="dropTarget && dropTarget.mode === 'below' && dropTarget.rowId === row.view.id"
-          class="layer-drop-line"
+          :class="LAYER_DROP_LINE_CLASS"
           aria-hidden="true"
           :style="{ marginLeft: `calc(2px + ${row.depth} * 14px)` }"
         ></div>
