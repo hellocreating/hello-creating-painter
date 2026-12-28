@@ -17,6 +17,17 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
 import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
+import {
+  CHROME_BTN_CLASS,
+  CHROME_DRAG_GHOST_CLASS,
+  CHROME_FOLD_CLASS,
+  CHROME_LABEL_CLASS,
+  CHROME_ROW_CLASS,
+  CHROME_SHELF_BTN_CLASS,
+  CHROME_SHELF_CLASS,
+  CHROME_SHELF_EMPTY_CLASS,
+  CHROME_SHELF_GRID_CLASS,
+} from "./chrome-shelf-tw";
 import { setScaledDragImage, shellScale } from "../shell-scale";
 import { entryOfGroup, findGroup, railIconEntryOfGroup, resolveGroupEntryId } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
@@ -225,7 +236,7 @@ function itemIcon(item: ChromeItem): string {
 
 /** Shelved rows show the icon with a text label beside it. */
 function shelvedButtonHtml(item: ChromeItem): string {
-  return `${itemIcon(item)}<span class="chrome-label">${item.label}</span>`;
+  return `${itemIcon(item)}<span class="${CHROME_LABEL_CLASS}">${item.label}</span>`;
 }
 
 /** Highlights the tool button that owns the active entry. */
@@ -614,7 +625,7 @@ function beginTouchDrag(event: PointerEvent): void {
   touchDrag.sourceEl.classList.add("is-dragging");
   const rect = touchDrag.sourceEl.getBoundingClientRect();
   const ghost = touchDrag.sourceEl.cloneNode(true) as HTMLElement;
-  ghost.classList.add("chrome-drag-ghost");
+  ghost.classList.add(...CHROME_DRAG_GHOST_CLASS.split(" "));
   ghost.classList.remove("is-dragging");
   ghost.removeAttribute("draggable");
   ghost.style.width = `${Math.round(rect.width)}px`;
@@ -736,8 +747,7 @@ function cleanupTouchDrag(): void {
   <div
     v-for="id in railItems"
     :key="id"
-    class="chrome-row"
-    :class="{ 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }"
+    :class="[CHROME_ROW_CLASS, { 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }]"
     :data-chrome-id="id"
     :draggable="editing && !preferTouchReorder"
     @pointerdown="onRowPointerDown(id, $event)"
@@ -748,8 +758,8 @@ function cleanupTouchDrag(): void {
   >
     <button
       type="button"
-      class="tool-rail-btn chrome-btn"
-      :class="{ 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }"
+      class="tool-rail-btn"
+      :class="[CHROME_BTN_CLASS, { 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }]"
       :data-chrome-id="id"
       :aria-label="itemOf(id).label"
       :data-tooltip="itemOf(id).label"
@@ -761,7 +771,7 @@ function cleanupTouchDrag(): void {
     <button
       v-if="!isNonShelvable(id)"
       type="button"
-      class="chrome-fold"
+      :class="CHROME_FOLD_CLASS"
       :aria-label="`收纳${itemOf(id).label}`"
       @click.stop.prevent="setShelved(id, true)"
     >收纳</button>
@@ -772,8 +782,8 @@ function cleanupTouchDrag(): void {
     v-if="showShelfBtn"
     ref="shelfBtnEl"
     type="button"
-    class="tool-rail-btn chrome-shelf-btn"
-    :class="{ 'is-drop': dropTarget === 'shelf-btn', 'is-active': shelfHoldsActive }"
+    class="tool-rail-btn"
+    :class="[CHROME_SHELF_BTN_CLASS, { 'is-drop': dropTarget === 'shelf-btn', 'is-active': shelfHoldsActive }]"
     data-chrome-shelf="1"
     aria-label="收纳"
     data-tooltip="收纳"
@@ -793,22 +803,21 @@ function cleanupTouchDrag(): void {
     <div
       v-if="shelfOpen && showShelfBtn"
       ref="popoverEl"
-      class="chrome-shelf chrome-popover"
+      :class="[CHROME_SHELF_CLASS, 'chrome-popover']"
       role="menu"
       aria-label="收纳的按钮"
       :style="popoverStyle"
       @dragover="onShelfBodyDragOver"
       @drop="onShelfDrop"
     >
-      <p v-if="shelfItems.length === 0" class="chrome-shelf-empty">
+      <p v-if="shelfItems.length === 0" :class="CHROME_SHELF_EMPTY_CLASS">
         {{ editing ? "把按钮拖到这里收纳" : "没有收纳的按钮" }}
       </p>
-      <div class="chrome-shelf-grid">
+      <div :class="CHROME_SHELF_GRID_CLASS">
         <div
           v-for="id in shelfItems"
           :key="id"
-          class="chrome-row is-shelved"
-          :class="{ 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }"
+          :class="[CHROME_ROW_CLASS, 'is-shelved', { 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }]"
           :data-chrome-id="id"
           :draggable="editing && !preferTouchReorder"
           @pointerdown="onRowPointerDown(id, $event)"
@@ -819,8 +828,8 @@ function cleanupTouchDrag(): void {
         >
           <button
             type="button"
-            class="tool-rail-btn chrome-btn"
-            :class="{ 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }"
+            class="tool-rail-btn"
+            :class="[CHROME_BTN_CLASS, { 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }]"
             :data-chrome-id="id"
             :aria-label="itemOf(id).label"
             :data-tooltip="itemOf(id).label"
@@ -831,7 +840,7 @@ function cleanupTouchDrag(): void {
           ></button>
           <button
             type="button"
-            class="chrome-fold"
+            :class="CHROME_FOLD_CLASS"
             :aria-label="`放出${itemOf(id).label}`"
             @click.stop.prevent="setShelved(id, false)"
           >放出</button>
