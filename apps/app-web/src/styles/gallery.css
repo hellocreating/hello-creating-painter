@@ -42,157 +42,6 @@
   }
 }
 
-/* ═══════════════════════════════════════════════════════════════
- * 行内重命名（§1.2：不用 window.prompt）
- * ═══════════════════════════════════════════════════════════════ */
-
-.ui-inline-input {
-  width: 100%;
-  min-width: 0;
-  padding: 0 var(--ui-space-1);
-  border: 1px solid var(--ui-accent);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-panel-2);
-  color: var(--ui-text);
-  font-family: inherit;
-  font-size: inherit;
-  font-weight: inherit;
-  line-height: inherit;
-  outline: none;
-}
-
-.is-editing {
-  overflow: visible;
-}
-
-/* 顶栏标题也走同一个输入框，只是字号跟标题走。 */
-.board-doc-title.is-editing {
-  flex: 0 1 auto;
-  min-width: 120px;
-}
-
-/* ═══════════════════════════════════════════════════════════════
- * 自绘反馈层（§4.4）：替代 window.alert / window.confirm
- * ═══════════════════════════════════════════════════════════════ */
-
-/* L1/L2 状态条：水平居中、竖直落在屏幕中线上方；同一时间只挂一条。 */
-.ui-toast-host {
-  position: fixed;
-  left: 50%;
-  top: 38%;
-  bottom: auto;
-  z-index: var(--ui-z-tooltip);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-/* Stage placement: left stays centered, top is the toast's own top edge. */
-.ui-toast-host.is-canvas {
-  right: auto;
-  bottom: auto;
-  transform: translate(-50%, 0);
-}
-
-.ui-toast {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-space-3);
-  max-width: min(420px, calc(100vw - 32px));
-  padding: var(--ui-space-3) var(--ui-space-4);
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-panel);
-  color: var(--ui-text);
-  box-shadow: var(--ui-shadow-2);
-  font-size: var(--ui-font-sm);
-  pointer-events: auto;
-  animation: ui-toast-in var(--ui-spring-snug) both;
-}
-
-.ui-toast.is-leaving {
-  animation: ui-toast-out var(--ui-dur-fast) var(--ui-ease) both;
-}
-
-.ui-toast-icon {
-  display: inline-flex;
-  line-height: 0;
-}
-
-.ui-toast-icon svg,
-.ui-toast-close svg {
-  width: 18px;
-  height: 18px;
-}
-
-.ui-toast.is-success .ui-toast-icon {
-  color: var(--ui-ok);
-}
-
-.ui-toast.is-warn .ui-toast-icon {
-  color: var(--ui-warn);
-}
-
-.ui-toast.is-error .ui-toast-icon {
-  color: var(--ui-danger);
-}
-
-.ui-toast-text {
-  min-width: 0;
-}
-
-.ui-toast-close {
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius-control);
-  background: transparent;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ui-muted);
-  cursor: pointer;
-}
-
-.ui-toast-close:hover {
-  background: var(--ui-panel-3);
-  color: var(--ui-text);
-}
-
-@keyframes ui-toast-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes ui-toast-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
-}
-
-/* L3 模态：唯一允许置顶并阻断输入的层。 */
-.ui-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: calc(var(--ui-z-modal) + 2);
-  display: grid;
-  place-items: center;
-  padding: var(--ui-space-5);
-  background: var(--ui-scrim);
-}
-
-.ui-dialog {
-  width: min(360px, 100%);
-  padding: var(--ui-space-5);
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-panel);
-  color: var(--ui-text);
-  box-shadow: var(--ui-shadow-3);
-}
 
 .ui-dialog.ui-dialog-canvas-size {
   width: min(760px, 100%);
@@ -468,61 +317,12 @@
   }
 }
 
-.ui-dialog-title {
-  margin: 0 0 var(--ui-space-3);
-  font-size: var(--ui-font-lg);
-  font-weight: 700;
-}
-
-.ui-dialog-message {
-  margin: 0 0 var(--ui-space-5);
-  font-size: var(--ui-font-sm);
-  line-height: 1.55;
-  color: var(--ui-muted);
-}
-
-/* 单行文本对话框（替代 window.prompt）：字段 + 行内校验提示。 */
-.ui-dialog-field {
-  display: block;
-  margin-bottom: var(--ui-space-5);
-}
-
-.ui-dialog-field-label {
-  display: block;
-  margin-bottom: var(--ui-space-2);
-  color: var(--ui-muted);
-  font-size: var(--ui-font-sm);
-}
-
-.ui-dialog-input {
-  width: 100%;
-  min-height: var(--ui-hit-touch);
-  padding: 0 var(--ui-space-3);
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-panel-2);
-  color: var(--ui-text);
-  font-family: inherit;
-  font-size: var(--ui-font-md);
-  outline: none;
-}
-
-.ui-dialog-input:focus {
-  border-color: var(--ui-accent);
-  box-shadow: inset 0 0 0 1px var(--ui-accent);
-}
-
 /* Gallery dialogs use the card radius. Board dialogs keep the square control token. */
 html[data-app-mode="gallery"] .ui-dialog-input,
 html[data-app-mode="gallery"] .ui-dialog .ui-dialog-btn {
   border-radius: var(--ui-radius-card);
 }
 
-.ui-dialog-error {
-  margin: var(--ui-space-2) 0 0;
-  color: var(--ui-danger);
-  font-size: var(--ui-font-sm);
-}
 
 /* 延时摄影导出：格式 / 定时模式单选行与只读预览。 */
 .ui-dialog.ui-dialog-timelapse {
@@ -555,34 +355,6 @@ html[data-app-mode="gallery"] .ui-dialog .ui-dialog-btn {
   font-size: var(--ui-font-sm);
 }
 
-/* 阻塞式进度条（保存、返回图库、延时摄影等）。 */
-.ui-dialog.ui-dialog-progress {
-  width: min(360px, calc(100vw - 32px));
-}
-
-.ui-progress-track {
-  height: 10px;
-  margin: var(--ui-space-3) 0 var(--ui-space-2);
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--ui-panel-2);
-  border: 1px solid var(--ui-line);
-}
-
-.ui-progress-fill {
-  height: 100%;
-  width: 0%;
-  border-radius: inherit;
-  background: var(--ui-accent);
-  transition: width 120ms linear;
-}
-
-.ui-progress-percent {
-  margin: 0;
-  color: var(--ui-muted);
-  font-size: var(--ui-font-sm);
-  text-align: right;
-}
 
 /* 文件夹选择列表：单选行，限高滚动，触控每行 44。 */
 .ui-folder-list {
@@ -703,11 +475,4 @@ html[data-app-mode="gallery"] .ui-dialog .ui-dialog-btn {
 
 .ui-cover-cell.is-selected .ui-cover-caption {
   color: var(--ui-text);
-}
-
-.ui-dialog-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--ui-space-3);
 }

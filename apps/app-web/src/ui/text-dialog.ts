@@ -11,6 +11,12 @@
  */
 
 import { openDialog } from "./dialog";
+import {
+  DIALOG_ERROR_CLASS,
+  DIALOG_FIELD_CLASS,
+  DIALOG_FIELD_LABEL_CLASS,
+  DIALOG_INPUT_CLASS,
+} from "./ui-chrome-tw";
 
 export type TextDialogOptions = {
   title: string;
@@ -35,19 +41,19 @@ export type TextDialogOptions = {
  */
 export function askText(options: TextDialogOptions): Promise<string | null> {
   const field = document.createElement("div");
-  field.className = "ui-dialog-field";
+  field.className = DIALOG_FIELD_CLASS;
 
   const inputId = `ui-dialog-input-${Date.now()}`;
 
   const label = document.createElement("label");
-  label.className = "ui-dialog-field-label";
+  label.className = DIALOG_FIELD_LABEL_CLASS;
   label.htmlFor = inputId;
   label.textContent = options.label ?? "名称";
 
   const input = document.createElement("input");
   input.type = "text";
   input.id = inputId;
-  input.className = "ui-dialog-input";
+  input.className = DIALOG_INPUT_CLASS;
   input.value = options.value ?? "";
   if (options.placeholder) input.placeholder = options.placeholder;
   input.autocomplete = "off";
@@ -56,7 +62,7 @@ export function askText(options: TextDialogOptions): Promise<string | null> {
   // Error text sits outside the <label>, otherwise it would leak into the
   // input's accessible name and screen readers would announce it twice.
   const error = document.createElement("p");
-  error.className = "ui-dialog-error";
+  error.className = DIALOG_ERROR_CLASS;
   error.setAttribute("role", "alert");
   error.hidden = true;
 

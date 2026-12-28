@@ -9,6 +9,7 @@
 
 import { openDialog } from "../ui/dialog";
 import { mountUiSwitch } from "../ui/ui-switch";
+import { DIALOG_FIELD_CLASS } from "../ui/ui-chrome-tw";
 
 export type StillExportFormat = "png" | "jpg" | "hcpcan" | "psd";
 export type ExportFormat = StillExportFormat | "gif" | "mp4" | "png-zip" | `plugin:${string}`;
@@ -43,7 +44,7 @@ export function openExportFormatDialog(
   const formats = [...FORMATS, ...extraFormats];
   let currentFrameOnly = Boolean(animation);
   const body = document.createElement("div");
-  body.className = "ui-dialog-field";
+  body.className = DIALOG_FIELD_CLASS;
 
   const row = document.createElement("div");
   row.className = "timelapse-radio-row";
