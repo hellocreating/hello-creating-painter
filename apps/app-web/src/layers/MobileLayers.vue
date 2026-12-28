@@ -17,6 +17,15 @@ import { watchChrome } from "../platform";
 import { iconHtml } from "../icons";
 import type { BoardBridge } from "../board/board-ui";
 import { EXPAND_SHEET_CLASS } from "../ui/expand-motion-tw";
+import {
+  MOBILE_LAYERS_BODY_CLASS,
+  MOBILE_LAYERS_HEAD_CLASS,
+  MOBILE_LAYERS_LOCK_CLASS,
+  MOBILE_LAYERS_LOCK_ICON_CLASS,
+  MOBILE_LAYERS_SHEET_CLASS,
+  MOBILE_LAYERS_TITLE_CLASS,
+  MOBILE_PANEL_RAIL_CLASS,
+} from "./mobile-layers-tw";
 import LayerStrip from "./LayerStrip.vue";
 
 const props = defineProps<{ bridge: BoardBridge }>();
@@ -175,12 +184,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside id="mobileLayers" class="mobile-panel-rail [display:none]" :class="{ 'is-open': open, 'is-pinned': locked }">
+  <aside id="mobileLayers" :class="[MOBILE_PANEL_RAIL_CLASS, { 'is-open': open, 'is-pinned': locked }]">
     <div
       id="mobileLayersSheet"
       ref="sheetEl"
-      class="mobile-layers-sheet"
-      :class="EXPAND_SHEET_CLASS"
+      :class="[MOBILE_LAYERS_SHEET_CLASS, EXPAND_SHEET_CLASS]"
       role="dialog"
       aria-label="图层"
       :aria-hidden="!open"
@@ -188,21 +196,21 @@ onBeforeUnmount(() => {
       :style="sheetPos"
       @click.stop
     >
-      <header class="mobile-layers-head">
-        <span class="mobile-layers-title">图层</span>
+      <header :class="MOBILE_LAYERS_HEAD_CLASS">
+        <span :class="MOBILE_LAYERS_TITLE_CLASS">图层</span>
         <button
           type="button"
-          class="mobile-layers-lock"
+          :class="MOBILE_LAYERS_LOCK_CLASS"
           data-mobile-layers-lock
           :aria-pressed="locked ? 'true' : 'false'"
           :aria-label="locked ? '解锁图层，点别处时收起' : '锁定图层，点别处时保持展开'"
           :data-tooltip="locked ? '已锁定' : '未锁定'"
           @click="toggleLock"
         >
-          <span class="mobile-layers-lock-icon" v-html="iconHtml(locked ? 'lock' : 'lock_open')"></span>
+          <span :class="MOBILE_LAYERS_LOCK_ICON_CLASS" v-html="iconHtml(locked ? 'lock' : 'lock_open')"></span>
         </button>
       </header>
-      <div id="mobileLayerPanelMount" class="mobile-layers-body">
+      <div id="mobileLayerPanelMount" :class="MOBILE_LAYERS_BODY_CLASS">
         <LayerStrip :bridge="bridge" />
       </div>
     </div>

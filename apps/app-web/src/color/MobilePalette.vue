@@ -30,6 +30,26 @@ import type { BoardBridge, MobilePaletteSide } from "../board/board-ui";
 import ColorPairSwatches from "./ColorPairSwatches.vue";
 import ColorPickerPanel from "./ColorPickerPanel.vue";
 import { EXPAND_SHEET_CLASS } from "../ui/expand-motion-tw";
+import {
+  MOBILE_PALETTE_CARET_CLASS,
+  MOBILE_PALETTE_CHIP_CLASS,
+  MOBILE_PALETTE_CHIP_FG_CLASS,
+  MOBILE_PALETTE_CLASS,
+  MOBILE_PALETTE_CLOSE_CLASS,
+  MOBILE_PALETTE_CLOSE_ICON_CLASS,
+  MOBILE_PALETTE_COMPLEMENT_CLASS,
+  MOBILE_PALETTE_COMPLEMENT_LABEL_CLASS,
+  MOBILE_PALETTE_HEAD_CLASS,
+  MOBILE_PALETTE_HERO_CLASS,
+  MOBILE_PALETTE_HERO_PAIR_CLASS,
+  MOBILE_PALETTE_HERO_SIDE_CLASS,
+  MOBILE_PALETTE_HISTORY_CLASS,
+  MOBILE_PALETTE_HISTORY_SWATCH_CLASS,
+  MOBILE_PALETTE_MODE_CLASS,
+  MOBILE_PALETTE_PUCK_CLASS,
+  MOBILE_PALETTE_SHEET_CLASS,
+  MOBILE_PICKER_MOUNT_CLASS,
+} from "./mobile-palette-tw";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -177,55 +197,54 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="mobilePalette" class="mobile-palette [display:none]" :class="{ 'is-open': open, 'is-left': side === 'left' }">
+  <div id="mobilePalette" :class="[MOBILE_PALETTE_CLASS, { 'is-open': open, 'is-left': side === 'left' }]">
     <div
       id="mobilePaletteSheet"
       ref="sheetEl"
-      class="mobile-palette-sheet"
-      :class="[EXPAND_SHEET_CLASS, MOBILE_PALETTE_TOLERANCE_OFFSET_CLASS]"
+      :class="[MOBILE_PALETTE_SHEET_CLASS, EXPAND_SHEET_CLASS, MOBILE_PALETTE_TOLERANCE_OFFSET_CLASS]"
       role="dialog"
       aria-label="调色板"
       :aria-hidden="!open"
       :data-expand="open ? 'open' : 'closed'"
       @click.stop
     >
-      <header class="mobile-palette-head">
+      <header :class="MOBILE_PALETTE_HEAD_CLASS">
         <select
           id="mobileColorModeSelect"
-          class="color-mode-select mobile-palette-mode"
+          :class="MOBILE_PALETTE_MODE_CLASS"
           aria-label="取色模式"
           :value="bridge.ui.pickerMode"
           @change="onPickerModeSelect"
         >
           <option v-for="m in COLOR_PICKER_MODES" :key="m" :value="m">{{ modeLabel(m) }}</option>
         </select>
-        <button type="button" class="mobile-palette-close [@media(pointer:coarse)]:min-h-[var(--ui-hit-touch)] [@media(pointer:coarse)]:min-w-[var(--ui-hit-touch)]" data-mobile-palette-close aria-label="收起调色板" @click="setOpen(false)">
-          <span class="mobile-palette-close-icon" v-html="iconHtml('arrow_downward')"></span>
+        <button type="button" :class="MOBILE_PALETTE_CLOSE_CLASS" data-mobile-palette-close aria-label="收起调色板" @click="setOpen(false)">
+          <span :class="MOBILE_PALETTE_CLOSE_ICON_CLASS" v-html="iconHtml('arrow_downward')"></span>
         </button>
       </header>
 
       <!-- Sketchbook-style: large pair + complement + history (no caption chrome). -->
-      <div class="mobile-palette-hero">
-        <div class="mobile-palette-hero-pair">
+      <div :class="MOBILE_PALETTE_HERO_CLASS">
+        <div :class="MOBILE_PALETTE_HERO_PAIR_CLASS">
           <ColorPairSwatches :bridge="bridge" />
         </div>
-        <div class="mobile-palette-hero-side">
+        <div :class="MOBILE_PALETTE_HERO_SIDE_CLASS">
           <button
             type="button"
-            class="mobile-palette-complement"
+            :class="MOBILE_PALETTE_COMPLEMENT_CLASS"
             :style="{ background: complement }"
             :title="`互补色 ${complement}`"
             :aria-label="`互补色 ${complement}`"
             @click="onPickComplement"
           >
-            <span class="mobile-palette-complement-label">互补色</span>
+            <span :class="MOBILE_PALETTE_COMPLEMENT_LABEL_CLASS">互补色</span>
           </button>
-          <div class="mobile-palette-history" aria-label="以前的颜色">
+          <div :class="MOBILE_PALETTE_HISTORY_CLASS" aria-label="以前的颜色">
             <button
               v-for="hex in bridge.ui.recentColors"
               :key="hex"
               type="button"
-              class="mobile-palette-history-swatch"
+              :class="MOBILE_PALETTE_HISTORY_SWATCH_CLASS"
               :style="{ background: hex }"
               :title="hex"
               :aria-label="hex"
@@ -235,21 +254,21 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div id="mobileColorPickerMount"><ColorPickerPanel :bridge="bridge" compact /></div>
+      <div id="mobileColorPickerMount" :class="MOBILE_PICKER_MOUNT_CLASS"><ColorPickerPanel :bridge="bridge" compact /></div>
     </div>
     <button
       type="button"
       id="mobilePalettePuck"
       ref="puckEl"
-      class="mobile-palette-puck"
+      :class="MOBILE_PALETTE_PUCK_CLASS"
       aria-label="调色板"
       :aria-expanded="open"
       aria-controls="mobilePaletteSheet"
       :style="{ '--chip-fg': snap.foreground, '--chip-bg': snap.background }"
       @click="onPuckClick"
     >
-      <span class="mobile-palette-chip" aria-hidden="true"><span class="mobile-palette-chip-fg"></span></span>
-      <span class="mobile-palette-puck-caret" v-html="iconHtml('arrow_drop_down')"></span>
+      <span :class="MOBILE_PALETTE_CHIP_CLASS" aria-hidden="true"><span :class="MOBILE_PALETTE_CHIP_FG_CLASS"></span></span>
+      <span :class="MOBILE_PALETTE_CARET_CLASS" v-html="iconHtml('arrow_drop_down')"></span>
     </button>
   </div>
 </template>

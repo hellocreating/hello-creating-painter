@@ -751,7 +751,7 @@ defineExpose({ refresh });
         <h1 class="m-0 text-[length:var(--ui-font-xl)]">Hello Creating! Painter</h1>
         <p class="gallery-subtitle mb-0 mt-0.5 text-[length:var(--ui-font-sm)] text-[var(--ui-muted)]">图库</p>
       </div>
-      <div class="gallery-topbar-right flex min-w-0 flex-nowrap justify-end gap-1.5 overflow-x-auto">
+      <div class="gallery-topbar-right flex min-w-0 flex-nowrap justify-end gap-1.5 overflow-x-auto [html[data-chrome=float]_&_.ws-btn-icon_svg]:!h-[22px] [html[data-chrome=float]_&_.ws-btn-icon_svg]:!w-[22px]">
         <SettingsDialog :library="library" rounded />
         <button type="button" class="ws-btn !rounded-lg" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
           <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('history')"></span><span>清除最近</span>

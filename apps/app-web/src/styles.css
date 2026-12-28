@@ -143,12 +143,6 @@ html[data-chrome="dock"] body {
   height: 22px;
 }
 
-/* —— Mobile palette floater (Sketchbook-style) ——
- * Phones, tablets, and a computer window at or below 900px hide the right dock
- * and use a compact colour puck. A wider computer window keeps the dock. */
-/* Right-edge panel rail (layer drawer); same rule: mobile only. */
-@import "./styles/layers.css";
-
 /* 工具轨单独滚动，底部的收起按钮留在栏内。 */
 #toolRailMount {
   flex: 1 1 auto;

@@ -47,6 +47,17 @@ import {
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
 import {
+  COLLAB_WORKSPACE_UI_HIDDEN_CLASS,
+  DOCK_LEFT_UI_HIDDEN_CLASS,
+  FLOAT_ICON_18_CLASS,
+  MOBILE_CORNER_BTN_CLASS,
+  MOBILE_CORNER_BTN_HIDDEN_CLASS,
+  MOBILE_CORNER_CLASS,
+  MOBILE_CORNER_ICON_CLASS,
+  PAINT_DODGE_CLASS,
+  SHELL_HIDE_FADE_CLASS,
+} from "../ui/shell-tw";
+import {
   ANGLE_SNAP_BTN_DESKTOP_CLASS,
   ANGLE_SNAP_BTN_MOBILE_CLASS,
   ANGLE_SNAP_ICON_DESKTOP_CLASS,
@@ -237,8 +248,8 @@ function onToleranceKey(event: KeyboardEvent): void {
 /** The phone tool button mirrors the active entry's icon. */
 const mobileToolIcon = computed(() => {
   const entry = findEntry(props.bridge.ui.activeEntryId);
-  if (entry) return toolIconHtml(entry, "mobile-corner-icon");
-  return iconHtml("brush", "mobile-corner-icon");
+  if (entry) return toolIconHtml(entry, MOBILE_CORNER_ICON_CLASS);
+  return iconHtml("brush", MOBILE_CORNER_ICON_CLASS);
 });
 
 const chrome = detectChrome();
@@ -385,8 +396,8 @@ defineExpose({ rootEl });
       </div>
       <p v-if="debugStatus" id="statusText" class="status-text"></p>
 
-      <div id="collabWorkspace" class="workspace drawing-board">
-        <aside id="dockLeft" data-dock-slot="left" class="[[data-layout-edit='1']_&]:pointer-events-auto">
+      <div id="collabWorkspace" class="workspace drawing-board" :class="COLLAB_WORKSPACE_UI_HIDDEN_CLASS">
+        <aside id="dockLeft" data-dock-slot="left" class="[[data-layout-edit='1']_&]:pointer-events-auto" :class="[SHELL_HIDE_FADE_CLASS, DOCK_LEFT_UI_HIDDEN_CLASS, PAINT_DODGE_CLASS]">
           <ToolRail :bridge="bridge" />
           <div id="chromeShelfMount"><ChromeShelf :bridge="bridge" /></div>
           <!-- Float S/O stay inside the left rail, under the tools. -->
@@ -451,7 +462,7 @@ defineExpose({ rootEl });
         </div>
 
         <div id="dockCenter" data-dock-slot="center" :class="DOCK_CENTER_CONTAINER_CLASS">
-          <div class="studio-cluster [[data-layout-edit='1']_&]:pointer-events-none" id="studioCluster">
+          <div class="studio-cluster [[data-layout-edit='1']_&]:pointer-events-none" id="studioCluster" :class="[SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
             <span
               class="autosave-state m-0 mx-1.5 h-[7px] w-[7px] shrink-0 rounded-full bg-transparent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ui-line)_80%,transparent)] [transition:background_160ms_ease] data-[state=saving]:animate-pulse data-[state=saving]:bg-[var(--ui-accent)] data-[state=saved]:bg-[var(--ui-ok)] data-[state=error]:bg-[var(--ui-danger)]"
               data-autosave-state
@@ -460,15 +471,15 @@ defineExpose({ rootEl });
               aria-label="自动保存状态"
             ></span>
             <span class="studio-history-group">
-              <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" data-tooltip="撤销" aria-label="撤销">
+              <button type="button" id="undoBtn" class="ws-btn studio-cluster-btn" :class="FLOAT_ICON_18_CLASS" data-tooltip="撤销" aria-label="撤销">
                 <span v-html="iconHtml('undo')"></span>
               </button>
-              <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" data-tooltip="重做" aria-label="重做">
+              <button type="button" id="redoBtn" class="ws-btn studio-cluster-btn" :class="FLOAT_ICON_18_CLASS" data-tooltip="重做" aria-label="重做">
                 <span v-html="iconHtml('redo')"></span>
               </button>
             </span>
             <span class="studio-cluster-sep" aria-hidden="true"></span>
-            <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
+            <button type="button" id="cornerLayersBtn" class="ws-btn studio-cluster-btn" :class="FLOAT_ICON_18_CLASS" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>
             </button>
             <div class="studio-wrench relative">
@@ -476,6 +487,7 @@ defineExpose({ rootEl });
                 type="button"
                 id="studioWrenchBtn"
                 class="ws-btn studio-cluster-btn"
+                :class="FLOAT_ICON_18_CLASS"
                 data-tooltip="操作"
                 aria-label="操作"
                 aria-haspopup="true"
@@ -515,6 +527,7 @@ defineExpose({ rootEl });
                 type="button"
                 id="studioMoreBtn"
                 class="ws-btn studio-cluster-btn"
+                :class="FLOAT_ICON_18_CLASS"
                 data-tooltip="更多"
                 aria-label="更多"
                 aria-haspopup="true"
@@ -652,7 +665,7 @@ defineExpose({ rootEl });
               <!-- Corners sit on the canvas, so a desktop timeline below the stage lifts the bottom shortcuts. -->
               <CanvasCorners :bridge="bridge" />
               <div id="canvasStage" class="canvas-stage [[data-layout-edit='1']_&]:pointer-events-none [&.is-zoom-marquee]:!cursor-crosshair [&.is-zoom-marquee_*]:!cursor-crosshair">
-                <div class="canvas-zoom-badge [[data-layout-edit='1']_&]:pointer-events-none" data-zoom-badge title="双击适配画布">100%</div>
+                <div class="canvas-zoom-badge [[data-layout-edit='1']_&]:pointer-events-none [html[data-chrome=float]_&]:!top-auto [html[data-chrome=float]_&]:!left-1/2 [html[data-chrome=float]_&]:right-auto [html[data-chrome=float]_&]:bottom-[calc(12px_+_env(safe-area-inset-bottom,0px))] [html[data-chrome=float]_&]:[transform:translateX(-50%)] [html[data-chrome=float]_&]:!z-[calc(var(--ui-z-dock)_+_1)]" :class="PAINT_DODGE_CLASS" data-zoom-badge title="双击适配画布">100%</div>
                 <button
                   type="button"
                   class="canvas-mask-badge absolute right-[calc(8px+env(safe-area-inset-right))] top-2 z-30 inline-flex h-6 cursor-pointer items-center gap-1 border border-[var(--ui-accent)] bg-[var(--ui-panel-glass)] px-2 py-0 text-[length:var(--ui-font-xs)] font-semibold text-[var(--ui-accent-strong)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [&[hidden]]:hidden"
@@ -660,7 +673,7 @@ defineExpose({ rootEl });
                   title="点击退出蒙版编辑"
                   hidden
                 >
-                  <span class="canvas-mask-badge-icon text-[length:var(--ui-icon-sm)]" v-html="iconHtml('contrast')"></span><span>蒙版</span>
+                  <span class="canvas-mask-badge-icon text-[length:var(--ui-icon-sm)]" :class="FLOAT_ICON_18_CLASS" v-html="iconHtml('contrast')"></span><span>蒙版</span>
                 </button>
                 <div
                   id="quickShapeBar"
@@ -696,9 +709,9 @@ defineExpose({ rootEl });
           </div>
         </div>
 
-        <aside id="dockRight" data-dock-slot="right" data-context="brush" class="[[data-layout-edit='1']_&]:pointer-events-none">
+        <aside id="dockRight" data-dock-slot="right" data-context="brush" class="[[data-layout-edit='1']_&]:pointer-events-none" :class="[SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
           <button type="button" class="dock-collapse [[data-layout-edit='1']_&]:pointer-events-none" data-dock-collapse="right" aria-label="收起右栏">
-            <span class="dock-collapse-icon" v-html="iconHtml('chevron_right')"></span>
+            <span class="dock-collapse-icon" :class="FLOAT_ICON_18_CLASS" v-html="iconHtml('chevron_right')"></span>
           </button>
           <div id="dockRightTop" data-dock-slot="rightTop">
             <div class="ws-panel-head">调色 / 工具</div>
@@ -747,18 +760,18 @@ defineExpose({ rootEl });
 
         <MobileLayers :bridge="bridge" />
 
-        <div id="mobileSizeBar" class="mobile-size-bar [[data-layout-edit='1']_&]:pointer-events-none">
+        <div id="mobileSizeBar" class="mobile-size-bar [[data-layout-edit='1']_&]:pointer-events-none" :class="[SHELL_HIDE_FADE_CLASS, PAINT_DODGE_CLASS]">
           <input id="handsetBrushSize" type="range" min="1" max="128" step="0.01" value="8" aria-label="笔刷粗细" />
         </div>
 
-        <div id="mobileCornerLeft" class="mobile-corner-left">
-          <button type="button" id="mobileToolBtn" class="mobile-corner-btn" aria-label="工具" aria-expanded="false" aria-controls="dockLeft" v-html="mobileToolIcon">
+        <div id="mobileCornerLeft" :class="MOBILE_CORNER_CLASS">
+          <button type="button" id="mobileToolBtn" :class="MOBILE_CORNER_BTN_CLASS" aria-label="工具" aria-expanded="false" aria-controls="dockLeft" v-html="mobileToolIcon">
           </button>
-          <button type="button" id="mobileUndoBtn" class="mobile-corner-btn" aria-label="撤销" data-tooltip="撤销">
-            <span class="mobile-corner-icon" v-html="iconHtml('undo')"></span>
+          <button type="button" id="mobileUndoBtn" :class="MOBILE_CORNER_BTN_HIDDEN_CLASS" aria-label="撤销" data-tooltip="撤销">
+            <span :class="MOBILE_CORNER_ICON_CLASS" v-html="iconHtml('undo')"></span>
           </button>
-          <button type="button" id="mobileRedoBtn" class="mobile-corner-btn" aria-label="重做" data-tooltip="重做">
-            <span class="mobile-corner-icon" v-html="iconHtml('redo')"></span>
+          <button type="button" id="mobileRedoBtn" :class="MOBILE_CORNER_BTN_HIDDEN_CLASS" aria-label="重做" data-tooltip="重做">
+            <span :class="MOBILE_CORNER_ICON_CLASS" v-html="iconHtml('redo')"></span>
           </button>
         </div>
       </div>
@@ -769,7 +782,7 @@ defineExpose({ rootEl });
       class="ui-restore-badge fixed bottom-[calc(12px+env(safe-area-inset-bottom))] left-[calc(12px+env(safe-area-inset-left))] z-[var(--ui-z-sheet)] [display:none] h-9 cursor-pointer items-center gap-[var(--ui-space-2)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-2)] py-0 pl-[var(--ui-space-2)] pr-[var(--ui-space-3)] text-[length:var(--ui-font-sm)] font-semibold text-[var(--ui-muted)] opacity-55 [transition:opacity_var(--ui-dur)_var(--ui-ease)] hover:text-[var(--ui-text)] hover:opacity-100 [[data-ui-hidden='true']_&]:inline-flex"
       aria-label="显示界面"
     >
-      <span class="ui-restore-icon text-[length:var(--ui-icon-sm)]" v-html="iconHtml('fullscreen_exit')"></span><span>显示界面</span>
+      <span class="ui-restore-icon text-[length:var(--ui-icon-sm)]" :class="FLOAT_ICON_18_CLASS" v-html="iconHtml('fullscreen_exit')"></span><span>显示界面</span>
     </button>
     <BrushLibrary :bridge="bridge" />
     <BrushParamsPanel :bridge="bridge" />

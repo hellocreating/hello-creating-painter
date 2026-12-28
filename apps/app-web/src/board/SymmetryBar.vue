@@ -4,6 +4,7 @@ SPDX-FileCopyrightText: 2026 baitang_bt
 SPDX-License-Identifier: MPL-2.0
 -->
 <script setup lang="ts">
+import { PAINT_DODGE_CLASS } from "../ui/shell-tw";
 /**
  * Canvas-corner symmetry controls: mode, edit, close, and the radial count slider.
  * Collapsed state keeps one button so the guides can be opened again.
@@ -74,6 +75,7 @@ function onCountInput(event: Event): void {
     v-if="visible && collapsed"
     type="button"
     class="symmetry-fold"
+    :class="PAINT_DODGE_CLASS"
     aria-label="打开对称"
     data-tooltip="打开对称"
     @click="reopen"
@@ -94,7 +96,7 @@ function onCountInput(event: Event): void {
   <div
     v-else-if="visible"
     class="symmetry-bar"
-    :class="{ 'has-count': showCount }"
+    :class="[PAINT_DODGE_CLASS, { 'has-count': showCount }]"
     role="toolbar"
     aria-label="轴对称"
   >
