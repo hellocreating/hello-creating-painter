@@ -18,6 +18,7 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { watchChrome } from "../platform";
 import { iconHtml } from "../icons";
+import { MOBILE_PALETTE_TOLERANCE_OFFSET_CLASS } from "../board/canvas-bars-tw";
 import { shellScale } from "../shell-scale";
 import { complementHex } from "./color-math";
 import {
@@ -181,7 +182,7 @@ onBeforeUnmount(() => {
       id="mobilePaletteSheet"
       ref="sheetEl"
       class="mobile-palette-sheet"
-      :class="EXPAND_SHEET_CLASS"
+      :class="[EXPAND_SHEET_CLASS, MOBILE_PALETTE_TOLERANCE_OFFSET_CLASS]"
       role="dialog"
       aria-label="调色板"
       :aria-hidden="!open"

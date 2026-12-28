@@ -51,6 +51,20 @@ import { EXPAND_FOLD_CLASS, EXPAND_SHEET_CLASS } from "../ui/expand-motion-tw";
 import { shellScale } from "../shell-scale";
 import { findEntry } from "../tools/tool-set";
 import type { BoardBridge } from "./board-ui";
+import {
+  DOCK_CENTER_CONTAINER_CLASS,
+  FILLED_BAR_CLASS,
+  TOLERANCE_BAR_CLASS,
+  TOLERANCE_BAR_LABEL_CLASS,
+  TOLERANCE_BAR_VALUE_CLASS,
+  TOLERANCE_FOLD_CLASS,
+  TOLERANCE_FOLD_SLOT_CLASS,
+  TOLERANCE_FOLD_SLOT_INNER_CLASS,
+  TOLERANCE_SAMPLE_CLASS,
+  TOLERANCE_SLIDER_CLASS,
+  TOLERANCE_SLIDER_FILL_CLASS,
+  TOLERANCE_SLIDER_THUMB_CLASS,
+} from "./canvas-bars-tw";
 
 const props = defineProps<{
   engineId: BrushEngineId;
@@ -400,7 +414,7 @@ defineExpose({ rootEl });
           <input type="number" data-so-precise-num min="1" max="128" step="1" aria-label="精确数值" />
         </div>
 
-        <div id="dockCenter" data-dock-slot="center">
+        <div id="dockCenter" data-dock-slot="center" :class="DOCK_CENTER_CONTAINER_CLASS">
           <div class="studio-cluster" id="studioCluster">
             <span
               class="autosave-state m-0 mx-1.5 h-[7px] w-[7px] shrink-0 rounded-full bg-transparent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ui-line)_80%,transparent)] [transition:background_160ms_ease] data-[state=saving]:animate-pulse data-[state=saving]:bg-[var(--ui-accent)] data-[state=saved]:bg-[var(--ui-ok)] data-[state=error]:bg-[var(--ui-danger)]"
@@ -542,23 +556,22 @@ defineExpose({ rootEl });
           </div>
           <MobilePalette :bridge="bridge" />
           <SelectionBar :bridge="bridge" />
-          <label class="filled-bar" :class="{ 'is-on': showFilled }">
+          <label :class="[FILLED_BAR_CLASS, { 'is-on': showFilled }]">
             <span class="ui-switch">
               <input id="filledInput" type="checkbox" role="switch" checked aria-label="矩形 / 圆形填充" />
               <span class="ui-switch-track" aria-hidden="true"></span>
             </span>
             <span>矩形 / 圆形填充</span>
           </label>
-          <div class="tolerance-bar" :class="{ 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }">
-            <span class="tolerance-bar-label">容差</span>
+          <div :class="[TOLERANCE_BAR_CLASS, { 'is-on': showTolerance, 'is-collapsed': toleranceCollapsed }]">
+            <span :class="TOLERANCE_BAR_LABEL_CLASS">容差</span>
             <div
-              class="tolerance-fold-slot"
-              :class="EXPAND_FOLD_CLASS"
+              :class="[TOLERANCE_FOLD_SLOT_CLASS, EXPAND_FOLD_CLASS]"
               :data-expand="toleranceCollapsed ? 'closed' : 'open'"
             >
-              <div class="ui-expand-fold-inner min-h-0 overflow-hidden">
+              <div :class="TOLERANCE_FOLD_SLOT_INNER_CLASS">
                 <div
-                  class="tolerance-slider"
+                  :class="TOLERANCE_SLIDER_CLASS"
                   role="slider"
                   tabindex="0"
                   aria-label="容差"
@@ -571,15 +584,15 @@ defineExpose({ rootEl });
                   @pointercancel="onToleranceUp"
                   @keydown="onToleranceKey"
                 >
-                  <span class="tolerance-slider-fill" :style="{ width: toleranceFill }"></span>
-                  <span class="tolerance-slider-thumb" :style="{ left: toleranceFill }"></span>
+                  <span :class="TOLERANCE_SLIDER_FILL_CLASS" :style="{ width: toleranceFill }"></span>
+                  <span :class="TOLERANCE_SLIDER_THUMB_CLASS" :style="{ left: toleranceFill }"></span>
                 </div>
               </div>
             </div>
-            <span class="tolerance-bar-value">{{ bridge.ui.tolerance }}</span>
+            <span :class="TOLERANCE_BAR_VALUE_CLASS">{{ bridge.ui.tolerance }}</span>
             <button
               type="button"
-              class="tolerance-sample"
+              :class="TOLERANCE_SAMPLE_CLASS"
               :aria-pressed="bridge.ui.sampleAllLayers"
               :aria-label="bridge.ui.sampleAllLayers ? '全部图层采样' : '当前图层采样'"
               :data-tooltip="bridge.ui.sampleAllLayers ? '全部图层采样' : '当前图层采样'"
@@ -589,7 +602,7 @@ defineExpose({ rootEl });
             </button>
             <button
               type="button"
-              class="tolerance-fold"
+              :class="TOLERANCE_FOLD_CLASS"
               :aria-expanded="!toleranceCollapsed"
               :aria-label="toleranceCollapsed ? '展开容差' : '收起容差'"
               @click="toggleToleranceFold"
@@ -602,7 +615,7 @@ defineExpose({ rootEl });
             <div class="canvas-stage-wrap">
               <!-- Corners sit on the canvas, so a desktop timeline below the stage lifts the bottom shortcuts. -->
               <CanvasCorners :bridge="bridge" />
-              <div id="canvasStage" class="canvas-stage">
+              <div id="canvasStage" class="canvas-stage [&.is-zoom-marquee]:!cursor-crosshair [&.is-zoom-marquee_*]:!cursor-crosshair">
                 <div class="canvas-zoom-badge" data-zoom-badge title="双击适配画布">100%</div>
                 <button
                   type="button"
@@ -620,7 +633,7 @@ defineExpose({ rootEl });
                 ></div>
                 <div
                   id="canvasStageSurface"
-                  class="canvas-stage-surface [[data-mask-editing='true']_&]:[outline:2px_solid_var(--ui-accent)] [[data-mask-editing='true']_&]:[outline-offset:-2px] [.is-tiled-viewport_&]:!bg-transparent [.is-tiled-viewport_&]:!shadow-none [.is-tiled-viewport_&]:pointer-events-none [.is-tiled-viewport_&]:z-[2]"
+                  class="canvas-stage-surface [[data-mask-editing='true']_&]:[outline:2px_solid_var(--ui-accent)] [[data-mask-editing='true']_&]:[outline-offset:-2px] [.is-tiled-viewport_&]:!bg-transparent [.is-tiled-viewport_&]:!shadow-none [.is-tiled-viewport_&]:pointer-events-none [.is-tiled-viewport_&]:z-[2] [[data-theme=light]_&]:shadow-[0_0_0_1px_var(--ui-line-strong)]"
                 >
                   <canvas id="drawCanvas" width="1920" height="1080" class="[.is-tiled-viewport_&]:hidden!"></canvas>
                   <div id="quickShapeLayer" class="quick-shape-layer pointer-events-none absolute inset-0 z-[4] [&[hidden]]:hidden" hidden></div>
