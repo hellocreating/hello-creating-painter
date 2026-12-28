@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: 2026 baitang_bt
 // SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
