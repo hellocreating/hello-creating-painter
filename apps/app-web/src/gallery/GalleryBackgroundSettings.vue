@@ -6,16 +6,16 @@ SPDX-License-Identifier: MPL-2.0
 
 <script setup lang="ts">
 /**
- * Gallery appearance controls: import {
+ * Gallery appearance controls: import a background from the library or a file,
+ * clear it, set brightness, scale it, and start moving it on the gallery page.
+ */
+import { onMounted, ref } from "vue";
+import {
   SETTINGS_FIELD_CLASS,
   SETTINGS_FIELD_LABEL_CLASS,
   SETTINGS_SECTION_TEXT_CLASS,
   SETTINGS_SECTION_TITLE_CLASS,
 } from "../ui/settings-tw";
-import a background from the library or a file,
- * clear it, set brightness, scale it, and start moving it on the gallery page.
- */
-import { onMounted, ref } from "vue";
 import type { GalleryLibrary } from "@hcp/gallery";
 import { openDialog } from "../ui/dialog";
 import { notify } from "../ui/feedback";
