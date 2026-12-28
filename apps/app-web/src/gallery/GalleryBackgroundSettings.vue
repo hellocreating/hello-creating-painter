@@ -174,6 +174,7 @@ onMounted(() => {
   <label class="settings-field gallery-bg-brightness">
     <span class="settings-field-label">背景亮度</span>
     <input
+      class="min-w-0 flex-1"
       type="range"
       min="0"
       max="100"
@@ -183,11 +184,12 @@ onMounted(() => {
       aria-label="背景亮度"
       @input="onBrightnessInput"
     />
-    <span class="gallery-bg-brightness-value">{{ brightness }}</span>
+    <span class="gallery-bg-brightness-value w-[2.2em] text-right tabular-nums">{{ brightness }}</span>
   </label>
   <label class="settings-field gallery-bg-brightness">
     <span class="settings-field-label">背景缩放</span>
     <input
+      class="min-w-0 flex-1"
       type="range"
       min="25"
       max="400"
@@ -197,7 +199,7 @@ onMounted(() => {
       aria-label="背景缩放"
       @input="onScaleInput"
     />
-    <span class="gallery-bg-brightness-value">{{ scalePercent }}</span>
+    <span class="gallery-bg-brightness-value w-[2.2em] text-right tabular-nums">{{ scalePercent }}</span>
   </label>
   <input
     ref="fileInput"
