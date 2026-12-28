@@ -13,6 +13,12 @@ import {
   DIALOG_FIELD_LABEL_CLASS,
   DIALOG_INPUT_CLASS,
 } from "../ui/ui-chrome-tw";
+import {
+  TIMELAPSE_DIALOG_CLASS,
+  TIMELAPSE_PREVIEW_CLASS,
+  TIMELAPSE_RADIO_CLASS,
+  TIMELAPSE_RADIO_ROW_CLASS,
+} from "../ui/gallery-dialog-tw";
 import { TIMELAPSE_FORMATS, type TimelapseFormat } from "./formats";
 import {
   formatDurationPreview,
@@ -65,12 +71,12 @@ export function openTimelapseExportDialog(
   formatLabel.className = DIALOG_FIELD_LABEL_CLASS;
   formatLabel.textContent = "格式";
   const formatRow = document.createElement("div");
-  formatRow.className = "timelapse-radio-row";
+  formatRow.className = TIMELAPSE_RADIO_ROW_CLASS;
   formatRow.setAttribute("role", "radiogroup");
   formatRow.setAttribute("aria-label", "导出格式");
   for (const info of TIMELAPSE_FORMATS) {
     const label = document.createElement("label");
-    label.className = "timelapse-radio";
+    label.className = TIMELAPSE_RADIO_CLASS;
     const input = document.createElement("input");
     input.type = "radio";
     input.name = "timelapse-format";
@@ -110,7 +116,7 @@ export function openTimelapseExportDialog(
   modeLabel.className = DIALOG_FIELD_LABEL_CLASS;
   modeLabel.textContent = "时长";
   const modeRow = document.createElement("div");
-  modeRow.className = "timelapse-radio-row";
+  modeRow.className = TIMELAPSE_RADIO_ROW_CLASS;
   modeRow.setAttribute("role", "radiogroup");
   modeRow.setAttribute("aria-label", "定时模式");
 
@@ -134,7 +140,7 @@ export function openTimelapseExportDialog(
   rateInput.step = "0.1";
   rateInput.value = String(rate);
   const ratePreview = document.createElement("p");
-  ratePreview.className = "timelapse-preview";
+  ratePreview.className = TIMELAPSE_PREVIEW_CLASS;
   rateField.append(rateLabel, rateInput, ratePreview);
 
   const durationField = document.createElement("div");
@@ -151,7 +157,7 @@ export function openTimelapseExportDialog(
   durationInput.step = "0.1";
   durationInput.value = duration.toFixed(1);
   const durationPreview = document.createElement("p");
-  durationPreview.className = "timelapse-preview";
+  durationPreview.className = TIMELAPSE_PREVIEW_CLASS;
   durationField.append(durationLabel, durationInput, durationPreview);
 
   const error = document.createElement("p");
@@ -239,7 +245,7 @@ export function openTimelapseExportDialog(
     title: "延时摄影",
     message: "从绘画历史生成视频。无可回放笔画时无法导出。",
     body,
-    className: "ui-dialog-timelapse",
+    className: TIMELAPSE_DIALOG_CLASS,
     buttons: [
       { label: "取消", value: "cancel" },
       { label: "生成", value: "generate", primary: true },
@@ -284,7 +290,7 @@ function makeModeRadio(
   checked: boolean,
 ): { label: HTMLLabelElement; input: HTMLInputElement } {
   const label = document.createElement("label");
-  label.className = "timelapse-radio";
+  label.className = TIMELAPSE_RADIO_CLASS;
   const input = document.createElement("input");
   input.type = "radio";
   input.name = "timelapse-timing-mode";

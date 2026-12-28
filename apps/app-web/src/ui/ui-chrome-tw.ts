@@ -31,7 +31,7 @@ export const DIALOG_BACKDROP_CLASS =
 export const DIALOG_CLASS =
   "ui-dialog w-[min(360px,100%)] rounded-[var(--ui-radius-card)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel)] p-[var(--ui-space-5)] text-[var(--ui-text)] shadow-[var(--ui-shadow-3)]";
 export const DIALOG_TITLE_CLASS =
-  "ui-dialog-title m-0 mb-[var(--ui-space-3)] text-[length:var(--ui-font-lg)] font-bold";
+  "ui-dialog-title m-0 mb-[var(--ui-space-3)] text-[length:var(--ui-font-lg)] font-bold [.ui-dialog-canvas-size_&]:[@media(max-height:520px)]:!mb-[var(--ui-space-2)]";
 export const DIALOG_MESSAGE_CLASS =
   "ui-dialog-message m-0 mb-[var(--ui-space-5)] text-[length:var(--ui-font-sm)] leading-[1.55] text-[var(--ui-muted)]";
 export const DIALOG_FIELD_CLASS = "ui-dialog-field mb-[var(--ui-space-5)] block";
@@ -41,7 +41,8 @@ export const DIALOG_INPUT_CLASS =
   "ui-dialog-input min-h-[var(--ui-hit-touch)] w-full rounded-[var(--ui-radius-card)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-2)] px-[var(--ui-space-3)] py-0 text-[length:var(--ui-font-md)] text-[var(--ui-text)] [font-family:inherit] outline-none focus:border-[var(--ui-accent)] focus:shadow-[inset_0_0_0_1px_var(--ui-accent)]";
 export const DIALOG_ERROR_CLASS =
   "ui-dialog-error mb-0 mt-[var(--ui-space-2)] text-[length:var(--ui-font-sm)] text-[var(--ui-danger)]";
-export const DIALOG_ACTIONS_CLASS = "ui-dialog-actions flex flex-wrap justify-end gap-[var(--ui-space-3)]";
+export const DIALOG_ACTIONS_CLASS =
+  "ui-dialog-actions flex flex-wrap justify-end gap-[var(--ui-space-3)] [.ui-dialog-canvas-size_&]:flex-none";
 
 export const PROGRESS_DIALOG_CLASS = "ui-dialog-progress w-[min(360px,calc(100vw-32px))]!";
 export const PROGRESS_TRACK_CLASS =

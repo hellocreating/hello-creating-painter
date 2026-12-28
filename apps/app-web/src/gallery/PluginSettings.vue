@@ -278,7 +278,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
     title: `卸载「${plugin.name}」？`,
     message: "插件会从列表里去掉。本机文件是这个插件存在这台设备上的数据和设置。可以保留这些文件，或把插件和这些文件一起删除。",
     role: "alertdialog",
-    className: "ui-dialog-uninstall",
+    className: "ui-dialog-uninstall w-[min(440px,100%)]!",
     buttons: [
       { label: "取消", value: "cancel" },
       { label: "保留本机文件", value: "keep" },
