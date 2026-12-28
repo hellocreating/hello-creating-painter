@@ -102,15 +102,15 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="text-tool-overlay" role="dialog" aria-label="文字工具">
-    <div class="text-tool-bar">
+  <div class="pointer-events-none fixed inset-x-3 bottom-4 z-[60] flex justify-center" role="dialog" aria-label="文字工具">
+    <div class="pointer-events-auto flex w-[min(680px,100%)] flex-col gap-2 rounded-xl border border-white/14 bg-[rgba(24,26,32,0.96)] p-3 text-xs text-[#f0f2f5]">
       <textarea
         v-model="meta.text"
-        class="text-tool-input"
+        class="box-border w-full rounded-lg border border-white/18 bg-white/6 p-2 text-sm text-inherit"
         rows="2"
         placeholder="输入文字（支持中 / 英 / 日）"
       />
-      <div class="text-tool-row">
+      <div class="flex flex-wrap items-center gap-2">
         <label>字号 <input v-model.number="meta.fontSize" type="number" min="8" max="512" /></label>
         <label>色 <input v-model="meta.color" type="color" /></label>
         <label>描边 <input v-model.number="meta.strokeWidth" type="number" min="0" max="32" /></label>
@@ -124,21 +124,34 @@ onMounted(() => {
         </select>
       </div>
 
-      <div class="text-tool-fonts">
-        <button type="button" @click="selectFont('system', 'system-ui, sans-serif')">系统默认</button>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="cursor-pointer rounded-md border border-white/16 bg-white/6 px-2.5 py-[5px] text-inherit"
+          @click="selectFont('system', 'system-ui, sans-serif')"
+        >
+          系统默认
+        </button>
         <button
           v-for="item in FONT_CATALOG"
           :key="item.id"
           type="button"
-          :class="{ active: meta.fontId === item.id }"
+          class="cursor-pointer rounded-md border px-2.5 py-[5px] text-inherit"
+          :class="meta.fontId === item.id ? 'border-[#2f7df6] bg-[#2f7df6]' : 'border-white/16 bg-white/6'"
           @click="isDownloaded(item.id) ? selectFont(item.id, item.family) : downloadFont(item)"
         >
           {{ item.label }}
-          <span v-if="!isDownloaded(item.id)" class="font-dl">
+          <span v-if="!isDownloaded(item.id)" class="ml-1 text-[11px] opacity-72">
             {{ downloadingId === item.id ? `${downloadPct}%` : `下载 ${formatFontBytes(item.sizeBytes)}` }}
           </span>
         </button>
-        <button type="button" @click="fileInput?.click()">导入字体</button>
+        <button
+          type="button"
+          class="cursor-pointer rounded-md border border-white/16 bg-white/6 px-2.5 py-[5px] text-inherit"
+          @click="fileInput?.click()"
+        >
+          导入字体
+        </button>
         <input
           ref="fileInput"
           type="file"
@@ -148,81 +161,31 @@ onMounted(() => {
         />
       </div>
 
-      <p v-if="statusText" class="text-tool-status">{{ statusText }}</p>
+      <p v-if="statusText" class="m-0 opacity-75">{{ statusText }}</p>
 
-      <div class="text-tool-actions">
-        <button type="button" @click="emit('cancel')">取消</button>
-        <button type="button" @click="finish(true)">栅格化</button>
-        <button type="button" class="primary" @click="finish(false)">完成</button>
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          class="cursor-pointer rounded-md border border-white/16 bg-white/6 px-2.5 py-[5px] text-inherit"
+          @click="emit('cancel')"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          class="cursor-pointer rounded-md border border-white/16 bg-white/6 px-2.5 py-[5px] text-inherit"
+          @click="finish(true)"
+        >
+          栅格化
+        </button>
+        <button
+          type="button"
+          class="cursor-pointer rounded-md border border-[#2f7df6] bg-[#2f7df6] px-2.5 py-[5px] text-inherit"
+          @click="finish(false)"
+        >
+          完成
+        </button>
       </div>
     </div>
   </div>
 </template>
-
-<style scoped>
-.text-tool-overlay {
-  position: fixed;
-  inset: auto 12px 16px 12px;
-  z-index: 60;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-}
-.text-tool-bar {
-  pointer-events: auto;
-  width: min(680px, 100%);
-  padding: 12px;
-  border-radius: 12px;
-  background: rgba(24, 26, 32, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  color: #f0f2f5;
-  font-size: 12px;
-}
-.text-tool-input {
-  width: 100%;
-  box-sizing: border-box;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  padding: 8px;
-  font-size: 14px;
-}
-.text-tool-row,
-.text-tool-fonts,
-.text-tool-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.text-tool-actions {
-  justify-content: flex-end;
-}
-.text-tool-fonts button,
-.text-tool-actions button {
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  cursor: pointer;
-}
-.text-tool-fonts button.active,
-.text-tool-actions button.primary {
-  background: #2f7df6;
-  border-color: #2f7df6;
-}
-.font-dl {
-  margin-left: 4px;
-  opacity: 0.72;
-  font-size: 11px;
-}
-.text-tool-status {
-  margin: 0;
-  opacity: 0.75;
-}
-</style>
