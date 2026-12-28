@@ -18,6 +18,42 @@ import { iconHtml } from "../icons";
 import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
 import { shellScale } from "../shell-scale";
 import { createBrushLibraryDrag } from "./brush-library-drag";
+import {
+  BRUSH_DRAG_GHOST_CLASS,
+  BRUSH_ICON_12_CLASS,
+  BRUSH_ICON_14_CLASS,
+  BRUSH_ICON_15_CLASS,
+  BRUSH_LIBRARY_ASSIGN_BTN_CLASS,
+  BRUSH_LIBRARY_ASSIGN_ITEM_CLASS,
+  BRUSH_LIBRARY_ASSIGN_POP_CLASS,
+  BRUSH_LIBRARY_BODY_CLASS,
+  BRUSH_LIBRARY_CARD_CLASS,
+  BRUSH_LIBRARY_CARD_TOOLS_CLASS,
+  BRUSH_LIBRARY_CAT_ACTIONS_CLASS,
+  BRUSH_LIBRARY_CAT_BTN_CLASS,
+  BRUSH_LIBRARY_CAT_CLASS,
+  BRUSH_LIBRARY_CAT_LABEL_CLASS,
+  BRUSH_LIBRARY_CAT_ROW_CLASS,
+  BRUSH_LIBRARY_CHECK_CLASS,
+  BRUSH_LIBRARY_CLASS,
+  BRUSH_LIBRARY_CLOSE_CLASS,
+  BRUSH_LIBRARY_EMPTY_CLASS,
+  BRUSH_LIBRARY_FOOT_CLASS,
+  BRUSH_LIBRARY_FOOT_HINT_CLASS,
+  BRUSH_LIBRARY_GRIP_CLASS,
+  BRUSH_LIBRARY_HEAD_ACTIONS_CLASS,
+  BRUSH_LIBRARY_HEAD_BTN_CLASS,
+  BRUSH_LIBRARY_HEAD_CLASS,
+  BRUSH_LIBRARY_HEAD_TITLE_CLASS,
+  BRUSH_LIBRARY_IMPORT_CLASS,
+  BRUSH_LIBRARY_LIST_CLASS,
+  BRUSH_LIBRARY_META_CLASS,
+  BRUSH_LIBRARY_NAV_CLASS,
+  BRUSH_LIBRARY_SEARCH_CLASS,
+  BRUSH_LIBRARY_SIZE_CLASS,
+  BRUSH_LIBRARY_STAR_CLASS,
+  BRUSH_LIBRARY_TUNE_CLASS,
+} from "./brush-chrome-tw";
 import type { BoardBridge } from "../board/board-ui";
 import { confirmAction } from "../ui/confirm";
 import { notify } from "../ui/feedback";
@@ -544,7 +580,7 @@ function beginTouchDrag(): void {
   touchDrag.sourceEl.classList.add("is-dragging");
   const rect = touchDrag.sourceEl.getBoundingClientRect();
   const ghost = touchDrag.sourceEl.cloneNode(true) as HTMLElement;
-  ghost.classList.add("brush-drag-ghost");
+  ghost.classList.add(...BRUSH_DRAG_GHOST_CLASS.split(" "));
   ghost.classList.remove("is-dragging");
   ghost.removeAttribute("draggable");
   ghost.style.width = `${Math.round(rect.width)}px`;
@@ -768,19 +804,18 @@ onBeforeUnmount(() => {
         v-if="mountedOnce"
         v-show="isOpen"
         ref="panelEl"
-        class="brush-library"
-        :class="{ 'is-managing': manageMode }"
+        :class="[BRUSH_LIBRARY_CLASS, { 'is-managing': manageMode }]"
         role="dialog"
         aria-label="笔刷库"
         :style="panelStyle"
       >
-        <div class="brush-library-head">
-          <strong>{{ exportMode ? "导出笔刷" : manageMode ? "笔刷库 · 管理" : "笔刷库" }}</strong>
-          <div class="brush-library-head-actions">
+        <div :class="BRUSH_LIBRARY_HEAD_CLASS">
+          <strong :class="BRUSH_LIBRARY_HEAD_TITLE_CLASS">{{ exportMode ? "导出笔刷" : manageMode ? "笔刷库 · 管理" : "笔刷库" }}</strong>
+          <div :class="BRUSH_LIBRARY_HEAD_ACTIONS_CLASS">
             <button
               v-if="!exportMode"
               type="button"
-              class="brush-library-head-btn"
+              :class="BRUSH_LIBRARY_HEAD_BTN_CLASS"
               data-brush-cat-create
               aria-label="新建分类"
               title="新建分类"
@@ -791,8 +826,7 @@ onBeforeUnmount(() => {
             <button
               v-if="!exportMode"
               type="button"
-              class="brush-library-head-btn"
-              :class="{ 'is-active': manageMode }"
+              :class="[BRUSH_LIBRARY_HEAD_BTN_CLASS, { 'is-active': manageMode }]"
               data-brush-manage-toggle
               aria-label="管理分类与排序"
               title="管理分类与排序"
@@ -804,8 +838,7 @@ onBeforeUnmount(() => {
             <button
               v-if="!exportMode"
               type="button"
-              class="brush-library-tune"
-              :class="{ 'is-active': bridge.ui.brushParamsOpen }"
+              :class="[BRUSH_LIBRARY_TUNE_CLASS, { 'is-active': bridge.ui.brushParamsOpen }]"
               data-brush-params-toggle
               aria-label="笔刷参数"
               title="笔刷参数"
@@ -814,7 +847,7 @@ onBeforeUnmount(() => {
             >
               <span v-html="iconHtml('tune')"></span>
             </button>
-            <button type="button" class="brush-library-close" aria-label="关闭笔刷库" @click="close">
+            <button type="button" :class="BRUSH_LIBRARY_CLOSE_CLASS" aria-label="关闭笔刷库" @click="close">
               <span v-html="iconHtml('close')"></span>
             </button>
           </div>
@@ -823,24 +856,23 @@ onBeforeUnmount(() => {
         <input
           v-model="query"
           type="search"
-          class="brush-library-search"
+          :class="BRUSH_LIBRARY_SEARCH_CLASS"
           placeholder="搜索笔刷"
           aria-label="搜索笔刷"
         />
 
-        <div class="brush-library-body">
-          <div class="brush-library-nav" role="tablist" aria-label="笔刷分类">
+        <div :class="BRUSH_LIBRARY_BODY_CLASS">
+          <div :class="BRUSH_LIBRARY_NAV_CLASS" role="tablist" aria-label="笔刷分类">
             <div
               v-for="category in displayedCategories"
               :key="category.id"
-              class="brush-library-cat-row"
-              :class="{
+              :class="[BRUSH_LIBRARY_CAT_ROW_CLASS, {
                 'is-active': category.id === categoryId,
                 'is-hidden-cat': category.hidden,
                 'is-drop-before': catDrop?.id === category.id && catDrop.mode === 'before',
                 'is-drop-after': catDrop?.id === category.id && catDrop.mode === 'after',
                 'is-drop-target': catDrop?.id === category.id && catDrop.mode === 'into',
-              }"
+              }]"
               :data-brush-cat-id="category.id"
               :draggable="!exportMode && !preferTouchReorder"
               @pointerdown="armTouchReorder('category', category.id, $event)"
@@ -852,64 +884,62 @@ onBeforeUnmount(() => {
             >
               <span
                 v-if="manageMode"
-                class="brush-library-grip"
+                :class="BRUSH_LIBRARY_GRIP_CLASS"
                 data-drag-grip
                 aria-hidden="true"
-                v-html="iconHtml('grip_vertical')"
+                v-html="iconHtml('grip_vertical', BRUSH_ICON_14_CLASS)"
               ></span>
               <button
                 type="button"
-                class="brush-library-cat"
-                :class="{ 'is-active': category.id === categoryId }"
+                :class="[BRUSH_LIBRARY_CAT_CLASS, { 'is-active': category.id === categoryId }]"
                 role="tab"
                 :aria-selected="category.id === categoryId ? 'true' : 'false'"
                 @click="onSelectCategory(category.id)"
               >
-                <span class="brush-library-cat-label">{{ category.label }}</span>
+                <span :class="BRUSH_LIBRARY_CAT_LABEL_CLASS">{{ category.label }}</span>
               </button>
 
-              <div v-if="manageMode" class="brush-library-cat-actions" data-cat-action>
+              <div v-if="manageMode" :class="BRUSH_LIBRARY_CAT_ACTIONS_CLASS" data-cat-action>
                 <button
                   v-if="category.builtin"
                   type="button"
-                  class="brush-library-cat-btn"
+                  :class="BRUSH_LIBRARY_CAT_BTN_CLASS"
                   data-cat-hide
                   :aria-label="category.hidden ? `显示${category.label}` : `隐藏${category.label}`"
                   :title="category.hidden ? '显示分类' : '隐藏分类'"
                   @click.stop="onToggleCategoryHidden(category)"
-                  v-html="iconHtml(category.hidden ? 'visibility_off' : 'visibility')"
+                  v-html="iconHtml(category.hidden ? 'visibility_off' : 'visibility', BRUSH_ICON_14_CLASS)"
                 ></button>
                 <template v-else>
                   <button
                     type="button"
-                    class="brush-library-cat-btn"
+                    :class="BRUSH_LIBRARY_CAT_BTN_CLASS"
                     data-cat-rename
                     :aria-label="`重命名${category.label}`"
                     title="重命名"
                     @click.stop="onRenameCategory(category)"
-                    v-html="iconHtml('edit')"
+                    v-html="iconHtml('edit', BRUSH_ICON_14_CLASS)"
                   ></button>
                   <button
                     type="button"
-                    class="brush-library-cat-btn is-danger"
+                    :class="[BRUSH_LIBRARY_CAT_BTN_CLASS, 'is-danger']"
                     data-cat-delete
                     :aria-label="`删除${category.label}`"
                     title="删除分类"
                     @click.stop="onDeleteCategory(category)"
-                    v-html="iconHtml('delete')"
+                    v-html="iconHtml('delete', BRUSH_ICON_14_CLASS)"
                   ></button>
                 </template>
               </div>
             </div>
           </div>
 
-          <div class="brush-library-list" role="listbox" aria-label="笔刷列表">
-            <p v-if="visibleEntries.length === 0" class="brush-library-empty">{{ emptyMessage }}</p>
+          <div :class="BRUSH_LIBRARY_LIST_CLASS" role="listbox" aria-label="笔刷列表">
+            <p v-if="visibleEntries.length === 0" :class="BRUSH_LIBRARY_EMPTY_CLASS">{{ emptyMessage }}</p>
             <div
               v-for="entry in visibleEntries"
               :key="`${entry.id}-${renderTick}`"
-              class="brush-library-card"
-              :class="[
+              :class="[BRUSH_LIBRARY_CARD_CLASS,
                 exportMode
                   ? { 'is-picked': picked.includes(entry.id) }
                   : { 'is-active': entry.id === bridge.ui.activeEntryId },
@@ -941,24 +971,24 @@ onBeforeUnmount(() => {
               <BrushStrokePreview :entry="entry" />
 
               <!-- Top-left drag handle & custom-category membership button in manage mode -->
-              <div v-if="manageMode && !exportMode" class="brush-library-card-tools">
+              <div v-if="manageMode && !exportMode" :class="BRUSH_LIBRARY_CARD_TOOLS_CLASS">
                 <span
                   v-if="canReorderBrushes"
-                  class="brush-library-grip is-card"
+                  :class="[BRUSH_LIBRARY_GRIP_CLASS, 'is-card']"
                   data-drag-grip
                   title="拖拽排序"
                   aria-hidden="true"
-                  v-html="iconHtml('grip_vertical')"
+                  v-html="iconHtml('grip_vertical', BRUSH_ICON_14_CLASS)"
                 ></span>
                 <button
                   v-if="brushLibraryStore.customCategories.length > 0"
                   type="button"
-                  class="brush-library-assign-btn"
+                  :class="BRUSH_LIBRARY_ASSIGN_BTN_CLASS"
                   data-brush-cat-assign
                   aria-label="归入自定义分类"
                   title="归入自定义分类"
                   @click.stop="toggleAssignMenu(entry.id)"
-                  v-html="iconHtml('folder')"
+                  v-html="iconHtml('folder', BRUSH_ICON_14_CLASS)"
                 ></button>
               </div>
 
@@ -966,27 +996,26 @@ onBeforeUnmount(() => {
               <button
                 v-if="!exportMode"
                 type="button"
-                class="brush-library-star"
-                :class="{ 'is-fav': isFavoriteBrush(entry.id) }"
+                :class="[BRUSH_LIBRARY_STAR_CLASS, { 'is-fav': isFavoriteBrush(entry.id) }]"
                 data-brush-star
                 :aria-label="isFavoriteBrush(entry.id) ? `取消收藏 ${entry.label}` : `收藏 ${entry.label}`"
                 :aria-pressed="isFavoriteBrush(entry.id) ? 'true' : 'false'"
                 :title="isFavoriteBrush(entry.id) ? '取消收藏' : '收藏笔刷'"
                 @pointerdown.stop
                 @click.stop="onStarClick(entry.id)"
-                v-html="iconHtml(isFavoriteBrush(entry.id) ? 'star_filled' : 'star')"
+                v-html="iconHtml(isFavoriteBrush(entry.id) ? 'star_filled' : 'star', BRUSH_ICON_15_CLASS)"
               ></button>
 
               <span
                 v-if="exportMode"
-                class="brush-library-check"
+                :class="BRUSH_LIBRARY_CHECK_CLASS"
                 v-html="iconHtml(picked.includes(entry.id) ? 'check_circle' : 'circle')"
               ></span>
 
               <!-- Inline custom-category assignment checklist -->
               <div
                 v-if="assigningEntryId === entry.id && brushLibraryStore.customCategories.length > 0"
-                class="brush-library-assign-pop"
+                :class="BRUSH_LIBRARY_ASSIGN_POP_CLASS"
                 @click.stop
                 @pointerdown.stop
               >
@@ -994,30 +1023,29 @@ onBeforeUnmount(() => {
                   v-for="custom in brushLibraryStore.customCategories"
                   :key="custom.id"
                   type="button"
-                  class="brush-library-assign-item"
-                  :class="{ 'is-checked': isBrushInCustomCategory(custom.id, entry.id) }"
+                  :class="[BRUSH_LIBRARY_ASSIGN_ITEM_CLASS, { 'is-checked': isBrushInCustomCategory(custom.id, entry.id) }]"
                   :data-assign-cat="custom.id"
                   @click.stop="onToggleBrushCustomCat(custom.id, entry.id)"
                 >
-                  <span v-html="iconHtml(isBrushInCustomCategory(custom.id, entry.id) ? 'check' : 'add')"></span>
+                  <span v-html="iconHtml(isBrushInCustomCategory(custom.id, entry.id) ? 'check' : 'add', BRUSH_ICON_12_CLASS)"></span>
                   <span>{{ custom.label }}</span>
                 </button>
               </div>
 
-              <span class="brush-library-meta">
+              <span :class="BRUSH_LIBRARY_META_CLASS">
                 <span class="brush-library-name">{{ entry.label }}</span>
-                <span class="brush-library-size">{{ sizeLabel }}</span>
+                <span :class="BRUSH_LIBRARY_SIZE_CLASS">{{ sizeLabel }}</span>
               </span>
             </div>
           </div>
         </div>
 
-        <div class="brush-library-foot">
+        <div :class="BRUSH_LIBRARY_FOOT_CLASS">
           <template v-if="exportMode">
-            <button type="button" class="brush-library-import" @click="cancelExport">取消</button>
+            <button type="button" :class="BRUSH_LIBRARY_IMPORT_CLASS" @click="cancelExport">取消</button>
             <button
               type="button"
-              class="brush-library-import"
+              :class="BRUSH_LIBRARY_IMPORT_CLASS"
               :disabled="picked.length === 0"
               @click="confirmExport"
             >
@@ -1025,16 +1053,16 @@ onBeforeUnmount(() => {
             </button>
           </template>
           <template v-else-if="manageMode">
-            <span class="brush-library-foot-hint">默认分类仅可隐藏；拖拽可调顺序</span>
-            <button type="button" class="brush-library-import" @click="toggleManageMode">
+            <span :class="BRUSH_LIBRARY_FOOT_HINT_CLASS">默认分类仅可隐藏；拖拽可调顺序</span>
+            <button type="button" :class="BRUSH_LIBRARY_IMPORT_CLASS" @click="toggleManageMode">
               <span v-html="iconHtml('check')"></span><span>完成</span>
             </button>
           </template>
           <template v-else>
-            <button type="button" class="brush-library-import" @click="bridge.actions.importBrushes?.()">
+            <button type="button" :class="BRUSH_LIBRARY_IMPORT_CLASS" @click="bridge.actions.importBrushes?.()">
               <span v-html="iconHtml('upload')"></span><span>导入笔刷</span>
             </button>
-            <button type="button" class="brush-library-import" @click="startExport">
+            <button type="button" :class="BRUSH_LIBRARY_IMPORT_CLASS" @click="startExport">
               <span v-html="iconHtml('download')"></span><span>导出笔刷</span>
             </button>
           </template>

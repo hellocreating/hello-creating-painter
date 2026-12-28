@@ -10,6 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * to open a picker beside it, drag a sector onto another to change order, and
  * keep between 1 and 10 sectors. Brush choices sit in a submenu under 画笔.
  */
+import { BRUSH_LIBRARY_META_CLASS, BRUSH_LIBRARY_SIZE_CLASS } from "../tools/brush-chrome-tw";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
 import type { BoardBridge } from "../board/board-ui";
@@ -503,9 +504,9 @@ onBeforeUnmount(() => {
             @click="assign({ kind: 'entry', entryId: brush.entryId })"
           >
             <BrushStrokePreview :entry="brush.entry" />
-            <span class="brush-library-meta">
+            <span :class="BRUSH_LIBRARY_META_CLASS">
               <span class="brush-library-name">{{ brush.label }}</span>
-              <span class="brush-library-size">{{ sizeLabel }}</span>
+              <span :class="BRUSH_LIBRARY_SIZE_CLASS">{{ sizeLabel }}</span>
             </span>
           </button>
         </div>
