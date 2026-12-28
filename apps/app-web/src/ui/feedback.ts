@@ -19,6 +19,19 @@
 
 import { setIcon } from "../icons";
 import { shellScale } from "../shell-scale";
+import {
+  TOAST_BASE_CLASS,
+  TOAST_CANVAS_SHIFT_CLASS,
+  TOAST_CLOSE_CLASS,
+  TOAST_ENTER_CLASS,
+  TOAST_ERROR_CLASS,
+  TOAST_HOST_CLASS,
+  TOAST_ICON_CLASS,
+  TOAST_LEAVE_CLASS,
+  TOAST_OK_CLASS,
+  TOAST_TEXT_CLASS,
+  TOAST_WARN_CLASS,
+} from "./ui-chrome-tw";
 
 export type NotifyLevel = "info" | "success" | "warn" | "error";
 
@@ -40,7 +53,7 @@ let activeDismiss: (() => void) | null = null;
 function ensureHost(): HTMLElement {
   if (host?.isConnected) return host;
   const element = document.createElement("div");
-  element.className = "ui-toast-host";
+  element.className = TOAST_HOST_CLASS;
   element.setAttribute("role", "status");
   element.setAttribute("aria-live", "polite");
   document.body.append(element);
@@ -68,14 +81,14 @@ function rectsOverlap(a: DOMRect, b: DOMRect): boolean {
 function placeHost(parent: HTMLElement, place: NotifyPlace): void {
   const stage = place === "canvas" ? document.getElementById("canvasStage") : null;
   if (!stage) {
-    parent.classList.remove("is-canvas");
+    parent.classList.remove("is-canvas", TOAST_CANVAS_SHIFT_CLASS);
     parent.style.left = "";
     parent.style.top = "";
     return;
   }
   const rect = stage.getBoundingClientRect();
   const scale = shellScale();
-  parent.classList.add("is-canvas");
+  parent.classList.add("is-canvas", TOAST_CANVAS_SHIFT_CLASS);
   parent.style.left = `${(rect.left + rect.width / 2) / scale}px`;
   parent.style.top = `${(rect.top + STAGE_TIP_GAP_PX) / scale}px`;
 }
@@ -115,14 +128,16 @@ export function notify(message: string, level: NotifyLevel = "info", place: Noti
   clearToasts();
 
   const toast = document.createElement("div");
-  toast.className = `ui-toast is-${level}`;
+  toast.className = `${TOAST_BASE_CLASS} ${TOAST_ENTER_CLASS} is-${level}`;
 
   const icon = document.createElement("span");
-  icon.className = "ui-toast-icon";
+  const iconTone =
+    level === "success" ? TOAST_OK_CLASS : level === "warn" ? TOAST_WARN_CLASS : level === "error" ? TOAST_ERROR_CLASS : "";
+  icon.className = [TOAST_ICON_CLASS, iconTone].filter(Boolean).join(" ");
   setIcon(icon, ICON_BY_LEVEL[level]);
 
   const text = document.createElement("span");
-  text.className = "ui-toast-text";
+  text.className = TOAST_TEXT_CLASS;
   text.textContent = message;
 
   toast.append(icon, text);
@@ -135,7 +150,8 @@ export function notify(message: string, level: NotifyLevel = "info", place: Noti
     window.clearTimeout(timer);
     if (activeDismiss === dismiss) activeDismiss = null;
     if (!toast.isConnected) return;
-    toast.classList.add("is-leaving");
+    toast.classList.remove("[transition:opacity_var(--ui-spring-snug),transform_var(--ui-spring-snug)]");
+    toast.classList.add("is-leaving", TOAST_LEAVE_CLASS);
     window.setTimeout(() => toast.remove(), 120);
   }
 
@@ -144,7 +160,7 @@ export function notify(message: string, level: NotifyLevel = "info", place: Noti
   if (sticky) {
     const close = document.createElement("button");
     close.type = "button";
-    close.className = "ui-toast-close";
+    close.className = TOAST_CLOSE_CLASS;
     close.setAttribute("aria-label", "关闭提示");
     setIcon(close, "close");
     close.addEventListener("click", () => dismiss());
@@ -152,6 +168,9 @@ export function notify(message: string, level: NotifyLevel = "info", place: Noti
   }
 
   parent.append(toast);
+  requestAnimationFrame(() => {
+    toast.classList.remove("translate-y-[6px]", "opacity-0");
+  });
   clearStudioCluster(parent);
   if (!sticky) timer = window.setTimeout(dismiss, AUTO_DISMISS_MS);
 }

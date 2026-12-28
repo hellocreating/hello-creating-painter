@@ -13,6 +13,13 @@
  */
 import { attachDialogShell, DIALOG_FOCUSABLE } from "./dialog-shell";
 import { mountExpandOpen, setExpandOpen } from "./expand-motion";
+import {
+  DIALOG_ACTIONS_CLASS,
+  DIALOG_BACKDROP_CLASS,
+  DIALOG_CLASS,
+  DIALOG_MESSAGE_CLASS,
+  DIALOG_TITLE_CLASS,
+} from "./ui-chrome-tw";
 
 export type DialogButton = {
   label: string;
@@ -61,10 +68,10 @@ export function openDialog(options: DialogOptions): DialogHandle {
   }
 
   const backdrop = document.createElement("div");
-  backdrop.className = "ui-dialog-backdrop";
+  backdrop.className = DIALOG_BACKDROP_CLASS;
 
   const dialog = document.createElement("div");
-  dialog.className = options.className ? `ui-dialog ${options.className}` : "ui-dialog";
+  dialog.className = options.className ? `${DIALOG_CLASS} ${options.className}` : DIALOG_CLASS;
   dialog.setAttribute("role", options.role ?? "dialog");
   dialog.setAttribute("aria-modal", "true");
   // Kind classes applied in mountExpandOpen / setExpandOpen.
@@ -73,7 +80,7 @@ export function openDialog(options: DialogOptions): DialogHandle {
   dialog.setAttribute("aria-labelledby", titleId);
 
   const title = document.createElement("h2");
-  title.className = "ui-dialog-title";
+  title.className = DIALOG_TITLE_CLASS;
   title.id = titleId;
   title.textContent = options.title;
   dialog.append(title);
@@ -81,7 +88,7 @@ export function openDialog(options: DialogOptions): DialogHandle {
   if (options.message) {
     const message = document.createElement("p");
     const messageId = `ui-dialog-message-${Date.now()}`;
-    message.className = "ui-dialog-message";
+    message.className = DIALOG_MESSAGE_CLASS;
     message.id = messageId;
     message.textContent = options.message;
     dialog.setAttribute("aria-describedby", messageId);
@@ -91,7 +98,7 @@ export function openDialog(options: DialogOptions): DialogHandle {
   if (options.body) dialog.append(options.body);
 
   const actions = document.createElement("div");
-  actions.className = "ui-dialog-actions";
+  actions.className = DIALOG_ACTIONS_CLASS;
 
   const buttonEls = options.buttons.map((spec) => {
     const button = document.createElement("button");
