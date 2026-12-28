@@ -12,6 +12,15 @@
  */
 
 import { openDialog } from "./dialog";
+import {
+  COVER_CAPTION_CLASS,
+  COVER_CELL_CLASS,
+  COVER_FOLDER_CLASS,
+  COVER_FRAME_CLASS,
+  COVER_GRID_CLASS,
+  COVER_PLACEHOLDER_CLASS,
+  COVER_RADIO_CLASS,
+} from "./gallery-dialog-tw";
 
 export type CoverItem = {
   id: string;
@@ -40,7 +49,7 @@ export type CoverDialogResult = { kind: "pick"; id: string } | { kind: "clear" }
  */
 export function pickCover(options: CoverDialogOptions): Promise<CoverDialogResult> {
   const grid = document.createElement("div");
-  grid.className = "ui-cover-grid";
+  grid.className = COVER_GRID_CLASS;
   grid.setAttribute("role", "listbox");
   grid.setAttribute("aria-label", "封面作品");
 
@@ -50,19 +59,19 @@ export function pickCover(options: CoverDialogOptions): Promise<CoverDialogResul
 
   for (const item of options.items) {
     const cell = document.createElement("label");
-    cell.className = "ui-cover-cell";
+    cell.className = COVER_CELL_CLASS;
 
     const radio = document.createElement("input");
     radio.type = "radio";
     radio.name = group;
     radio.value = item.id;
-    radio.className = "ui-cover-radio";
+    radio.className = COVER_RADIO_CLASS;
     radio.checked = item.id === options.selectedId;
     radio.setAttribute("role", "option");
     radio.setAttribute("aria-selected", String(radio.checked));
 
     const frame = document.createElement("span");
-    frame.className = "ui-cover-frame";
+    frame.className = COVER_FRAME_CLASS;
     if (item.url) {
       const img = document.createElement("img");
       img.src = item.url;
@@ -70,19 +79,19 @@ export function pickCover(options: CoverDialogOptions): Promise<CoverDialogResul
       frame.append(img);
     } else {
       const placeholder = document.createElement("span");
-      placeholder.className = "ui-cover-placeholder";
+      placeholder.className = COVER_PLACEHOLDER_CLASS;
       placeholder.textContent = "无预览";
       frame.append(placeholder);
     }
 
     const caption = document.createElement("span");
-    caption.className = "ui-cover-caption";
+    caption.className = COVER_CAPTION_CLASS;
     caption.textContent = item.title;
 
     cell.append(radio, frame, caption);
     if (item.folderName) {
       const folder = document.createElement("span");
-      folder.className = "ui-cover-folder";
+      folder.className = COVER_FOLDER_CLASS;
       folder.textContent = item.folderName;
       cell.append(folder);
     }

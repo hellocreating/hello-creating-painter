@@ -12,6 +12,29 @@
 
 import { CANVAS_SIZE_CATEGORIES, type CanvasPreset } from "../gallery/canvas-presets";
 import { openDialog } from "./dialog";
+import {
+  CANVAS_SIZE_ASPECT_CLASS,
+  CANVAS_SIZE_CARD_CLASS,
+  CANVAS_SIZE_CARD_SELECTED_CLASS,
+  CANVAS_SIZE_CLASS,
+  CANVAS_SIZE_CUSTOM_CLASS,
+  CANVAS_SIZE_DETAIL_CLASS,
+  CANVAS_SIZE_FIELD_CLASS,
+  CANVAS_SIZE_FIELDS_CLASS,
+  CANVAS_SIZE_GRID_CLASS,
+  CANVAS_SIZE_LATER_CLASS,
+  CANVAS_SIZE_LOCK_CLASS,
+  CANVAS_SIZE_NAME_CLASS,
+  CANVAS_SIZE_NAV_BTN_CLASS,
+  CANVAS_SIZE_NAV_CLASS,
+  CANVAS_SIZE_ON_CLASS,
+  CANVAS_SIZE_RESERVED_CLASS,
+  CANVAS_SIZE_SCALES_CLASS,
+  CANVAS_SIZE_SCALE_CLASS,
+  CANVAS_SIZE_SWITCHES_CLASS,
+  CANVAS_SIZE_UNIT_CLASS,
+  DIALOG_CANVAS_SIZE_CONTENT_CLASS,
+} from "./gallery-dialog-tw";
 
 const CUSTOM_SIZE_KEY = "hcp.canvas-size-custom";
 const SIZE_MIN = 1;
@@ -105,15 +128,15 @@ export const CANVAS_CHOICE_OPEN_FILE = "open-file";
  */
 export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
   const root = document.createElement("div");
-  root.className = "canvas-size";
+  root.className = CANVAS_SIZE_CLASS;
 
   const nav = document.createElement("div");
-  nav.className = "canvas-size-nav";
+  nav.className = CANVAS_SIZE_NAV_CLASS;
   nav.setAttribute("role", "tablist");
   nav.setAttribute("aria-label", "画布分类");
 
   const panel = document.createElement("div");
-  panel.className = "canvas-size-grid";
+  panel.className = CANVAS_SIZE_GRID_CLASS;
   panel.setAttribute("role", "radiogroup");
   panel.setAttribute("aria-label", "画布尺寸");
 
@@ -154,14 +177,14 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
 
   /** Builds the custom size form: pixels, ratio lock, and scale. */
   function renderCustom(): void {
-    panel.className = "canvas-size-custom";
+    panel.className = CANVAS_SIZE_CUSTOM_CLASS;
     panel.removeAttribute("role");
     panel.removeAttribute("aria-label");
     panel.replaceChildren();
     const pixels = customPixels();
 
     const fields = document.createElement("div");
-    fields.className = "canvas-size-fields";
+    fields.className = CANVAS_SIZE_FIELDS_CLASS;
 
     const widthInput = numberField("宽度", "width", pixels.width, (next) => {
       const height = memory.lock
@@ -191,7 +214,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
 
     const lock = document.createElement("button");
     lock.type = "button";
-    lock.className = memory.lock ? "canvas-size-lock is-on" : "canvas-size-lock";
+    lock.className = memory.lock ? `${CANVAS_SIZE_LOCK_CLASS} ${CANVAS_SIZE_ON_CLASS} is-on` : CANVAS_SIZE_LOCK_CLASS;
     lock.setAttribute("aria-pressed", memory.lock ? "true" : "false");
     lock.textContent = memory.lock ? "已锁定比例" : "锁定比例";
     lock.addEventListener("click", () => {
@@ -201,17 +224,17 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     });
 
     const switches = document.createElement("div");
-    switches.className = "canvas-size-switches";
+    switches.className = CANVAS_SIZE_SWITCHES_CLASS;
     switches.append(lock);
 
     const scales = document.createElement("div");
-    scales.className = "canvas-size-scales";
+    scales.className = CANVAS_SIZE_SCALES_CLASS;
     scales.setAttribute("role", "group");
     scales.setAttribute("aria-label", "倍数");
     for (const step of SCALE_STEPS) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = step === memory.scale ? "canvas-size-scale is-on" : "canvas-size-scale";
+      button.className = step === memory.scale ? `${CANVAS_SIZE_SCALE_CLASS} ${CANVAS_SIZE_ON_CLASS} is-on` : CANVAS_SIZE_SCALE_CLASS;
       button.setAttribute("aria-pressed", step === memory.scale ? "true" : "false");
       button.textContent = scaleLabel(step);
       button.addEventListener("click", () => {
@@ -223,7 +246,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     }
 
     const hint = document.createElement("p");
-    hint.className = "canvas-size-detail";
+    hint.className = CANVAS_SIZE_DETAIL_CLASS;
     const shown = customPixels();
     hint.textContent = `${shown.width}×${shown.height} px`;
 
@@ -252,7 +275,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     commit: (next: number) => void,
   ): HTMLLabelElement {
     const label = document.createElement("label");
-    label.className = "canvas-size-field";
+    label.className = CANVAS_SIZE_FIELD_CLASS;
     const caption = document.createElement("span");
     caption.textContent = labelText;
     const input = document.createElement("input");
@@ -273,7 +296,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     input.addEventListener("change", apply);
     input.addEventListener("blur", apply);
     const unit = document.createElement("span");
-    unit.className = "canvas-size-unit";
+    unit.className = CANVAS_SIZE_UNIT_CLASS;
     unit.textContent = "px";
     label.append(caption, input, unit);
     return label;
@@ -281,7 +304,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
 
   /** Paints the card grid for the active category and marks the current size. */
   function renderGrid(): void {
-    panel.className = "canvas-size-grid";
+    panel.className = CANVAS_SIZE_GRID_CLASS;
     panel.setAttribute("role", "radiogroup");
     panel.setAttribute("aria-label", "画布尺寸");
     panel.replaceChildren();
@@ -291,14 +314,14 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       const card = document.createElement("button");
       card.type = "button";
       const isSelected = selected?.id === preset.id;
-      card.className = isSelected ? "canvas-size-card is-selected" : "canvas-size-card";
+      card.className = isSelected ? `${CANVAS_SIZE_CARD_CLASS} ${CANVAS_SIZE_CARD_SELECTED_CLASS} is-selected` : CANVAS_SIZE_CARD_CLASS;
       card.setAttribute("role", "radio");
       card.setAttribute("aria-checked", isSelected ? "true" : "false");
       card.title = `${preset.width}×${preset.height} px`;
       card.dataset.presetId = preset.id;
 
       const aspect = document.createElement("span");
-      aspect.className = "canvas-size-aspect";
+      aspect.className = CANVAS_SIZE_ASPECT_CLASS;
       aspect.setAttribute("aria-hidden", "true");
       const mark = document.createElement("i");
       const long = Math.max(preset.width, preset.height);
@@ -307,11 +330,11 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       aspect.append(mark);
 
       const name = document.createElement("span");
-      name.className = "canvas-size-name";
+      name.className = CANVAS_SIZE_NAME_CLASS;
       name.textContent = preset.label;
 
       const detail = document.createElement("span");
-      detail.className = "canvas-size-detail";
+      detail.className = CANVAS_SIZE_DETAIL_CLASS;
       detail.textContent = preset.detail;
 
       card.append(aspect, name, detail);
@@ -335,7 +358,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     if (category.id === CANVAS_CHOICE_OPEN_FILE) {
       const actionBtn = document.createElement("button");
       actionBtn.type = "button";
-      actionBtn.className = "canvas-size-nav-btn";
+      actionBtn.className = CANVAS_SIZE_NAV_BTN_CLASS;
       actionBtn.setAttribute("role", "tab");
       actionBtn.setAttribute("aria-selected", "false");
       actionBtn.textContent = category.label;
@@ -349,7 +372,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     }
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "canvas-size-nav-btn";
+    button.className = CANVAS_SIZE_NAV_BTN_CLASS;
     button.setAttribute("role", "tab");
     button.dataset.categoryId = category.id;
     const ready = categoryReady(category);
@@ -358,7 +381,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     if (!ready) {
       button.title = "稍后加入";
       if (!reservedMarked) {
-        button.classList.add("is-reserved-first");
+        button.classList.add("is-reserved-first", ...CANVAS_SIZE_RESERVED_CLASS.split(" "));
         reservedMarked = true;
       }
     }
@@ -368,7 +391,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
     button.append(label);
     if (!ready) {
       const later = document.createElement("span");
-      later.className = "canvas-size-later";
+      later.className = CANVAS_SIZE_LATER_CLASS;
       later.textContent = "稍后";
       button.append(later);
     }
@@ -393,7 +416,7 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
 
   const handle = openDialog({
     title: "新建画布",
-    className: "ui-dialog-canvas-size",
+    className: DIALOG_CANVAS_SIZE_CONTENT_CLASS,
     body: root,
     buttons: [
       { label: "取消", value: "cancel" },
