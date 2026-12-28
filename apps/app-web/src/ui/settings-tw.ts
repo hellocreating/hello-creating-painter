@@ -43,7 +43,7 @@ export const SHORTCUT_MESSAGE_CLASS =
 export const SHORTCUT_CATEGORY_CLASS =
   "shortcut-category mx-0 mb-1.5 mt-4 text-[length:var(--ui-font-sm)] font-bold text-[var(--ui-muted)]";
 export const SHORTCUT_ROW_CLASS =
-  "shortcut-row grid grid-cols-[minmax(0,1fr)_108px_108px_auto] items-center gap-2 border-b border-[var(--ui-line)] py-1.5";
+  "shortcut-row !grid !grid-cols-[minmax(0,1fr)_108px_108px_auto] items-center !gap-2 border-b !border-[var(--ui-line)] !py-1.5";
 export const SHORTCUT_LABEL_CLASS = "shortcut-label text-[length:var(--ui-font-sm)]";
 export const SHORTCUT_BIND_CLASS =
   "shortcut-bind h-7 min-w-0 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap rounded-[6px] border border-[var(--ui-line-strong)] bg-[var(--ui-bg)] px-1.5 py-0 text-[12px] tabular-nums text-[var(--ui-text)] [&.is-capturing]:border-[var(--ui-accent)] [&.is-capturing]:text-[var(--ui-accent)]";
