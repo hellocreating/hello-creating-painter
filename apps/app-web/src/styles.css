@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: MPL-2.0
  */
 
+@import "tailwindcss";
+
 /* Inkmesh workspace chrome (dock / tool-rail / layers).
  * Import order matters: tokens first, then the two vendor sheets that read them. */
 @import "./vendor/ink-ui/ui-tokens.css";
