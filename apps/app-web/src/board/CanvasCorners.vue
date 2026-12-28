@@ -257,8 +257,8 @@ onBeforeUnmount(() => {
           v-for="action in ACTIONS"
           :key="action.id"
           type="button"
-          class="corner-picker-option"
-          :class="{ 'is-current': slots[pickerSlot] === action.id }"
+          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-[var(--ui-text)] hover:bg-[var(--ui-panel-2)]"
+          :class="slots[pickerSlot] === action.id ? 'bg-[var(--ui-panel-2)]' : 'bg-transparent'"
           @click="assign(action.id)"
         >
           <span v-html="iconHtml(action.icon)"></span><span>{{ action.label }}</span>
@@ -267,13 +267,17 @@ onBeforeUnmount(() => {
           v-for="command in pluginCommands"
           :key="command.id"
           type="button"
-          class="corner-picker-option"
-          :class="{ 'is-current': slots[pickerSlot] === `plugin:${command.id}` }"
+          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-[var(--ui-text)] hover:bg-[var(--ui-panel-2)]"
+          :class="slots[pickerSlot] === `plugin:${command.id}` ? 'bg-[var(--ui-panel-2)]' : 'bg-transparent'"
           @click="assign(`plugin:${command.id}`)"
         >
           <span v-html="iconHtml('extension')"></span><span>{{ command.pluginName }} · {{ command.title }}</span>
         </button>
-        <button type="button" class="corner-picker-option" @click="assign(null)">
+        <button
+          type="button"
+          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-[var(--ui-text)] hover:bg-[var(--ui-panel-2)]"
+          @click="assign(null)"
+        >
           <span v-html="iconHtml('close')"></span><span>不使用</span>
         </button>
       </div>
