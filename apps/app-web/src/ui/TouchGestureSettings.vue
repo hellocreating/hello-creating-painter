@@ -10,6 +10,10 @@ SPDX-License-Identifier: MPL-2.0
  * Groups 2-finger and 3-finger gestures into two clean cards: single tap,
  * double tap, and a compact 2x2 grid for the four swipe directions.
  */
+import {
+  SETTINGS_SECTION_TEXT_CLASS,
+  SETTINGS_SECTION_TITLE_CLASS,
+} from "./settings-tw";
 import { iconHtml } from "../icons";
 import {
   TOUCH_GESTURE_ACTIONS,
@@ -79,8 +83,8 @@ function isBound(id: TouchGestureId): boolean {
   <section class="settings-section gesture-settings">
     <div class="gesture-head flex items-start justify-between gap-[var(--ui-space-3)] border-b border-[var(--ui-line)] pb-[var(--ui-space-3)]">
       <div>
-        <h3 class="settings-section-title">多指手势</h3>
-        <p class="settings-section-text !mb-0">
+        <h3 :class="SETTINGS_SECTION_TITLE_CLASS">多指手势</h3>
+        <p :class="[SETTINGS_SECTION_TEXT_CLASS, '!mb-0']">
           自定义画布上的双指 / 三指快捷操作。四指单击固定为隐藏 / 显示界面。
         </p>
       </div>

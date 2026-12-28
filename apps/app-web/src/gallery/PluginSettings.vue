@@ -11,6 +11,10 @@ SPDX-License-Identifier: MPL-2.0
  * then install, search, enable, or uninstall. A same-id newer package asks
  * before replacing the installed copy. Does not run painting commands.
  */
+import {
+  SETTINGS_SECTION_TEXT_CLASS,
+  SETTINGS_SECTION_TITLE_CLASS,
+} from "../ui/settings-tw";
 import { computed, onMounted, ref } from "vue";
 import { deletePlugin, listPlugins, savePlugin, type StoredPlugin } from "@hcp/gallery";
 import { confirmAction } from "../ui/confirm";
@@ -305,15 +309,15 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
       @change="onFile"
     />
     <div v-if="confirm || confirmError">
-      <h3 class="settings-section-title">{{ confirm ? (replacing ? "更新" : "安装插件") : "无法安装" }}</h3>
-      <p v-if="confirmError" class="settings-section-text">{{ confirmError }}</p>
+      <h3 :class="SETTINGS_SECTION_TITLE_CLASS">{{ confirm ? (replacing ? "更新" : "安装插件") : "无法安装" }}</h3>
+      <p v-if="confirmError" :class="SETTINGS_SECTION_TEXT_CLASS">{{ confirmError }}</p>
       <template v-if="confirm">
-        <p class="settings-section-text">
+        <p :class="SETTINGS_SECTION_TEXT_CLASS">
           {{ confirm.manifest.name }} {{ confirm.manifest.version }}
           <span v-if="confirm.manifest.author"> · {{ confirm.manifest.author }}</span>
         </p>
-        <p class="settings-section-text">{{ confirm.manifest.description || "没有说明" }}</p>
-        <p class="settings-section-text">
+        <p :class="SETTINGS_SECTION_TEXT_CLASS">{{ confirm.manifest.description || "没有说明" }}</p>
+        <p :class="SETTINGS_SECTION_TEXT_CLASS">
           将增加：
           {{ contributeSummary(confirm.manifest.contributes) }}
         </p>
@@ -340,7 +344,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
         />
         <button type="button" class="ui-btn is-primary !rounded-[var(--ui-radius-card)]" @click="pickFile">安装插件</button>
       </div>
-      <p v-if="plugins.length === 0" class="settings-section-text">还没有插件</p>
+      <p v-if="plugins.length === 0" :class="SETTINGS_SECTION_TEXT_CLASS">还没有插件</p>
       <ul v-else class="m-0 list-none p-0">
         <li v-for="plugin in visible" :key="plugin.id" class="flex items-center justify-between border-b border-[var(--ui-line)] py-2">
           <div>

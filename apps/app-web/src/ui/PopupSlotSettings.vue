@@ -10,6 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * to open a picker beside it, drag a sector onto another to change order, and
  * keep between 1 and 10 sectors. Brush choices sit in a submenu under 画笔.
  */
+import { SETTINGS_SECTION_TEXT_CLASS, SHORTCUT_CATEGORY_CLASS } from "./settings-tw";
 import { BRUSH_LIBRARY_META_CLASS, BRUSH_LIBRARY_SIZE_CLASS } from "../tools/brush-chrome-tw";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
@@ -355,8 +356,8 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="popup-slot-settings">
-    <h4 class="shortcut-category">轮盘槽位</h4>
-    <p class="settings-section-text">
+    <h4 :class="SHORTCUT_CATEGORY_CLASS">轮盘槽位</h4>
+    <p :class="SETTINGS_SECTION_TEXT_CLASS">
       直接在轮盘上改。左键一格，在旁边选择工具或笔刷。同一工具或同一支笔刷只能占一格。把一格拖到另一格上可以换顺序。最多 10 格，从正上方顺时针排列。
     </p>
     <div class="popup-slot-editor">

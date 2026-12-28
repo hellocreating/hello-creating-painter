@@ -11,6 +11,14 @@
  * - `modal`: centered dialog reusing `ui/dialog.ts` directly (single title and single close lifecycle).
  */
 
+import {
+  SETTINGS_BODY_CLASS,
+  SETTINGS_HEAD_CLASS,
+  SETTINGS_MAIN_CLASS,
+  SETTINGS_NAV_CLASS,
+  SETTINGS_NAV_ITEM_CLASS,
+  SETTINGS_TITLE_CLASS,
+} from "../ui/settings-tw";
 import { iconHtml } from "../icons";
 import { confirmAction } from "../ui/confirm";
 import { openDialog, type DialogHandle } from "../ui/dialog";
@@ -244,7 +252,7 @@ function openPagePanel(request: PanelRequest): void {
   root.setAttribute("aria-label", panelTitleText(request));
 
   const head = document.createElement("header");
-  head.className = "settings-head plugin-page-head !justify-start !gap-2.5 !bg-[var(--ui-panel)]";
+  head.className = `${SETTINGS_HEAD_CLASS} plugin-page-head !justify-start !gap-2.5 !bg-[var(--ui-panel)]`;
   const back = document.createElement("button");
   back.type = "button";
   back.className =
@@ -258,23 +266,23 @@ function openPagePanel(request: PanelRequest): void {
   back.addEventListener("click", () => closePluginPanel(request.plugin));
 
   const title = document.createElement("span");
-  title.className = "settings-title plugin-page-title";
+  title.className = `${SETTINGS_TITLE_CLASS} plugin-page-title`;
   title.textContent = panelTitleText(request);
   head.append(back, title);
 
   const body = document.createElement("div");
   body.className =
-    "settings-body plugin-dialog-body !flex !min-h-0 !flex-1 !flex-col !gap-2.5 !overflow-auto !px-5 !py-4";
+    `${SETTINGS_BODY_CLASS} plugin-dialog-body !flex !min-h-0 !flex-1 !flex-col !gap-2.5 !overflow-auto !px-5 !py-4`;
   const values: Record<string, unknown> = {};
   const extracted = extractPageTabs(request.tree);
   let pageTabs: OpenPanel["pageTabs"] = null;
 
   if (extracted) {
     const main = document.createElement("div");
-    main.className = "settings-main plugin-page-main !flex !min-h-0 !flex-1 max-[640px]:!flex-col";
+    main.className = `${SETTINGS_MAIN_CLASS} plugin-page-main !flex !min-h-0 !flex-1 max-[640px]:!flex-col`;
     const nav = document.createElement("nav");
     nav.className =
-      "settings-nav plugin-page-nav !w-[160px] !bg-[var(--ui-panel)] max-[640px]:!w-auto max-[640px]:!flex-row max-[640px]:!overflow-x-auto max-[640px]:!border-r-0 max-[640px]:!border-b max-[640px]:!border-[var(--ui-line)] max-[640px]:!px-2 max-[640px]:!py-1.5";
+      `${SETTINGS_NAV_CLASS} plugin-page-nav !w-[160px] !bg-[var(--ui-panel)] max-[640px]:!w-auto max-[640px]:!flex-row max-[640px]:!overflow-x-auto max-[640px]:!border-r-0 max-[640px]:!border-b max-[640px]:!border-[var(--ui-line)] max-[640px]:!px-2 max-[640px]:!py-1.5`;
     nav.setAttribute("aria-label", "页面分类");
     pageTabs = { id: extracted.id, activeId: extracted.activeId, nav };
     renderPageTabs(request, extracted, nav, body, values, pageTabs);
@@ -350,7 +358,7 @@ function renderPageTabs(
   for (const tab of extracted.tabs) {
     const item = document.createElement("button");
     item.type = "button";
-    item.className = "settings-nav-item";
+    item.className = SETTINGS_NAV_ITEM_CLASS;
     item.setAttribute("role", "tab");
     if (tab.icon) {
       const icon = document.createElement("span");
