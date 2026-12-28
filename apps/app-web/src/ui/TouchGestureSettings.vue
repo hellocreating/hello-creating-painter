@@ -10,6 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * Groups 2-finger and 3-finger gestures into two clean cards: single tap,
  * double tap, and a compact 2x2 grid for the four swipe directions.
  */
+import { UI_BTN_CLASS } from "./ui-tw";
 import {
   SETTINGS_SECTION_TEXT_CLASS,
   SETTINGS_SECTION_TITLE_CLASS,
@@ -88,7 +89,7 @@ function isBound(id: TouchGestureId): boolean {
           自定义画布上的双指 / 三指快捷操作。四指单击固定为隐藏 / 显示界面。
         </p>
       </div>
-      <button type="button" class="ui-btn is-sm" @click="resetTouchGestures">恢复默认</button>
+      <button type="button" :class="[UI_BTN_CLASS, 'is-sm']" @click="resetTouchGestures">恢复默认</button>
     </div>
 
     <div class="gesture-group-grid grid grid-cols-2 gap-0 max-[560px]:grid-cols-1">

@@ -11,6 +11,7 @@
  * and `pickFolder` only supply body + labels. Escape/Tab-trap/scroll-lock/
  * focus-restore come from `ui/dialog-shell.ts`, shared with SettingsDialog.
  */
+import { UI_BTN_CLASS, UI_DIALOG_BTN_CLASS } from "./ui-tw";
 import { attachDialogShell, DIALOG_FOCUSABLE } from "./dialog-shell";
 import { mountExpandOpen, setExpandOpen } from "./expand-motion";
 import {
@@ -103,9 +104,9 @@ export function openDialog(options: DialogOptions): DialogHandle {
   const buttonEls = options.buttons.map((spec) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `ui-btn ui-dialog-btn${spec.primary ? " is-primary" : ""}${
-      spec.danger ? " is-danger" : ""
-    }`;
+    button.className = [UI_BTN_CLASS, UI_DIALOG_BTN_CLASS, spec.primary ? "is-primary" : "", spec.danger ? "is-danger" : ""]
+      .filter(Boolean)
+      .join(" ");
     button.textContent = spec.label;
     button.dataset.dialogValue = spec.value;
     button.addEventListener("click", () => trigger(spec.value));

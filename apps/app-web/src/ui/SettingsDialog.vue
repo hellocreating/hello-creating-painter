@@ -13,6 +13,7 @@ SPDX-License-Identifier: MPL-2.0
  * or the × button. Escape/focus-trap/scroll-lock come from the shared
  * `dialog-shell` (same as `ui/dialog.ts`).
  */
+import { UI_BTN_CLASS } from "./ui-tw";
 import { PRESSURE_LABEL_CLASS, PRESSURE_ROW_CLASS } from "../canvas/pressure-tw";
 import {
   SETTINGS_BACKDROP_CLASS,
@@ -191,7 +192,7 @@ onBeforeUnmount(() => {
       >
         <header :class="SETTINGS_HEAD_CLASS">
           <span :class="SETTINGS_TITLE_CLASS">设置</span>
-          <button type="button" class="ui-btn is-icon" aria-label="关闭设置" @click="hide">
+          <button type="button" :class="[UI_BTN_CLASS, 'is-icon']" aria-label="关闭设置" @click="hide">
             <span v-html="iconHtml('close')"></span>
           </button>
         </header>
@@ -219,16 +220,14 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     role="radio"
-                    class="ui-btn"
-                    :class="{ 'is-primary': bridge.ui.toolbarPlacement === 'left' }"
+                    :class="[UI_BTN_CLASS, { 'is-primary': bridge.ui.toolbarPlacement === 'left' }]"
                     :aria-checked="bridge.ui.toolbarPlacement === 'left'"
                     @click="setToolbarPlacement('left')"
                   >左侧工具栏</button>
                   <button
                     type="button"
                     role="radio"
-                    class="ui-btn"
-                    :class="{ 'is-primary': bridge.ui.toolbarPlacement === 'top' }"
+                    :class="[UI_BTN_CLASS, { 'is-primary': bridge.ui.toolbarPlacement === 'top' }]"
                     :aria-checked="bridge.ui.toolbarPlacement === 'top'"
                     @click="setToolbarPlacement('top')"
                   >顶部工具栏</button>
@@ -243,7 +242,7 @@ onBeforeUnmount(() => {
                   调整左侧边栏和收纳菜单里按钮的顺序，或把不常用的按钮收进收纳。笔刷和橡皮可自由排序，但不能收进收纳。进入调整后，画布左上、左下、右下三个角可以填入撤销、重做或切换橡皮/笔。没填的角在绘画时不显示。
                 </template>
               </p>
-              <button type="button" class="ui-btn is-primary" @click="startLayoutEdit">调整布局</button>
+              <button type="button" :class="[UI_BTN_CLASS, 'is-primary']" @click="startLayoutEdit">调整布局</button>
             </section>
             <ShortcutSettings v-else-if="active === 'shortcuts'" :bridge="bridge" />
             <PluginSettings v-else-if="active === 'plugins'" />
@@ -274,7 +273,7 @@ onBeforeUnmount(() => {
               <p v-if="pwaInstall.installed" :class="SETTINGS_SECTION_TEXT_CLASS">已在应用中打开。画作仍保存在这台设备上。</p>
               <template v-else-if="pwaInstall.canPrompt">
                 <p :class="SETTINGS_SECTION_TEXT_CLASS">安装后从图标打开，没有浏览器地址栏。画作仍保存在这台设备上。</p>
-                <button type="button" class="ui-btn is-primary" @click="onInstallPwa">安装到设备</button>
+                <button type="button" :class="[UI_BTN_CLASS, 'is-primary']" @click="onInstallPwa">安装到设备</button>
               </template>
               <p v-else :class="SETTINGS_SECTION_TEXT_CLASS">
                 这个浏览器不能直接弹出安装。在 Safari 里点分享，再选「添加到主屏幕」。
