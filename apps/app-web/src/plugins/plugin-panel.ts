@@ -11,6 +11,7 @@
  * - `modal`: centered dialog reusing `ui/dialog.ts` directly (single title and single close lifecycle).
  */
 
+import { UI_BTN_CLASS } from "../ui/ui-tw";
 import {
   SETTINGS_BODY_CLASS,
   SETTINGS_HEAD_CLASS,
@@ -182,7 +183,7 @@ function openFloatingPanel(request: PanelRequest): void {
   title.textContent = panelTitleText(request);
   const close = document.createElement("button");
   close.type = "button";
-  close.className = "ui-btn is-icon plugin-panel-close h-7 w-7 shrink-0 rounded-[var(--ui-radius-card)] p-0";
+  close.className = `${UI_BTN_CLASS} is-icon plugin-panel-close h-7 w-7 shrink-0 rounded-[var(--ui-radius-card)] p-0`;
   close.setAttribute("aria-label", "关闭");
   close.innerHTML = iconHtml("close");
   close.addEventListener("click", () => closePluginPanel(request.plugin));

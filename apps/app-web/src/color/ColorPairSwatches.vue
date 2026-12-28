@@ -12,6 +12,7 @@ SPDX-License-Identifier: MPL-2.0
   so they cannot drift apart.
 -->
 <script setup lang="ts">
+import { COLOR_PAIR_CLASS, COLOR_PAIR_FILL_CLASS, COLOR_PAIR_SLOT_CLASS } from "./color-pair-tw";
 import { computed } from "vue";
 import type { BoardBridge } from "../board/board-ui";
 import type { ColorSlot } from "./color-pair-state";
@@ -32,30 +33,28 @@ function activate(slot: ColorSlot): void {
 </script>
 
 <template>
-  <div class="color-pair">
+  <div :class="COLOR_PAIR_CLASS">
     <button
       type="button"
-      class="color-pair-slot is-bg"
       data-slot="bg"
-      :class="{ 'is-active': snap.activeSlot === 'bg' }"
+      :class="[COLOR_PAIR_SLOT_CLASS, 'is-bg', { 'is-active': snap.activeSlot === 'bg' }]"
       title="切换到此色（后景）"
       aria-label="切换到后景色"
       :aria-pressed="snap.activeSlot === 'bg'"
       @click="activate('bg')"
     >
-      <span class="color-pair-fill" :style="{ background: snap.background }" aria-hidden="true"></span>
+      <span :class="COLOR_PAIR_FILL_CLASS" :style="{ background: snap.background }" aria-hidden="true"></span>
     </button>
     <button
       type="button"
-      class="color-pair-slot is-fg"
       data-slot="fg"
-      :class="{ 'is-active': snap.activeSlot === 'fg' }"
+      :class="[COLOR_PAIR_SLOT_CLASS, 'is-fg', { 'is-active': snap.activeSlot === 'fg' }]"
       title="切换前景和后景"
       aria-label="切换前景和后景"
       :aria-pressed="snap.activeSlot === 'fg'"
       @click="activate('fg')"
     >
-      <span class="color-pair-fill" :style="{ background: snap.foreground }" aria-hidden="true"></span>
+      <span :class="COLOR_PAIR_FILL_CLASS" :style="{ background: snap.foreground }" aria-hidden="true"></span>
     </button>
   </div>
 </template>

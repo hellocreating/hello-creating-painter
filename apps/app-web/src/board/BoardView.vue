@@ -46,6 +46,20 @@ import {
   type ColorPickerMode,
 } from "../color/color-settings";
 import { iconHtml, toolIconHtml } from "../icons";
+import {
+  BRUSH_PACK_BTN_CLASS,
+  BRUSH_PACK_ROW_CLASS,
+  ENGINE_SELECT_CLASS,
+  UI_SWITCH_CLASS,
+  UI_SWITCH_INPUT_CLASS,
+  UI_SWITCH_TRACK_CLASS,
+} from "../ui/ui-tw";
+import {
+  COLOR_MODE_FIELD_CLASS,
+  COLOR_MODE_LABEL_CLASS,
+  COLOR_PAIR_MOUNT_CLASS,
+  COLOR_TOP_ROW_CLASS,
+} from "../color/color-pair-tw";
 import { notify } from "../ui/feedback";
 import { EXPAND_FOLD_CLASS, EXPAND_SHEET_CLASS } from "../ui/expand-motion-tw";
 import { shellScale } from "../shell-scale";
@@ -338,7 +352,7 @@ defineExpose({ rootEl });
         <label class="ws-btn engine-switch">
           <span class="ws-btn-icon" v-html="iconHtml('tune')"></span>
           <span>引擎</span>
-          <select id="engineSelect" v-model="engineChoice" class="engine-select" aria-label="笔刷引擎">
+          <select id="engineSelect" v-model="engineChoice" :class="ENGINE_SELECT_CLASS" aria-label="笔刷引擎">
             <option value="core">core</option>
             <option value="stub">stub</option>
           </select>
@@ -557,9 +571,9 @@ defineExpose({ rootEl });
           <MobilePalette :bridge="bridge" />
           <SelectionBar :bridge="bridge" />
           <label :class="[FILLED_BAR_CLASS, { 'is-on': showFilled }]">
-            <span class="ui-switch">
-              <input id="filledInput" type="checkbox" role="switch" checked aria-label="矩形 / 圆形填充" />
-              <span class="ui-switch-track" aria-hidden="true"></span>
+            <span :class="UI_SWITCH_CLASS">
+              <input id="filledInput" type="checkbox" role="switch" checked aria-label="矩形 / 圆形填充" :class="UI_SWITCH_INPUT_CLASS" />
+              <span :class="UI_SWITCH_TRACK_CLASS" aria-hidden="true"></span>
             </span>
             <span>矩形 / 圆形填充</span>
           </label>
@@ -667,10 +681,10 @@ defineExpose({ rootEl });
           <div id="dockRightTop" data-dock-slot="rightTop">
             <div class="ws-panel-head">调色 / 工具</div>
             <div class="ws-panel-body">
-              <div class="color-top-row">
-                <div class="color-pair-mount"><ColorPairSwatches :bridge="bridge" /></div>
-                <label class="color-mode-field">
-                  <span class="color-mode-label">模式</span>
+              <div :class="COLOR_TOP_ROW_CLASS">
+                <div :class="COLOR_PAIR_MOUNT_CLASS"><ColorPairSwatches :bridge="bridge" /></div>
+                <label :class="COLOR_MODE_FIELD_CLASS">
+                  <span :class="COLOR_MODE_LABEL_CLASS">模式</span>
                   <select
                     id="colorModeSelect"
                     class="color-mode-select"
@@ -686,11 +700,11 @@ defineExpose({ rootEl });
               <!-- Recent colors live in the artistic picker history strip; size is the S edge slider. -->
               <details class="brush-pack">
                 <summary class="brush-pack-summary">笔刷包</summary>
-                <div class="brush-pack-row">
-                  <button type="button" id="brushImportBtn" class="ws-btn brush-pack-btn" data-tooltip="导入 .abcbru 笔刷包" aria-label="导入笔刷包">
+                <div :class="BRUSH_PACK_ROW_CLASS">
+                  <button type="button" id="brushImportBtn" class="ws-btn" :class="BRUSH_PACK_BTN_CLASS" data-tooltip="导入 .abcbru 笔刷包" aria-label="导入笔刷包">
                     <span class="ws-btn-icon" v-html="iconHtml('upload')"></span><span>导入笔刷</span>
                   </button>
-                  <button type="button" id="brushExportBtn" class="ws-btn brush-pack-btn" data-tooltip="导出当前笔刷为 .abcbru" aria-label="导出笔刷包">
+                  <button type="button" id="brushExportBtn" class="ws-btn" :class="BRUSH_PACK_BTN_CLASS" data-tooltip="导出当前笔刷为 .abcbru" aria-label="导出笔刷包">
                     <span class="ws-btn-icon" v-html="iconHtml('download')"></span><span>导出笔刷</span>
                   </button>
                   <input id="brushFileInput" type="file" accept=".abcbru,application/json" hidden />
@@ -730,7 +744,7 @@ defineExpose({ rootEl });
     <button
       type="button"
       id="uiRestoreBtn"
-      class="ui-restore-badge fixed bottom-[calc(12px+env(safe-area-inset-bottom))] left-[calc(12px+env(safe-area-inset-left))] z-[var(--ui-z-sheet)] hidden h-9 cursor-pointer items-center gap-[var(--ui-space-2)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-2)] py-0 pl-[var(--ui-space-2)] pr-[var(--ui-space-3)] text-[length:var(--ui-font-sm)] font-semibold text-[var(--ui-muted)] opacity-55 [transition:opacity_var(--ui-dur)_var(--ui-ease)] hover:text-[var(--ui-text)] hover:opacity-100 [[data-ui-hidden='true']_&]:inline-flex"
+      class="ui-restore-badge fixed bottom-[calc(12px+env(safe-area-inset-bottom))] left-[calc(12px+env(safe-area-inset-left))] z-[var(--ui-z-sheet)] [display:none] h-9 cursor-pointer items-center gap-[var(--ui-space-2)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-2)] py-0 pl-[var(--ui-space-2)] pr-[var(--ui-space-3)] text-[length:var(--ui-font-sm)] font-semibold text-[var(--ui-muted)] opacity-55 [transition:opacity_var(--ui-dur)_var(--ui-ease)] hover:text-[var(--ui-text)] hover:opacity-100 [[data-ui-hidden='true']_&]:inline-flex"
       aria-label="显示界面"
     >
       <span class="ui-restore-icon text-[length:var(--ui-icon-sm)]" v-html="iconHtml('fullscreen_exit')"></span><span>显示界面</span>

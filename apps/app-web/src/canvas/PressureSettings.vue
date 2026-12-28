@@ -9,6 +9,7 @@ SPDX-License-Identifier: MPL-2.0
  * 压感 switch, curve editor, sensitivity gain, live meters, and a scratch pad
  * for testing strokes inside the settings window without touching the board.
  */
+import { UI_BTN_CLASS } from "../ui/ui-tw";
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { iconHtml } from "../icons";
 import UiSwitch from "../ui/UiSwitch.vue";
@@ -392,7 +393,7 @@ onBeforeUnmount(() => {
         />
         <div :class="PRESSURE_PAD_ACTIONS_CLASS">
           <span :class="PRESSURE_PAD_HINT_CLASS">试笔区 · 停笔 0.5s 清空</span>
-          <button type="button" class="ui-btn is-sm is-quiet" @click="clearPad">清空</button>
+          <button type="button" :class="[UI_BTN_CLASS, 'is-sm is-quiet']" @click="clearPad">清空</button>
         </div>
       </div>
     </div>
@@ -550,8 +551,8 @@ onBeforeUnmount(() => {
     </div>
 
     <div :class="PRESSURE_FOOTER_CLASS">
-      <button type="button" class="ui-btn is-sm is-quiet" @click="resetPressureCurve">重置曲线</button>
-      <button type="button" class="ui-btn is-sm is-quiet" @click="resetFeelSettings">重置手感</button>
+      <button type="button" :class="[UI_BTN_CLASS, 'is-sm is-quiet']" @click="resetPressureCurve">重置曲线</button>
+      <button type="button" :class="[UI_BTN_CLASS, 'is-sm is-quiet']" @click="resetFeelSettings">重置手感</button>
     </div>
   </div>
 </template>

@@ -10,6 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * to open a picker beside it, drag a sector onto another to change order, and
  * keep between 1 and 10 sectors. Brush choices sit in a submenu under 画笔.
  */
+import { UI_BTN_CLASS } from "./ui-tw";
 import { SETTINGS_SECTION_TEXT_CLASS, SHORTCUT_CATEGORY_CLASS } from "./settings-tw";
 import {
   POPUP_SLOT_ACTIONS_CLASS,
@@ -445,13 +446,13 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div :class="POPUP_SLOT_ACTIONS_CLASS">
-      <button type="button" class="ui-btn" :disabled="popupSlots.length >= POPUP_SLOT_MAX" @click="onAdd">
+      <button type="button" :class="UI_BTN_CLASS" :disabled="popupSlots.length >= POPUP_SLOT_MAX" @click="onAdd">
         添加槽位
       </button>
-      <button type="button" class="ui-btn" :disabled="popupSlots.length <= POPUP_SLOT_MIN" @click="onRemove">
+      <button type="button" :class="UI_BTN_CLASS" :disabled="popupSlots.length <= POPUP_SLOT_MIN" @click="onRemove">
         删除所选
       </button>
-      <button type="button" class="ui-btn" @click="onReset">恢复默认轮盘</button>
+      <button type="button" :class="UI_BTN_CLASS" @click="onReset">恢复默认轮盘</button>
     </div>
     <Teleport to="body">
       <div

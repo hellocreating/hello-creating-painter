@@ -11,6 +11,7 @@ SPDX-License-Identifier: MPL-2.0
  * then install, search, enable, or uninstall. A same-id newer package asks
  * before replacing the installed copy. Does not run painting commands.
  */
+import { UI_BTN_CLASS } from "../ui/ui-tw";
 import {
   SETTINGS_SECTION_TEXT_CLASS,
   SETTINGS_SECTION_TITLE_CLASS,
@@ -326,12 +327,12 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
           <li>可以使用自己的插件数据</li>
         </ul>
         <div class="plugin-actions">
-          <button type="button" class="ui-btn is-primary !rounded-lg" @click="install(true)">{{ replacing ? "更新并启用" : "安装并启用" }}</button>
-          <button type="button" class="ui-btn !rounded-lg" @click="install(false)">{{ replacing ? "更新" : "安装" }}</button>
-          <button type="button" class="ui-btn !rounded-lg" @click="cancelConfirm">取消</button>
+          <button type="button" :class="[UI_BTN_CLASS, 'is-primary !rounded-lg']" @click="install(true)">{{ replacing ? "更新并启用" : "安装并启用" }}</button>
+          <button type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="install(false)">{{ replacing ? "更新" : "安装" }}</button>
+          <button type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="cancelConfirm">取消</button>
         </div>
       </template>
-      <button v-else type="button" class="ui-btn !rounded-lg" @click="cancelConfirm">取消</button>
+      <button v-else type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="cancelConfirm">取消</button>
     </div>
     <template v-else>
       <div class="mb-3 flex items-center justify-between gap-2">
@@ -342,7 +343,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
           placeholder="搜索名称或作者"
           aria-label="搜索插件"
         />
-        <button type="button" class="ui-btn is-primary !rounded-[var(--ui-radius-card)]" @click="pickFile">安装插件</button>
+        <button type="button" :class="[UI_BTN_CLASS, 'is-primary !rounded-[var(--ui-radius-card)]']" @click="pickFile">安装插件</button>
       </div>
       <p v-if="plugins.length === 0" :class="SETTINGS_SECTION_TEXT_CLASS">还没有插件</p>
       <ul v-else class="m-0 list-none p-0">
@@ -360,7 +361,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
               :aria-label="`启用 ${plugin.name}`"
               @change="(value: string | number | boolean) => toggle(plugin, Boolean(value))"
             />
-            <button type="button" class="ui-btn" @click="uninstall(plugin)">卸载</button>
+            <button type="button" :class="UI_BTN_CLASS" @click="uninstall(plugin)">卸载</button>
           </div>
         </li>
       </ul>

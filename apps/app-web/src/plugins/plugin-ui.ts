@@ -8,6 +8,7 @@
  * Only whitelisted control types are accepted. Plugins cannot inject raw HTML.
  */
 
+import { UI_BTN_CLASS } from "../ui/ui-tw";
 import { iconHtml } from "../icons";
 import { openDialog } from "../ui/dialog";
 
@@ -240,7 +241,7 @@ function renderControl(
   if (type === "button") {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "ui-btn";
+    btn.className = UI_BTN_CLASS;
     btn.textContent = controlLabel(control);
     if (control.id) btn.dataset.pluginField = control.id;
     if (control.tone) {

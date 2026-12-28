@@ -8,6 +8,7 @@
  * Command runs hand document edits and dialogs back to this thread, then return the result.
  */
 
+import { UI_BTN_CLASS } from "../ui/ui-tw";
 import wasmUrl from "../../../../packages/gallery/src/wasm/hcp_wasm_bg.wasm?url";
 import { notify } from "../ui/feedback";
 import {
@@ -737,7 +738,7 @@ function showTaskBar(title: string): void {
   bar.textContent = title;
   const cancel = document.createElement("button");
   cancel.type = "button";
-  cancel.className = "ui-btn";
+  cancel.className = UI_BTN_CLASS;
   cancel.textContent = "取消";
   cancel.addEventListener("click", () => cancelPluginTask());
   bar.append(cancel);

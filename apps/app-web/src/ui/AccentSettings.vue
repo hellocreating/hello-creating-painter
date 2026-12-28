@@ -9,6 +9,7 @@ SPDX-License-Identifier: MPL-2.0
  * Appearance control for the shared impression color. The swatch opens the
  * same picker as the board (HSV, wheel, RGB, HSL) without changing paint color.
  */
+import { UI_BTN_CLASS } from "./ui-tw";
 import {
   ACCENT_PICKER_CLASS,
   ACCENT_PICKER_MODE_CLASS,
@@ -181,7 +182,7 @@ onBeforeUnmount(() => {
       :aria-expanded="open"
       @click="openPicker"
     ></button>
-    <button type="button" class="ui-btn !rounded-[8px]" :disabled="!custom" @click="onReset">恢复默认</button>
+    <button type="button" :class="[UI_BTN_CLASS, '!rounded-[8px]']" :disabled="!custom" @click="onReset">恢复默认</button>
   </div>
   <Teleport to="body">
     <div
