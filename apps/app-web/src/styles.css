@@ -237,89 +237,6 @@ html[data-chrome="dock"] body {
   height: 20px;
 }
 
-/* —— Tool rail flyout (entry column) ——
- * The group opens as a single vertical column next to the rail, so presets read
- * like a sidebar list instead of a floating grid over the workspace.
- * 1px gap over the accent-neutral line colour draws the row dividers. */
-.tool-rail-flyout.is-column {
-  position: fixed;
-  /* Above chrome-shelf (--ui-z-sheet-float) so view/brush flyouts from 收纳 stay on top. */
-  z-index: calc(var(--ui-z-sheet-float) + 1);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-  padding: 0;
-  width: 156px;
-  /* Match dock/cluster frost; TR + BL corners round toward the canvas. */
-  background: color-mix(in srgb, var(--ui-panel) 95%, transparent);
-  border: 1px solid var(--ui-line);
-  /* Square against the rail; round the two corners facing the canvas. */
-  border-radius: 0 var(--ui-radius-card) var(--ui-radius-card) 0;
-  box-shadow: var(--ui-shadow-2);
-  backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  -webkit-backdrop-filter: blur(var(--ui-glass-blur)) saturate(140%);
-  /* Desktop flyout sits beside the rail; on touch it must stay under 55% (§9.3). */
-  max-height: min(70vh, 480px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.tool-rail-flyout.is-column .tool-rail-flyout-item {
-  flex: 0 0 auto;
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 8px;
-  width: 100%;
-  height: 34px;
-  padding: 0 8px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  text-align: left;
-}
-
-.tool-rail-flyout.is-column .tool-rail-flyout-item + .tool-rail-flyout-item {
-  border-top: 1px solid var(--ui-line);
-}
-
-/* Focus ring is suppressed for room-screen buttons; restore the active accent. */
-.tool-rail-flyout-item.is-active,
-.room-screen .tool-rail-flyout-item.is-active:focus,
-.room-screen .tool-rail-flyout-item.is-active:focus-visible {
-  background: var(--ui-accent-weak);
-  box-shadow: inset 0 0 0 2px var(--ui-accent);
-}
-
-.tool-rail-flyout-icon-wrap {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-}
-
-.tool-rail-flyout-icon.tool-lucide-icon svg,
-.tool-rail-flyout-icon.tool-shape-icon svg {
-  width: 18px;
-  height: 18px;
-}
-
-.tool-rail-flyout-label {
-  font-size: var(--ui-font-sm);
-  line-height: 1;
-  color: var(--ui-muted);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tool-rail-flyout-item.is-active .tool-rail-flyout-label {
-  color: var(--ui-text);
-}
-
 /* —— Mobile palette floater (Sketchbook-style) ——
  * Phones, tablets, and a computer window at or below 900px hide the right dock
  * and use a compact colour puck. A wider computer window keeps the dock. */
@@ -333,7 +250,6 @@ html[data-chrome="dock"] body {
 }
 
 @import "./styles/layers.css";
-@import "./styles/gallery.css";
 
 /* 工具轨单独滚动，底部的收起按钮留在栏内。 */
 #toolRailMount {
