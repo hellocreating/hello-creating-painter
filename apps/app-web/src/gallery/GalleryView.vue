@@ -931,7 +931,7 @@ defineExpose({ refresh });
     </div>
 
     <div :class="[GALLERY_BAR_CLASS, { hidden: !selectionVisible }]">
-      <span>已选 <strong>{{ selectedIds.length }}</strong></span>
+      <span class="whitespace-nowrap">已选 <strong>{{ selectedIds.length }}</strong></span>
       <button v-if="docs.length" type="button" class="ws-btn" @click="selectAllVisible">
         {{ allVisibleSelected ? "取消全选" : "全选" }}
       </button>
