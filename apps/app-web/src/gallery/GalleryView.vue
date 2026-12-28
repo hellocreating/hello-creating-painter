@@ -56,7 +56,7 @@ const GALLERY_THUMB_PAPER_CLASS =
 const GALLERY_FOLDER_CHIP_CLASS =
   "gallery-folder-chip inline-flex cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--ui-line)] bg-[color-mix(in_srgb,var(--ui-panel-2)_5%,transparent)] px-3 py-2 text-[length:var(--ui-font-sm)] text-inherit backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [-webkit-touch-callout:none] [-webkit-user-select:none]";
 const GALLERY_BAR_CLASS =
-  "gallery-bg-pick-bar fixed left-1/2 bottom-[calc(16px+env(safe-area-inset-bottom))] z-[var(--ui-z-float)] flex max-w-[calc(100vw-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 border border-[var(--ui-line)] bg-[var(--ui-panel)] px-3 py-2 text-[length:var(--ui-font-sm)] [html[data-chrome=float]_&]:!bottom-[calc(80px+env(safe-area-inset-bottom))]";
+  "gallery-bg-pick-bar fixed left-2 right-2 mx-auto w-fit bottom-[calc(16px+env(safe-area-inset-bottom))] z-[var(--ui-z-float)] flex max-w-[calc(100vw-16px)] flex-wrap items-center justify-center gap-2 border border-[var(--ui-line)] bg-[var(--ui-panel)] px-3 py-2 text-[length:var(--ui-font-sm)] [html[data-chrome=float]_&]:!bottom-[calc(80px+env(safe-area-inset-bottom))]";
 const GALLERY_TOP_ACTIVE_BTN_CLASS =
   "!border-[var(--ui-accent)] !bg-[var(--ui-accent)] !text-[var(--ui-on-accent)] hover:!border-[var(--ui-accent)] hover:!bg-[var(--ui-accent)] hover:!text-[var(--ui-on-accent)] hover:!shadow-none focus-visible:!border-[var(--ui-accent)] focus-visible:!bg-[var(--ui-accent)] focus-visible:!text-[var(--ui-on-accent)] focus-visible:!shadow-none active:!border-[var(--ui-accent)] active:!bg-[var(--ui-accent)] active:!text-[var(--ui-on-accent)] active:!shadow-none";
 const GALLERY_NEW_PRIMARY_CLASS =
