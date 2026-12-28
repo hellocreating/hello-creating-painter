@@ -199,7 +199,7 @@ onBeforeUnmount(() => {
         >
           <option v-for="m in COLOR_PICKER_MODES" :key="m" :value="m">{{ modeLabel(m) }}</option>
         </select>
-        <button type="button" class="mobile-palette-close" data-mobile-palette-close aria-label="收起调色板" @click="setOpen(false)">
+        <button type="button" class="mobile-palette-close [@media(pointer:coarse)]:min-h-[var(--ui-hit-touch)] [@media(pointer:coarse)]:min-w-[var(--ui-hit-touch)]" data-mobile-palette-close aria-label="收起调色板" @click="setOpen(false)">
           <span class="mobile-palette-close-icon" v-html="iconHtml('arrow_downward')"></span>
         </button>
       </header>
