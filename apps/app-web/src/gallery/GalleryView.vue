@@ -930,10 +930,10 @@ defineExpose({ refresh });
       <button type="button" class="ws-btn" @click="finishBackgroundAdjust">完成</button>
     </div>
 
-    <div :class="[GALLERY_BAR_CLASS, { hidden: !selectionVisible }]">
+    <div :class="[GALLERY_BAR_CLASS, '[html[data-chrome=float]_&_.ws-btn]:!h-auto [html[data-chrome=float]_&_.ws-btn]:!flex-col [html[data-chrome=float]_&_.ws-btn]:!justify-center [html[data-chrome=float]_&_.ws-btn]:!gap-1 [html[data-chrome=float]_&_.ws-btn]:!px-2.5 [html[data-chrome=float]_&_.ws-btn]:!py-1.5 [html[data-chrome=float]_&_.ws-btn]:!text-[11px] [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!mr-0', { hidden: !selectionVisible }]">
       <span class="whitespace-nowrap">已选 <strong>{{ selectedIds.length }}</strong></span>
       <button v-if="docs.length" type="button" class="ws-btn" @click="selectAllVisible">
-        {{ allVisibleSelected ? "取消全选" : "全选" }}
+        <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml(allVisibleSelected ? 'deselect' : 'checklist')"></span><span>{{ allVisibleSelected ? "取消全选" : "全选" }}</span>
       </button>
       <button v-if="!inTrash && selectedIds.length === 1" type="button" class="ws-btn" @click="renameSelectedFlow">
         <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('edit')"></span><span>重命名</span>
