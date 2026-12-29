@@ -4,12 +4,14 @@
 
 // Assertions for canvas display quality policy. Run: node apps/app-web/scripts/test-display-quality.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   clampDprToBudget,
   computeRenderDpr,
   pickSmoothing,
   wantsScreenPresenter,
 } from "../src/canvas/display-quality.ts";
+import { hexToRgb } from "../src/color/color-math.ts";
 
 // DPR tier: capped at 3, low-end capped at 2, never below 1.
 assert.equal(computeRenderDpr({ devicePixelRatio: 1 }), 1);
@@ -37,5 +39,19 @@ assert.equal(wantsScreenPresenter(0.5, 2, false), false);
 assert.equal(wantsScreenPresenter(1.25, 2, false), true);
 assert.equal(wantsScreenPresenter(0.51, 2, true), true);
 assert.equal(wantsScreenPresenter(0.5, 2, true), false);
+
+// Default foreground color across board/color/engine must be true pure black (#000000), never slate #111827.
+assert.deepEqual(hexToRgb("#000000"), { r: 0, g: 0, b: 0 });
+for (const rel of [
+  "../src/color/color-pair-state.ts",
+  "../src/board/board-ui.ts",
+  "../src/color/ColorPickerSurface.vue",
+  "../src/timelapse/build-frames.ts",
+  "../../../packages/brush-api/src/index.ts",
+  "../../../packages/brush-engine-stub/src/index.ts",
+]) {
+  const text = readFileSync(new URL(rel, import.meta.url), "utf8");
+  assert.ok(!text.includes("#111827"), `${rel} must not use slate #111827 as default black`);
+}
 
 console.log("display-quality: all assertions passed");
