@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -50,7 +51,7 @@ const DEFAULT_FEEL: FeelSettingsState = {
   startTaper: 0,
   endTaper: 25,
   inkWetness: 0,
-  longPressEyedropper: true,
+  longPressEyedropper: false,
   penLongPressEyedropper: false,
   quickShape: true,
   quickShapeHoldMs: 3000,

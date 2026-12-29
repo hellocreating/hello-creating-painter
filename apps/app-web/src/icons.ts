@@ -16,8 +16,11 @@
  * Builds an inline Lucide-style stroke SVG (currentColor) for tool rail / popup.
  * Paths are from Lucide (ISC); keep viewBox 0 0 24 24.
  */
+const ICON_SPAN_CLASS =
+  "inline-flex items-center justify-center !leading-[0] align-middle [&_svg]:block [&_svg]:h-[22px] [&_svg]:w-[22px]";
+
 function lucideSvgHtml(paths: string, className = ""): string {
-  const cls = className ? `tool-lucide-icon ${className}` : "tool-lucide-icon";
+  const cls = ["tool-lucide-icon", ICON_SPAN_CLASS, className].filter(Boolean).join(" ");
   return `<span class="${cls}" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg></span>`;
 }
 
@@ -486,7 +489,7 @@ const MATERIAL_SVG: Record<string, string> = {
 /** Re-applies the caller's class onto a prebuilt Lucide span. */
 function withIconClass(svgHtml: string, className: string): string {
   if (!className) return svgHtml;
-  return svgHtml.replace('class="tool-lucide-icon"', `class="tool-lucide-icon ${className}"`);
+  return svgHtml.replace(/class="([^"]*)"/, `class="$1 ${className}"`);
 }
 
 /**
@@ -526,12 +529,12 @@ export type ToolIconMeta = {
 /** Builds a tool-rail / popup button icon (Lucide SVG, shape SVG, or Material). */
 export function toolIconHtml(meta: ToolIconMeta, className = "tool-rail-icon"): string {
   if (meta.shapeIcon === "rect") {
-    return `<span class="tool-shape-icon ${className}" aria-hidden="true">
+    return `<span class="tool-shape-icon ${ICON_SPAN_CLASS} ${className}" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="22" height="22"><rect x="5" y="5" width="14" height="14" fill="currentColor"/></svg>
     </span>`;
   }
   if (meta.shapeIcon === "ellipse") {
-    return `<span class="tool-shape-icon ${className}" aria-hidden="true">
+    return `<span class="tool-shape-icon ${ICON_SPAN_CLASS} ${className}" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="12" r="7" fill="currentColor"/></svg>
     </span>`;
   }

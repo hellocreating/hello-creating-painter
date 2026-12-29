@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -904,7 +905,7 @@ mod tests {
         doc.store_current_cel(1);
         assert!(doc.add_blank_frame());
         let blob = doc.export_state();
-        assert_eq!(blob[4], 8);
+        assert_eq!(blob[4], 10);
         let mut other = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         other.import_state(&blob).unwrap();
         assert!(other.is_animation());

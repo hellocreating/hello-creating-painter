@@ -8,6 +8,16 @@
  */
 
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
+import {
+  DIALOG_BACKDROP_CLASS,
+  DIALOG_CLASS,
+  DIALOG_MESSAGE_CLASS,
+  DIALOG_TITLE_CLASS,
+  PROGRESS_DIALOG_CLASS,
+  PROGRESS_FILL_CLASS,
+  PROGRESS_PERCENT_CLASS,
+  PROGRESS_TRACK_CLASS,
+} from "./ui-chrome-tw";
 
 export type ProgressDialogHandle = {
   /** Updates the label and fills the bar (`ratio` is 0..1 overall). */
@@ -28,10 +38,10 @@ export type ProgressDialogOptions = {
  */
 export function openProgressDialog(options: ProgressDialogOptions): ProgressDialogHandle {
   const backdrop = document.createElement("div");
-  backdrop.className = "ui-dialog-backdrop";
+  backdrop.className = DIALOG_BACKDROP_CLASS;
 
   const dialog = document.createElement("div");
-  dialog.className = "ui-dialog ui-dialog-progress";
+  dialog.className = `${DIALOG_CLASS} ${PROGRESS_DIALOG_CLASS}`;
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
   dialog.setAttribute("aria-busy", "true");
@@ -40,18 +50,18 @@ export function openProgressDialog(options: ProgressDialogOptions): ProgressDial
   dialog.setAttribute("aria-labelledby", titleId);
 
   const title = document.createElement("h2");
-  title.className = "ui-dialog-title";
+  title.className = DIALOG_TITLE_CLASS;
   title.id = titleId;
   title.textContent = options.title;
 
   const message = document.createElement("p");
-  message.className = "ui-dialog-message";
+  message.className = DIALOG_MESSAGE_CLASS;
   message.id = `${titleId}-msg`;
   message.textContent = options.message ?? "准备中…";
   dialog.setAttribute("aria-describedby", message.id);
 
   const track = document.createElement("div");
-  track.className = "ui-progress-track";
+  track.className = PROGRESS_TRACK_CLASS;
   track.setAttribute("role", "progressbar");
   track.setAttribute("aria-valuemin", "0");
   track.setAttribute("aria-valuemax", "100");
@@ -59,12 +69,12 @@ export function openProgressDialog(options: ProgressDialogOptions): ProgressDial
   track.setAttribute("aria-labelledby", message.id);
 
   const fill = document.createElement("div");
-  fill.className = "ui-progress-fill";
+  fill.className = PROGRESS_FILL_CLASS;
   fill.style.width = "0%";
   track.append(fill);
 
   const percent = document.createElement("p");
-  percent.className = "ui-progress-percent";
+  percent.className = PROGRESS_PERCENT_CLASS;
   percent.textContent = "0%";
 
   dialog.append(title, message, track, percent);

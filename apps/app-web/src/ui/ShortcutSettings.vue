@@ -10,6 +10,19 @@ SPDX-License-Identifier: MPL-2.0
  * and JSON import/export. Capture listens on window so the settings dialog
  * does not treat Escape as a close while a slot is waiting for a chord.
  */
+import { UI_BTN_CLASS } from "./ui-tw";
+import {
+  SETTINGS_SECTION_TEXT_CLASS,
+  SETTINGS_SECTION_TITLE_CLASS,
+  SHORTCUT_BIND_CLASS,
+  SHORTCUT_CATEGORY_CLASS,
+  SHORTCUT_FILE_CLASS,
+  SHORTCUT_LABEL_CLASS,
+  SHORTCUT_MESSAGE_CLASS,
+  SHORTCUT_RESET_CLASS,
+  SHORTCUT_ROW_CLASS,
+  SHORTCUT_TOOLBAR_CLASS,
+} from "./settings-tw";
 import { onBeforeUnmount, ref } from "vue";
 import {
   SHORTCUT_ACTIONS,
@@ -168,43 +181,42 @@ onBeforeUnmount(stopCapture);
 
 <template>
   <section class="settings-section shortcut-settings">
-    <h3 class="settings-section-title">快捷键</h3>
-    <p class="settings-section-text">
+    <h3 :class="SETTINGS_SECTION_TITLE_CLASS">快捷键</h3>
+    <p :class="SETTINGS_SECTION_TEXT_CLASS">
       每个操作可以设两组。点一个键位后按下单键、组合键、滚轮或鼠标左右键。捕获时 Backspace 清除这一组，Esc 取消。左键会代替在画布上绘画。呼出轮盘默认是右键。
     </p>
-    <div class="shortcut-toolbar">
-      <button type="button" class="ui-btn" @click="onResetAll">全部重置</button>
-      <button type="button" class="ui-btn" @click="onImportClick">导入</button>
-      <button type="button" class="ui-btn" @click="onExport">导出</button>
+    <div :class="SHORTCUT_TOOLBAR_CLASS">
+      <button type="button" :class="UI_BTN_CLASS" @click="onResetAll">全部重置</button>
+      <button type="button" :class="UI_BTN_CLASS" @click="onImportClick">导入</button>
+      <button type="button" :class="UI_BTN_CLASS" @click="onExport">导出</button>
       <input
         ref="fileInput"
-        class="shortcut-file"
+        :class="SHORTCUT_FILE_CLASS"
         type="file"
         accept="application/json,.json"
         @change="onImportFile"
       />
     </div>
-    <p v-if="message" class="shortcut-message" role="status">{{ message }}</p>
+    <p v-if="message" :class="SHORTCUT_MESSAGE_CLASS" role="status">{{ message }}</p>
     <template v-for="category in SHORTCUT_CATEGORIES" :key="category.id">
-      <h4 class="shortcut-category">{{ category.label }}</h4>
+      <h4 :class="SHORTCUT_CATEGORY_CLASS">{{ category.label }}</h4>
       <div
         v-for="action in SHORTCUT_ACTIONS.filter((item) => item.category === category.id)"
         :key="action.id"
-        class="shortcut-row"
+        :class="SHORTCUT_ROW_CLASS"
       >
-        <span class="shortcut-label">{{ action.label }}</span>
+        <span :class="SHORTCUT_LABEL_CLASS">{{ action.label }}</span>
         <button
           v-for="slot in [0, 1]"
           :key="slot"
           type="button"
-          class="shortcut-bind"
-          :class="{ 'is-capturing': capturing?.id === action.id && capturing.slot === slot }"
+          :class="[SHORTCUT_BIND_CLASS, { 'is-capturing': capturing?.id === action.id && capturing.slot === slot }]"
           :aria-label="`${action.label} 快捷键 ${slot + 1}`"
           @click="startCapture(action.id, slot === 0 ? 0 : 1)"
         >
           {{ slotLabel(action.id, slot) }}
         </button>
-        <button type="button" class="ui-btn shortcut-reset" :aria-label="`重置${action.label}`" @click="onResetAction(action.id)">
+        <button type="button" :class="[UI_BTN_CLASS, SHORTCUT_RESET_CLASS]" :aria-label="`重置${action.label}`" @click="onResetAction(action.id)">
           重置
         </button>
       </div>

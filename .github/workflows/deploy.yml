@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: 2026 baitang_bt
+# SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 #
 # SPDX-License-Identifier: MPL-2.0
 
@@ -40,6 +41,11 @@ jobs:
 
       - name: Install wasm-bindgen
         run: cargo install wasm-bindgen-cli --version 0.2.130
+
+      - name: Install WASI libc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm wasi-libc
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

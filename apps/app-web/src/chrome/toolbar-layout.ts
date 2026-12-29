@@ -21,7 +21,7 @@ export type ToolbarLayoutState = {
 const STORAGE_KEY = "hcp-toolbar-layout-v1";
 
 const DEFAULT_STATE: ToolbarLayoutState = {
-  placement: "left",
+  placement: "top",
   topDirection: "rtl",
 };
 
@@ -29,7 +29,7 @@ const DEFAULT_STATE: ToolbarLayoutState = {
 function sanitize(raw: unknown): ToolbarLayoutState {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_STATE };
   const record = raw as { placement?: unknown; topDirection?: unknown };
-  const placement: ToolbarPlacement = record.placement === "top" ? "top" : "left";
+  const placement: ToolbarPlacement = record.placement === "left" ? "left" : "top";
   const topDirection: TopToolbarDirection = record.topDirection === "ltr" ? "ltr" : "rtl";
   return { placement, topDirection };
 }

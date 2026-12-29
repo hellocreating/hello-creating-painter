@@ -5,7 +5,7 @@ SPDX-License-Identifier: MPL-2.0
 -->
 
 <!doctype html>
-<html lang="zh-CN" class="collab-scroll-lock" data-theme="dark" data-platform="desktop" data-chrome="dock">
+<html lang="zh-CN" class="collab-scroll-lock m-0 h-full overflow-hidden bg-[var(--ui-bg)] text-[var(--ui-text)] [font-family:var(--ui-font-ui)] overscroll-none [-webkit-text-size-adjust:100%] [text-size-adjust:100%] [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] select-none touch-manipulation" data-theme="dark" data-platform="desktop" data-chrome="dock">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -14,22 +14,23 @@ SPDX-License-Identifier: MPL-2.0
     />
     <title>Hello Creating! Painter</title>
     <meta name="theme-color" content="#1a1a1e" />
+    <link rel="icon" type="image/png" href="/pwa-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&icon_names=add,apps,arrow_back,arrow_downward,arrow_drop_down,arrow_upward,block,blur_on,bookmarks,border_color,brush,check_circle,checklist,chevron_left,chevron_right,circle,close,colorize,contrast,create_new_folder,crop_free,crop_square,dark_mode,delete,deselect,download,delete_forever,edit,expand_less,expand_more,flare,folder,folder_off,format_color_fill,fullscreen,fullscreen_exit,gesture,gradient,history,image,info,ink_eraser,invert_colors,layers,layers_clear,light_mode,lock,lock_open,merge_type,more_horiz,movie,palette,pan_tool,redo,refresh,restore_from_trash,save,settings,settings_applications,swap_horiz,timeline,tune,undo,upload,visibility,visibility_off,wand_stars,warning,zoom_in,drive_file_move,error&display=swap"
     />
   </head>
-  <body>
-    <div id="app"></div>
+  <body class="m-0 h-full overflow-hidden bg-[var(--ui-bg)] text-[var(--ui-text)] [font-family:var(--ui-font-ui)] overscroll-none [-webkit-text-size-adjust:100%] [text-size-adjust:100%] [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] select-none touch-manipulation flex flex-col [html[data-chrome=dock]_&]:[transform:scale(var(--shell-scale,1))] [html[data-chrome=dock]_&]:origin-top-left [html[data-chrome=dock]_&]:w-[calc(100%_/_var(--shell-scale,1))] [html[data-chrome=dock]_&]:h-[calc(100%_/_var(--shell-scale,1))] [&_input]:select-text [&_input]:[-webkit-touch-callout:default] [&_textarea]:select-text [&_textarea]:[-webkit-touch-callout:default] [&_select]:select-text [&_select]:[-webkit-touch-callout:default] [&_[contenteditable=true]]:select-text [&_[contenteditable=true]]:[-webkit-touch-callout:default] [html[data-chrome=float]_&_button]:whitespace-nowrap">
+    <div id="app" class="m-0 h-auto min-h-0 flex-auto overflow-hidden bg-[var(--ui-bg)] text-[var(--ui-text)] [font-family:var(--ui-font-ui)] overscroll-none [-webkit-text-size-adjust:100%] [text-size-adjust:100%] [-webkit-tap-highlight-color:transparent] [-webkit-touch-callout:none] select-none touch-manipulation box-border pb-[var(--hcp-safe-bottom)] pl-[var(--hcp-safe-left)] pr-[var(--hcp-safe-right)]"></div>
     <!--
       ICP: 《非经营性互联网信息服务备案管理办法》第十三条要求主页底部中央标明备案编号，
       并链接工业和信息化部备案管理系统 https://beian.miit.gov.cn/ 供公众查询。
       放在 #app 外面，查看源代码时不用跑脚本也能看到。
       画板工作区用 html[data-app-mode=board] 隐藏本条，图库（主页）仍显示。
     -->
-    <footer class="site-footer">
-      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">沪ICP备2026061322号-1</a>
+    <footer class="site-footer flex shrink-0 items-center justify-center bg-[var(--ui-bg)] px-4 pb-2 pt-1.5 text-[12px] leading-[1.4] text-[var(--ui-muted)] [html[data-app-mode=board]_&]:hidden">
+      <a class="text-inherit no-underline hover:text-[var(--ui-text)] hover:underline" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">沪ICP备2026061322号-1</a>
     </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>

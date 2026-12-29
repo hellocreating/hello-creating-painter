@@ -14,6 +14,13 @@ import type { SelectionMode } from "@hcp/brush-api";
 import type { BoardBridge } from "./board-ui";
 import { findEntry } from "../tools/tool-set";
 import { iconHtml } from "../icons";
+import {
+  SELECTION_MODE_BTN_CLASS,
+  SELECTION_MODE_GROUP_CLASS,
+  SELECTION_TOOL_BAR_CLASS,
+  SELECTION_TOOL_CMD_CLASS,
+  SELECTION_TOOL_SEP_CLASS,
+} from "./canvas-bars-tw";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
@@ -48,14 +55,13 @@ function clearSelection(): void {
 </script>
 
 <template>
-  <div v-if="visible" class="selection-tool-bar" role="toolbar" aria-label="选区设置">
-    <div class="selection-mode-group" role="group" aria-label="选区模式">
+  <div v-if="visible" :class="SELECTION_TOOL_BAR_CLASS" role="toolbar" aria-label="选区设置">
+    <div :class="SELECTION_MODE_GROUP_CLASS" role="group" aria-label="选区模式">
       <button
         v-for="mode in MODES"
         :key="mode.id"
         type="button"
-        class="selection-mode-btn"
-        :class="{ 'is-active': bridge.ui.selectionMode === mode.id }"
+        :class="[SELECTION_MODE_BTN_CLASS, { 'is-active': bridge.ui.selectionMode === mode.id }]"
         :aria-pressed="bridge.ui.selectionMode === mode.id"
         :aria-label="mode.hint"
         :data-tooltip="mode.hint"
@@ -64,10 +70,10 @@ function clearSelection(): void {
         v-html="iconHtml(mode.icon)"
       ></button>
     </div>
-    <span class="selection-tool-sep" aria-hidden="true"></span>
+    <span :class="SELECTION_TOOL_SEP_CLASS" aria-hidden="true"></span>
     <button
       type="button"
-      class="selection-tool-cmd"
+      :class="SELECTION_TOOL_CMD_CLASS"
       data-selection-command="all"
       aria-label="全选"
       data-tooltip="全选（⌘/Ctrl+A）"
@@ -77,7 +83,7 @@ function clearSelection(): void {
     </button>
     <button
       type="button"
-      class="selection-tool-cmd"
+      :class="SELECTION_TOOL_CMD_CLASS"
       data-selection-command="clear"
       aria-label="取消选区"
       data-tooltip="取消选区（⌘/Ctrl+D）"

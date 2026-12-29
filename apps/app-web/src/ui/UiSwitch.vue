@@ -9,6 +9,7 @@ SPDX-License-Identifier: MPL-2.0
   shared pill. Use a span so the switch can sit inside an existing label.
 -->
 <script setup lang="ts">
+import { UI_SWITCH_CLASS, UI_SWITCH_INPUT_CLASS, UI_SWITCH_TRACK_CLASS } from "./ui-tw";
 defineProps<{
   modelValue: boolean;
   label: string;
@@ -27,7 +28,7 @@ function onChange(event: Event): void {
 </script>
 
 <template>
-  <span class="ui-switch">
+  <span :class="UI_SWITCH_CLASS">
     <input
       :id="id"
       type="checkbox"
@@ -36,8 +37,9 @@ function onChange(event: Event): void {
       :aria-label="label"
       :aria-checked="modelValue"
       :disabled="disabled"
+      :class="UI_SWITCH_INPUT_CLASS"
       @change="onChange"
     />
-    <span class="ui-switch-track" aria-hidden="true"></span>
+    <span :class="UI_SWITCH_TRACK_CLASS" aria-hidden="true"></span>
   </span>
 </template>

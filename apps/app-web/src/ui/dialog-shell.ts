@@ -61,14 +61,12 @@ export function attachDialogShell(options: DialogShellOptions): DialogShell {
   }
 
   document.addEventListener("keydown", onKeyDown, true);
-  document.documentElement.classList.add("ui-dialog-open");
 
   return {
     release() {
       if (released) return;
       released = true;
       document.removeEventListener("keydown", onKeyDown, true);
-      document.documentElement.classList.remove("ui-dialog-open");
       if (previousFocus?.isConnected) previousFocus.focus();
     },
   };

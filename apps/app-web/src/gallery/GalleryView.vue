@@ -1,5 +1,6 @@
 <!--
 SPDX-FileCopyrightText: 2026 baitang_bt
+SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 
 SPDX-License-Identifier: MPL-2.0
 -->
@@ -10,6 +11,7 @@ SPDX-License-Identifier: MPL-2.0
  * recent strip, trash and multi-select. Visual classes match the old DOM
  * gallery so styles.css keeps working unchanged.
  */
+import { WS_BTN_ICON_CLASS } from "../ui/ui-tw";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   ALLOW_CROSS_FOLDER_COVER,
@@ -38,9 +40,36 @@ import {
 import { backgroundAdjustActive, endBackgroundAdjust } from "./gallery-background-adjust";
 import { backgroundPickActive, endBackgroundPick } from "./gallery-background-pick";
 import type { GalleryOpenRequest } from "./open-request";
+import { bindPluginGallery } from "../plugins/plugin-bridge";
+import { createGallerySelectDrag } from "./gallery-select-drag";
+import { importGalleryFile } from "./gallery-import";
+import { setSamplePlugins } from "../plugins/plugin-input";
+import { pluginFormats, pluginImportExtensions, pluginSampleIds, refreshPluginEntries } from "../plugins/plugin-state";
 
 const props = defineProps<{ library: GalleryLibrary }>();
 const emit = defineEmits<{ (e: "open-board", req: GalleryOpenRequest): void }>();
+
+const GALLERY_SHELL_CLASS =
+  "gallery-shell hcp-shell relative isolate flex h-full min-h-0 flex-col overflow-hidden bg-[var(--ui-bg)] p-0 text-[var(--ui-text)] overscroll-none select-none before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:origin-center before:bg-[length:contain] before:bg-center before:bg-no-repeat before:content-[''] before:[background-image:var(--gallery-bg-image,none)] before:opacity-[var(--gallery-bg-opacity,1)] before:[transform:translate(var(--gallery-bg-x,0px),var(--gallery-bg-y,0px))_scale(var(--gallery-bg-scale,1))]";
+const GALLERY_THUMB_PAPER_CLASS =
+  "gallery-thumb-paper grid aspect-[var(--doc-ar,4/3)] h-auto w-[min(100%,calc(var(--thumb-slot-h)*var(--doc-w,4)/var(--doc-h,3)))] place-items-center overflow-hidden rounded-[var(--ui-radius-card)] border border-[var(--ui-line)] [background-color:var(--ui-checker-bg)] [background-image:linear-gradient(45deg,var(--ui-checker)_25%,transparent_25%),linear-gradient(-45deg,var(--ui-checker)_25%,transparent_25%),linear-gradient(45deg,transparent_75%,var(--ui-checker)_75%),linear-gradient(-45deg,transparent_75%,var(--ui-checker)_75%)] [background-size:16px_16px] [background-position:0_0,0_8px,8px_-8px,-8px_0]";
+const GALLERY_FOLDER_CHIP_CLASS =
+  "gallery-folder-chip inline-flex cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--ui-line)] bg-[color-mix(in_srgb,var(--ui-panel-2)_5%,transparent)] px-3 py-2 text-[length:var(--ui-font-sm)] text-inherit backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [-webkit-touch-callout:none] [-webkit-user-select:none]";
+const GALLERY_BAR_CLASS =
+  "gallery-bg-pick-bar fixed left-2 right-2 mx-auto w-fit bottom-[calc(16px+env(safe-area-inset-bottom))] z-[var(--ui-z-float)] flex max-w-[calc(100vw-16px)] flex-wrap items-center justify-center gap-2 border border-[var(--ui-line)] bg-[var(--ui-panel)] px-3 py-2 text-[length:var(--ui-font-sm)] [html[data-chrome=float]_&]:!bottom-[calc(80px+env(safe-area-inset-bottom))]";
+const GALLERY_TOP_ACTIVE_BTN_CLASS =
+  "!border-[var(--ui-accent)] !bg-[var(--ui-accent)] !text-[var(--ui-on-accent)] hover:!border-[var(--ui-accent)] hover:!bg-[var(--ui-accent)] hover:!text-[var(--ui-on-accent)] hover:!shadow-none focus-visible:!border-[var(--ui-accent)] focus-visible:!bg-[var(--ui-accent)] focus-visible:!text-[var(--ui-on-accent)] focus-visible:!shadow-none active:!border-[var(--ui-accent)] active:!bg-[var(--ui-accent)] active:!text-[var(--ui-on-accent)] active:!shadow-none";
+const GALLERY_NEW_PRIMARY_CLASS =
+  "ws-btn gallery-new-primary !rounded-lg [html[data-chrome=dock]_&]:!border-[var(--ui-accent)] [html[data-chrome=dock]_&]:!bg-[var(--ui-accent)] [html[data-chrome=dock]_&]:!text-[var(--ui-on-accent)] [html[data-chrome=float]_&]:fixed [html[data-chrome=float]_&]:bottom-[calc(16px+env(safe-area-inset-bottom))] [html[data-chrome=float]_&]:right-[calc(16px+env(safe-area-inset-right))] [html[data-chrome=float]_&]:z-[var(--ui-z-float)] [html[data-chrome=float]_&]:h-[52px] [html[data-chrome=float]_&]:w-[52px] [html[data-chrome=float]_&]:justify-center [html[data-chrome=float]_&]:!rounded-full [html[data-chrome=float]_&]:border-none [html[data-chrome=float]_&]:p-0 [html[data-chrome=float]_&]:!bg-[var(--ui-accent)] [html[data-chrome=float]_&]:!text-[var(--ui-on-accent)]";
+
+function folderChipActive(active: boolean): Record<string, boolean> {
+  return {
+    "is-active": active,
+    "!border-[var(--ui-accent)] shadow-[inset_0_0_0_1px_var(--ui-accent)]": active,
+    "[[data-selecting='1']_&]:!border-[var(--ui-on-accent)] [[data-bg-picking='1']_&]:!border-[var(--ui-on-accent)] [[data-selecting='1']_&]:shadow-[inset_0_0_0_1px_var(--ui-on-accent)] [[data-bg-picking='1']_&]:shadow-[inset_0_0_0_1px_var(--ui-on-accent)]":
+      active,
+  };
+}
 
 const currentFolderId = ref(DEFAULT_FOLDER_ID);
 const selectMode = ref(false);
@@ -53,6 +82,11 @@ const thumbs = ref<Record<string, string>>({});
 /** Folder cover object URLs by folder id. */
 const covers = ref<Record<string, string>>({});
 const importInput = ref<HTMLInputElement | null>(null);
+/** Built-in formats first, then extensions claimed by enabled plugin importers. */
+const importAccept = computed(() => {
+  const extra = pluginImportExtensions().map((extension) => `.${extension}`);
+  return [".hcpcan", ".psd", "image/vnd.adobe.photoshop", "image/png", "image/jpeg", "image/webp", ...extra].join(",");
+});
 /** Blocks the click that ends a long-press from also opening the folder. */
 let suppressFolderClick = false;
 /** Blocks the click that ends a slide-select from toggling the last card. */
@@ -228,171 +262,19 @@ function openRecent(doc: GalleryDocument): void {
 }
 
 /** Movement before a press counts as a slide instead of a click. */
-const SELECT_DRAG_SLOP = 6;
-/** Distance from the scroller edge that keeps the list moving during a slide. */
-const SELECT_EDGE = 64;
-
-/** Pending until the first move picks 划选 or scrolling the list. */
-type SelectGesture = "pending" | "select" | "scroll";
-
-type SelectDrag = {
-  pointerId: number;
-  adding: boolean;
-  moved: boolean;
-  gesture: SelectGesture;
-  startId: string;
-  originX: number;
-  originY: number;
-  lastX: number;
-  lastY: number;
-};
-
-let selectDrag: SelectDrag | null = null;
-let selectScrollRaf = 0;
-
-/** The one vertical scroller under the gallery top bar. */
-function galleryScroller(): HTMLElement | null {
-  const scroller = document.querySelector(".gallery-scroll");
-  return scroller instanceof HTMLElement ? scroller : null;
-}
-
-/** True when the gallery list has more content than the viewport. */
-function galleryCanScroll(): boolean {
-  const scroller = galleryScroller();
-  return !!scroller && scroller.scrollHeight > scroller.clientHeight + 1;
-}
-
-/** Document id of the card under a viewport point, if the pointer is on one. */
-function docIdAt(x: number, y: number): string | null {
-  const stack = document.elementsFromPoint(x, y);
-  for (const node of stack) {
-    if (!(node instanceof Element)) continue;
-    const id = node.closest(".gallery-doc-card")?.getAttribute("data-doc-id");
-    if (id) return id;
-  }
-  return null;
-}
-
-/** Applies the slide's add-or-remove action to every card the segment crosses. */
-function paintSelectDrag(x0: number, y0: number, x1: number, y1: number): void {
-  const drag = selectDrag;
-  if (!drag) return;
-  const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10));
-  for (let i = 0; i <= steps; i += 1) {
-    const t = i / steps;
-    const id = docIdAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
-    if (!id) continue;
-    const index = selectedIds.value.indexOf(id);
-    if (drag.adding && index < 0) selectedIds.value.push(id);
-    if (!drag.adding && index >= 0) selectedIds.value.splice(index, 1);
+const { endSelectDrag, onDocPointerDown: startSelectDrag } = createGallerySelectDrag({
+  selectMode,
+  selectedIds,
+  onAnchor: (id) => {
     selectionAnchorId = id;
-  }
-}
+  },
+  onSuppressClick: (suppress) => {
+    suppressDocClick = suppress;
+  },
+});
 
-/** Scrolls the gallery when a 划选 pointer sits on the top or bottom edge. */
-function kickSelectScroll(): void {
-  if (selectScrollRaf) return;
-  const step = (): void => {
-    selectScrollRaf = 0;
-    const drag = selectDrag;
-    if (drag?.gesture !== "select") return;
-    const scroller = galleryScroller();
-    if (!scroller) return;
-    const rect = scroller.getBoundingClientRect();
-    let delta = 0;
-    if (drag.lastY < rect.top + SELECT_EDGE) delta = -18;
-    else if (drag.lastY > rect.bottom - SELECT_EDGE) delta = 18;
-    if (!delta) return;
-    scroller.scrollTop += delta;
-    paintSelectDrag(drag.lastX, drag.lastY, drag.lastX, drag.lastY);
-    selectScrollRaf = requestAnimationFrame(step);
-  };
-  selectScrollRaf = requestAnimationFrame(step);
-}
-
-/** Drops slide-select listeners. A finished slide also swallows the trailing click. */
-function endSelectDrag(swallowClick: boolean): void {
-  window.removeEventListener("pointermove", onSelectPointerMove);
-  window.removeEventListener("pointerup", onSelectPointerUp);
-  window.removeEventListener("pointercancel", onSelectPointerUp);
-  if (selectScrollRaf) cancelAnimationFrame(selectScrollRaf);
-  selectScrollRaf = 0;
-  const moved = selectDrag?.moved ?? false;
-  selectDrag = null;
-  if (swallowClick && moved) {
-    suppressDocClick = true;
-    window.setTimeout(() => {
-      suppressDocClick = false;
-    }, 0);
-  }
-}
-
-/**
- * Locks the gesture once it leaves the slop and returns the choice.
- * A vertical move on a scrollable list scrolls. A sideways move, or one that
- * reaches another card first, is 划选 and stays that way.
- */
-function lockSelectGesture(drag: SelectDrag, x: number, y: number): "select" | "scroll" {
-  const dx = x - drag.originX;
-  const dy = y - drag.originY;
-  const under = docIdAt(x, y);
-  const stillOnStart = under === null || under === drag.startId;
-  const vertical = Math.abs(dy) > Math.abs(dx);
-  const gesture = galleryCanScroll() && vertical && stillOnStart ? "scroll" : "select";
-  drag.gesture = gesture;
-  drag.moved = true;
-  if (gesture === "select") paintSelectDrag(drag.originX, drag.originY, x, y);
-  return gesture;
-}
-
-/** Tracks the pointer. Scroll gestures move the list; 划选 paints the cards it crosses. */
-function onSelectPointerMove(event: PointerEvent): void {
-  const drag = selectDrag;
-  if (!drag || event.pointerId !== drag.pointerId) return;
-  const x = event.clientX;
-  const y = event.clientY;
-  if (drag.gesture === "pending") {
-    if (Math.hypot(x - drag.originX, y - drag.originY) < SELECT_DRAG_SLOP) return;
-    const gesture = lockSelectGesture(drag, x, y);
-    if (gesture === "scroll" && event.pointerType === "mouse") {
-      const scroller = galleryScroller();
-      if (scroller) scroller.scrollTop += drag.originY - y;
-    }
-  } else if (drag.gesture === "select") {
-    paintSelectDrag(drag.lastX, drag.lastY, x, y);
-  } else if (event.pointerType === "mouse") {
-    const scroller = galleryScroller();
-    if (scroller) scroller.scrollTop += drag.lastY - y;
-  }
-  drag.lastX = x;
-  drag.lastY = y;
-  if (drag.gesture === "select") kickSelectScroll();
-}
-
-/** Ends the slide. The click that follows a drag must not flip the last card. */
-function onSelectPointerUp(event: PointerEvent): void {
-  if (!selectDrag || event.pointerId !== selectDrag.pointerId) return;
-  endSelectDrag(true);
-}
-
-/** Starts a press on a card. The first real move chooses 划选 or list scrolling. */
 function onDocPointerDown(event: PointerEvent, doc: GalleryDocument): void {
-  if (!selectMode.value || event.button !== 0) return;
-  endSelectDrag(false);
-  selectDrag = {
-    pointerId: event.pointerId,
-    adding: !selectedIds.value.includes(doc.id),
-    moved: false,
-    gesture: "pending",
-    startId: doc.id,
-    originX: event.clientX,
-    originY: event.clientY,
-    lastX: event.clientX,
-    lastY: event.clientY,
-  };
-  window.addEventListener("pointermove", onSelectPointerMove);
-  window.addEventListener("pointerup", onSelectPointerUp);
-  window.addEventListener("pointercancel", onSelectPointerUp);
+  startSelectDrag(event, doc.id);
 }
 
 /** Asks for a new artwork name and writes it to the library index. */
@@ -588,16 +470,6 @@ async function emptyTrashFlow(): Promise<void> {
   await refresh();
 }
 
-/** True when the picked file is a project archive rather than a flat picture. */
-function isProjectFile(file: File): boolean {
-  return /\.hcpcan$/i.test(file.name);
-}
-
-/** True when the picked file should be opened as a layered PSD. */
-function isPsdFile(file: File): boolean {
-  return /\.psd$/i.test(file.name);
-}
-
 /**
  * Imports whatever the merged picker returned.
  * A picture becomes a new gallery document. `.hcpcan` and `.psd` open with their layers.
@@ -606,31 +478,14 @@ function onImportFile(): void {
   const file = importInput.value?.files?.[0];
   if (importInput.value) importInput.value.value = "";
   if (!file) return;
-  const folderId = inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value;
-  if (isPsdFile(file)) {
-    props.library
-      .importPsdAsDocument({ folderId, file })
-      .then(async (doc) => {
-        await refresh();
-        emit("open-board", { kind: "open", docId: doc.id });
-      })
-      .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
-    return;
-  }
-  if (isProjectFile(file)) {
-    props.library
-      .importHcpcanAsDocument({ folderId, file })
-      .then(async (doc) => {
-        await refresh();
-        emit("open-board", { kind: "open", docId: doc.id });
-      })
-      .catch((err) => notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
-    return;
-  }
-  props.library
-    .importImageAsDocument({ folderId, file })
-    .then(() => refresh())
-    .catch((err) => notify(`导入失败：${err instanceof Error ? err.message : String(err)}`, "error"));
+  importGalleryFile({
+    file,
+    folderId: inTrash.value ? DEFAULT_FOLDER_ID : currentFolderId.value,
+    library: props.library,
+    pluginFormats: pluginFormats.value,
+    refresh,
+    openDoc: (docId) => emit("open-board", { kind: "open", docId }),
+  });
 }
 
 /**
@@ -836,9 +691,42 @@ onMounted(() => {
   void refresh();
   void restoreGalleryBackground();
   window.addEventListener("keydown", onBackgroundPickKey);
+  bindPluginGallery({
+    folders: () => props.library.listFolders().map((folder) => ({ id: folder.id, name: folder.name })),
+    documents: (folder) => {
+      const folderId = folder || currentFolderId.value;
+      return props.library.listDocuments(folderId).map((doc) => ({
+        id: doc.id,
+        title: doc.title,
+        folder: doc.folderId,
+      }));
+    },
+    thumbnail: async (id) => {
+      const doc = props.library.getDocument(id);
+      if (!doc) return [];
+      const url = await props.library.thumbObjectUrl(doc);
+      if (!url) return [];
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      URL.revokeObjectURL(url);
+      return Array.from(bytes);
+    },
+    create: async (width, height, title) => {
+      const doc = await props.library.createDocument({
+        folderId: currentFolderId.value,
+        title,
+        width,
+        height,
+      });
+      return { id: doc.id, width: doc.width, height: doc.height, title: doc.title };
+    },
+  });
+  void refreshPluginEntries().then(() => {
+    setSamplePlugins([...pluginSampleIds.value]);
+  });
 });
 
 onBeforeUnmount(() => {
+  bindPluginGallery(null);
   window.removeEventListener("keydown", onBackgroundPickKey);
   endBackgroundPick();
   if (backgroundAdjustActive.value) void finishBackgroundAdjust();
@@ -853,70 +741,89 @@ defineExpose({ refresh });
 
 <template>
   <div
-    class="gallery-shell hcp-shell"
+    :class="GALLERY_SHELL_CLASS"
     :data-bg-picking="backgroundPickActive ? '1' : undefined"
     :data-bg-adjusting="backgroundAdjustActive ? '1' : undefined"
     :data-selecting="selectMode ? '1' : undefined"
   >
-    <header class="gallery-topbar">
+    <header class="gallery-topbar flex shrink-0 items-center justify-between gap-3 border-b border-[var(--ui-line)] px-4 pb-3 pt-[calc(12px+var(--hcp-safe-top))]">
       <div class="gallery-topbar-left">
-        <h1>Hello Creating! Painter</h1>
-        <p class="gallery-subtitle">图库</p>
+        <h1 class="m-0 text-[length:var(--ui-font-xl)]">Hello Creating! Painter</h1>
+        <p class="gallery-subtitle mb-0 mt-0.5 text-[length:var(--ui-font-sm)] text-[var(--ui-muted)]">图库</p>
       </div>
-      <div class="gallery-topbar-right">
-        <SettingsDialog :library="library" />
-        <button type="button" class="ws-btn" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
-          <span class="ws-btn-icon" v-html="iconHtml('history')"></span><span>清除最近</span>
+      <div class="gallery-topbar-right flex min-w-0 flex-nowrap justify-end gap-1.5 overflow-x-auto [html[data-chrome=float]_&_.ws-btn>span:not(.ws-btn-icon)]:hidden [html[data-chrome=float]_&_.ws-btn]:!h-[44px] [html[data-chrome=float]_&_.ws-btn]:!w-[44px] [html[data-chrome=float]_&_.ws-btn]:!justify-center [html[data-chrome=float]_&_.ws-btn]:!p-0 [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!mr-0 [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!inline-flex [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!items-center [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!justify-center [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!text-[0px] [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!leading-[0] [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!align-middle [html[data-chrome=float]_&_.ws-btn-icon_svg]:!h-[22px] [html[data-chrome=float]_&_.ws-btn-icon_svg]:!w-[22px]">
+        <SettingsDialog :library="library" rounded />
+        <button type="button" class="ws-btn !rounded-lg" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('history')"></span><span>清除最近</span>
         </button>
-        <button v-show="inTrash" type="button" class="ws-btn ws-btn-danger" data-tooltip="清空回收站" aria-label="清空回收站" @click="emptyTrashFlow">
-          <span class="ws-btn-icon" v-html="iconHtml('delete_forever')"></span><span>清空回收站</span>
+        <button
+          v-show="inTrash"
+          type="button"
+          class="ws-btn ws-btn-danger !rounded-lg !border-[var(--ui-danger-strong)] !bg-transparent !text-[var(--ui-danger-strong)] hover:!border-[var(--ui-danger-strong)] hover:!bg-[var(--ui-danger-strong)] hover:!text-[var(--ui-on-accent)] hover:!shadow-none focus-visible:!border-[var(--ui-danger-strong)] focus-visible:!bg-[var(--ui-danger-strong)] focus-visible:!text-[var(--ui-on-accent)] focus-visible:!shadow-none active:!border-[var(--ui-danger-strong)] active:!bg-[var(--ui-danger-strong)] active:!text-[var(--ui-on-accent)] active:!shadow-none"
+          data-tooltip="清空回收站"
+          aria-label="清空回收站"
+          @click="emptyTrashFlow"
+        >
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('delete_forever')"></span><span>清空回收站</span>
         </button>
-        <button type="button" class="ws-btn" :class="{ 'is-active': selectMode }" data-tooltip="选择" aria-label="选择" @click="toggleSelectMode">
-          <span class="ws-btn-icon" v-html="iconHtml('checklist')"></span><span>{{ selectMode ? "取消选择" : "选择" }}</span>
+        <button
+          type="button"
+          class="ws-btn !rounded-lg"
+          :class="selectMode ? GALLERY_TOP_ACTIVE_BTN_CLASS : ''"
+          data-tooltip="选择"
+          aria-label="选择"
+          @click="toggleSelectMode"
+        >
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('checklist')"></span><span>{{ selectMode ? "取消选择" : "选择" }}</span>
         </button>
-        <button type="button" class="ws-btn gallery-new-primary" data-tooltip="新建画布" aria-label="新建画布" @click="newDocumentFlow">
-          <span class="ws-btn-icon" v-html="iconHtml('add')"></span><span>新建画布</span>
+        <button
+          type="button"
+          :class="GALLERY_NEW_PRIMARY_CLASS"
+          data-tooltip="新建画布"
+          aria-label="新建画布"
+          @click="newDocumentFlow"
+        >
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('add')"></span><span class="[html[data-chrome=float]_&]:hidden">新建画布</span>
         </button>
         <input
           ref="importInput"
           type="file"
           class="hidden"
-          accept=".hcpcan,.psd,image/vnd.adobe.photoshop,image/png,image/jpeg,image/webp"
+          :accept="importAccept"
           @change="onImportFile"
         />
       </div>
     </header>
 
-    <div class="gallery-scroll">
-    <section class="gallery-recent-block">
-      <div class="gallery-section-head">最近打开</div>
-      <div class="gallery-recent-list">
-        <p v-if="!recent.length" class="gallery-recent-empty">暂无最近打开</p>
+    <div class="gallery-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [touch-action:pan-y]">
+    <section class="gallery-recent-block px-4 pb-1 pt-2.5">
+      <div class="gallery-section-head mb-2 text-[length:var(--ui-font-sm)] text-[var(--ui-muted)]">最近打开</div>
+      <div class="gallery-recent-list flex gap-2.5 overflow-x-auto overflow-y-hidden pb-2">
+        <p v-if="!recent.length" class="gallery-recent-empty mx-4 my-3 text-[length:var(--ui-font-md)] text-[var(--ui-muted)]">暂无最近打开</p>
         <button
           v-for="doc in recent"
           :key="doc.id"
           type="button"
-          class="gallery-recent-card"
+          class="gallery-recent-card flex w-[140px] shrink-0 cursor-pointer flex-col gap-0 border-none bg-transparent p-0 text-center text-[length:var(--ui-font-xs)] text-inherit"
           @click="openRecent(doc)"
         >
-          <div class="gallery-thumb is-small">
-            <div class="gallery-thumb-paper" :style="thumbPaperStyle(doc)">
-              <img v-if="thumbs[`recent-${doc.id}`]" class="gallery-thumb-img" :src="thumbs[`recent-${doc.id}`]" alt="" />
-              <div v-else class="gallery-thumb-placeholder"></div>
+          <div class="gallery-thumb flex h-[var(--thumb-slot-h)] w-full items-center justify-center overflow-visible bg-transparent [--thumb-slot-h:112px]">
+            <div :class="GALLERY_THUMB_PAPER_CLASS" :style="thumbPaperStyle(doc)">
+              <img v-if="thumbs[`recent-${doc.id}`]" class="gallery-thumb-img block h-full w-full object-cover" :src="thumbs[`recent-${doc.id}`]" alt="" />
+              <div v-else class="gallery-thumb-placeholder grid h-full w-full place-items-center text-[var(--ui-muted)]"></div>
             </div>
           </div>
-          <span>{{ doc.title }}</span>
+          <span class="block overflow-hidden text-ellipsis whitespace-nowrap px-1 pt-2 text-[length:var(--ui-font-sm)] font-semibold">{{ doc.title }}</span>
         </button>
       </div>
     </section>
 
-    <div class="gallery-folder-strip">
+    <div class="gallery-folder-strip sticky top-0 z-[2] flex gap-2 overflow-x-auto overflow-y-hidden border-b border-[var(--ui-line)] bg-[var(--ui-bg)] px-4 py-2 [.has-gallery-bg_&]:bg-[color-mix(in_srgb,var(--ui-bg)_80%,transparent)] [.has-gallery-bg_&]:backdrop-blur-[var(--ui-glass-blur)] [.has-gallery-bg_&]:backdrop-saturate-[140%] [[data-selecting='1']_&]:!border-b-[var(--ui-accent)] [[data-bg-picking='1']_&]:!border-b-[var(--ui-accent)] [[data-selecting='1']_&]:!bg-[var(--ui-accent)] [[data-bg-picking='1']_&]:!bg-[var(--ui-accent)] [[data-selecting='1']_&]:[backdrop-filter:none]! [[data-bg-picking='1']_&]:[backdrop-filter:none]!">
       <button
         v-for="folder in folders"
         :key="folder.id"
         type="button"
-        class="gallery-folder-chip"
-        :class="{ 'is-active': folder.id === currentFolderId, 'has-cover': covers[folder.id] }"
+        :class="[GALLERY_FOLDER_CHIP_CLASS, folderChipActive(folder.id === currentFolderId)]"
         title="长按设置封面"
         @click="openFolder(folder.id)"
         @pointerdown="onFolderPointerDown($event, folder.id)"
@@ -926,33 +833,40 @@ defineExpose({ refresh });
         @pointerleave="cancelFolderPress"
         @contextmenu="onFolderContextMenu($event, folder.id)"
       >
-        <span v-if="covers[folder.id]" class="gallery-folder-cover">
-          <img class="gallery-folder-cover-img" :src="covers[folder.id]" alt="" />
+        <span v-if="covers[folder.id]" class="gallery-folder-cover h-[22px] w-[22px] shrink-0 overflow-hidden rounded-[calc(var(--ui-radius-control)/2)] border border-[var(--ui-line-strong)] bg-[var(--ui-bg)]">
+          <img class="gallery-folder-cover-img block h-full w-full object-cover" :src="covers[folder.id]" alt="" />
         </span>
-        <span v-else class="gallery-folder-icon" v-html="iconHtml('folder')"></span>
+        <span v-else class="gallery-folder-icon text-[length:var(--ui-icon-sm)]" v-html="iconHtml('folder')"></span>
         <span>{{ folder.name }}</span>
       </button>
       <button
         type="button"
-        class="gallery-folder-chip"
-        :class="{ 'is-active': inTrash }"
+        :class="[GALLERY_FOLDER_CHIP_CLASS, folderChipActive(inTrash)]"
         @click="openFolder(TRASH_FOLDER_ID)"
       >
-        <span class="gallery-folder-icon" v-html="iconHtml('delete')"></span>
+        <span class="gallery-folder-icon text-[length:var(--ui-icon-sm)]" v-html="iconHtml('delete')"></span>
         <span>回收站</span>
       </button>
-      <button type="button" class="gallery-folder-chip is-add" aria-label="新建文件夹" @click="createFolderFlow">
-        <span class="gallery-folder-icon" v-html="iconHtml('add')"></span><span>新建</span>
+      <button
+        type="button"
+        :class="[GALLERY_FOLDER_CHIP_CLASS, 'border-dashed !text-[var(--ui-muted)] hover:!border-[var(--ui-accent)] hover:!text-[var(--ui-text)]']"
+        aria-label="新建文件夹"
+        @click="createFolderFlow"
+      >
+        <span class="gallery-folder-icon text-[length:var(--ui-icon-sm)]" v-html="iconHtml('add')"></span><span>新建</span>
       </button>
     </div>
 
-    <div class="gallery-doc-grid" :class="{ 'is-selecting': selectMode }">
-      <p v-if="!docs.length" class="gallery-empty">此文件夹为空。点「新建画布」开始。</p>
+    <div
+      class="gallery-doc-grid grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] content-start gap-3 p-4 [html[data-handset='1']_&]:!grid-cols-2"
+      :class="{ 'is-selecting': selectMode }"
+    >
+      <p v-if="!docs.length" class="gallery-empty mx-4 my-3 text-[length:var(--ui-font-md)] text-[var(--ui-muted)]">此文件夹为空。点「新建画布」开始。</p>
       <button
         v-for="doc in docs"
         :key="doc.id"
         type="button"
-        class="gallery-doc-card"
+        class="gallery-doc-card relative flex cursor-pointer flex-col items-stretch border-none bg-transparent p-0 text-center text-inherit [.is-selecting_&]:[touch-action:pan-y]"
         :data-doc-id="doc.id"
         :class="{ 'is-selected': selectedIds.includes(doc.id) }"
         title="长按或右键重命名"
@@ -963,46 +877,50 @@ defineExpose({ refresh });
         @contextmenu="onDocContextMenu($event, doc)"
         @click="openDocument(doc, $event)"
       >
-        <span v-if="selectMode" class="gallery-select-mark" aria-hidden="true">{{ selectedIds.includes(doc.id) ? "✓" : "" }}</span>
-        <div class="gallery-thumb">
-          <div class="gallery-thumb-paper" :style="thumbPaperStyle(doc)">
-            <img v-if="thumbs[doc.id]" class="gallery-thumb-img" :src="thumbs[doc.id]" alt="" />
-            <div v-else class="gallery-thumb-placeholder">
-              <span class="gallery-thumb-ph-icon" v-html="iconHtml('image')"></span>
+        <span v-if="selectMode" class="gallery-select-mark absolute left-1.5 top-1.5 z-[var(--ui-z-raised)] grid h-[22px] w-[22px] place-items-center border border-[var(--ui-text)] bg-[var(--ui-scrim)] text-[length:var(--ui-font-sm)]" aria-hidden="true">{{ selectedIds.includes(doc.id) ? "✓" : "" }}</span>
+        <div class="gallery-thumb flex h-[var(--thumb-slot-h)] w-full items-center justify-center overflow-visible bg-transparent [--thumb-slot-h:148px]">
+          <div
+            :class="[GALLERY_THUMB_PAPER_CLASS, selectedIds.includes(doc.id) ? 'outline outline-2 outline-offset-2 outline-[var(--ui-accent)]' : '']"
+            :style="thumbPaperStyle(doc)"
+          >
+            <img v-if="thumbs[doc.id]" class="gallery-thumb-img block h-full w-full object-cover" :src="thumbs[doc.id]" alt="" />
+            <div v-else class="gallery-thumb-placeholder grid h-full w-full place-items-center text-[var(--ui-muted)]">
+              <span class="gallery-thumb-ph-icon text-[length:var(--ui-icon-xl)]" v-html="iconHtml('image')"></span>
             </div>
           </div>
         </div>
-        <div class="gallery-doc-meta">
-          <span class="gallery-doc-title">{{ doc.title }}</span>
-          <span class="gallery-doc-time">{{ formatTime(doc.updatedAt) }}</span>
+        <div class="gallery-doc-meta flex flex-col items-center gap-0.5 px-1 pt-2">
+          <span class="gallery-doc-title max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[length:var(--ui-font-sm)] font-semibold">{{ doc.title }}</span>
+          <span class="gallery-doc-time text-[length:var(--ui-font-xs)] text-[var(--ui-muted)]">{{ formatTime(doc.updatedAt) }}</span>
         </div>
       </button>
     </div>
     </div>
 
-    <div v-if="backgroundPickActive" class="gallery-bg-pick-bar">
-      <span>点一张作品作为图库背景</span>
+    <div v-if="backgroundPickActive" :class="GALLERY_BAR_CLASS">
+      <span class="whitespace-nowrap">点一张作品作为图库背景</span>
       <button type="button" class="ws-btn" @click="endBackgroundPick">取消</button>
     </div>
 
     <div
       v-if="backgroundAdjustActive"
-      class="gallery-bg-adjust-layer"
+      class="gallery-bg-adjust-layer fixed inset-0 z-[var(--ui-z-float)] cursor-grab [touch-action:none]"
       @pointerdown="onAdjustPointerDown"
       @pointermove="onAdjustPointerMove"
       @pointerup="onAdjustPointerUp"
       @pointercancel="onAdjustPointerUp"
       @wheel.prevent="onAdjustWheel"
     ></div>
-    <div v-if="backgroundAdjustActive" class="gallery-bg-pick-bar gallery-bg-adjust-bar">
-      <span>拖动移动背景，滚轮缩放</span>
-      <label class="gallery-bg-adjust-scale">
-        <span>缩放</span>
+    <div v-if="backgroundAdjustActive" :class="[GALLERY_BAR_CLASS, '!z-[calc(var(--ui-z-float)+1)]']">
+      <span class="whitespace-nowrap">拖动移动背景，滚轮缩放</span>
+      <label class="gallery-bg-adjust-scale flex items-center gap-1.5">
+        <span class="whitespace-nowrap">缩放</span>
         <input
           type="range"
           min="25"
           max="400"
           step="1"
+          class="w-[120px]"
           :value="adjustScalePercent"
           aria-label="背景缩放"
           @input="onAdjustScaleInput"
@@ -1012,26 +930,26 @@ defineExpose({ refresh });
       <button type="button" class="ws-btn" @click="finishBackgroundAdjust">完成</button>
     </div>
 
-    <div class="gallery-selection-bar" :class="{ hidden: !selectionVisible }">
-      <span>已选 <strong>{{ selectedIds.length }}</strong></span>
+    <div :class="[GALLERY_BAR_CLASS, { hidden: !selectionVisible }]">
+      <span class="whitespace-nowrap">已选 <strong>{{ selectedIds.length }}</strong></span>
       <button v-if="docs.length" type="button" class="ws-btn" @click="selectAllVisible">
         {{ allVisibleSelected ? "取消全选" : "全选" }}
       </button>
       <button v-if="!inTrash && selectedIds.length === 1" type="button" class="ws-btn" @click="renameSelectedFlow">
-        <span class="ws-btn-icon" v-html="iconHtml('edit')"></span><span>重命名</span>
+        <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('edit')"></span><span>重命名</span>
       </button>
       <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="moveSelectedFlow">
-        <span class="ws-btn-icon" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>
+        <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>
       </button>
       <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="trashSelected">
-        <span class="ws-btn-icon" v-html="iconHtml('delete')"></span><span>移入回收站</span>
+        <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('delete')"></span><span>移入回收站</span>
       </button>
       <template v-else-if="selectedIds.length">
         <button type="button" class="ws-btn" @click="restoreSelected">
-          <span class="ws-btn-icon" v-html="iconHtml('restore_from_trash')"></span><span>恢复</span>
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('restore_from_trash')"></span><span>恢复</span>
         </button>
         <button type="button" class="ws-btn" @click="deleteSelectedForever">
-          <span class="ws-btn-icon" v-html="iconHtml('delete_forever')"></span><span>永久删除</span>
+          <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('delete_forever')"></span><span>永久删除</span>
         </button>
       </template>
     </div>

@@ -9,6 +9,11 @@ SPDX-License-Identifier: MPL-2.0
  * Display-mode picker for settings: dark, light, or follow the OS.
  * Default preference is dark; choosing system listens via platform.ts.
  */
+import {
+  SETTINGS_FIELD_CLASS,
+  SETTINGS_FIELD_LABEL_CLASS,
+  THEME_MODE_SELECT_CLASS,
+} from "./settings-tw";
 import { ref } from "vue";
 import {
   getThemePreference,
@@ -35,10 +40,11 @@ function onChange(event: Event): void {
 </script>
 
 <template>
-  <label class="settings-field">
-    <span class="settings-field-label">显示模式</span>
+  <label :class="SETTINGS_FIELD_CLASS">
+    <span :class="SETTINGS_FIELD_LABEL_CLASS">显示模式</span>
     <select
-      class="color-mode-select theme-mode-select"
+      class="color-mode-select"
+      :class="THEME_MODE_SELECT_CLASS"
       aria-label="显示模式"
       :value="preference"
       @change="onChange"

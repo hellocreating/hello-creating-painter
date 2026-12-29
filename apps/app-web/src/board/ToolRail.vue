@@ -14,6 +14,16 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { toolIconHtml } from "../icons";
 import {
+  TOOL_RAIL_FLYOUT_CLASS,
+  TOOL_RAIL_FLYOUT_ICON_CLASS,
+  TOOL_RAIL_FLYOUT_ICON_WRAP_CLASS,
+  TOOL_RAIL_FLYOUT_ITEM_CLASS,
+  TOOL_RAIL_FLYOUT_LABEL_CLASS,
+} from "./tool-rail-tw";
+import { TOOLBAR_MOUNT_CLASS, TOOLBAR_TOOL_RAIL_ACTIVE_CLASS } from "./top-toolbar-tw";
+import { TOOL_RAIL_MOUNT_CLASS } from "./dock-shell-tw";
+import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
+import {
   entryOfGroup,
   findGroup,
   railIconEntryOfGroup,
@@ -189,13 +199,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="toolRailMount">
+  <div id="toolRailMount" :class="[TOOL_RAIL_MOUNT_CLASS, TOOLBAR_MOUNT_CLASS]">
     <template v-for="group in groups" :key="group.id">
       <button
         v-if="group.entries.length <= 1"
         type="button"
         class="tool-rail-btn"
-        :class="{ 'is-active': isGroupActive(group) }"
+        :class="[TOOLBAR_TOOL_RAIL_ACTIVE_CLASS, { 'is-active': isGroupActive(group) }]"
         :data-entry="groupEntry(group).id"
         :data-tooltip="groupEntry(group).label"
         :aria-label="groupEntry(group).label"
@@ -206,7 +216,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="tool-rail-btn tool-rail-group-main"
-          :class="{ 'is-active': isGroupActive(group) }"
+          :class="[TOOLBAR_TOOL_RAIL_ACTIVE_CLASS, { 'is-active': isGroupActive(group) }]"
           :data-entry="groupEntry(group).id"
           :data-group="group.id"
           :data-tooltip="groupEntry(group).label"
@@ -220,11 +230,11 @@ onBeforeUnmount(() => {
     </template>
 
     <Teleport to="body">
-      <Transition name="ui-expand-popover">
+      <Transition v-bind="EXPAND_POPOVER_TRANSITION">
         <div
           v-if="flyoutGroup"
           ref="flyoutEl"
-          class="tool-rail-flyout is-column"
+          :class="TOOL_RAIL_FLYOUT_CLASS"
           role="menu"
           :aria-label="flyoutGroup.label"
           :style="flyoutStyle"
@@ -233,16 +243,15 @@ onBeforeUnmount(() => {
             v-for="entry in flyoutGroup.entries"
             :key="entry.id"
             type="button"
-            class="tool-rail-flyout-item has-label"
-            :class="{ 'is-active': entry.id === bridge.ui.groupEntries[flyoutGroup.id] }"
+            :class="[TOOL_RAIL_FLYOUT_ITEM_CLASS, 'has-label', { 'is-active': entry.id === bridge.ui.groupEntries[flyoutGroup.id] }]"
             :data-entry="entry.id"
             role="menuitem"
             :aria-label="entry.label"
             :data-tooltip="entry.label"
             @click.stop="onPick(entry)"
           >
-            <span class="tool-rail-flyout-icon-wrap" v-html="toolIconHtml(entry, 'tool-rail-flyout-icon')"></span>
-            <span class="tool-rail-flyout-label">{{ entry.label }}</span>
+            <span :class="TOOL_RAIL_FLYOUT_ICON_WRAP_CLASS" v-html="toolIconHtml(entry, TOOL_RAIL_FLYOUT_ICON_CLASS)"></span>
+            <span :class="TOOL_RAIL_FLYOUT_LABEL_CLASS">{{ entry.label }}</span>
           </button>
         </div>
       </Transition>

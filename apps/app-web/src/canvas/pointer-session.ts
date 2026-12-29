@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -10,6 +11,13 @@
  * pointer on the canvas means, and tells the host when a view or a stroke settled.
  */
 
+import {
+  LASSO_DARK_CLASS,
+  LASSO_LIGHT_CLASS,
+  SELECT_LASSO_PREVIEW_CLASS,
+  SELECT_MARQUEE_CLASS,
+  ZOOM_MARQUEE_CLASS,
+} from "./selection-tw";
 import { watch } from "vue";
 import type { BrushEngine, BrushTool, PointerSample, SelectionMode } from "@hcp/brush-api";
 import { feelSettings } from "./feel-settings";
@@ -17,6 +25,12 @@ import { mapPressure } from "./pressure-settings";
 import { shellScale } from "../shell-scale";
 import { sizeToT, tToSize } from "../chrome/so-bars";
 import type { CanvasViewportHandle } from "./viewport";
+import {
+  cancelPluginPointer,
+  offerStrokeSamples,
+  pluginToolActive,
+  sendPluginPointer,
+} from "../plugins/plugin-input";
 import type { WetOverlayHandle } from "./wet-overlay";
 
 /** Strokes that should fade chrome they are about to draw through. */
@@ -512,7 +526,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function paintSelectMarquee(x0: number, y0: number, x1: number, y1: number): void {
     if (!selectMarquee) {
       selectMarquee = document.createElement("div");
-      selectMarquee.className = "select-marquee";
+      selectMarquee.className = SELECT_MARQUEE_CLASS;
       document.body.appendChild(selectMarquee);
     }
     const inv = 1 / shellScale();
@@ -552,11 +566,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function beginLassoPreview(pointerId: number, x: number, y: number): void {
     clearLassoPreview();
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "select-lasso-preview");
+    svg.setAttribute("class", SELECT_LASSO_PREVIEW_CLASS);
     const dark = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    dark.setAttribute("class", "lasso-dark");
+    dark.setAttribute("class", LASSO_DARK_CLASS);
     const light = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    light.setAttribute("class", "lasso-light");
+    light.setAttribute("class", LASSO_LIGHT_CLASS);
     svg.append(dark, light);
     document.body.appendChild(svg);
     const inv = 1 / shellScale();
@@ -640,7 +654,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   function paintZoomMarquee(x0: number, y0: number, x1: number, y1: number): void {
     if (!zoomMarquee) {
       zoomMarquee = document.createElement("div");
-      zoomMarquee.className = "zoom-marquee";
+      zoomMarquee.className = ZOOM_MARQUEE_CLASS;
       document.body.appendChild(zoomMarquee);
       stage.classList.add("is-zoom-marquee");
     }
@@ -899,6 +913,15 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     capturePointer(event.currentTarget, event.pointerId);
     const tool = engine.getParams().tool;
     resetQuickShape();
+    if (pluginToolActive()) {
+      // Plugin tools skip the brush long-press gate so the down sample reaches the plugin.
+      activePointerId = event.pointerId;
+      drawing = true;
+      sendPluginPointer("down", downSample);
+      offerStrokeSamples("down", [downSample]);
+      trackPaintDodge(event);
+      return;
+    }
     const allowLongPress =
       LONG_PRESS_PICK_TOOLS.has(tool) &&
       feelSettings.longPressEyedropper &&
@@ -937,6 +960,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     if (tool === "selectLasso") beginLassoPreview(event.pointerId, event.clientX, event.clientY);
     deps.wetOverlay?.begin(downSample, engine.getParams());
     engine.beginStroke(downSample);
+    offerStrokeSamples("down", [downSample]);
     trackPaintDodge(event);
   }
 
@@ -1012,6 +1036,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       activePointerId = event.pointerId;
       drawing = true;
       drawSamples(samples);
+      // Long-press holds the first samples. Plugins still need that down and the moves that followed.
+      if (samples.length > 0) {
+        offerStrokeSamples("down", [samples[0]!]);
+        if (samples.length > 1) offerStrokeSamples("move", samples.slice(1));
+      }
       quickStillX = event.clientX;
       quickStillY = event.clientY;
       armQuickHold(event);
@@ -1050,6 +1079,13 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       trackPaintDodge(event);
       return;
     }
+    if (pluginToolActive()) {
+      const sample = sampleFromEvent(event);
+      sendPluginPointer("move", sample);
+      offerStrokeSamples("move", [sample]);
+      trackPaintDodge(event);
+      return;
+    }
     const activeTool = engine.getParams().tool;
     if (SHAPE_PREVIEW_TOOLS.has(activeTool)) {
       // Shapes only depend on start + latest endpoint; skip expanding coalesced sub-events.
@@ -1058,10 +1094,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       return;
     }
     const activeParams = engine.getParams();
-    for (const sample of freshSamples(samplesFromEvent(event))) {
+    const moved = freshSamples(samplesFromEvent(event));
+    for (const sample of moved) {
       deps.wetOverlay?.move(sample, activeParams);
       engine.addSample(sample);
     }
+    offerStrokeSamples("move", moved);
     quickMoved = true;
     quickLastSample = sampleFromEvent(event);
     quickClientX = event.clientX;
@@ -1121,7 +1159,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     onDrawMove(event as PointerEvent);
   }
 
-  /** Ends the active stroke, pan, zoom-tool drag, or Shift size gesture. */
+  /** Ends the active stroke, pan, zoom-tool drag, or Shift size gesture, and reports samples to plugins. */
   function onPointerUp(event: PointerEvent): void {
     clearPaintDodge();
     if (sizeDrag && sizeDrag.pointerId === event.pointerId) {
@@ -1178,6 +1216,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       if (samples.length > 1) drawSamples(samples);
       else engine.beginStroke(dot);
       engine.endStroke(samples.length > 1 ? upSample : dot);
+      // A short tap never leaves the long-press gate, so the sample stream still needs down and up.
+      if (samples.length > 0) {
+        offerStrokeSamples("down", [samples[0]!]);
+        if (samples.length > 1) offerStrokeSamples("move", samples.slice(1));
+      }
+      offerStrokeSamples(event.type === "pointercancel" ? "cancel" : "up", [upSample]);
       drawing = false;
       deps.commitEdit();
       // Paint strokes already refresh undo via commitEdit; skip full syncToolbar
@@ -1216,8 +1260,20 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       clearPaintDodge();
       return;
     }
+    if (pluginToolActive()) {
+      const phase = event.type === "pointercancel" ? "cancel" : "up";
+      sendPluginPointer(phase, upSample);
+      offerStrokeSamples(phase, [upSample]);
+      resetSeenSamples();
+      resetQuickShape();
+      activePointerId = null;
+      drawing = false;
+      deps.commitEdit();
+      return;
+    }
     deps.wetOverlay?.end();
     engine.endStroke(upSample);
+    offerStrokeSamples(event.type === "pointercancel" ? "cancel" : "up", [upSample]);
     resetSeenSamples();
     resetQuickShape();
     activePointerId = null;
@@ -1286,8 +1342,12 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         clearZoomMarquee();
       }
       if (activePointerId != null) {
-        deps.wetOverlay?.clear();
-        engine.cancelStroke();
+        if (pluginToolActive()) {
+          cancelPluginPointer();
+        } else {
+          deps.wetOverlay?.clear();
+          engine.cancelStroke();
+        }
       }
       resetSeenSamples();
       activePointerId = null;

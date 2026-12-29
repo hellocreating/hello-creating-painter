@@ -12,6 +12,29 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { iconHtml } from "../icons";
+import {
+  BRUSH_PARAMS_BODY_CLASS,
+  BRUSH_PARAMS_FOOT_CLASS,
+  BRUSH_PARAMS_GROUP_CLASS,
+  BRUSH_PARAMS_GROUP_TITLE_CLASS,
+  BRUSH_PARAMS_HEAD_ACTIONS_CLASS,
+  BRUSH_PARAMS_HEAD_CLASS,
+  BRUSH_PARAMS_ICON_BTN_CLASS,
+  BRUSH_PARAMS_LABEL_CLASS,
+  BRUSH_PARAMS_NOTE_CLASS,
+  BRUSH_PARAMS_PANEL_CLASS,
+  BRUSH_PARAMS_PREVIEW_CANVAS_CLASS,
+  BRUSH_PARAMS_PREVIEW_CLASS,
+  BRUSH_PARAMS_RESET_CLASS,
+  BRUSH_PARAMS_ROW_CLASS,
+  BRUSH_PARAMS_ROW_HEAD_CLASS,
+  BRUSH_PARAMS_SLIDER_CLASS,
+  BRUSH_PARAMS_SUB_CLASS,
+  BRUSH_PARAMS_TITLE_CLASS,
+  BRUSH_PARAMS_TITLE_STRONG_CLASS,
+  BRUSH_PARAMS_VAL_CLASS,
+} from "./brush-chrome-tw";
+import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
 import { shellScale } from "../shell-scale";
 import type { BoardBridge } from "../board/board-ui";
 import { feelSettings, resetFeelSettings } from "../canvas/feel-settings";
@@ -356,25 +379,25 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <Transition name="ui-expand-popover">
+    <Transition v-bind="EXPAND_POPOVER_TRANSITION">
       <div
         v-if="mountedOnce"
         v-show="isOpen"
         ref="panelEl"
-        class="brush-params-panel"
+        :class="BRUSH_PARAMS_PANEL_CLASS"
         role="dialog"
         aria-label="笔刷参数"
         :style="panelStyle"
       >
-        <div class="brush-params-head">
-          <div class="brush-params-title">
-            <strong>{{ brushTitle }}</strong>
-            <span class="brush-params-sub">笔刷参数</span>
+        <div :class="BRUSH_PARAMS_HEAD_CLASS">
+          <div :class="BRUSH_PARAMS_TITLE_CLASS">
+            <strong :class="BRUSH_PARAMS_TITLE_STRONG_CLASS">{{ brushTitle }}</strong>
+            <span :class="BRUSH_PARAMS_SUB_CLASS">笔刷参数</span>
           </div>
-          <div class="brush-params-head-actions">
+          <div :class="BRUSH_PARAMS_HEAD_ACTIONS_CLASS">
             <button
               type="button"
-              class="brush-params-icon-btn"
+              :class="BRUSH_PARAMS_ICON_BTN_CLASS"
               aria-label="打开笔刷库"
               title="笔刷库"
               @click="openLibrary"
@@ -383,7 +406,7 @@ onBeforeUnmount(() => {
             </button>
             <button
               type="button"
-              class="brush-params-icon-btn"
+              :class="BRUSH_PARAMS_ICON_BTN_CLASS"
               aria-label="关闭笔刷参数"
               title="关闭"
               @click="close"
@@ -393,22 +416,22 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="brush-params-preview" aria-hidden="true">
-          <canvas ref="previewCanvas" class="brush-params-preview-canvas"></canvas>
+        <div :class="BRUSH_PARAMS_PREVIEW_CLASS" aria-hidden="true">
+          <canvas ref="previewCanvas" :class="BRUSH_PARAMS_PREVIEW_CANVAS_CLASS"></canvas>
         </div>
 
-        <div class="brush-params-body">
-          <section class="brush-params-group" aria-label="基础参数">
-            <div class="brush-params-group-title">基础</div>
+        <div :class="BRUSH_PARAMS_BODY_CLASS">
+          <section :class="BRUSH_PARAMS_GROUP_CLASS" aria-label="基础参数">
+            <div :class="BRUSH_PARAMS_GROUP_TITLE_CLASS">基础</div>
 
-            <label class="brush-params-row">
-              <span class="brush-params-row-head">
-                <span class="brush-params-label">粗细</span>
-                <span class="brush-params-val">{{ sizeValue }} px</span>
+            <label :class="BRUSH_PARAMS_ROW_CLASS">
+              <span :class="BRUSH_PARAMS_ROW_HEAD_CLASS">
+                <span :class="BRUSH_PARAMS_LABEL_CLASS">粗细</span>
+                <span :class="BRUSH_PARAMS_VAL_CLASS">{{ sizeValue }} px</span>
               </span>
               <input
                 type="range"
-                class="brush-params-slider"
+                :class="BRUSH_PARAMS_SLIDER_CLASS"
                 min="1"
                 max="128"
                 step="1"
@@ -418,14 +441,14 @@ onBeforeUnmount(() => {
               />
             </label>
 
-            <label class="brush-params-row">
-              <span class="brush-params-row-head">
-                <span class="brush-params-label">笔画不透明度</span>
-                <span class="brush-params-val">{{ opacityPct }}%</span>
+            <label :class="BRUSH_PARAMS_ROW_CLASS">
+              <span :class="BRUSH_PARAMS_ROW_HEAD_CLASS">
+                <span :class="BRUSH_PARAMS_LABEL_CLASS">笔画不透明度</span>
+                <span :class="BRUSH_PARAMS_VAL_CLASS">{{ opacityPct }}%</span>
               </span>
               <input
                 type="range"
-                class="brush-params-slider"
+                :class="BRUSH_PARAMS_SLIDER_CLASS"
                 min="1"
                 max="100"
                 step="1"
@@ -460,18 +483,18 @@ onBeforeUnmount(() => {
             </label>
           </section>
 
-          <section class="brush-params-group" aria-label="手感与笔锋">
-            <div class="brush-params-group-title">手感与笔锋</div>
+          <section :class="BRUSH_PARAMS_GROUP_CLASS" aria-label="手感与笔锋">
+            <div :class="BRUSH_PARAMS_GROUP_TITLE_CLASS">手感与笔锋</div>
 
-            <label class="brush-params-row">
-              <span class="brush-params-row-head">
-                <span class="brush-params-label">位置平滑</span>
-                <span class="brush-params-val">{{ feel.posSmoothing }}%</span>
+            <label :class="BRUSH_PARAMS_ROW_CLASS">
+              <span :class="BRUSH_PARAMS_ROW_HEAD_CLASS">
+                <span :class="BRUSH_PARAMS_LABEL_CLASS">位置平滑</span>
+                <span :class="BRUSH_PARAMS_VAL_CLASS">{{ feel.posSmoothing }}%</span>
               </span>
               <input
                 v-model.number="feel.posSmoothing"
                 type="range"
-                class="brush-params-slider"
+                :class="BRUSH_PARAMS_SLIDER_CLASS"
                 min="0"
                 max="100"
                 step="1"
@@ -479,15 +502,15 @@ onBeforeUnmount(() => {
               />
             </label>
 
-            <label class="brush-params-row">
-              <span class="brush-params-row-head">
-                <span class="brush-params-label">压力平滑</span>
-                <span class="brush-params-val">{{ feel.pressureSmoothing }}%</span>
+            <label :class="BRUSH_PARAMS_ROW_CLASS">
+              <span :class="BRUSH_PARAMS_ROW_HEAD_CLASS">
+                <span :class="BRUSH_PARAMS_LABEL_CLASS">压力平滑</span>
+                <span :class="BRUSH_PARAMS_VAL_CLASS">{{ feel.pressureSmoothing }}%</span>
               </span>
               <input
                 v-model.number="feel.pressureSmoothing"
                 type="range"
-                class="brush-params-slider"
+                :class="BRUSH_PARAMS_SLIDER_CLASS"
                 min="0"
                 max="100"
                 step="1"
@@ -495,15 +518,15 @@ onBeforeUnmount(() => {
               />
             </label>
 
-            <label class="brush-params-row">
-              <span class="brush-params-row-head">
-                <span class="brush-params-label">起笔</span>
-                <span class="brush-params-val">{{ feel.startTaper }}%</span>
+            <label :class="BRUSH_PARAMS_ROW_CLASS">
+              <span :class="BRUSH_PARAMS_ROW_HEAD_CLASS">
+                <span :class="BRUSH_PARAMS_LABEL_CLASS">起笔</span>
+                <span :class="BRUSH_PARAMS_VAL_CLASS">{{ feel.startTaper }}%</span>
               </span>
               <input
                 v-model.number="feel.startTaper"
                 type="range"
-                class="brush-params-slider"
+                :class="BRUSH_PARAMS_SLIDER_CLASS"
                 min="0"
                 max="100"
                 step="1"
@@ -511,15 +534,15 @@ onBeforeUnmount(() => {
               />
             </label>
 
-            <label class="brush-params-row">
-              <span class="brush-params-row-head">
-                <span class="brush-params-label">收笔</span>
-                <span class="brush-params-val">{{ feel.endTaper }}%</span>
+            <label :class="BRUSH_PARAMS_ROW_CLASS">
+              <span :class="BRUSH_PARAMS_ROW_HEAD_CLASS">
+                <span :class="BRUSH_PARAMS_LABEL_CLASS">收笔</span>
+                <span :class="BRUSH_PARAMS_VAL_CLASS">{{ feel.endTaper }}%</span>
               </span>
               <input
                 v-model.number="feel.endTaper"
                 type="range"
-                class="brush-params-slider"
+                :class="BRUSH_PARAMS_SLIDER_CLASS"
                 min="0"
                 max="100"
                 step="1"
@@ -527,20 +550,20 @@ onBeforeUnmount(() => {
               />
             </label>
 
-            <label class="brush-params-row brush-params-check">
-              <span class="brush-params-label">停笔成型</span>
+            <label :class="[BRUSH_PARAMS_ROW_CLASS, 'brush-params-check']">
+              <span :class="BRUSH_PARAMS_LABEL_CLASS">停笔成型</span>
               <UiSwitch v-model="feel.quickShape" label="停笔成型" />
             </label>
 
-            <label class="brush-params-row">
-              <span class="brush-params-row-head">
-                <span class="brush-params-label">停笔毫秒</span>
-                <span class="brush-params-val">{{ feel.quickShapeHoldMs }}</span>
+            <label :class="BRUSH_PARAMS_ROW_CLASS">
+              <span :class="BRUSH_PARAMS_ROW_HEAD_CLASS">
+                <span :class="BRUSH_PARAMS_LABEL_CLASS">停笔毫秒</span>
+                <span :class="BRUSH_PARAMS_VAL_CLASS">{{ feel.quickShapeHoldMs }}</span>
               </span>
               <input
                 v-model.number="feel.quickShapeHoldMs"
                 type="range"
-                class="brush-params-slider"
+                :class="BRUSH_PARAMS_SLIDER_CLASS"
                 min="100"
                 max="5000"
                 step="50"
@@ -548,20 +571,20 @@ onBeforeUnmount(() => {
               />
             </label>
 
-            <label class="brush-params-row brush-params-check">
-              <span class="brush-params-label">角度吸附</span>
+            <label :class="[BRUSH_PARAMS_ROW_CLASS, 'brush-params-check']">
+              <span :class="BRUSH_PARAMS_LABEL_CLASS">角度吸附</span>
               <UiSwitch v-model="feel.angleSnap" label="角度吸附" />
             </label>
           </section>
         </div>
 
-        <div class="brush-params-foot">
-          <p class="brush-params-note">
+        <div :class="BRUSH_PARAMS_FOOT_CLASS">
+          <p :class="BRUSH_PARAMS_NOTE_CLASS">
             粗细与不透明度为当前绘画参数；手感为全局设置（与「设置 → 压感」实时联动），换笔不会覆盖手感。
           </p>
           <button
             type="button"
-            class="brush-params-reset"
+            :class="BRUSH_PARAMS_RESET_CLASS"
             data-brush-params-reset
             @click="resetFeelSettings"
           >

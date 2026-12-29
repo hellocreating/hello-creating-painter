@@ -13,6 +13,13 @@
  */
 
 import type { CanvasViewState } from "./viewport";
+import {
+  clampDprToBudget,
+  pickSmoothing,
+  resolveRenderDpr,
+  wantsScreenPresenter,
+  type CanvasSampling,
+} from "./display-quality";
 
 /** Document-pixel edge length of one cached tile. */
 export const TILE_PX = 256;
@@ -53,6 +60,8 @@ export type TileViewportOptions = {
   sourceCanvas: HTMLCanvasElement;
   tileCanvas: HTMLCanvasElement;
   source: TilePixelSource;
+  /** Initial image sampling mode (`auto` when omitted). */
+  sampling?: CanvasSampling;
 };
 
 export type TileViewportHandle = {
@@ -74,6 +83,8 @@ export type TileViewportHandle = {
   invalidateLayout(): void;
   /** Drops caches after document dimensions change. */
   onDocumentResized(): void;
+  /** Switches image sampling (auto / smooth / sharp) and repaints immediately. */
+  setSampling(mode: CanvasSampling): void;
   /** Restores `#drawCanvas` and releases pooled canvases. */
   destroy(): void;
 };
@@ -91,13 +102,20 @@ type TileEntry = {
   lastUsed: number;
 };
 
-/** Pure helper: decides whether tiled mode should be active (with hysteresis). */
+/**
+ * Pure helper: decides whether the screen-sized presenter should be active (with hysteresis).
+ * It takes over whenever one document pixel covers more than one device pixel, so magnified
+ * views are drawn at device resolution instead of being stretched by a CSS transform.
+ */
 export function shouldUseTiledViewport(
   docW: number,
   docH: number,
   scale: number,
   currentlyActive: boolean,
+  dpr = 1,
 ): boolean {
+  if (docW < 1 || docH < 1) return false;
+  if (wantsScreenPresenter(scale, dpr, currentlyActive)) return true;
   if (docW <= TILE_PX && docH <= TILE_PX) return false;
   const maxScaled = Math.max(docW * scale, docH * scale);
   if (!currentlyActive) {
@@ -235,6 +253,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
   let stageW = 0;
   let stageH = 0;
   let lastView: CanvasViewState = { scale: 1, panX: 0, panY: 0, rotation: 0 };
+  let sampling: CanvasSampling = options.sampling ?? "auto";
   let panDx = 0;
   let panDy = 0;
   let useTick = 0;
@@ -266,7 +285,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     const nextW = stage.clientWidth;
     const nextH = stage.clientHeight;
     if (nextW < 1 || nextH < 1) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = clampDprToBudget(resolveRenderDpr(), nextW, nextH);
     const backingW = Math.max(1, Math.round(nextW * dpr));
     const backingH = Math.max(1, Math.round(nextH * dpr));
     stageW = nextW;
@@ -521,11 +540,13 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     ctx.restore();
   }
 
+  /** Draws a subtle 1-device-pixel neutral gray pixel grid at ≥400% zoom. */
   function drawPixelGrid(
     ctx: CanvasRenderingContext2D,
     docW: number,
     docH: number,
     scale: number,
+    dpr: number,
     x0: number,
     y0: number,
     x1: number,
@@ -539,8 +560,8 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     if (right <= left || bottom <= top) return;
     ctx.save();
     ctx.beginPath();
-    ctx.strokeStyle = "rgba(176, 176, 176, 0.9)";
-    ctx.lineWidth = 1 / scale;
+    ctx.strokeStyle = "rgba(128, 128, 128, 0.25)";
+    ctx.lineWidth = 1 / (scale * Math.max(1, dpr));
     ctx.lineCap = "butt";
     for (let x = left; x <= right; x += 1) {
       ctx.moveTo(x, top);
@@ -648,7 +669,9 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
       tileCtx!.scale(view.scale, view.scale);
       tileCtx!.translate(-docW * 0.5, -docH * 0.5);
 
-      tileCtx!.imageSmoothingEnabled = view.scale < 2.5;
+      const smoothing = pickSmoothing(sampling, view.scale, dpr);
+      tileCtx!.imageSmoothingEnabled = smoothing.enabled;
+      tileCtx!.imageSmoothingQuality = smoothing.quality;
       if (visW > 0 && visH > 0) {
         paintCheckerboard(tileCtx!, tileCanvas, visX0, visY0, visW, visH);
         if (overviewReady && overviewCanvas) {
@@ -676,7 +699,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
         tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
       }
 
-      drawPixelGrid(tileCtx!, docW, docH, view.scale, visX0, visY0, visX1, visY1);
+      drawPixelGrid(tileCtx!, docW, docH, view.scale, dpr, visX0, visY0, visX1, visY1);
 
       tileCtx!.restore();
     }
@@ -739,6 +762,12 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
       return active;
     },
 
+    setSampling(mode: CanvasSampling): void {
+      if (sampling === mode) return;
+      sampling = mode;
+      if (active) renderNow();
+    },
+
     syncView(view: CanvasViewState): void {
       panDx = view.panX - lastView.panX;
       panDy = view.panY - lastView.panY;
@@ -746,7 +775,13 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
 
       const docW = sourceCanvas.width;
       const docH = sourceCanvas.height;
-      const wantTiled = shouldUseTiledViewport(docW, docH, view.scale, active);
+      const wantTiled = shouldUseTiledViewport(
+        docW,
+        docH,
+        view.scale,
+        active,
+        clampDprToBudget(resolveRenderDpr(), stage.clientWidth, stage.clientHeight),
+      );
 
       if (wantTiled && !active) {
         enterTiledMode();

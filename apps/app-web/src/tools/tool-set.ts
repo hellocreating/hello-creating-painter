@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -428,6 +429,16 @@ function writeStoredPresets(presets: BrushPreset[]): void {
     else localStorage.setItem(CUSTOM_PRESETS_KEY, serializeAbcbru(createAbcbruPackage(presets)));
   } catch {
     // Private mode / quota: the presets still work until the page reloads.
+  }
+}
+
+/** Removes presets a plugin installed. User imports and built-in presets stay. */
+export function removeBrushPresets(ids: string[]): void {
+  const drop = new Set(ids);
+  const brush = findGroup("brush");
+  if (brush) brush.entries = brush.entries.filter((entry) => !drop.has(entry.id));
+  for (let index = BRUSH_PRESETS.length - 1; index >= 0; index -= 1) {
+    if (drop.has(BRUSH_PRESETS[index].id)) BRUSH_PRESETS.splice(index, 1);
   }
 }
 

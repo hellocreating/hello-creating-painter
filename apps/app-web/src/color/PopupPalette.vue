@@ -11,8 +11,10 @@ SPDX-License-Identifier: MPL-2.0
   refresh calls are needed; the controller steers it via bridge.apis.popup.
 -->
 <script setup lang="ts">
+import { POPUP_PALETTE_TOOL_ICON_CLASS } from "../ui/ui-tw";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { toolIconHtml } from "../icons";
+import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
 import { shellScale } from "../shell-scale";
 import { entryOfGroup, getToolGroups, type ToolEntry } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
@@ -131,7 +133,7 @@ const toolSegs = computed(() => {
       glyph: {
         x: CENTER + Math.cos(mid) * iconR,
         y: CENTER + Math.sin(mid) * iconR,
-        icon: toolIconHtml(entry, "popup-palette-tool-icon"),
+        icon: toolIconHtml(entry, POPUP_PALETTE_TOOL_ICON_CLASS),
       },
     };
   });
@@ -229,7 +231,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <Transition name="ui-expand-popover">
+    <Transition v-bind="EXPAND_POPOVER_TRANSITION">
     <div v-if="open" id="popupPalette" class="popup-palette">
       <div class="popup-palette-backdrop" @click="close"></div>
       <div
