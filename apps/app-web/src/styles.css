@@ -296,16 +296,3 @@
   stroke: var(--ui-ink);
   opacity: 0.28;
 }
-
-.anim-scrub-track {
-  position: relative;
-  width: 100%;
-  height: 4px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-panel-3);
-}
-
-.anim-scrub-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
