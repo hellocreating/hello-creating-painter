@@ -4,6 +4,12 @@
 
 /** Tailwind utility bundles for the brush library, brush params panel, and S/O preview card. */
 
+import {
+  BOARD_POPOVER_ICON_BTN_CLASS,
+  BOARD_POPOVER_SURFACE_CLASS,
+  BOARD_POPOVER_TITLE_CLASS,
+} from "../ui/popover-surface-tw";
+
 /** Nested `svg` size overrides for icon spans; the global icon rule is unlayered. */
 export const BRUSH_ICON_14_CLASS = "[&_svg]:!h-3.5 [&_svg]:!w-3.5";
 export const BRUSH_ICON_15_CLASS = "[&_svg]:!h-[15px] [&_svg]:!w-[15px]";
@@ -19,21 +25,17 @@ export const BRUSH_PREVIEW_DOT_CLASS =
 const BRUSH_DROP_MARK_CLASS =
   "[&.is-drop-before::before]:pointer-events-none [&.is-drop-before::before]:absolute [&.is-drop-before::before]:inset-x-0.5 [&.is-drop-before::before]:top-[-2px] [&.is-drop-before::before]:z-[4] [&.is-drop-before::before]:h-0.5 [&.is-drop-before::before]:rounded-[1px] [&.is-drop-before::before]:bg-[var(--ui-accent)] [&.is-drop-before::before]:content-[''] [&.is-drop-after::after]:pointer-events-none [&.is-drop-after::after]:absolute [&.is-drop-after::after]:inset-x-0.5 [&.is-drop-after::after]:bottom-[-2px] [&.is-drop-after::after]:z-[4] [&.is-drop-after::after]:h-0.5 [&.is-drop-after::after]:rounded-[1px] [&.is-drop-after::after]:bg-[var(--ui-accent)] [&.is-drop-after::after]:content-['']";
 
-export const BRUSH_LIBRARY_CLASS =
-  "brush-library fixed z-[2100] flex h-auto max-h-[calc(100svh_-_52px_-_12px_-_env(safe-area-inset-bottom,0px))] max-w-[min(396px,calc(100vw_-_16px))] flex-col overflow-hidden rounded-r-[var(--ui-radius-card)] border border-[var(--ui-line)] bg-[color-mix(in_srgb,var(--ui-panel)_95%,transparent)] text-[var(--ui-text)] shadow-[var(--ui-shadow-2)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [html[data-chrome=float][data-toolbar=top]_&]:origin-top";
+export const BRUSH_LIBRARY_CLASS = `brush-library fixed z-[2100] flex h-auto max-h-[calc(100svh_-_52px_-_12px_-_env(safe-area-inset-bottom,0px))] max-w-[min(396px,calc(100vw_-_16px))] flex-col overflow-hidden ${BOARD_POPOVER_SURFACE_CLASS} [html[data-chrome=float][data-toolbar=top]_&]:origin-top`;
 export const BRUSH_LIBRARY_HEAD_CLASS =
-  "brush-library-head flex flex-none items-center justify-between gap-2 px-2.5 py-2";
+  "brush-library-head flex flex-none items-center justify-between gap-2 px-3 py-2.5";
 export const BRUSH_LIBRARY_FOOT_CLASS =
-  "brush-library-foot flex flex-none items-center justify-between gap-2 px-2.5 py-2";
-export const BRUSH_LIBRARY_HEAD_TITLE_CLASS = "text-[13px]";
+  "brush-library-foot flex flex-none items-center justify-between gap-2 px-3 py-2";
+export const BRUSH_LIBRARY_HEAD_TITLE_CLASS = BOARD_POPOVER_TITLE_CLASS;
 export const BRUSH_LIBRARY_HEAD_ACTIONS_CLASS =
   "brush-library-head-actions inline-flex items-center gap-0.5";
-export const BRUSH_LIBRARY_HEAD_BTN_CLASS =
-  "brush-library-head-btn inline-flex h-7 w-7 cursor-pointer items-center justify-center gap-1 rounded-[var(--ui-radius-xs,4px)] border-0 bg-transparent text-[var(--ui-text)] [transition:background_120ms_ease,color_120ms_ease] hover:bg-[var(--ui-hover)] [&.is-active]:!bg-[color-mix(in_srgb,var(--ui-accent)_18%,transparent)] [&.is-active]:!text-[var(--ui-accent)]";
-export const BRUSH_LIBRARY_TUNE_CLASS =
-  "brush-library-tune inline-flex h-7 w-7 cursor-pointer items-center justify-center gap-1 rounded-[var(--ui-radius-xs,4px)] border-0 bg-transparent text-[var(--ui-text)] [transition:background_120ms_ease,color_120ms_ease] hover:bg-[var(--ui-hover)] [&.is-active]:!bg-[color-mix(in_srgb,var(--ui-accent)_18%,transparent)] [&.is-active]:!text-[var(--ui-accent)]";
-export const BRUSH_LIBRARY_CLOSE_CLASS =
-  "brush-library-close inline-flex h-7 w-7 cursor-pointer items-center justify-center gap-1 rounded-[var(--ui-radius-xs,4px)] border-0 bg-transparent text-[var(--ui-text)] [transition:background_120ms_ease,color_120ms_ease] hover:bg-[var(--ui-hover)]";
+export const BRUSH_LIBRARY_HEAD_BTN_CLASS = `brush-library-head-btn gap-1 ${BOARD_POPOVER_ICON_BTN_CLASS} [&.is-active]:!bg-[color-mix(in_srgb,var(--ui-accent)_16%,transparent)] [&.is-active]:!text-[var(--ui-accent)]`;
+export const BRUSH_LIBRARY_TUNE_CLASS = `brush-library-tune gap-1 ${BOARD_POPOVER_ICON_BTN_CLASS} [&.is-active]:!bg-[color-mix(in_srgb,var(--ui-accent)_16%,transparent)] [&.is-active]:!text-[var(--ui-accent)]`;
+export const BRUSH_LIBRARY_CLOSE_CLASS = `brush-library-close gap-1 ${BOARD_POPOVER_ICON_BTN_CLASS}`;
 export const BRUSH_LIBRARY_IMPORT_CLASS =
   "brush-library-import inline-flex cursor-pointer items-center justify-center gap-1 border-0 bg-transparent text-inherit disabled:cursor-default disabled:opacity-40";
 export const BRUSH_LIBRARY_SEARCH_CLASS =

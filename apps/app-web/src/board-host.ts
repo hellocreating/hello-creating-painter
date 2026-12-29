@@ -99,6 +99,11 @@ import {
 } from "./ui/browser-fullscreen";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { setExpandOpen } from "./ui/expand-motion";
+import {
+  BOARD_POPOVER_OPEN_EVENT,
+  notifyBoardPopoverOpen,
+  type BoardPopoverId,
+} from "./ui/popover-surface-tw";
 import { createBrushCursor } from "./ui/brush-cursor";
 import { createBrushSizePreview } from "./ui/brush-size-preview";
 import { watchChrome } from "./platform";
@@ -678,7 +683,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   function setStudioMoreOpen(open: boolean): void {
     studioMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+    studioMoreBtn?.classList.toggle("is-layers-open", open);
     if (open) {
+      notifyBoardPopoverOpen("more");
       studioCluster?.classList.add("is-more-open");
       if (!studioMoreFold) return;
       studioMoreFold.setAttribute("aria-hidden", "false");
@@ -700,6 +707,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       },
     });
   }
+  /** Auto-closes the More menu when another top-right popover opens. */
+  const onPeerPopoverOpen = (event: Event): void => {
+    const source = (event as CustomEvent<BoardPopoverId>).detail;
+    if (source !== "more" && studioMoreBtn?.getAttribute("aria-expanded") === "true") {
+      setStudioMoreOpen(false);
+    }
+  };
+  window.addEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
   const sizePreviewStrips = Array.from(root.querySelectorAll<HTMLElement>("[data-size-preview]"));
 
   // The dock size controls are Vue (bridge.ui.brushSize); the mobile sheet and
@@ -3554,6 +3569,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     stage.removeEventListener("pointercancel", onShortcutPointerUp, true);
     stage.removeEventListener("contextmenu", onStageContextMenu, true);
     window.removeEventListener("resize", onResize);
+    window.removeEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("pagehide", onPageHide);
     stopBrowserFullscreen();

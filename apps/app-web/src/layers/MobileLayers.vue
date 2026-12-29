@@ -13,6 +13,11 @@ SPDX-License-Identifier: MPL-2.0
 -->
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import {
+  BOARD_POPOVER_OPEN_EVENT,
+  notifyBoardPopoverOpen,
+  type BoardPopoverId,
+} from "../ui/popover-surface-tw";
 import { watchChrome } from "../platform";
 import { iconHtml } from "../icons";
 import type { BoardBridge } from "../board/board-ui";
@@ -77,8 +82,18 @@ function setOpen(nextOpen: boolean): void {
   const changed = open.value !== nextOpen;
   open.value = nextOpen;
   syncTriggerAttrs();
-  if (nextOpen) void nextTick(placeSheet);
+  if (nextOpen) {
+    if (changed) notifyBoardPopoverOpen("layers");
+    void nextTick(placeSheet);
+  }
   if (changed) props.bridge.hooks.onLayerDrawerChange?.(nextOpen);
+}
+
+/** Auto-closes the sheet when another top-right popover opens, unless pinned. */
+function onPeerPopoverOpen(event: Event): void {
+  const source = (event as CustomEvent<BoardPopoverId>).detail;
+  if (source === "layers" || locked.value) return;
+  closeDrawer();
 }
 
 /** Closes the sheet without changing whether the next open stays locked. */
@@ -150,6 +165,7 @@ onMounted(() => {
   document.addEventListener("keydown", onDocKey, true);
   window.addEventListener("resize", onViewportChange);
   window.addEventListener("scroll", onViewportChange, true);
+  window.addEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
   // Widening back to the side docks hides this drawer; drop the open state.
   // The lock stays, so the next float open uses the same mode.
   unwatchChrome = watchChrome((chrome) => {
@@ -178,6 +194,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("keydown", onDocKey, true);
   window.removeEventListener("resize", onViewportChange);
   window.removeEventListener("scroll", onViewportChange, true);
+  window.removeEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
   unwatchChrome?.();
   props.bridge.apis.layerDrawer = undefined;
 });

@@ -109,7 +109,15 @@ import {
   STUDIO_MORE_ITEM_CLASS,
   STUDIO_MORE_MENU_CLASS,
   STUDIO_PLUGIN_MENU_CLASS,
+  STUDIO_WRENCH_MENU_CLASS,
 } from "./dock-shell-tw";
+import {
+  BOARD_MENU_DIVIDER_CLASS,
+  BOARD_MENU_ITEM_ACTIVE_CLASS,
+  BOARD_POPOVER_OPEN_EVENT,
+  notifyBoardPopoverOpen,
+  type BoardPopoverId,
+} from "../ui/popover-surface-tw";
 import {
   LAYOUT_EDIT_BAR_CLASS,
   LAYOUT_EDIT_BAR_TEXT_CLASS,
@@ -388,15 +396,41 @@ function onWrenchPointerDown(event: PointerEvent): void {
   wrenchOpen.value = false;
 }
 
+/** Closes the wrench menu when Escape is pressed. */
+function onWrenchKeyDown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && wrenchOpen.value) {
+    wrenchOpen.value = false;
+  }
+}
+
+/** Auto-closes the wrench menu when another top-right popover opens. */
+function onPeerPopoverOpen(event: Event): void {
+  const source = (event as CustomEvent<BoardPopoverId>).detail;
+  if (source !== "wrench" && wrenchOpen.value) {
+    wrenchOpen.value = false;
+  }
+}
+
 /** Lets the wrench menu escape the clipped corner cluster. */
 watch(wrenchOpen, (open) => {
   rootEl.value?.querySelector("#studioCluster")?.classList.toggle("is-wrench-open", open);
-  if (open) document.addEventListener("pointerdown", onWrenchPointerDown);
-  else document.removeEventListener("pointerdown", onWrenchPointerDown);
+  if (open) {
+    notifyBoardPopoverOpen("wrench");
+    document.addEventListener("pointerdown", onWrenchPointerDown);
+    document.addEventListener("keydown", onWrenchKeyDown);
+  } else {
+    document.removeEventListener("pointerdown", onWrenchPointerDown);
+    document.removeEventListener("keydown", onWrenchKeyDown);
+  }
+});
+onMounted(() => {
+  window.addEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
 });
 onUnmounted(() => {
   stopAnimationListen?.();
   document.removeEventListener("pointerdown", onWrenchPointerDown);
+  document.removeEventListener("keydown", onWrenchKeyDown);
+  window.removeEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
   window.removeEventListener("resize", placeLayoutEditBar);
 });
 
@@ -521,42 +555,48 @@ defineExpose({ rootEl });
             <button type="button" id="cornerLayersBtn" :class="[STUDIO_CLUSTER_BTN_CLASS, FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS, '[html[data-chrome=dock]_&]:!hidden']" data-tooltip="图层" aria-label="图层" aria-haspopup="dialog" aria-expanded="false" aria-controls="mobileLayersSheet">
               <span v-html="iconHtml('layers')"></span>
             </button>
-            <div class="studio-wrench relative">
+            <div class="studio-wrench relative inline-flex">
               <button
                 type="button"
                 id="studioWrenchBtn"
-                :class="[STUDIO_CLUSTER_BTN_CLASS, FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS]"
+                :class="[STUDIO_CLUSTER_BTN_CLASS, FLOAT_ICON_18_CLASS, STUDIO_CLUSTER_BTN_HANDSET_CLASS, { 'is-layers-open': wrenchOpen }]"
                 data-tooltip="操作"
                 aria-label="操作"
                 aria-haspopup="true"
                 :aria-expanded="wrenchOpen"
+                aria-controls="studioWrenchFold"
                 @click="wrenchOpen = !wrenchOpen"
               >
                 <span v-html="iconHtml('wrench')"></span>
               </button>
               <div
-                v-if="wrenchOpen"
-                class="studio-wrench-menu absolute right-0 top-[calc(100%+6px)] z-[6] flex min-w-[132px] flex-col rounded-xl bg-[var(--ui-panel)] p-1.5"
+                id="studioWrenchFold"
+                :class="[STUDIO_WRENCH_MENU_CLASS, EXPAND_SHEET_CLASS]"
+                :data-expand="wrenchOpen ? 'open' : 'closed'"
+                :aria-hidden="!wrenchOpen"
+                :inert="!wrenchOpen"
                 role="menu"
               >
                 <button
                   v-if="!animationOn"
                   type="button"
                   role="menuitem"
-                  class="min-h-8 border-0 bg-transparent text-left text-inherit"
+                  class="ws-btn studio-more-item"
+                  :class="STUDIO_MORE_ITEM_CLASS"
                   @click="onEnableAnimation"
                 >
-                  转为动画
+                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('movie')"></span><span>转为动画</span>
                 </button>
                 <button
                   v-else
                   type="button"
                   role="menuitem"
-                  class="min-h-8 border-0 bg-transparent text-left text-inherit"
+                  class="ws-btn studio-more-item"
+                  :class="[STUDIO_MORE_ITEM_CLASS, frameStripOn ? BOARD_MENU_ITEM_ACTIVE_CLASS : '']"
                   :aria-pressed="frameStripOn"
                   @click="onToggleFrameStrip"
                 >
-                  {{ frameStripOn ? "隐藏帧序列" : "显示帧序列" }}
+                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('timeline')"></span><span>{{ frameStripOn ? "隐藏帧序列" : "显示帧序列" }}</span>
                 </button>
               </div>
             </div>
@@ -592,6 +632,7 @@ defineExpose({ rootEl });
                 <button type="button" id="timelapseExportBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
                   <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('movie')"></span><span>延时摄影</span>
                 </button>
+                <div :class="BOARD_MENU_DIVIDER_CLASS" role="separator"></div>
                 <SettingsDialog :bridge="bridge" menu-item />
                 <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
                   <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
@@ -633,8 +674,9 @@ defineExpose({ rootEl });
                     </button>
                   </template>
                 </div>
+                <div :class="BOARD_MENU_DIVIDER_CLASS" role="separator"></div>
                 <button type="button" id="backGalleryBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="返回图库" aria-label="返回图库">
-                  <span v-html="iconHtml('arrow_back')"></span><span>返回图库</span>
+                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('arrow_back')"></span><span>返回图库</span>
                 </button>
               </div>
             </div>

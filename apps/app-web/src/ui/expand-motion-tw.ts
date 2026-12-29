@@ -5,7 +5,7 @@
 /** Tailwind utility bundles for the shared expand/collapse motion system. */
 
 export const EXPAND_SHEET_CLASS =
-  "ui-expand is-sheet box-border origin-top [transition:opacity_var(--ui-spring),transform_var(--ui-spring),visibility_var(--ui-spring)] [transform:translate3d(0,-6px,0)] invisible pointer-events-none opacity-0 data-[expand=open]:visible data-[expand=open]:[transform:none] data-[expand=open]:pointer-events-auto data-[expand=open]:opacity-100";
+  "ui-expand is-sheet box-border origin-top [transition:opacity_var(--ui-spring),transform_var(--ui-spring),visibility_var(--ui-spring)] [transform:translate3d(0,-6px,0)_scale(0.97)] invisible pointer-events-none opacity-0 data-[expand=open]:visible data-[expand=open]:[transform:none] data-[expand=open]:pointer-events-auto data-[expand=open]:opacity-100";
 
 export const EXPAND_SHEET_FROM_RIGHT_CLASS =
   "ui-expand is-sheet is-from-right box-border origin-top [transition:opacity_var(--ui-spring),transform_var(--ui-spring),visibility_var(--ui-spring)] [transform:translate3d(8px,0,0)] invisible pointer-events-none opacity-0 data-[expand=open]:visible data-[expand=open]:[transform:none] data-[expand=open]:pointer-events-auto data-[expand=open]:opacity-100";

@@ -4,6 +4,12 @@
 
 /** Tailwind utility bundles for shell layout, dock collapse, studio cluster, and engine switch. */
 
+import {
+  BOARD_MENU_ITEM_CLASS,
+  BOARD_MENU_LIST_CLASS,
+  BOARD_POPOVER_SURFACE_CLASS,
+} from "../ui/popover-surface-tw";
+
 export const COLLAB_WORKSPACE_LAYOUT_CLASS =
   "[transition:grid-template-columns_var(--ui-dur)_var(--ui-ease)] [&[id=collabWorkspace][data-dock-left=collapsed]:not(.is-sides-swapped):not([data-dock-right=collapsed])]:!grid-cols-[28px_1fr_var(--ws-right-w)] [&.is-sides-swapped[id=collabWorkspace][data-dock-left=collapsed]:not([data-dock-right=collapsed])]:!grid-cols-[var(--ws-right-w)_1fr_28px] [&[id=collabWorkspace][data-dock-right=collapsed]:not(.is-sides-swapped):not([data-dock-left=collapsed])]:!grid-cols-[var(--ws-left-w)_1fr_28px] [&.is-sides-swapped[id=collabWorkspace][data-dock-right=collapsed]:not([data-dock-left=collapsed])]:!grid-cols-[28px_1fr_var(--ws-left-w)] [&[id=collabWorkspace][data-dock-left=collapsed][data-dock-right=collapsed]:not(.is-sides-swapped)]:!grid-cols-[28px_1fr_28px] [&.is-sides-swapped[id=collabWorkspace][data-dock-left=collapsed][data-dock-right=collapsed]]:!grid-cols-[28px_1fr_28px] [html[data-chrome=float]_&[id=collabWorkspace]]:!grid-cols-1 [html[data-chrome=float]_&[id=collabWorkspace][data-dock-left=collapsed]:not([data-dock-right=collapsed])]:!grid-cols-1 [html[data-chrome=float]_&[id=collabWorkspace][data-dock-right=collapsed]:not([data-dock-left=collapsed])]:!grid-cols-1 [html[data-chrome=float]_&[id=collabWorkspace][data-dock-left=collapsed][data-dock-right=collapsed]]:!grid-cols-1 [html[data-handset='1']_&[id=collabWorkspace]]:!grid-cols-1 [html[data-handset='1']_&[id=collabWorkspace][data-dock-left=collapsed]:not([data-dock-right=collapsed])]:!grid-cols-1 [html[data-handset='1']_&[id=collabWorkspace][data-dock-right=collapsed]:not([data-dock-left=collapsed])]:!grid-cols-1 [html[data-handset='1']_&[id=collabWorkspace][data-dock-left=collapsed][data-dock-right=collapsed]]:!grid-cols-1";
 
@@ -40,13 +46,13 @@ export const STUDIO_CLUSTER_SEP_CLASS =
 
 export const STUDIO_MORE_CLASS = "studio-more relative inline-flex";
 
-export const STUDIO_MORE_MENU_CLASS =
-  "studio-more-menu absolute right-0 top-[calc(100%_+_6px)] z-[2] flex min-w-[140px] flex-col gap-1 !origin-top-right rounded-[var(--ui-radius-card)] border border-[var(--ui-line)] bg-[var(--ui-panel)] p-2 shadow-[var(--ui-shadow-2)]";
+export const STUDIO_MORE_MENU_CLASS = `studio-more-menu absolute right-0 top-[calc(100%_+_8px)] z-[6] min-w-[172px] !origin-top-right ${BOARD_POPOVER_SURFACE_CLASS} ${BOARD_MENU_LIST_CLASS}`;
 
-export const STUDIO_MORE_ITEM_CLASS =
-  "w-full justify-start gap-2 !min-h-[32px] !px-2 !py-1";
+export const STUDIO_WRENCH_MENU_CLASS = `studio-wrench-menu absolute right-0 top-[calc(100%_+_8px)] z-[6] min-w-[164px] !origin-top-right ${BOARD_POPOVER_SURFACE_CLASS} ${BOARD_MENU_LIST_CLASS}`;
 
-export const STUDIO_PLUGIN_MENU_CLASS = "studio-plugin-menu flex flex-col gap-1 pl-3";
+export const STUDIO_MORE_ITEM_CLASS = BOARD_MENU_ITEM_CLASS;
+
+export const STUDIO_PLUGIN_MENU_CLASS = "studio-plugin-menu flex flex-col gap-0.5 pl-3";
 
 export const ENGINE_SWITCH_CLASS =
   "engine-switch gap-[6px] cursor-pointer !hidden [html[data-debug='1']_&]:!inline-flex";
