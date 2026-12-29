@@ -327,23 +327,23 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
           <li>可以使用自己的插件数据</li>
         </ul>
         <div class="plugin-actions flex items-center gap-2">
-          <button type="button" :class="[UI_BTN_CLASS, 'is-primary !rounded-lg']" @click="install(true)">{{ replacing ? "更新并启用" : "安装并启用" }}</button>
-          <button type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="install(false)">{{ replacing ? "更新" : "安装" }}</button>
-          <button type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="cancelConfirm">取消</button>
+          <button type="button" :class="[UI_BTN_CLASS, 'is-primary']" @click="install(true)">{{ replacing ? "更新并启用" : "安装并启用" }}</button>
+          <button type="button" :class="UI_BTN_CLASS" @click="install(false)">{{ replacing ? "更新" : "安装" }}</button>
+          <button type="button" :class="UI_BTN_CLASS" @click="cancelConfirm">取消</button>
         </div>
       </template>
-      <button v-else type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="cancelConfirm">取消</button>
+      <button v-else type="button" :class="UI_BTN_CLASS" @click="cancelConfirm">取消</button>
     </div>
     <template v-else>
       <div class="mb-3 flex items-center justify-between gap-2">
         <input
           v-model="query"
-          class="h-8 min-w-0 flex-1 rounded-[var(--ui-radius-card)] border border-[var(--ui-line)] bg-[var(--ui-panel)] px-2 text-inherit"
+          class="h-8 min-w-0 flex-1 rounded-[9px] border border-[var(--ui-line)] bg-[var(--ui-panel)] px-2.5 text-inherit"
           type="search"
           placeholder="搜索名称或作者"
           aria-label="搜索插件"
         />
-        <button type="button" :class="[UI_BTN_CLASS, 'is-primary !rounded-[var(--ui-radius-card)]']" @click="pickFile">安装插件</button>
+        <button type="button" :class="[UI_BTN_CLASS, 'is-primary']" @click="pickFile">安装插件</button>
       </div>
       <p v-if="plugins.length === 0" :class="SETTINGS_SECTION_TEXT_CLASS">还没有插件</p>
       <ul v-else class="m-0 list-none p-0">
@@ -361,7 +361,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
               :aria-label="`启用 ${plugin.name}`"
               @change="(value: string | number | boolean) => toggle(plugin, Boolean(value))"
             />
-            <button type="button" :class="UI_BTN_CLASS" @click="uninstall(plugin)">卸载</button>
+            <button type="button" :class="[UI_BTN_CLASS, 'is-danger-soft is-sm']" @click="uninstall(plugin)">卸载</button>
           </div>
         </li>
       </ul>

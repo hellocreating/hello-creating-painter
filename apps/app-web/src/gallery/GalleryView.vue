@@ -56,11 +56,15 @@ const GALLERY_THUMB_PAPER_CLASS =
 const GALLERY_FOLDER_CHIP_CLASS =
   "gallery-folder-chip inline-flex cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--ui-line)] bg-[color-mix(in_srgb,var(--ui-panel-2)_5%,transparent)] px-3 py-2 text-[length:var(--ui-font-sm)] text-inherit backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [-webkit-touch-callout:none] [-webkit-user-select:none]";
 const GALLERY_BAR_CLASS =
-  "gallery-bg-pick-bar fixed left-2 right-2 mx-auto w-fit bottom-[calc(16px+env(safe-area-inset-bottom))] z-[var(--ui-z-float)] flex max-w-[calc(100vw-16px)] flex-wrap items-center justify-center gap-2 border border-[var(--ui-line)] bg-[var(--ui-panel)] px-3 py-2 text-[length:var(--ui-font-sm)] [html[data-chrome=float]_&]:!bottom-[calc(80px+env(safe-area-inset-bottom))]";
+  "gallery-bg-pick-bar fixed left-2 right-2 mx-auto w-fit bottom-[calc(16px+env(safe-area-inset-bottom))] z-[var(--ui-z-float)] flex max-w-[calc(100vw-16px)] flex-wrap items-center justify-center gap-2 rounded-[14px] border border-[var(--ui-line)] bg-[color-mix(in_srgb,var(--ui-panel)_92%,transparent)] px-3 py-2 text-[length:var(--ui-font-sm)] shadow-[var(--ui-shadow-2)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] [html[data-chrome=float]_&]:!bottom-[calc(80px+env(safe-area-inset-bottom))]";
+const GALLERY_TOP_BTN_CLASS =
+  "ws-btn inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 !rounded-[10px] !border !border-transparent !bg-[color-mix(in_srgb,var(--ui-panel-3)_82%,transparent)] px-3 text-[13px] font-medium text-[var(--ui-text)] !shadow-none [transition:background_120ms_ease,color_120ms_ease] hover:!bg-[var(--ui-panel-3)] active:!shadow-none";
+const GALLERY_TOP_DANGER_BTN_CLASS =
+  "ws-btn ws-btn-danger inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 !rounded-[10px] !border !border-transparent !bg-[color-mix(in_srgb,var(--ui-danger)_14%,transparent)] px-3 text-[13px] font-medium !text-[var(--ui-danger)] !shadow-none [transition:background_120ms_ease,color_120ms_ease] hover:!bg-[color-mix(in_srgb,var(--ui-danger)_22%,transparent)] hover:!shadow-none focus-visible:!shadow-none active:!bg-[color-mix(in_srgb,var(--ui-danger)_28%,transparent)] active:!shadow-none";
 const GALLERY_TOP_ACTIVE_BTN_CLASS =
-  "!border-[var(--ui-accent)] !bg-[var(--ui-accent)] !text-[var(--ui-on-accent)] hover:!border-[var(--ui-accent)] hover:!bg-[var(--ui-accent)] hover:!text-[var(--ui-on-accent)] hover:!shadow-none focus-visible:!border-[var(--ui-accent)] focus-visible:!bg-[var(--ui-accent)] focus-visible:!text-[var(--ui-on-accent)] focus-visible:!shadow-none active:!border-[var(--ui-accent)] active:!bg-[var(--ui-accent)] active:!text-[var(--ui-on-accent)] active:!shadow-none";
+  "!border-transparent !bg-[color-mix(in_srgb,var(--ui-accent)_16%,transparent)] !font-semibold !text-[var(--ui-accent)] hover:!bg-[color-mix(in_srgb,var(--ui-accent)_22%,transparent)] hover:!shadow-none focus-visible:!shadow-none active:!shadow-none";
 const GALLERY_NEW_PRIMARY_CLASS =
-  "ws-btn gallery-new-primary !rounded-lg [html[data-chrome=dock]_&]:!border-[var(--ui-accent)] [html[data-chrome=dock]_&]:!bg-[var(--ui-accent)] [html[data-chrome=dock]_&]:!text-[var(--ui-on-accent)] [html[data-chrome=float]_&]:fixed [html[data-chrome=float]_&]:bottom-[calc(16px+env(safe-area-inset-bottom))] [html[data-chrome=float]_&]:right-[calc(16px+env(safe-area-inset-right))] [html[data-chrome=float]_&]:z-[var(--ui-z-float)] [html[data-chrome=float]_&]:h-[52px] [html[data-chrome=float]_&]:w-[52px] [html[data-chrome=float]_&]:justify-center [html[data-chrome=float]_&]:!rounded-full [html[data-chrome=float]_&]:border-none [html[data-chrome=float]_&]:p-0 [html[data-chrome=float]_&]:!bg-[var(--ui-accent)] [html[data-chrome=float]_&]:!text-[var(--ui-on-accent)]";
+  "ws-btn gallery-new-primary !rounded-[10px] !border-transparent !shadow-none [html[data-chrome=dock]_&]:!border-transparent [html[data-chrome=dock]_&]:!bg-[var(--ui-accent)] [html[data-chrome=dock]_&]:!font-semibold [html[data-chrome=dock]_&]:!text-[var(--ui-on-accent)] [html[data-chrome=dock]_&]:hover:!bg-[var(--ui-accent-strong)] [html[data-chrome=float]_&]:fixed [html[data-chrome=float]_&]:bottom-[calc(16px+env(safe-area-inset-bottom))] [html[data-chrome=float]_&]:right-[calc(16px+env(safe-area-inset-right))] [html[data-chrome=float]_&]:z-[var(--ui-z-float)] [html[data-chrome=float]_&]:h-[52px] [html[data-chrome=float]_&]:w-[52px] [html[data-chrome=float]_&]:justify-center [html[data-chrome=float]_&]:!rounded-full [html[data-chrome=float]_&]:border-none [html[data-chrome=float]_&]:p-0 [html[data-chrome=float]_&]:!bg-[var(--ui-accent)] [html[data-chrome=float]_&]:!text-[var(--ui-on-accent)] [html[data-chrome=float]_&]:!shadow-[var(--ui-shadow-2)]";
 
 function folderChipActive(active: boolean): Record<string, boolean> {
   return {
@@ -753,13 +757,13 @@ defineExpose({ refresh });
       </div>
       <div class="gallery-topbar-right flex min-w-0 flex-nowrap justify-end gap-1.5 overflow-x-auto [html[data-chrome=float]_&_.ws-btn>span:not(.ws-btn-icon)]:hidden [html[data-chrome=float]_&_.ws-btn]:!h-[44px] [html[data-chrome=float]_&_.ws-btn]:!w-[44px] [html[data-chrome=float]_&_.ws-btn]:!justify-center [html[data-chrome=float]_&_.ws-btn]:!p-0 [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!mr-0 [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!inline-flex [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!items-center [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!justify-center [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!text-[0px] [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!leading-[0] [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!align-middle [html[data-chrome=float]_&_.ws-btn-icon_svg]:!h-[22px] [html[data-chrome=float]_&_.ws-btn-icon_svg]:!w-[22px]">
         <SettingsDialog :library="library" rounded />
-        <button type="button" class="ws-btn !rounded-lg" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
+        <button type="button" :class="GALLERY_TOP_BTN_CLASS" data-tooltip="清除最近" aria-label="清除最近" @click="library.clearRecent().then(refresh)">
           <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('history')"></span><span>清除最近</span>
         </button>
         <button
           v-show="inTrash"
           type="button"
-          class="ws-btn ws-btn-danger !rounded-lg !border-[var(--ui-danger-strong)] !bg-transparent !text-[var(--ui-danger-strong)] hover:!border-[var(--ui-danger-strong)] hover:!bg-[var(--ui-danger-strong)] hover:!text-[var(--ui-on-accent)] hover:!shadow-none focus-visible:!border-[var(--ui-danger-strong)] focus-visible:!bg-[var(--ui-danger-strong)] focus-visible:!text-[var(--ui-on-accent)] focus-visible:!shadow-none active:!border-[var(--ui-danger-strong)] active:!bg-[var(--ui-danger-strong)] active:!text-[var(--ui-on-accent)] active:!shadow-none"
+          :class="GALLERY_TOP_DANGER_BTN_CLASS"
           data-tooltip="清空回收站"
           aria-label="清空回收站"
           @click="emptyTrashFlow"
@@ -768,8 +772,7 @@ defineExpose({ refresh });
         </button>
         <button
           type="button"
-          class="ws-btn !rounded-lg"
-          :class="selectMode ? GALLERY_TOP_ACTIVE_BTN_CLASS : ''"
+          :class="[GALLERY_TOP_BTN_CLASS, selectMode ? GALLERY_TOP_ACTIVE_BTN_CLASS : '']"
           data-tooltip="选择"
           aria-label="选择"
           @click="toggleSelectMode"
@@ -899,7 +902,7 @@ defineExpose({ refresh });
 
     <div v-if="backgroundPickActive" :class="GALLERY_BAR_CLASS">
       <span class="whitespace-nowrap">点一张作品作为图库背景</span>
-      <button type="button" class="ws-btn" @click="endBackgroundPick">取消</button>
+      <button type="button" :class="GALLERY_TOP_BTN_CLASS" @click="endBackgroundPick">取消</button>
     </div>
 
     <div
@@ -927,28 +930,28 @@ defineExpose({ refresh });
         />
         <span>{{ adjustScalePercent }}</span>
       </label>
-      <button type="button" class="ws-btn" @click="finishBackgroundAdjust">完成</button>
+      <button type="button" :class="[GALLERY_TOP_BTN_CLASS, '!bg-[var(--ui-accent)] !font-semibold !text-[var(--ui-on-accent)] hover:!bg-[var(--ui-accent-strong)]']" @click="finishBackgroundAdjust">完成</button>
     </div>
 
     <div :class="[GALLERY_BAR_CLASS, '[html[data-chrome=float]_&_.ws-btn]:!h-auto [html[data-chrome=float]_&_.ws-btn]:!flex-col [html[data-chrome=float]_&_.ws-btn]:!justify-center [html[data-chrome=float]_&_.ws-btn]:!gap-1 [html[data-chrome=float]_&_.ws-btn]:!px-2.5 [html[data-chrome=float]_&_.ws-btn]:!py-1.5 [html[data-chrome=float]_&_.ws-btn]:!text-[11px] [html[data-chrome=float]_&_.ws-btn_.ws-btn-icon]:!mr-0', { hidden: !selectionVisible }]">
       <span class="whitespace-nowrap">已选 <strong>{{ selectedIds.length }}</strong></span>
-      <button v-if="docs.length" type="button" class="ws-btn" @click="selectAllVisible">
+      <button v-if="docs.length" type="button" :class="GALLERY_TOP_BTN_CLASS" @click="selectAllVisible">
         <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml(allVisibleSelected ? 'deselect' : 'checklist')"></span><span>{{ allVisibleSelected ? "取消全选" : "全选" }}</span>
       </button>
-      <button v-if="!inTrash && selectedIds.length === 1" type="button" class="ws-btn" @click="renameSelectedFlow">
+      <button v-if="!inTrash && selectedIds.length === 1" type="button" :class="GALLERY_TOP_BTN_CLASS" @click="renameSelectedFlow">
         <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('edit')"></span><span>重命名</span>
       </button>
-      <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="moveSelectedFlow">
+      <button v-if="!inTrash && selectedIds.length" type="button" :class="GALLERY_TOP_BTN_CLASS" @click="moveSelectedFlow">
         <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('drive_file_move')"></span><span>移动到…</span>
       </button>
-      <button v-if="!inTrash && selectedIds.length" type="button" class="ws-btn" @click="trashSelected">
+      <button v-if="!inTrash && selectedIds.length" type="button" :class="GALLERY_TOP_DANGER_BTN_CLASS" @click="trashSelected">
         <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('delete')"></span><span>移入回收站</span>
       </button>
       <template v-else-if="selectedIds.length">
-        <button type="button" class="ws-btn" @click="restoreSelected">
+        <button type="button" :class="GALLERY_TOP_BTN_CLASS" @click="restoreSelected">
           <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('restore_from_trash')"></span><span>恢复</span>
         </button>
-        <button type="button" class="ws-btn" @click="deleteSelectedForever">
+        <button type="button" :class="GALLERY_TOP_DANGER_BTN_CLASS" @click="deleteSelectedForever">
           <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('delete_forever')"></span><span>永久删除</span>
         </button>
       </template>

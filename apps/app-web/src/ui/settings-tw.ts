@@ -16,7 +16,7 @@ export const SETTINGS_MAIN_CLASS =
 export const SETTINGS_NAV_CLASS =
   "settings-nav flex w-32 flex-col gap-0.5 overflow-auto border-r border-[var(--ui-line)] px-2 py-2.5";
 export const SETTINGS_NAV_ITEM_CLASS =
-  "settings-nav-item flex cursor-pointer items-center gap-2 rounded-[6px] border-0 bg-transparent px-2.5 py-[7px] text-left text-[13px] text-[var(--ui-text)] hover:bg-[var(--ui-bg)] [&.is-active]:!bg-[var(--ui-accent)] [&.is-active]:!text-[var(--ui-on-accent)]";
+  "settings-nav-item flex cursor-pointer items-center gap-2 rounded-[9px] border-0 bg-transparent px-2.5 py-[7px] text-left text-[13px] font-medium text-[var(--ui-text)] [transition:background_120ms_ease,color_120ms_ease] hover:bg-[var(--ui-hover)] [&.is-active]:!bg-[color-mix(in_srgb,var(--ui-accent)_16%,transparent)] [&.is-active]:!font-semibold [&.is-active]:!text-[var(--ui-accent)]";
 export const SETTINGS_BODY_CLASS = "settings-body flex-1 overflow-auto px-4 py-3.5";
 export const SETTINGS_SECTION_TITLE_CLASS =
   "settings-section-title m-0 mb-2 text-[length:var(--ui-font-md)] font-semibold [.settings-body_&:not(:first-child)]:mt-[18px] [.settings-body_&:not(:first-child)]:border-t [.settings-body_&:not(:first-child)]:border-[var(--ui-line)] [.settings-body_&:not(:first-child)]:pt-4";
@@ -45,8 +45,8 @@ export const SHORTCUT_ROW_CLASS =
   "shortcut-row !grid !grid-cols-[minmax(0,1fr)_108px_108px_auto] items-center !gap-2 border-b !border-[var(--ui-line)] !py-1.5";
 export const SHORTCUT_LABEL_CLASS = "shortcut-label text-[length:var(--ui-font-sm)]";
 export const SHORTCUT_BIND_CLASS =
-  "shortcut-bind h-7 min-w-0 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap rounded-[6px] border border-[var(--ui-line-strong)] bg-[var(--ui-bg)] px-1.5 py-0 text-[12px] tabular-nums text-[var(--ui-text)] [&.is-capturing]:border-[var(--ui-accent)] [&.is-capturing]:text-[var(--ui-accent)]";
+  "shortcut-bind h-7 min-w-0 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap rounded-[8px] border border-[var(--ui-line)] bg-[color-mix(in_srgb,var(--ui-panel-2)_90%,transparent)] px-2 py-0 text-[12px] tabular-nums text-[var(--ui-text)] [transition:background_120ms_ease,border-color_120ms_ease] hover:bg-[var(--ui-panel-3)] [&.is-capturing]:border-[var(--ui-accent)] [&.is-capturing]:bg-[color-mix(in_srgb,var(--ui-accent)_14%,transparent)] [&.is-capturing]:text-[var(--ui-accent)]";
 export const SHORTCUT_RESET_CLASS =
-  "shortcut-reset !px-2 !py-1 !text-[length:12px]";
+  "shortcut-reset !px-2.5 !py-1 !text-[length:12px]";
 export const THEME_MODE_SELECT_CLASS =
-  "theme-mode-select min-w-[8em] !rounded-[8px]";
+  "theme-mode-select min-w-[8em] !rounded-[9px]";

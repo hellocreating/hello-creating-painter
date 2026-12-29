@@ -13,6 +13,13 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, reactive, watch } from "vue";
 import { iconHtml } from "../icons";
 import { LAYER_DETAIL_SLIDER_CLASS } from "./layer-detail-tw";
+import { BOARD_POPOVER_ICON_BTN_CLASS } from "../ui/popover-surface-tw";
+import {
+  BTN_PRIMARY_CLASS,
+  BTN_SEGMENT_ACTIVE_CLASS,
+  BTN_SEGMENT_GROUP_CLASS,
+  BTN_SEGMENT_ITEM_CLASS,
+} from "../ui/button-tw";
 import {
   defaultParamState,
   filterEntry,
@@ -218,11 +225,11 @@ const filterHasCenterHint = computed(() => filterHasCenter(props.filterId));
     <div class="filter-param-bar" role="dialog" :aria-label="entry.label" data-filter-param-bar @pointerdown.stop>
       <div class="filter-param-head">
         <span class="filter-param-title">{{ entry.label }}</span>
-        <div class="filter-param-actions">
+        <div class="filter-param-actions flex items-center gap-1">
           <button
             type="button"
             class="filter-param-icon-btn"
-            :class="{ 'is-active': previewOn }"
+            :class="[BOARD_POPOVER_ICON_BTN_CLASS, { 'is-active': previewOn }]"
             data-filter-preview
             :aria-pressed="previewOn"
             :disabled="!sessionOpen"
@@ -235,6 +242,7 @@ const filterHasCenterHint = computed(() => filterHasCenter(props.filterId));
           <button
             type="button"
             class="filter-param-icon-btn"
+            :class="BOARD_POPOVER_ICON_BTN_CLASS"
             data-filter-layers
             aria-label="图层"
             title="图层"
@@ -245,6 +253,7 @@ const filterHasCenterHint = computed(() => filterHasCenter(props.filterId));
           <button
             type="button"
             class="filter-param-icon-btn"
+            :class="BOARD_POPOVER_ICON_BTN_CLASS"
             data-filter-close
             aria-label="取消"
             title="取消"
@@ -255,6 +264,7 @@ const filterHasCenterHint = computed(() => filterHasCenter(props.filterId));
           <button
             type="button"
             class="filter-param-icon-btn is-primary"
+            :class="[BTN_PRIMARY_CLASS, 'h-7 w-7 !rounded-[8px] p-0']"
             data-filter-confirm
             aria-label="确认"
             title="确认"
@@ -276,13 +286,13 @@ const filterHasCenterHint = computed(() => filterHasCenter(props.filterId));
         <template v-for="(control, index) in entry.controls" :key="index">
           <div v-if="control.kind === 'choice'" class="filter-param-control">
             <span class="filter-param-label-row">{{ control.label }}</span>
-            <div class="filter-param-choices">
+            <div class="filter-param-choices" :class="BTN_SEGMENT_GROUP_CLASS">
               <button
                 v-for="option in control.options"
                 :key="option.value"
                 type="button"
                 class="filter-param-choice"
-                :class="{ 'is-active': state.choices[control.key] === option.value }"
+                :class="[BTN_SEGMENT_ITEM_CLASS, state.choices[control.key] === option.value ? ['is-active', BTN_SEGMENT_ACTIVE_CLASS] : '']"
                 @click="onChoice(control.key, option.value)"
               >
                 {{ option.label }}
@@ -328,13 +338,13 @@ const filterHasCenterHint = computed(() => filterHasCenter(props.filterId));
           </label>
 
           <div v-else-if="control.kind === 'curves'" class="filter-param-control filter-param-curves">
-            <div class="filter-param-choices">
+            <div class="filter-param-choices" :class="BTN_SEGMENT_GROUP_CLASS">
               <button
                 v-for="channel in curveChannels"
                 :key="channel.id"
                 type="button"
                 class="filter-param-choice"
-                :class="{ 'is-active': state.curveChannel === channel.id }"
+                :class="[BTN_SEGMENT_ITEM_CLASS, state.curveChannel === channel.id ? ['is-active', BTN_SEGMENT_ACTIVE_CLASS] : '']"
                 @click="onCurveChannel(channel.id)"
               >
                 {{ channel.label }}

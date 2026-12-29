@@ -10,6 +10,7 @@ import {
   listStoredFonts,
   type StoredFontMeta,
 } from "../fonts/font-store";
+import { BTN_DANGER_GHOST_CLASS, BTN_DANGER_SOFT_CLASS, BTN_SM_CLASS } from "./button-tw";
 
 const fonts = ref<StoredFontMeta[]>([]);
 const loading = ref(false);
@@ -65,7 +66,7 @@ onMounted(() => {
       </div>
       <button
         type="button"
-        class="cursor-pointer rounded-md border border-[rgba(255,90,90,0.45)] bg-[rgba(255,70,70,0.14)] px-2.5 py-1.5 text-xs text-[#ff8a8a] disabled:cursor-not-allowed disabled:opacity-40"
+        :class="[BTN_DANGER_SOFT_CLASS, BTN_SM_CLASS]"
         :disabled="loading || downloadedFonts.length === 0"
         @click="clearAllDownloaded"
       >
@@ -79,13 +80,13 @@ onMounted(() => {
       <div
         v-for="font in downloadedFonts"
         :key="font.id"
-        class="flex items-center justify-between rounded-md bg-[var(--ui-surface-2,rgba(255,255,255,0.04))] px-2.5 py-1.5 text-xs"
+        class="flex items-center justify-between rounded-[9px] bg-[var(--ui-surface-2,rgba(255,255,255,0.04))] px-2.5 py-1.5 text-xs"
       >
         <div>
           <span class="mr-2">{{ font.label }}</span>
           <span class="opacity-65">{{ formatFontBytes(font.sizeBytes) }}</span>
         </div>
-        <button type="button" class="cursor-pointer border-0 bg-transparent text-xs text-[#ff8a8a]" @click="removeOne(font)">
+        <button type="button" :class="[BTN_DANGER_GHOST_CLASS, BTN_SM_CLASS]" @click="removeOne(font)">
           删除
         </button>
       </div>
@@ -96,13 +97,13 @@ onMounted(() => {
       <div
         v-for="font in importedFonts"
         :key="font.id"
-        class="flex items-center justify-between rounded-md bg-[var(--ui-surface-2,rgba(255,255,255,0.04))] px-2.5 py-1.5 text-xs"
+        class="flex items-center justify-between rounded-[9px] bg-[var(--ui-surface-2,rgba(255,255,255,0.04))] px-2.5 py-1.5 text-xs"
       >
         <div>
           <span class="mr-2">{{ font.label }}</span>
           <span class="opacity-65">{{ formatFontBytes(font.sizeBytes) }}</span>
         </div>
-        <button type="button" class="cursor-pointer border-0 bg-transparent text-xs text-[#ff8a8a]" @click="removeOne(font)">
+        <button type="button" :class="[BTN_DANGER_GHOST_CLASS, BTN_SM_CLASS]" @click="removeOne(font)">
           删除
         </button>
       </div>
