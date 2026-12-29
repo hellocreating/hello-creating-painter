@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -42,6 +43,12 @@ export {
   type HcpcanHistoryLine,
   type UndoChunkMeta,
 } from "./library";
+export {
+  deletePlugin,
+  listPlugins,
+  savePlugin,
+  type StoredPlugin,
+} from "./plugin-store";
 export {
   DEFAULT_FOLDER_ID,
   LIBRARY_INDEX_VERSION,

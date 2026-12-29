@@ -1,0 +1,566 @@
+# SPDX-FileCopyrightText: 2026 baitang_bt
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name: Build Native Apps
+
+# Automatically build runnable binaries for iOS, Android, Windows, macOS, and Linux
+# on every update to `main` (and via manual `workflow_dispatch`), publishing them
+# to the independent rolling Pre-release `hcp-nightly` without touching the `hcp`
+# static-site release used by `deploy.yml`.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "deploy/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-native-apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-web:
+    name: Web + WASM Frontend Dist
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust WASM build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "wasm-web"
+
+      - name: Install wasm-bindgen
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q "0.2.130"; then
+            cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          fi
+
+      - name: Install WASI libc for Lua WASM build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm wasi-libc
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install npm dependencies
+        run: |
+          npm ci
+          npm install --no-save --no-package-lock @rollup/rollup-linux-x64-gnu@4.70.0
+
+      - name: Build WASM and frontend dist
+        run: |
+          npm run build
+          test -f apps/app-web/dist/index.html
+
+      - name: Upload web-dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: apps/app-web/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  build-desktop:
+    name: Desktop (${{ matrix.label }})
+    needs: build-web
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - label: macos-arm64
+            os: macos-14
+            target: aarch64-apple-darwin
+            bundles: app
+          - label: macos-x64
+            os: macos-14
+            target: x86_64-apple-darwin
+            bundles: app
+          - label: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux desktop system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libfuse2 \
+            file \
+            xdg-utils
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust desktop target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/app-mobile/src-tauri -> target"
+          key: ${{ matrix.label }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install npm workspace CLI dependencies
+        run: npm ci
+
+      - name: Download prebuilt web-dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: apps/app-web/dist
+
+      - name: Build Tauri desktop bundles (${{ matrix.label }})
+        working-directory: apps/app-mobile
+        env:
+          # Prevent linuxdeploy strip crashes on modern ELF .relr.dyn sections.
+          NO_STRIP: "true"
+        run: |
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config '{"build":{"beforeBuildCommand":""}}'
+
+      - name: Stage Windows x64 deliverables
+        if: matrix.label == 'windows-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-out
+          SETUP_EXE="$(find apps/app-mobile/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -maxdepth 1 -name '*.exe' | head -n 1)"
+          test -n "${SETUP_EXE}"
+          cp "${SETUP_EXE}" dist-out/HCP-windows-x64-setup.exe
+
+          mkdir -p portable-stage
+          cp apps/app-mobile/src-tauri/target/x86_64-pc-windows-msvc/release/hcp-mobile.exe portable-stage/HCP.exe
+          (cd portable-stage && 7z a -tzip ../dist-out/HCP-windows-x64-portable.zip HCP.exe)
+
+      - name: Ad-hoc sign and package macOS DMG (${{ matrix.label }})
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-out dmg-stage
+          APP_BUNDLE="$(find "apps/app-mobile/src-tauri/target/${{ matrix.target }}/release/bundle/macos" -maxdepth 1 -name '*.app' | head -n 1)"
+          test -n "${APP_BUNDLE}"
+          codesign --force --deep --sign - "${APP_BUNDLE}"
+          cp -R "${APP_BUNDLE}" dmg-stage/HCP.app
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create \
+            -volname "HCP" \
+            -srcfolder dmg-stage \
+            -ov \
+            -format UDZO \
+            "dist-out/HCP-${{ matrix.label }}.dmg"
+
+      - name: Stage Linux x64 deliverables
+        if: matrix.label == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-out
+          APPIMAGE_FILE="$(find apps/app-mobile/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -n 1)"
+          DEB_FILE="$(find apps/app-mobile/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb -maxdepth 1 -name '*.deb' | head -n 1)"
+          test -n "${APPIMAGE_FILE}"
+          test -n "${DEB_FILE}"
+          chmod +x "${APPIMAGE_FILE}"
+          cp "${APPIMAGE_FILE}" dist-out/HCP-linux-x64.AppImage
+          cp "${DEB_FILE}" dist-out/HCP-linux-x64.deb
+
+      - name: Upload ${{ matrix.label }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.label }}
+          path: dist-out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-android:
+    name: Android (arm64-v8a APK)
+    needs: build-web
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Install Android SDK Platform 36 & NDK 28.2.13676358
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          test -n "${SDKMANAGER}"
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - name: Install Rust for Android arm64
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust Android target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/app-mobile/src-tauri -> target"
+          key: android-arm64
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install npm workspace CLI dependencies
+        run: npm ci
+
+      - name: Download prebuilt web-dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: apps/app-web/dist
+
+      - name: Prepare Android signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/hcp-signing.jks"
+          if [ -n "${KEYSTORE_B64}" ]; then
+            printf '%s' "${KEYSTORE_B64}" | base64 --decode > "${KEYSTORE_FILE}"
+            echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+            echo "ANDROID_KEYSTORE_PASSWORD=${KEYSTORE_PASS}" >> "${GITHUB_ENV}"
+            echo "ANDROID_KEY_ALIAS=${KEY_ALIAS}" >> "${GITHUB_ENV}"
+            echo "ANDROID_KEY_PASSWORD=${KEY_PASS:-${KEYSTORE_PASS}}" >> "${GITHUB_ENV}"
+          else
+            # Deterministic fallback signing key derived from repository name when custom secrets are absent
+            # so every Android device can install the Release APK out-of-the-box.
+            mkdir -p "${HOME}/.android"
+            if [ ! -f "${HOME}/.android/debug.keystore" ]; then
+              keytool -genkeypair -v \
+                -keystore "${HOME}/.android/debug.keystore" \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Build signed Android arm64 Release APK via Tauri CLI
+        working-directory: apps/app-mobile
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: |
+          set -euo pipefail
+          # `tauri android build` regenerates gitignored bridges (`tauri.settings.gradle`,
+          # `tauri.build.gradle.kts`, `generated/*.kt`, `tauri.properties`) for the runner's
+          # cargo registry path, builds the Rust cdylib, and assembles the arm64 Release APK.
+          npx tauri android build \
+            --ci \
+            --apk \
+            --target aarch64 \
+            --split-per-abi \
+            --config '{"build":{"beforeBuildCommand":""}}'
+
+      - name: Stage Android APK deliverable
+        run: |
+          set -euo pipefail
+          mkdir -p dist-out
+          APK_FILE="$(find apps/app-mobile/src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk' | head -n 1)"
+          test -n "${APK_FILE}"
+          cp "${APK_FILE}" dist-out/HCP-android-arm64.apk
+
+      - name: Upload android-arm64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-android-arm64
+          path: dist-out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-ios:
+    name: iOS (arm64 IPA + Simulator App)
+    needs: build-web
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust for iOS device & simulator
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Cache Rust iOS targets
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/app-mobile/src-tauri -> target"
+          key: ios-arm64
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install npm workspace CLI dependencies
+        run: npm ci
+
+      - name: Download prebuilt web-dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: apps/app-web/dist
+
+      - name: Sync embedded web-dist into iOS bundle assets
+        run: |
+          rm -rf apps/app-mobile/src-tauri/gen/apple/assets
+          mkdir -p apps/app-mobile/src-tauri/gen/apple/assets
+          cp -R apps/app-web/dist/. apps/app-mobile/src-tauri/gen/apple/assets/
+
+      - name: Build iOS arm64 device IPA (unsigned / sideload-ready)
+        working-directory: apps/app-mobile
+        env:
+          APPLE_CERT_B64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERT_PASS: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_PROFILE_B64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+        run: |
+          set -euo pipefail
+          mkdir -p ../../dist-out
+
+          if [ -n "${APPLE_CERT_B64}" ] && [ -n "${APPLE_PROFILE_B64}" ] && [ -n "${APPLE_TEAM_ID}" ]; then
+            KEYCHAIN_PATH="${RUNNER_TEMP}/hcp-ios-signing.keychain-db"
+            KEYCHAIN_PASS="hcp-temp-keychain-pass"
+            CERT_PATH="${RUNNER_TEMP}/cert.p12"
+            PROFILE_PATH="${RUNNER_TEMP}/profile.mobileprovision"
+
+            printf '%s' "${APPLE_CERT_B64}" | base64 --decode > "${CERT_PATH}"
+            printf '%s' "${APPLE_PROFILE_B64}" | base64 --decode > "${PROFILE_PATH}"
+
+            security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security import "${CERT_PATH}" -P "${APPLE_CERT_PASS}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            security list-keychain -d user -s "${KEYCHAIN_PATH}"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+
+            mkdir -p "${HOME}/Library/MobileDevice/Provisioning Profiles"
+            UUID="$(/usr/libexec/PlistBuddy -c "Print UUID" /dev/stdin <<< "$(security cms -D -i "${PROFILE_PATH}")")"
+            cp "${PROFILE_PATH}" "${HOME}/Library/MobileDevice/Provisioning Profiles/${UUID}.mobileprovision"
+
+            npx tauri ios build --export-method ad-hoc --config '{"build":{"beforeBuildCommand":""}}'
+            SIGNED_IPA="$(find src-tauri/gen/apple/build -name '*.ipa' | head -n 1)"
+            cp "${SIGNED_IPA}" ../../dist-out/HCP-ios-arm64.ipa
+          else
+            cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --lib
+            mkdir -p src-tauri/gen/apple/Externals/arm64/release
+            cp src-tauri/target/aarch64-apple-ios/release/libhcp_mobile_lib.a src-tauri/gen/apple/Externals/arm64/release/libapp.a
+
+            HCP_SKIP_TAURI_XCODE_SCRIPT=1 xcodebuild \
+              -project src-tauri/gen/apple/hcp-mobile.xcodeproj \
+              -scheme hcp-mobile_iOS \
+              -sdk iphoneos \
+              -configuration release \
+              -arch arm64 \
+              -derivedDataPath "${RUNNER_TEMP}/ios-device-build" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              AD_HOC_CODE_SIGNING_ALLOWED=YES \
+              build
+
+            DEVICE_APP="$(find "${RUNNER_TEMP}/ios-device-build/Build/Products/release-iphoneos" -maxdepth 1 -name '*.app' | head -n 1)"
+            test -n "${DEVICE_APP}"
+            codesign --force --deep --sign - "${DEVICE_APP}"
+
+            IPA_STAGE="${RUNNER_TEMP}/ipa-stage"
+            rm -rf "${IPA_STAGE}"
+            mkdir -p "${IPA_STAGE}/Payload"
+            cp -R "${DEVICE_APP}" "${IPA_STAGE}/Payload/HCP.app"
+            (cd "${IPA_STAGE}" && ditto -c -k --sequesterRsrc --keepParent Payload "${GITHUB_WORKSPACE}/dist-out/HCP-ios-arm64-unsigned.ipa")
+          fi
+
+      - name: Build iOS Simulator (arm64) runnable .app bundle
+        working-directory: apps/app-mobile
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios-sim --release --lib
+          mkdir -p src-tauri/gen/apple/Externals/arm64/release
+          cp src-tauri/target/aarch64-apple-ios-sim/release/libhcp_mobile_lib.a src-tauri/gen/apple/Externals/arm64/release/libapp.a
+
+          HCP_SKIP_TAURI_XCODE_SCRIPT=1 xcodebuild \
+            -project src-tauri/gen/apple/hcp-mobile.xcodeproj \
+            -scheme hcp-mobile_iOS \
+            -sdk iphonesimulator \
+            -configuration release \
+            -arch arm64 \
+            -derivedDataPath "${RUNNER_TEMP}/ios-sim-build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+          SIM_APP="$(find "${RUNNER_TEMP}/ios-sim-build/Build/Products/release-iphonesimulator" -maxdepth 1 -name '*.app' | head -n 1)"
+          test -n "${SIM_APP}"
+          SIM_STAGE="${RUNNER_TEMP}/sim-stage"
+          rm -rf "${SIM_STAGE}"
+          mkdir -p "${SIM_STAGE}"
+          cp -R "${SIM_APP}" "${SIM_STAGE}/HCP.app"
+          (cd "${SIM_STAGE}" && ditto -c -k --sequesterRsrc --keepParent HCP.app "${GITHUB_WORKSPACE}/dist-out/HCP-ios-sim-arm64.app.zip")
+
+      - name: Upload ios-arm64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-ios-arm64
+          path: dist-out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-nightly:
+    name: Publish Rolling hcp-nightly Release
+    needs: [build-desktop, build-android, build-ios]
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository (shallow metadata)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download all 5-platform build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: app-*
+          path: release-raw
+          merge-multiple: true
+
+      - name: Verify deliverables and generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          ls -lh release-raw
+          for required in \
+            HCP-windows-x64-setup.exe \
+            HCP-windows-x64-portable.zip \
+            HCP-macos-arm64.dmg \
+            HCP-macos-x64.dmg \
+            HCP-linux-x64.AppImage \
+            HCP-linux-x64.deb \
+            HCP-android-arm64.apk \
+            HCP-ios-sim-arm64.app.zip; do
+            test -s "release-raw/${required}" || { echo "Missing required deliverable: ${required}"; exit 1; }
+          done
+
+          if [ ! -s "release-raw/HCP-ios-arm64-unsigned.ipa" ] && [ ! -s "release-raw/HCP-ios-arm64.ipa" ]; then
+            echo "Missing iOS IPA deliverable"
+            exit 1
+          fi
+
+          (cd release-raw && sha256sum HCP-* > SHA256SUMS.txt)
+          cat release-raw/SHA256SUMS.txt
+
+      - name: Publish or update rolling hcp-nightly GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          BUILD_TIME_UTC="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+
+          cat <<EOF > "${RUNNER_TEMP}/release-notes.md"
+          Automated 5-platform native builds compiled from \`${GITHUB_REF_NAME}\` at commit \`${SHORT_SHA}\` (${COMMIT_MSG}) on ${BUILD_TIME_UTC}.
+
+          ### Deliverables
+          | Platform | Architecture | Package | Notes |
+          |----------|-------------|---------|-------|
+          | **Windows** | x64 | \`HCP-windows-x64-setup.exe\` / \`HCP-windows-x64-portable.zip\` | NSIS installer or standalone portable executable |
+          | **macOS (Apple Silicon)** | arm64 | \`HCP-macos-arm64.dmg\` | Ad-hoc signed; if Gatekeeper blocks first launch, run: \`sudo xattr -rd com.apple.quarantine /Applications/HCP.app\` |
+          | **macOS (Intel)** | x64 | \`HCP-macos-x64.dmg\` | Ad-hoc signed; same Gatekeeper note as above |
+          | **Linux** | x64 | \`HCP-linux-x64.AppImage\` / \`HCP-linux-x64.deb\` | Ubuntu 22.04+ / glibc >= 2.35 |
+          | **Android** | arm64-v8a | \`HCP-android-arm64.apk\` | Signed Release APK (Android 7.0+) |
+          | **iOS / iPadOS (Device)** | arm64 | \`HCP-ios-arm64-unsigned.ipa\` | Install via AltStore / SideStore / Sideloadly |
+          | **iOS / iPadOS (Simulator)** | arm64 | \`HCP-ios-sim-arm64.app.zip\` | Unzip \`HCP.app\` and drag onto Xcode iOS/iPadOS Simulator |
+
+          See \`SHA256SUMS.txt\` for SHA-256 checksums.
+          EOF
+
+          # Remove leading indentation from heredoc
+          sed -i 's/^          //' "${RUNNER_TEMP}/release-notes.md"
+
+          if gh release view hcp-nightly --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            git tag -f hcp-nightly HEAD
+            git push origin refs/tags/hcp-nightly --force
+            # Remove stale assets from previous runs so renamed/superseded files do not linger.
+            EXISTING_ASSETS="$(gh release view hcp-nightly --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+            while IFS= read -r asset_name; do
+              [ -n "${asset_name}" ] || continue
+              if [ ! -f "release-raw/${asset_name}" ]; then
+                gh release delete-asset hcp-nightly "${asset_name}" --yes --repo "${GITHUB_REPOSITORY}" || true
+              fi
+            done <<< "${EXISTING_ASSETS}"
+            gh release edit hcp-nightly \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "HCP Nightly Builds (${SHORT_SHA})" \
+              --notes-file "${RUNNER_TEMP}/release-notes.md" \
+              --prerelease
+            gh release upload hcp-nightly release-raw/* --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            git tag -f hcp-nightly HEAD
+            git push origin refs/tags/hcp-nightly --force
+            gh release create hcp-nightly release-raw/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "HCP Nightly Builds (${SHORT_SHA})" \
+              --notes-file "${RUNNER_TEMP}/release-notes.md" \
+              --prerelease
+          fi

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -108,11 +109,8 @@ pub unsafe extern "C" fn hcp_core_set_symmetry(ptr: *const u8, len: usize) -> i3
     let Some(json) = (unsafe { read_text(ptr, len) }) else {
         return HCP_BAD_INPUT;
     };
-    match with_session(|session| session.set_symmetry_json(&json)) {
-        Some(true) => HCP_OK,
-        Some(false) => HCP_REJECTED,
-        None => HCP_BAD_INPUT,
-    }
+    let _ = json;
+    HCP_REJECTED
 }
 
 /// Updates stroke feel settings (position smoothing, pressure smoothing, taper),
@@ -617,7 +615,7 @@ pub unsafe extern "C" fn hcp_core_export_composite(
     out_len: usize,
     needed: *mut usize,
 ) -> i32 {
-    let Some(bytes) = with_session(|session| session.export_composite()) else {
+    let Some(bytes) = with_session(|session| session.frame()) else {
         return HCP_BAD_INPUT;
     };
     unsafe { write_out(&bytes, out_ptr, out_len, needed) }
@@ -634,10 +632,8 @@ pub unsafe extern "C" fn hcp_core_export_frame_at(
     out_len: usize,
     needed: *mut usize,
 ) -> i32 {
-    let Some(bytes) = with_session(|session| session.export_frame_at(frame)) else {
-        return HCP_BAD_INPUT;
-    };
-    unsafe { write_out(&bytes, out_ptr, out_len, needed) }
+    let _ = (frame, out_ptr, out_len, needed);
+    HCP_BAD_INPUT
 }
 
 /// One animation frame composited onto a transparent canvas. Matches wasm `core_export_frame_at_transparent`.

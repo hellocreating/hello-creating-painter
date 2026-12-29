@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -25,11 +26,12 @@ import init, {
   core_selection_outline,
   core_set_brush,
   core_set_feel,
-  core_set_symmetry,
+  core_set_ink_wetness,
   core_set_tolerance,
   core_set_sample_all_layers,
   core_set_selection_mode,
   core_layer,
+  core_plugin_doc,
   core_layer_rgba,
   core_layer_thumb,
   core_load_rgba,
@@ -44,8 +46,12 @@ import init, {
   core_picked,
   core_redo,
   core_selection_clear,
+  core_selection_clipboard,
+  core_selection_copy,
+  core_selection_cut,
   core_selection_invert,
   core_selection_mask,
+  core_selection_paste,
   core_selection_polygon,
   core_stroke,
   core_stroke_batch,
@@ -108,6 +114,7 @@ export type WorkerRequest =
   | { id: number; op: "frameThumb"; maxSize: number }
   | { id: number; op: "frameTiles"; rects: number[] }
   | { id: number; op: "layer"; command: string }
+  | { id: number; op: "pluginDoc"; command: string }
   | { id: number; op: "animation"; command: string }
   | { id: number; op: "frameThumbAt"; frame: number; maxSize: number }
   | { id: number; op: "celThumbAt"; idKey: string; frame: number; maxSize: number }
@@ -129,6 +136,10 @@ export type WorkerRequest =
   | { id: number; op: "selectionAll" }
   | { id: number; op: "selectionInvert" }
   | { id: number; op: "selectionClear" }
+  | { id: number; op: "selectionCopy" }
+  | { id: number; op: "selectionCut" }
+  | { id: number; op: "selectionPaste" }
+  | { id: number; op: "selectionClipboard" }
   | { id: number; op: "selectionPolygon"; points: string }
   | { id: number; op: "view"; state: string; command: string }
   | { id: number; op: "setBrush"; presetId: string }
@@ -140,8 +151,8 @@ export type WorkerRequest =
       startTaper: number;
       endTaper: number;
     }
+  | { id: number; op: "setInkWetness"; wetness: number }
   | { id: number; op: "setTolerance"; value: number }
-  | { id: number; op: "setSymmetry"; json: string }
   | { id: number; op: "setSampleAllLayers"; allLayers: boolean }
   | { id: number; op: "setSelectionMode"; mode: number }
   | { id: number; op: "history"; delta: number }
@@ -167,6 +178,13 @@ export type WorkerResponse =
  */
 function presentDirty(includeSelection = false): { rects: number[]; pixels: Uint8Array; selection?: string } {
   const rects = Array.from(core_dirty_rects());
+  if (rects.length === 4) {
+    // Fast path for the common single dirty band: transfer directly without a second copy.
+    const pixels = new Uint8Array(core_frame_rect(rects[0]!, rects[1]!, rects[2]!, rects[3]!));
+    return includeSelection
+      ? { rects, pixels, selection: core_selection_info() }
+      : { rects, pixels };
+  }
   const parts: Uint8Array[] = [];
   let total = 0;
   for (let i = 0; i + 3 < rects.length; i += 4) {
@@ -320,10 +338,25 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       case "strokeBatch": {
         const painted = core_stroke_batch(msg.phases, msg.coords, msg.colors, msg.tools, msg.flags);
         const presented = presentDirty(false);
+        let ended = false;
+        for (let i = 0; i < msg.phases.length; i += 1) {
+          if (msg.phases[i] === 2) {
+            ended = true;
+            break;
+          }
+        }
+        const result = ended
+          ? {
+              painted,
+              ...presented,
+              undoLabel: core_undo_label(),
+              historyState: core_history_state(),
+            }
+          : { painted, ...presented };
         return {
           id: msg.id,
           ok: true,
-          result: { painted, ...presented },
+          result,
           transfer: [ownedBuffer(presented.pixels)],
         };
       }
@@ -340,10 +373,14 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
             msg.endTaper,
           ),
         };
+      case "setInkWetness":
+        return {
+          id: msg.id,
+          ok: true,
+          result: core_set_ink_wetness(msg.wetness),
+        };
       case "setTolerance":
         return { id: msg.id, ok: true, result: core_set_tolerance(msg.value) };
-      case "setSymmetry":
-        return { id: msg.id, ok: true, result: core_set_symmetry(msg.json) };
       case "setSampleAllLayers":
         return { id: msg.id, ok: true, result: core_set_sample_all_layers(msg.allLayers) };
       case "historyState":
@@ -420,6 +457,9 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "layer":
         return { id: msg.id, ok: true, result: core_layer(msg.command) };
+      case "pluginDoc":
+        // Plugin transactions, plugin data, and plugin stroke begin/add/end/cancel.
+        return { id: msg.id, ok: true, result: core_plugin_doc(msg.command) };
       case "animation":
         return { id: msg.id, ok: true, result: core_animation(msg.command) };
       case "frameThumbAt": {
@@ -487,6 +527,14 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_selection_invert() };
       case "selectionClear":
         return { id: msg.id, ok: true, result: core_selection_clear() };
+      case "selectionCopy":
+        return { id: msg.id, ok: true, result: core_selection_copy() };
+      case "selectionCut":
+        return { id: msg.id, ok: true, result: core_selection_cut() };
+      case "selectionPaste":
+        return { id: msg.id, ok: true, result: core_selection_paste() };
+      case "selectionClipboard":
+        return { id: msg.id, ok: true, result: core_selection_clipboard() };
       case "selectionPolygon":
         return { id: msg.id, ok: true, result: core_selection_polygon(msg.points) };
       case "setSelectionMode":

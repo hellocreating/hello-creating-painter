@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -8,11 +9,13 @@
  */
 
 import type { BatchBlobOp, GalleryByteStore, StoredBytes } from "./store";
+import { hasTauriStore, openTauriStore } from "./tauri-store";
 
 const DB_NAME = "hcp";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const INDEX_STORE = "index";
 const BLOB_STORE = "blobs";
+export const PLUGIN_STORE = "plugins";
 const INDEX_KEY = "library";
 
 type IndexRow = { json: string; rev: number };
@@ -33,22 +36,43 @@ function storageError(error: unknown): Error {
 
 let cachedDb: Promise<IDBDatabase> | null = null;
 
-/** Opens the `hcp` database once and reuses the live handle across transactions. */
-function openDb(): Promise<IDBDatabase> {
+/**
+ * Opens the `hcp` database once and reuses the live handle across transactions.
+ * If another branch already upgraded the shared browser DB past `DB_VERSION`,
+ * reopen without a version so the existing stores stay readable instead of
+ * failing boot with `VersionError`.
+ */
+export function openHcpDatabase(): Promise<IDBDatabase> {
   if (cachedDb) return cachedDb;
-  cachedDb = new Promise<IDBDatabase>((resolve, reject) => {
+  cachedDb = openDbAt(DB_VERSION)
+    .catch((error) => {
+      if (error instanceof DOMException && error.name === "VersionError") {
+        return openDbAt(undefined);
+      }
+      throw error;
+    })
+    .catch((error) => {
+      cachedDb = null;
+      throw storageError(error);
+    });
+  return cachedDb;
+}
+
+/** One `indexedDB.open` attempt; omitted `version` adopts the browser's current DB version. */
+function openDbAt(version: number | undefined): Promise<IDBDatabase> {
+  return new Promise<IDBDatabase>((resolve, reject) => {
     let request: IDBOpenDBRequest;
     try {
-      request = indexedDB.open(DB_NAME, DB_VERSION);
+      request = version === undefined ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
     } catch (error) {
-      cachedDb = null;
-      reject(storageError(error));
+      reject(error);
       return;
     }
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(INDEX_STORE)) db.createObjectStore(INDEX_STORE);
       if (!db.objectStoreNames.contains(BLOB_STORE)) db.createObjectStore(BLOB_STORE);
+      if (!db.objectStoreNames.contains(PLUGIN_STORE)) db.createObjectStore(PLUGIN_STORE);
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -62,17 +86,13 @@ function openDb(): Promise<IDBDatabase> {
       };
       resolve(db);
     };
-    request.onerror = () => {
-      cachedDb = null;
-      reject(storageError(request.error));
-    };
+    request.onerror = () => reject(request.error);
   });
-  return cachedDb;
 }
 
 /** Runs one read-write or readonly transaction and surfaces quota errors. */
 function transaction<T>(store: string, mode: IDBTransactionMode, run: (objectStore: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return openDb().then(
+  return openHcpDatabase().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
         const tx = db.transaction(store, mode);
@@ -85,9 +105,15 @@ function transaction<T>(store: string, mode: IDBTransactionMode, run: (objectSto
   );
 }
 
-/** Web library store. Callers keep the revision they last read. */
+/**
+ * Library byte store. Inside Tauri Mobile it uses native device-filesystem
+ * storage (`app_data_dir/hcp`); ordinary web browsers keep IndexedDB.
+ */
 export function openHcpStore(): Promise<GalleryByteStore> {
-  return openDb().then(
+  if (hasTauriStore()) {
+    return openTauriStore();
+  }
+  return openHcpDatabase().then(
     () => ({
       readIndex() {
         return transaction<IndexRow | undefined>(INDEX_STORE, "readonly", (objectStore) => objectStore.get(INDEX_KEY)).then(
@@ -107,7 +133,7 @@ export function openHcpStore(): Promise<GalleryByteStore> {
       readMany(keys: string[]) {
         const unique = [...new Set(keys)];
         if (unique.length === 0) return Promise.resolve({});
-        return openDb().then(
+        return openHcpDatabase().then(
           (db) =>
             new Promise<Record<string, StoredBytes | null>>((resolve, reject) => {
               const tx = db.transaction(BLOB_STORE, "readonly");
@@ -145,7 +171,7 @@ export function openHcpStore(): Promise<GalleryByteStore> {
       },
       writeBatch(ops: BatchBlobOp[]) {
         if (ops.length === 0) return Promise.resolve({});
-        return openDb().then(
+        return openHcpDatabase().then(
           (db) =>
             new Promise<Record<string, number>>((resolve, reject) => {
               const tx = db.transaction(BLOB_STORE, "readwrite");

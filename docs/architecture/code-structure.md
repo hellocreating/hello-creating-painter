@@ -1,12 +1,13 @@
 <!--
 SPDX-FileCopyrightText: 2026 baitang_bt
+SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 
 SPDX-License-Identifier: MPL-2.0
 -->
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-23 23:40 +0800  
+> **更新时间：** 2026-12-27 12:20 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -51,7 +52,7 @@ hello_create_painter/
 | 原生壳以后怎么链 | `crates/hcp-ffi` |
 | 画板 UI / 指针 / Worker | `apps/app-web/src/{board,canvas,engine}` |
 | 跨端复用规则 | [`portable-core.md`](portable-core.md) |
-| 插件规划（未实现） | [`plugin-api.md`](plugin-api.md)；私有仓大纲 |
+| 插件接口与宿主 | [`plugin-api.md`](plugin-api.md)；`crates/hcp-plugin-host` |
 
 ---
 
@@ -59,7 +60,7 @@ hello_create_painter/
 
 | 路径 | 角色 |
 |------|------|
-| `Cargo.toml` | Rust workspace：8 个 `crates/*` |
+| `Cargo.toml` | Rust workspace：`crates/*` |
 | `package.json` | npm workspaces：`apps/*`、`packages/*`；`build:wasm` / `lint:web` / `smoke:boot` |
 | `apps/` | 目前只有 `app-web` |
 | `crates/` | 领域库 + `hcp-ffi` + `hcp-wasm` |
@@ -70,7 +71,7 @@ hello_create_painter/
 | `deploy/` | 站点拉 Release 包的服务端脚本 |
 | `.github/workflows/` | `quality.yml`、`deploy.yml` |
 
-**不在本仓：** 桌面 / iOS / Android / 鸿蒙壳；`hcp-plugin-host`；私有规划正文（在 `hello-creating-painter-docx`）。
+**不在本仓：** 桌面 / iOS / Android / 鸿蒙壳；私有规划正文（在 `hello-creating-painter-docx`）。
 
 ---
 
@@ -106,13 +107,14 @@ Workspace 成员（`Cargo.toml`）：
 |-------|------|--------|
 | `hcp-animation` | 帧序、停留查找、插帧删帧时的赛璐璐下标 | `lib.rs` |
 | `hcp-document` | 图层、RGBA8、撤销、视图框、选区，以及可选动画赛璐璐 | `document.rs` `animation.rs` `blend.rs` `view.rs` `persist.rs` `selection.rs` `outline.rs` |
-| `hcp-brush` | 会话；hokusai `.myb` dab；形状/填充/选区；单轴镜像与旋转中心副本 | `session.rs` `symmetry.rs` `presets.rs` `shape.rs` `fill.rs` … |
+| `hcp-brush` | 会话；hokusai `.myb` dab；形状/填充/选区 | `session.rs` `presets.rs` `shape.rs` `fill.rs` … |
 | `hcp-brush-api` | 可替换笔刷引擎的 Rust trait 面 | `lib.rs` |
 | `hcp-file` | 内存编解码：`.hcpcan` / `.psd` / `.abcbru`；`.abccan` 只读 | `hcpcan.rs` `psd.rs` `abcbru.rs` `abccan.rs` |
 | `hcp-gallery` | 图库**索引**状态机（夹、回收站、最近、封面） | `apply.rs` `query.rs` `model.rs` |
 | `hcp-wasm` | **仅** `wasm32`：bindgen 转发；其它 target 空库 | `lib.rs` |
 | `hcp-ffi` | C ABI（`cdylib`+`staticlib`）；调用方缓冲区 | `lib.rs` `core.rs` |
 | `hcp-collab-api` | 协作**接口占位**，无联网实现（现状仍在 workspace） | `lib.rs` |
+| `hcp-plugin-host` | 插件包校验、命令、面板、文件、任务、事件、笔刷包、工具、格式、图库只读、网络、音频和采样。网页经 `hcp-wasm` 调用 | `manifest.rs` `host.rs` `shell.rs` |
 
 依赖方向（简化）：
 
@@ -121,6 +123,7 @@ hcp-brush ──► hcp-document
 hcp-brush ──► third_party/hokusai
 hcp-file  ──► hcp-document
 hcp-wasm / hcp-ffi ──► document, brush, file, gallery
+hcp-wasm ──► hcp-plugin-host
 ```
 
 领域 crate **不**依赖 DOM、wasm-bindgen、JNI、NAPI、`std::fs` 业务路径。
@@ -193,7 +196,8 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 | [`开发方针.md`](../开发方针.md) | 产品冻结项、阶段、插件原则 |
 | [`mvp-board.md`](../mvp-board.md) | Web 画板验收 |
 | [`portable-core.md`](portable-core.md) | 七端复用与切片 |
-| [`plugin-api.md`](plugin-api.md) | 插件 API 草案（未实现） |
+| [`plugin-api.md`](plugin-api.md) | 插件 API。v0 已接，像素、帧、色板、剪贴板和图库写入未接。后续接口按该文第 12 节加小版本 |
+| [`writing-plugins.md`](../plugins/writing-plugins.md) | 给社区看的插件介绍和编写步骤 |
 | [`brush-engine-improve.md`](brush-engine-improve.md) / [`brush-feel.md`](brush-feel.md) 等 | 笔刷改进 / 手感调研 / 检查 |
 | [`web-ui-design-language.md`](../web-ui-design-language.md) / [`ui-roadmap.md`](../ui-roadmap.md) | UI |
 | **本文** | 目录与落点速查 |
@@ -206,6 +210,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 |------|------|
 | `.github/workflows/quality.yml` | PR / main 质量检查 |
 | `.github/workflows/deploy.yml` | 合并 `main` 后编静态站 → Release `hcp` |
+| `.github/workflows/build-apps.yml` | 合并 `main`（或手动触发）自动编译 iOS / Android / Windows / macOS / Linux 五端可运行安装包 → 滚动 Pre-release `hcp-nightly`（可选 Secrets：`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`；`APPLE_CERTIFICATE_BASE64` / `APPLE_CERTIFICATE_PASSWORD` / `APPLE_PROVISIONING_PROFILE_BASE64` / `APPLE_DEVELOPMENT_TEAM`） |
 | `deploy/pull_release.py` 等 | 服务器拉包更新 https://hcp.potatoblock.top |
 
 ---
@@ -214,8 +219,8 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 
 对照树，**当前仓库没有：**
 
-- `apps/app-desktop` / `app-mobile` 等六端壳
-- `crates/hcp-plugin-host` / 插件运行时
+- `apps/app-mobile`：当前为早期 Tauri v2 验证壳（已暴露 WebView 画布延迟与键前缀路径冲突）；目标态按方针 v0.19 改为「原生画布禁 Web + Rust `hcp-platform-api` 依赖倒置单点适配」（非画布 UI 可选复用 Web 或原生）
+- 插件像素、帧、色板、剪贴板、图库写入
 - 动图导出 GIF / 视频（第一期只做时间轴、播放、洋葱皮和保存）
 - 云账号 / 联机业务实现（`hcp-collab-api` 仅为占位）
 

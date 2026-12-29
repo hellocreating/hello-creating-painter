@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -71,6 +72,8 @@ const PRESET_ICONS: Record<string, ToolIconMeta> = {
   "core.brush.gpen": { icon: "edit", svgHtml: SVG_PEN },
   "core.brush.fineliner": { icon: "edit", svgHtml: SVG_PEN },
   "core.brush.speed": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.dry_ink": { icon: "brush", svgHtml: SVG_PAINTBRUSH },
+  "core.brush.wet_ink": { icon: "droplet", svgHtml: SVG_DROPLET },
   "core.brush.airbrush_soft": { icon: "spray_can", svgHtml: SVG_SPRAY_CAN },
   "core.brush.airbrush_flow": { icon: "spray_can", svgHtml: SVG_SPRAY_CAN },
   "core.brush.airbrush_hard": { icon: "spray_can", svgHtml: SVG_SPRAY_CAN },
@@ -104,6 +107,8 @@ export const BRUSH_PRESETS: BrushPreset[] = [
   { id: "core.brush.gpen", label: "G笔 · 强压感", tool: "brush", presetId: "classic/gpen", icon: "edit" },
   { id: "core.brush.fineliner", label: "针管笔 · 定宽", tool: "brush", presetId: "classic/fineliner", icon: "edit" },
   { id: "core.brush.speed", label: "速度笔 · 吃速度", tool: "brush", presetId: "classic/speed", icon: "brush" },
+  { id: "core.brush.dry_ink", label: "干墨 · 枯笔飞白", tool: "brush", presetId: "classic/dry-ink", icon: "brush" },
+  { id: "core.brush.wet_ink", label: "湿墨 · 晕染水痕", tool: "brush", presetId: "classic/wet-ink", icon: "droplet" },
   // 喷枪 (Airbrushing — lighting & shading)
   { id: "core.brush.airbrush_soft", label: "软喷笔", tool: "brush", presetId: "classic/airbrush-soft", icon: "spray_can" },
   { id: "core.brush.airbrush_flow", label: "流量喷笔", tool: "brush", presetId: "classic/airbrush-flow", icon: "spray_can" },
@@ -162,6 +167,8 @@ export const BUILTIN_BRUSH_CATEGORIES: ReadonlyArray<BuiltinBrushCategoryDef> = 
       "core.brush.gpen",
       "core.brush.fineliner",
       "core.brush.speed",
+      "core.brush.dry_ink",
+      "core.brush.wet_ink",
     ],
   },
   {
@@ -187,7 +194,7 @@ export const BUILTIN_BRUSH_CATEGORIES: ReadonlyArray<BuiltinBrushCategoryDef> = 
   {
     id: "watercolor",
     label: "水彩",
-    defaultBrushIds: ["core.brush.watercolor", "core.brush.blender_soft"],
+    defaultBrushIds: ["core.brush.wet_ink", "core.brush.watercolor", "core.brush.blender_soft"],
   },
   {
     id: "marker_calligraphy",
@@ -422,6 +429,16 @@ function writeStoredPresets(presets: BrushPreset[]): void {
     else localStorage.setItem(CUSTOM_PRESETS_KEY, serializeAbcbru(createAbcbruPackage(presets)));
   } catch {
     // Private mode / quota: the presets still work until the page reloads.
+  }
+}
+
+/** Removes presets a plugin installed. User imports and built-in presets stay. */
+export function removeBrushPresets(ids: string[]): void {
+  const drop = new Set(ids);
+  const brush = findGroup("brush");
+  if (brush) brush.entries = brush.entries.filter((entry) => !drop.has(entry.id));
+  for (let index = BRUSH_PRESETS.length - 1; index >= 0; index -= 1) {
+    if (drop.has(BRUSH_PRESETS[index].id)) BRUSH_PRESETS.splice(index, 1);
   }
 }
 

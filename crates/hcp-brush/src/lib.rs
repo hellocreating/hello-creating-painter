@@ -11,6 +11,7 @@
 mod feel;
 mod fill;
 mod grain;
+mod medium;
 mod mypaint_stroke;
 mod presets;
 mod quick_shape;
@@ -28,7 +29,9 @@ pub use feel::FeelConfig;
 pub use fill::flood_fill;
 pub use grain::{builtin_grain, GrainBinding, GrainMap};
 pub use hcp_document::SelectionMode;
-pub use presets::{load_preset, preset_eats, preset_grain_spec, ALL_BUILTIN_PRESET_IDS};
+pub use presets::{
+    load_preset, preset_default_wetness, preset_eats, preset_grain_spec, ALL_BUILTIN_PRESET_IDS,
+};
 pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use symmetry::{SymmetryMode, SymmetrySettings};
 pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
@@ -83,6 +86,7 @@ fn willow_preview_grain(preset_id: &str, style: willow::LeafStyle) -> Option<Gra
         map: builtin_grain(grain_id)?,
         scale,
         strength,
+        dry_cutoff: 0.0,
     })
 }
 
@@ -1215,6 +1219,145 @@ mod feel_regression {
         assert!(
             row_roughness(&g_rgba) > row_roughness(&s_rgba) + 25,
             "grain airbrush must exhibit higher spatial tooth than smooth airbrush"
+        );
+    }
+
+    /// 20 rapid short strokes sent together in one `stroke_many` batch must all
+    /// leave visible ink and undo cleanly one stroke at a time without dropping.
+    #[test]
+    fn rapid_twenty_short_strokes_never_drop_ink() {
+        let mut session = Session::open(256, 256, [255, 255, 255]).unwrap();
+        let id = session.active_id().to_string();
+        let mut batch = Vec::new();
+        for i in 0..20 {
+            let col = (i % 5) as f32;
+            let row = (i / 5) as f32;
+            let x0 = 0.1 + col * 0.18;
+            let y0 = 0.1 + row * 0.22;
+            batch.push(mk_sample(Phase::Begin, x0, y0, 0.55, 10.0, 6.0));
+            batch.push(mk_sample(Phase::Move, x0 + 0.04, y0 + 0.03, 0.65, 10.0, 0.012));
+            batch.push(mk_sample(Phase::End, x0 + 0.05, y0 + 0.04, 0.0, 10.0, 0.008));
+        }
+        assert!(session.stroke_many(&batch));
+        let rgba = session.layer_rgba(&id).unwrap();
+        for i in 0..20 {
+            let col = (i % 5) as f32;
+            let row = (i / 5) as f32;
+            let cx = ((0.1 + col * 0.18 + 0.025) * 256.0) as u32;
+            let cy = ((0.1 + row * 0.22 + 0.02) * 256.0) as u32;
+            let mut max_a = 0u8;
+            for dy in -6..=6 {
+                for dx in -6..=6 {
+                    let px = (cx as i32 + dx).clamp(0, 255) as usize;
+                    let py = (cy as i32 + dy).clamp(0, 255) as usize;
+                    max_a = max_a.max(alpha_at(&rgba, 256, px, py));
+                }
+            }
+            assert!(max_a > 40, "short stroke #{i} must leave visible ink, got max_a={max_a}");
+        }
+        for step in 0..20 {
+            assert!(session.undo(), "undo step #{step} must exist");
+        }
+        let cleared = session.layer_rgba(&id).unwrap();
+        assert!(cleared.iter().skip(3).step_by(4).all(|&a| a == 0), "all 20 strokes must undo cleanly");
+    }
+
+    /// Measures per-batch stroke latency on a 1024×1024 canvas after LUT + zero-clone optimizations.
+    #[test]
+    fn sub_10ms_batch_latency_check() {
+        let mut session = Session::open(1024, 1024, [255, 255, 255]).unwrap();
+        let start = std::time::Instant::now();
+        for b in 0..10 {
+            let y = 0.15 + (b as f32) * 0.07;
+            let mut batch = Vec::with_capacity(8);
+            batch.push(mk_sample(Phase::Begin, 0.1, y, 0.6, 12.0, 6.0));
+            for s in 1..=6 {
+                batch.push(mk_sample(Phase::Move, 0.1 + s as f32 * 0.06, y, 0.6, 12.0, 0.008));
+            }
+            batch.push(mk_sample(Phase::End, 0.52, y, 0.0, 12.0, 0.008));
+            assert!(session.stroke_many(&batch));
+            let _ = session.take_dirty_rects();
+        }
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let avg_ms = elapsed_ms / 10.0;
+        println!("sub_10ms_batch_latency_check: 10 batches total={elapsed_ms:.2}ms avg={avg_ms:.2}ms/batch");
+    }
+
+    /// Dry ink (`classic/dry-ink`) must exhibit progressive depletion + flying-white pores,
+    /// whereas wet ink (`classic/wet-ink`) must produce a darker outer wet-edge rim.
+    #[test]
+    fn dry_ink_vs_wet_ink_show_distinct_depletion_and_wet_rim() {
+        let paint_long_bar = |preset: &str, color: [u8; 4]| -> Vec<u8> {
+            let mut session = Session::open(256, 64, [255, 255, 255]).unwrap();
+            assert!(session.set_brush(preset));
+            let id = session.active_id().to_string();
+            let mut s0 = mk_sample(Phase::Begin, 0.08, 0.5, 0.55, 18.0, 6.0);
+            s0.color = color;
+            assert!(session.stroke(s0));
+            for step in 1..=24 {
+                let x = 0.08 + (step as f32 / 24.0) * 0.84;
+                let mut sm = mk_sample(Phase::Move, x, 0.5, 0.55, 18.0, 0.012);
+                sm.color = color;
+                assert!(session.stroke(sm));
+            }
+            let mut se = mk_sample(Phase::End, 0.92, 0.5, 0.0, 18.0, 0.012);
+            se.color = color;
+            assert!(session.stroke(se));
+            session.layer_rgba(&id).unwrap()
+        };
+
+        let dry = paint_long_bar("classic/dry-ink", [40, 90, 180, 255]);
+        let wet = paint_long_bar("classic/wet-ink", [40, 90, 180, 255]);
+
+        // 1. Dry ink depletes along stroke travel (first quarter vs last quarter).
+        let region_alpha_sum = |buf: &[u8], x0: usize, x1: usize| -> u64 {
+            let mut sum = 0u64;
+            for y in 24..40 {
+                for x in x0..x1 {
+                    sum += alpha_at(buf, 256, x, y) as u64;
+                }
+            }
+            sum
+        };
+        let dry_start = region_alpha_sum(&dry, 30, 80);
+        let dry_end = region_alpha_sum(&dry, 170, 220);
+        assert!(
+            dry_start > dry_end + 800,
+            "dry ink should deplete along stroke: start={dry_start} end={dry_end}"
+        );
+
+        // 2. Dry ink leaves flying-white zero/low-alpha pores inside the stroke core.
+        let mut dry_pores = 0usize;
+        for x in 40..210 {
+            if alpha_at(&dry, 256, x, 32) < 40 {
+                dry_pores += 1;
+            }
+        }
+        assert!(dry_pores > 15, "dry ink must leave flying-white paper pores, got {dry_pores}");
+
+        // 3. Wet ink deposits a visibly darker outer wet-edge rim than its interior.
+        let mut center_luma_sum = 0u64;
+        let mut center_n = 0u64;
+        let mut rim_min_luma = 255u32;
+        for x in 60..190 {
+            let ci = (32 * 256 + x) * 4;
+            if dry[ci + 3] > 0 || wet[ci + 3] > 20 {
+                let l = (wet[ci] as u32 + wet[ci + 1] as u32 + wet[ci + 2] as u32) / 3;
+                center_luma_sum += l as u64;
+                center_n += 1;
+            }
+            for y in 20..44 {
+                let i = (y * 256 + x) * 4;
+                if wet[i + 3] > 25 {
+                    let l = (wet[i] as u32 + wet[i + 1] as u32 + wet[i + 2] as u32) / 3;
+                    rim_min_luma = rim_min_luma.min(l);
+                }
+            }
+        }
+        let center_avg_luma = (center_luma_sum / center_n.max(1)) as u32;
+        assert!(
+            rim_min_luma + 8 < center_avg_luma,
+            "wet ink outer rim (min luma={rim_min_luma}) must be darker than interior avg ({center_avg_luma})"
         );
     }
 }

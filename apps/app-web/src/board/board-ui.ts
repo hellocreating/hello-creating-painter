@@ -13,7 +13,6 @@ import { reactive } from "vue";
 import type { SelectionMode } from "@hcp/brush-api";
 import { getToolGroups, resolveActiveEntryId, resolveGroupEntryId } from "../tools/tool-set";
 import type { LayerOps, LayerPanelCapabilities, LayerView } from "../layers/layer-types";
-import type { FilterId, FilterParamState } from "../layers/filter-catalog";
 import {
   loadMode,
   loadPopupShape,
@@ -85,29 +84,6 @@ export type LayerStripApi = {
   closeDetail(): void;
 };
 
-/** Live filter picker and parameter-bar state owned by the board controller. */
-export type FilterUiState = {
-  listOpen: boolean;
-  layerId: string;
-  activeId: FilterId | null;
-  previewOn: boolean;
-  sessionOpen: boolean;
-  confirmEnabled: boolean;
-  params: FilterParamState | null;
-};
-
-/** Filter intents the Vue surfaces send back to the board controller. */
-export type FilterOps = {
-  openList(layerId: string): void;
-  closeList(): void;
-  pick(id: FilterId): Promise<void>;
-  setValues(values: FilterParamState): void;
-  setPreview(on: boolean): void;
-  openLayers(): void;
-  confirm(): void;
-  cancel(): void;
-};
-
 /** Imperative surface of the radial palette. */
 export type PopupApi = {
   isOpen(): boolean;
@@ -116,22 +92,29 @@ export type PopupApi = {
   openAt(clientX: number, clientY: number): void;
 };
 
+/** Which edge the mobile colour sheet opens from. */
+export type MobilePaletteSide = "left" | "right";
+
 /** Imperative surface of the mobile colour floater (puck + sheet). */
 export type MobilePaletteApi = {
-  open(): void;
+  /** Shows the sheet. The right puck uses the right edge; the rail button uses the left. */
+  open(side?: MobilePaletteSide): void;
   close(): void;
   toggle(): void;
   isOpen(): boolean;
+  /** Edge the open sheet is using. Closed sheets still report the last edge. */
+  side(): MobilePaletteSide;
 };
 
 /** Imperative surface of the mobile layer drawer. */
 export type LayerDrawerApi = {
-  /** Shows the drawer; `pinned` keeps it open after a selection. */
-  open(pinned: boolean): void;
+  /** Shows the drawer. Stay-open follows the lock the sheet already remembers. */
+  open(): void;
   close(): void;
   isOpen(): boolean;
+  /** True while the lock keeps the sheet open after an outside tap or a selection. */
   isPinned(): boolean;
-  /** Called after a layer is picked; closes only when not pinned. */
+  /** Called after a layer is picked; closes only when the lock is open. */
   notifySelection(): void;
 };
 
@@ -214,16 +197,6 @@ export function createBoardBridge() {
     recentColors: [] as string[],
     /** Layout-edit mode: chrome buttons reorder/shelve, painting stays locked. */
     layoutEdit: false,
-    /** Filter list / parameter bar. Null fields mean no filter is being edited. */
-    filterUi: {
-      listOpen: false,
-      layerId: "",
-      activeId: null,
-      previewOn: true,
-      sessionOpen: false,
-      confirmEnabled: false,
-      params: null,
-    } as FilterUiState,
     /** Float chrome toolbar placement: `left` rail or Procreate-style `top` bar. */
     toolbarPlacement: initialToolbarLayout.placement as ToolbarPlacement,
     /** Tool button flow inside top toolbar mode. */
@@ -247,6 +220,8 @@ export function createBoardBridge() {
     applySelectionMode: undefined as ((mode: SelectionMode) => void) | undefined,
     /** Selects the whole canvas. */
     selectAll: undefined as (() => void) | undefined,
+    /** Clears the current selection. No-op when nothing is selected. */
+    clearSelection: undefined as (() => void) | undefined,
     /** Undoes one step. Used by the customizable canvas corners. */
     undo: undefined as (() => void) | undefined,
     /** Redoes one step. Used by the customizable canvas corners. */
@@ -261,8 +236,6 @@ export function createBoardBridge() {
     color: undefined as ColorOps | undefined,
     /** Chrome rail widget intents; assigned once by the controller. */
     chrome: undefined as ChromeOps | undefined,
-    /** Layer-filter list and parameter bar; assigned once by the controller. */
-    filters: undefined as FilterOps | undefined,
   });
 
   /** Vue surfaces register here so the controller can steer them. */

@@ -1,5 +1,6 @@
 <!--
 SPDX-FileCopyrightText: 2026 baitang_bt
+SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 
 SPDX-License-Identifier: MPL-2.0
 -->
@@ -15,6 +16,19 @@ SPDX-License-Identifier: MPL-2.0
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { iconHtml, toolIconHtml } from "../icons";
+import { EXPAND_POPOVER_TRANSITION } from "../ui/expand-motion-tw";
+import {
+  CHROME_BTN_CLASS,
+  CHROME_DRAG_GHOST_CLASS,
+  CHROME_FOLD_CLASS,
+  CHROME_LABEL_CLASS,
+  CHROME_ROW_CLASS,
+  CHROME_SHELF_BTN_CLASS,
+  CHROME_SHELF_CLASS,
+  CHROME_SHELF_EMPTY_CLASS,
+  CHROME_SHELF_GRID_CLASS,
+} from "./chrome-shelf-tw";
+import { TOOLBAR_TOOL_RAIL_ACTIVE_CLASS } from "../board/top-toolbar-tw";
 import { setScaledDragImage, shellScale } from "../shell-scale";
 import { entryOfGroup, findGroup, railIconEntryOfGroup, resolveGroupEntryId } from "../tools/tool-set";
 import type { BoardBridge } from "../board/board-ui";
@@ -24,26 +38,15 @@ import {
   onAnimationChange,
   setAnimationFrameStripVisible,
 } from "../animation/animation-state";
-import { onSymmetryChange, symmetrySnapshot, toggleSymmetry } from "../canvas/symmetry-state";
+import { activePluginTool, pluginRails } from "../plugins/plugin-state";
+import { runPluginCommand } from "../plugins/plugin-bridge";
+import { notePluginPopupAnchor } from "../plugins/plugin-panel";
 
 const props = defineProps<{ bridge: BoardBridge }>();
 
 const STORAGE_KEY = "hcp-chrome-layout-v2";
 
-type ChromeItemId =
-  | "brush"
-  | "eraser"
-  | "library"
-  | "color"
-  | "layers"
-  | "fill"
-  | "eyedropper"
-  | "line"
-  | "shape"
-  | "selection"
-  | "view"
-  | "animation"
-  | "symmetry";
+type ChromeItemId = string;
 
 type ChromeKind = "widget" | "tool";
 
@@ -71,11 +74,12 @@ const ITEMS: ChromeItem[] = [
   { id: "color", label: "调色", icon: "palette", kind: "widget" },
   { id: "layers", label: "图层", icon: "layers", kind: "widget" },
   { id: "animation", label: "动画", icon: "animation", kind: "widget" },
-  { id: "symmetry", label: "轴对称", icon: "symmetry", kind: "widget" },
+  { id: "undo", label: "撤销", icon: "undo", kind: "widget" },
+  { id: "redo", label: "重做", icon: "redo", kind: "widget" },
 ];
 
 const DEFAULT_ORDER: ChromeItemId[] = ITEMS.map((item) => item.id);
-const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation", "symmetry"];
+const DEFAULT_SHELVED: ChromeItemId[] = ["library", "color", "layers", "animation", "undo", "redo"];
 
 /** True when this id cannot be placed inside the shelf menu. */
 function isNonShelvable(id: ChromeItemId): boolean {
@@ -87,9 +91,9 @@ type LayoutState = {
   shelved: ChromeItemId[];
 };
 
-/** True when this id is one of the flexible chrome buttons. */
+/** True when this id is a built-in chrome button or a live plugin rail button. */
 function isChromeId(value: string): value is ChromeItemId {
-  return ITEMS.some((item) => item.id === value);
+  return ITEMS.some((item) => item.id === value) || value.includes(".");
 }
 
 /** Drops unknown ids and appends any item the saved layout does not mention. */
@@ -103,13 +107,14 @@ function sanitize(raw: unknown): LayoutState {
     }
   }
   const animationIsNew = !savedOrder.includes("animation");
+  const undoIsNew = !savedOrder.includes("undo");
+  const redoIsNew = !savedOrder.includes("redo");
   const brushMissing = !savedOrder.includes("brush") || !savedOrder.includes("eraser");
   if (brushMissing) {
     // Older saved orders predated movable brush/eraser; prepend them cleanly.
     const rest = order.filter((id) => !NON_SHELVABLE.has(id));
     order.splice(0, order.length, "brush", "eraser", ...rest);
   }
-  const symmetryIsNew = !savedOrder.includes("symmetry");
   for (const id of DEFAULT_ORDER) {
     if (!order.includes(id)) order.push(id);
   }
@@ -120,10 +125,10 @@ function sanitize(raw: unknown): LayoutState {
       shelved.push(id);
     }
   }
-  // Older layouts never listed 动画. Put that new button in the shelf.
+  // Older layouts never listed 动画 / 撤销 / 重做. Put those new buttons in the shelf.
   if (animationIsNew && !shelved.includes("animation")) shelved.push("animation");
-  // Older layouts never listed 轴对称. Put that new button in the shelf.
-  if (symmetryIsNew && !shelved.includes("symmetry")) shelved.push("symmetry");
+  if (undoIsNew && !shelved.includes("undo")) shelved.push("undo");
+  if (redoIsNew && !shelved.includes("redo")) shelved.push("redo");
   return { order, shelved };
 }
 
@@ -166,13 +171,13 @@ function dropPos(id: ChromeItemId): "before" | "after" | null {
 
 const animationOn = ref(Boolean(animationSnapshot()?.animation));
 const frameStripOn = ref(animationFrameStripVisible());
-const symmetryOn = ref(symmetrySnapshot().enabled);
 let stopAnimationListen: (() => void) | null = null;
-let stopSymmetryListen: (() => void) | null = null;
 
 /** The animation button is only useful after the painting has a timeline. */
 function itemAvailable(id: ChromeItemId): boolean {
-  return id !== "animation" || animationOn.value;
+  if (id === "animation") return animationOn.value;
+  if (ITEMS.some((item) => item.id === id)) return true;
+  return pluginRails.value.some((rail) => rail.id === id);
 }
 
 const railItems = computed(() => state.order.filter((id) => itemAvailable(id) && !state.shelved.includes(id)));
@@ -183,9 +188,28 @@ const showShelfBtn = computed(() => shelfItems.value.length > 0 || editing.value
 /** Item record for an id that sanitize already checked. */
 function itemOf(id: ChromeItemId): ChromeItem {
   const item = ITEMS.find((entry) => entry.id === id);
-  if (!item) throw new Error(`unknown chrome item ${id}`);
-  return item;
+  if (item) return item;
+  const rail = pluginRails.value.find((entry) => entry.id === id);
+  if (!rail) throw new Error(`unknown chrome item ${id}`);
+  return { id: rail.id, label: rail.title, icon: rail.icon, kind: "widget" };
 }
+
+/** Adds newly enabled plugin buttons after the shape tool, and drops buttons whose plugin is off. */
+function syncPluginRails(): void {
+  const live = new Set(pluginRails.value.map((rail) => rail.id));
+  state.order = state.order.filter((id) => ITEMS.some((item) => item.id === id) || live.has(id));
+  state.shelved = state.shelved.filter((id) => state.order.includes(id));
+  const shapeAt = state.order.indexOf("shape");
+  let insertAt = shapeAt >= 0 ? shapeAt + 1 : state.order.length;
+  for (const rail of pluginRails.value) {
+    if (state.order.includes(rail.id)) continue;
+    state.order.splice(insertAt, 0, rail.id);
+    insertAt += 1;
+  }
+  saveLayout();
+}
+
+watch(pluginRails, () => syncPluginRails(), { deep: true });
 
 /** The entry a tool button currently stands for (group's remembered entry). */
 function entryIdOf(item: ChromeItem): string | null {
@@ -213,13 +237,17 @@ function itemIcon(item: ChromeItem): string {
 
 /** Shelved rows show the icon with a text label beside it. */
 function shelvedButtonHtml(item: ChromeItem): string {
-  return `${itemIcon(item)}<span class="chrome-label">${item.label}</span>`;
+  return `${itemIcon(item)}<span class="${CHROME_LABEL_CLASS}">${item.label}</span>`;
 }
 
 /** Highlights the tool button that owns the active entry. */
 function isItemActive(item: ChromeItem): boolean {
   if (item.id === "animation") return frameStripOn.value;
-  if (item.id === "symmetry") return symmetryOn.value;
+  const activeTool = activePluginTool.value;
+  if (activeTool) {
+    const rail = pluginRails.value.find((entry) => entry.id === item.id);
+    if (rail?.pluginId === activeTool.pluginId) return true;
+  }
   if (item.kind !== "tool") return false;
   const group = findGroup(item.id);
   return Boolean(group?.entries.some((entry) => entry.id === props.bridge.ui.activeEntryId));
@@ -230,9 +258,7 @@ function isItemActive(item: ChromeItem): boolean {
  * Animation and layers stay highlighted inside the shelf, but they do not light the shelf button.
  */
 const shelfHoldsActive = computed(() =>
-  shelfItems.value.some(
-    (id) => id !== "animation" && id !== "layers" && id !== "symmetry" && isItemActive(itemOf(id)),
-  ),
+  shelfItems.value.some((id) => id !== "animation" && id !== "layers" && isItemActive(itemOf(id))),
 );
 
 /** True when a second tap opens the tool-rail flyout (multi-entry groups). */
@@ -273,18 +299,27 @@ function setShelved(id: ChromeItemId, shelved: boolean): void {
   saveLayout();
 }
 
-/** Runs the action a button stands for. Ignored while the layout is being edited. */
+/** Runs the action a button stands for. A plugin rail click also anchors the next popup. Ignored while the layout is being edited. */
 function activate(item: ChromeItem, event: MouseEvent): void {
   if (editing.value) return;
   const anchor = event.currentTarget as HTMLElement;
   if (item.kind === "widget") {
+    const rail = pluginRails.value.find((entry) => entry.id === item.id);
+    if (rail) {
+      if (!rail.enabled) return;
+      notePluginPopupAnchor(anchor);
+      shelfOpen.value = false;
+      void runPluginCommand(rail.pluginId, rail.command);
+      return;
+    }
     // Activating from the shelf always folds the shelf back up.
     shelfOpen.value = false;
     if (item.id === "library") props.bridge.apis.library?.toggle();
     else if (item.id === "color") props.bridge.actions.chrome?.openColor();
     else if (item.id === "layers") props.bridge.actions.chrome?.openLayers();
     else if (item.id === "animation") setAnimationFrameStripVisible(!animationFrameStripVisible());
-    else if (item.id === "symmetry") toggleSymmetry();
+    else if (item.id === "undo") document.getElementById("undoBtn")?.click();
+    else if (item.id === "redo") document.getElementById("redoBtn")?.click();
     return;
   }
   const group = findGroup(item.id);
@@ -455,14 +490,10 @@ onMounted(() => {
     animationOn.value = Boolean(animationSnapshot()?.animation);
     frameStripOn.value = animationFrameStripVisible();
   });
-  stopSymmetryListen = onSymmetryChange((next) => {
-    symmetryOn.value = next.enabled;
-  });
 });
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointerDown, true);
   stopAnimationListen?.();
-  stopSymmetryListen?.();
   cleanupTouchDrag();
 });
 
@@ -595,7 +626,7 @@ function beginTouchDrag(event: PointerEvent): void {
   touchDrag.sourceEl.classList.add("is-dragging");
   const rect = touchDrag.sourceEl.getBoundingClientRect();
   const ghost = touchDrag.sourceEl.cloneNode(true) as HTMLElement;
-  ghost.classList.add("chrome-drag-ghost");
+  ghost.classList.add(...CHROME_DRAG_GHOST_CLASS.split(" "));
   ghost.classList.remove("is-dragging");
   ghost.removeAttribute("draggable");
   ghost.style.width = `${Math.round(rect.width)}px`;
@@ -611,21 +642,24 @@ function beginTouchDrag(event: PointerEvent): void {
   }
 }
 
+/** True when a viewport point lies inside a rectangle. */
+function containsPoint(rect: DOMRect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
 /**
- * Resolves the drop indicator under the finger. Hides the ghost briefly so
- * elementFromPoint hits the real chrome rows underneath.
+ * Resolves the drop indicator under the finger from button rectangles.
+ * The floating drag ghost is ignored. A point on the dragged button cancels
+ * the move. A point on the shelf padding, and not on a button, shelves the
+ * item at the end.
  */
 function updateTouchDropTarget(x: number, y: number): void {
-  const ghost = touchDrag?.ghost ?? null;
-  if (ghost) ghost.style.visibility = "hidden";
-  const el = document.elementFromPoint(x, y);
-  if (ghost) ghost.style.visibility = "";
   const rows = document.querySelectorAll<HTMLElement>(".chrome-row[data-chrome-id]");
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     if (row.classList.contains("chrome-drag-ghost")) continue;
     const rect = row.getBoundingClientRect();
-    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue;
+    if (!containsPoint(rect, x, y)) continue;
     const id = row.dataset.chromeId;
     if (!id || !isChromeId(id)) continue;
     if (id === touchDrag?.id) {
@@ -643,26 +677,11 @@ function updateTouchDropTarget(x: number, y: number): void {
     dropTarget.value = { id, after };
     return;
   }
-  if (el instanceof Element) {
-    const row = el.closest(".chrome-row[data-chrome-id]");
-    if (row instanceof HTMLElement) {
-      const id = row.dataset.chromeId;
-      if (id && isChromeId(id) && id !== touchDrag?.id) {
-        const shelved = row.classList.contains("is-shelved");
-        const rect = row.getBoundingClientRect();
-        const after = shelved
-          ? x > rect.left + rect.width / 2
-          : y > rect.top + rect.height / 2;
-        dropTarget.value = { id, after };
-        return;
-      }
-    }
-    if (el.closest("[data-chrome-shelf='1']") || el.closest(".chrome-shelf")) {
-      dropTarget.value = "shelf-btn";
-      return;
-    }
-  }
-  dropTarget.value = null;
+  const shelf = document.querySelector<HTMLElement>(".chrome-shelf");
+  const shelfBtn = document.querySelector<HTMLElement>("[data-chrome-shelf='1']");
+  const onShelf = Boolean(shelf && containsPoint(shelf.getBoundingClientRect(), x, y));
+  const onShelfBtn = Boolean(shelfBtn && containsPoint(shelfBtn.getBoundingClientRect(), x, y));
+  dropTarget.value = onShelf || onShelfBtn ? "shelf-btn" : null;
 }
 
 function onTouchDragMove(event: PointerEvent): void {
@@ -729,8 +748,7 @@ function cleanupTouchDrag(): void {
   <div
     v-for="id in railItems"
     :key="id"
-    class="chrome-row"
-    :class="{ 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }"
+    :class="[CHROME_ROW_CLASS, { 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }]"
     :data-chrome-id="id"
     :draggable="editing && !preferTouchReorder"
     @pointerdown="onRowPointerDown(id, $event)"
@@ -741,8 +759,8 @@ function cleanupTouchDrag(): void {
   >
     <button
       type="button"
-      class="tool-rail-btn chrome-btn"
-      :class="{ 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }"
+      class="tool-rail-btn"
+      :class="[TOOLBAR_TOOL_RAIL_ACTIVE_CLASS, CHROME_BTN_CLASS, { 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }]"
       :data-chrome-id="id"
       :aria-label="itemOf(id).label"
       :data-tooltip="itemOf(id).label"
@@ -754,7 +772,7 @@ function cleanupTouchDrag(): void {
     <button
       v-if="!isNonShelvable(id)"
       type="button"
-      class="chrome-fold"
+      :class="CHROME_FOLD_CLASS"
       :aria-label="`收纳${itemOf(id).label}`"
       @click.stop.prevent="setShelved(id, true)"
     >收纳</button>
@@ -765,8 +783,8 @@ function cleanupTouchDrag(): void {
     v-if="showShelfBtn"
     ref="shelfBtnEl"
     type="button"
-    class="tool-rail-btn chrome-shelf-btn"
-    :class="{ 'is-drop': dropTarget === 'shelf-btn', 'is-active': shelfHoldsActive }"
+    class="tool-rail-btn"
+    :class="[TOOLBAR_TOOL_RAIL_ACTIVE_CLASS, CHROME_SHELF_BTN_CLASS, { 'is-drop': dropTarget === 'shelf-btn', 'is-active': shelfHoldsActive }]"
     data-chrome-shelf="1"
     aria-label="收纳"
     data-tooltip="收纳"
@@ -782,26 +800,25 @@ function cleanupTouchDrag(): void {
 
   <!-- Shelf popover: shelved rows with labels, teleported beside the button. -->
   <Teleport to="body">
-    <Transition name="ui-expand-popover">
+    <Transition v-bind="EXPAND_POPOVER_TRANSITION">
     <div
       v-if="shelfOpen && showShelfBtn"
       ref="popoverEl"
-      class="chrome-shelf chrome-popover"
+      :class="[CHROME_SHELF_CLASS, 'chrome-popover']"
       role="menu"
       aria-label="收纳的按钮"
       :style="popoverStyle"
       @dragover="onShelfBodyDragOver"
       @drop="onShelfDrop"
     >
-      <p v-if="shelfItems.length === 0" class="chrome-shelf-empty">
+      <p v-if="shelfItems.length === 0" :class="CHROME_SHELF_EMPTY_CLASS">
         {{ editing ? "把按钮拖到这里收纳" : "没有收纳的按钮" }}
       </p>
-      <div class="chrome-shelf-grid">
+      <div :class="CHROME_SHELF_GRID_CLASS">
         <div
           v-for="id in shelfItems"
           :key="id"
-          class="chrome-row is-shelved"
-          :class="{ 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }"
+          :class="[CHROME_ROW_CLASS, 'is-shelved', { 'is-drop-before': dropPos(id) === 'before', 'is-drop-after': dropPos(id) === 'after' }]"
           :data-chrome-id="id"
           :draggable="editing && !preferTouchReorder"
           @pointerdown="onRowPointerDown(id, $event)"
@@ -812,8 +829,8 @@ function cleanupTouchDrag(): void {
         >
           <button
             type="button"
-            class="tool-rail-btn chrome-btn"
-            :class="{ 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }"
+            class="tool-rail-btn"
+            :class="[CHROME_BTN_CLASS, { 'is-active': isItemActive(itemOf(id)), 'has-flyout': hasFlyout(id) }]"
             :data-chrome-id="id"
             :aria-label="itemOf(id).label"
             :data-tooltip="itemOf(id).label"
@@ -824,7 +841,7 @@ function cleanupTouchDrag(): void {
           ></button>
           <button
             type="button"
-            class="chrome-fold"
+            :class="CHROME_FOLD_CLASS"
             :aria-label="`放出${itemOf(id).label}`"
             @click.stop.prevent="setShelved(id, false)"
           >放出</button>

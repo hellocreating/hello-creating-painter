@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
  * and the still board. BoardView owns the workspace markup; the board
  * controller (board-host.ts) attaches to it once it is mounted.
  */
-import { nextTick, onMounted, ref, shallowRef, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { GalleryLibrary, initGalleryCore } from "@hcp/gallery";
 import GalleryView from "./gallery/GalleryView.vue";
 import type { GalleryOpenRequest } from "./gallery/open-request";
@@ -22,6 +22,7 @@ import { engineIdFromLocation } from "./engine-registry";
 import { hydrateBrushPresets } from "./tools/tool-set";
 import { notify } from "./ui/feedback";
 import { isStatusDebugEnabled } from "./util/debug";
+import { platformHost } from "./platform-host";
 
 const engineId = engineIdFromLocation();
 const debugStatus = isStatusDebugEnabled();
@@ -36,6 +37,7 @@ const bridge = shallowRef<BoardBridge | null>(null);
 const library = shallowRef<GalleryLibrary | null>(null);
 
 let disposeBoard: (() => void) | null = null;
+let disposeAndroidHandlers: (() => void) | null = null;
 /** Bumped on every open; a stale async open disposes itself instead of leaking. */
 let openSeq = 0;
 
@@ -170,18 +172,54 @@ function reloadApp(): void {
   window.location.reload();
 }
 
+/** Handles Android system back button: dismisses open dialogs first, then returns to gallery. */
+function handleAndroidBack(): boolean {
+  const hasModal = document.querySelector(
+    ".settings-backdrop, .ui-dialog-backdrop, .layer-props-popover, [role='dialog'], [role='alertdialog']",
+  );
+  if (hasModal) {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    return true;
+  }
+  if (mode.value === "board") {
+    returnToGallery();
+    return true;
+  }
+  return false;
+}
+
+/** Flushes active autosave drafts when Android moves the activity into the background. */
+function handleAndroidPause(): void {
+  window.dispatchEvent(new Event("pagehide"));
+}
+
 onMounted(() => {
+  disposeAndroidHandlers = platformHost.registerLifecycle({
+    onBack: handleAndroidBack,
+    onPause: handleAndroidPause,
+  });
   boot().catch((error) => {
     bootError.value = `启动失败：${error instanceof Error ? error.message : String(error)}`;
     console.error(error);
   });
 });
+
+onBeforeUnmount(() => {
+  disposeAndroidHandlers?.();
+  disposeAndroidHandlers = null;
+});
 </script>
 
 <template>
-  <div v-if="bootError" class="boot-error">
+  <div v-if="bootError" class="m-6 text-[var(--ui-text)]">
     <p>{{ bootError }}</p>
-    <button type="button" class="boot-retry" @click="reloadApp">重新加载</button>
+    <button
+      type="button"
+      class="mt-3 block cursor-pointer rounded-md border-0 bg-[var(--ui-accent)] px-3 py-1.5 text-[var(--ui-on-accent)]"
+      @click="reloadApp"
+    >
+      重新加载
+    </button>
   </div>
   <template v-else-if="ready && library">
     <GalleryView ref="galleryView" v-show="mode === 'gallery'" :library="library" @open-board="openBoard" />
@@ -194,20 +232,3 @@ onMounted(() => {
     />
   </template>
 </template>
-
-<style scoped>
-.boot-error {
-  margin: 24px;
-  color: var(--ui-text);
-}
-.boot-retry {
-  display: block;
-  margin-top: 12px;
-  padding: 6px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-  cursor: pointer;
-}
-</style>

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -41,6 +42,7 @@ import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { watch } from "vue";
 import { feelSettings, watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
+import { createWetOverlay } from "./canvas/wet-overlay";
 import {
   animationSnapshot,
   animationStoredAudioAsset,
@@ -53,8 +55,6 @@ import {
   restoreReferenceAudioBytes,
   selectAnimationCell,
   stopAnimationPlayback,
-  stopAnimationPlaybackFromPointer,
-  clearPlaybackPaintSuppress,
   type AnimationEngine,
 } from "./animation/animation-state";
 import { audioAssetPath } from "./animation/audio-clock";
@@ -89,17 +89,13 @@ import {
   type TileFetchResult,
   type TileViewportHandle,
 } from "./canvas/tile-viewport";
+import {
+  CANVAS_SAMPLING_EVENT,
+  loadCanvasSampling,
+  type CanvasSampling,
+} from "./canvas/display-quality";
 import { createCanvasViewport } from "./canvas/viewport";
 import type { LayerAction, LayerFilterPayload, LayerView } from "./layers/layer-types";
-import {
-  defaultParamState,
-  filterConfirmAllowed,
-  filterEntry,
-  filterHasCenter,
-  payloadForFilter,
-  type FilterId,
-  type FilterParamState,
-} from "./layers/filter-catalog";
 import {
   BRUSH_PRESETS,
   findEntry,
@@ -122,6 +118,11 @@ import {
 } from "./ui/browser-fullscreen";
 import { mountDockCollapse } from "./ui/dock-collapse";
 import { setExpandOpen } from "./ui/expand-motion";
+import {
+  BOARD_POPOVER_OPEN_EVENT,
+  notifyBoardPopoverOpen,
+  type BoardPopoverId,
+} from "./ui/popover-surface-tw";
 import { createBrushCursor } from "./ui/brush-cursor";
 import { createBrushSizePreview } from "./ui/brush-size-preview";
 import { watchChrome } from "./platform";
@@ -138,12 +139,35 @@ import {
 import { isStatusDebugEnabled } from "./util/debug";
 import { saveBlobAs, type SaveFileKind } from "./util/download";
 import { storeZip } from "./util/store-zip";
+
+/** Parses #rgb or #rrggbb into plugin colour channels. */
+function hexRgba(hex: string, opacity: number): [number, number, number, number] {
+  const text = hex.trim().replace("#", "");
+  const full = text.length === 3 ? text.split("").map((ch) => ch + ch).join("") : text;
+  const alpha = Math.max(0, Math.min(255, Math.round(opacity * 255)));
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [0, 0, 0, alpha];
+  return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16), alpha];
+}
 import {
   chordFromKeyboardEvent,
   chordFromMouseEvent,
   chordFromWheelEvent,
   findShortcut,
 } from "./input/shortcut-map";
+import { bindPluginBoard, bindPluginGallery, bindPluginPaint, pluginCall, pluginToolSnapshot } from "./plugins/plugin-bridge";
+import { bindPluginInput, cancelPluginPointer, setSamplePlugins } from "./plugins/plugin-input";
+import {
+  activePluginTool,
+  clearPluginTool,
+  pluginActiveIds,
+  pluginCommands,
+  pluginNames,
+  pluginSampleIds,
+  pluginExporters,
+  pluginShortcutFor,
+  selectPluginTool,
+} from "./plugins/plugin-state";
+import { bindPluginCommandGate, bindPluginEventIds, pluginCommandAfter, pluginCommandBefore, pluginEventSoon, runPluginCommand } from "./plugins/plugin-bridge";
 
 /** Tool shortcuts open one rail entry. Other tools stay unbound until the user sets a key. */
 const TOOL_BY_SHORTCUT: Record<string, string> = {
@@ -195,6 +219,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let packageDirty = false;
   /** Prevents double-tap on back / save while a blocking dialog is up. */
   let leaveOrSaveBusy = false;
+  /** Last layer and selection already announced to plugins. */
+  let pluginNotedLayer = "";
+  let pluginNotedSelection = "";
+  let pluginNotedTool = "";
 
   const statusDebug = isStatusDebugEnabled();
 
@@ -261,14 +289,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     paperAlpha?(): Promise<number>;
     beginLayerFilter?(id: string): Promise<boolean>;
     previewLayerFilter?(payload: LayerFilterPayload): void;
-    showLayerFilterOriginal?(): void;
     commitLayerFilter?(label: string): void;
     cancelLayerFilter?(): void;
   };
   const tiledCore = engine as TiledCoreEngine;
-  /** Latest parameter state for the open filter. Declared before history and key handlers read them. */
-  let filterParams: FilterParamState | null = null;
-  let filterPreviewRaf = 0;
   /** Shared off-main `.hcpcan` zipper used by both manual save and autosave. */
   let persistBridge: PersistBridge | null = null;
   let persistInitAttempted = false;
@@ -303,9 +327,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         fetchTiles: (rects) => tiledCore.fetchTiles!(rects),
         syncFullCanvas: () => tiledCore.syncFullCanvas!(),
       },
+      sampling: loadCanvasSampling(),
     });
     tiledCore.attachTileViewport(tileViewport);
   }
+  /** Applies the 外观 → 画布显示采样 choice to the open board. */
+  const onCanvasSampling = (event: Event): void => {
+    const mode = (event as CustomEvent<CanvasSampling>).detail;
+    tileViewport?.setSampling(mode);
+  };
+  window.addEventListener(CANVAS_SAMPLING_EVENT, onCanvasSampling);
 
   /** True when canvas pixels changed and the layer strip thumbnail needs rebuilding. */
   let layerPixelsDirty = true;
@@ -429,7 +460,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           message: "上次离开时还有比已保存版本更新的自动保存内容。恢复它，还是丢弃？",
           confirmLabel: "恢复",
           cancelLabel: "丢弃",
-          className: "ui-dialog-unsaved-draft",
         });
         if (restore) {
           rememberView(openState.draftView ? { view: openState.draftView } : null);
@@ -612,7 +642,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * History zip rewrite and selection overlay sync run on idle so pen-up
    * does not stall the next stroke on low-end phones.
    */
-  function noteEdit(): void {
+  function noteEdit(undo = false): void {
     packageDirty = true;
     layerPixelsDirty = true;
     historyNote = historyNote.then(() => recordCommittedEdit()).catch((err) => {
@@ -620,8 +650,44 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
     autosave.schedule();
     syncHistoryButtons();
+    // Events go to plugins after the edit. Delivery does not wait on the plugin.
+    pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo });
+    notePluginSite();
     // A stroke does not change the mask. Only the buttons need the new view.
     requestAnimationFrame(() => selectionOverlay?.followView());
+  }
+
+  /** Announces a layer or selection change only when that site actually changed. */
+  function notePluginSite(): void {
+    const layerId = engine.activeLayerId();
+    if (layerId !== pluginNotedLayer) {
+      pluginNotedLayer = layerId;
+      pluginEventSoon(pluginActiveIds.value, "layer.activated", { id: layerId });
+    }
+    const selectionKey = JSON.stringify(engine.selectionBounds?.() ?? null);
+    if (selectionKey !== pluginNotedSelection) {
+      pluginNotedSelection = selectionKey;
+      pluginEventSoon(pluginActiveIds.value, "selection.changed", { id: documentId });
+    }
+    notePluginTool();
+  }
+
+  /** Tells plugins when the selected canvas operation changes. */
+  function notePluginTool(): void {
+    const style = boardPluginStyle();
+    const snap = pluginToolSnapshot(style);
+    const key = [snap.id, snap.plugin, snap.pluginTool, style.name, style.erase ? "1" : "0"].join(":");
+    if (key === pluginNotedTool) return;
+    pluginNotedTool = key;
+    pluginEventSoon(pluginActiveIds.value, "tool.changed", {
+      id: snap.id,
+      kind: snap.kind,
+      plugin: snap.plugin,
+      pluginTool: snap.pluginTool,
+      preset: style.name,
+      erase: style.erase,
+      size: style.size,
+    });
   }
 
   onAnimationEdit(() => {
@@ -685,7 +751,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   function setStudioMoreOpen(open: boolean): void {
     studioMoreBtn?.setAttribute("aria-expanded", open ? "true" : "false");
+    studioMoreBtn?.classList.toggle("is-layers-open", open);
     if (open) {
+      notifyBoardPopoverOpen("more");
       studioCluster?.classList.add("is-more-open");
       if (!studioMoreFold) return;
       studioMoreFold.setAttribute("aria-hidden", "false");
@@ -707,6 +775,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       },
     });
   }
+  /** Auto-closes the More menu when another top-right popover opens. */
+  const onPeerPopoverOpen = (event: Event): void => {
+    const source = (event as CustomEvent<BoardPopoverId>).detail;
+    if (source !== "more" && studioMoreBtn?.getAttribute("aria-expanded") === "true") {
+      setStudioMoreOpen(false);
+    }
+  };
+  window.addEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
   const sizePreviewStrips = Array.from(root.querySelectorAll<HTMLElement>("[data-size-preview]"));
 
   // The dock size controls are Vue (bridge.ui.brushSize); the mobile sheet and
@@ -930,7 +1006,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Runs a layer command against the active layer. */
   function runLayerAction(action: LayerAction): void {
-    if (filterEditsLocked()) return;
     const active = engine.activeLayerId();
     switch (action) {
       case "add":
@@ -984,18 +1059,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Layer intents shared by the dock strip and the mobile drawer strip. */
   bridge.actions.layers = {
     select: (id, keepOpen) => {
-      const filterFrom = bridge.ui.filterUi.activeId ? bridge.ui.filterUi.layerId : "";
       engine.setActiveLayer(id);
       afterEngine(() => {
         renderLayers();
         // Preview taps keep a transient mobile drawer open for the second tap
         // that reveals the layer menu; row taps close it as before.
         if (!keepOpen) bridge.apis.layerDrawer?.notifySelection();
-        if (filterFrom && id !== filterFrom) void retargetFilterLayer(id, filterFrom);
       });
     },
     toggleVisible: (id) => {
-      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       engine.setLayerVisible(id, !layer.visible);
@@ -1005,7 +1077,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleLock: (id) => {
-      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       engine.setLayerLocked(id, !layer.locked);
@@ -1015,7 +1086,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleAlphaLock: (id) => {
-      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer || !tiledCore.setLayerAlphaLock) return;
       tiledCore.setLayerAlphaLock(id, !layer.alphaLock);
@@ -1025,7 +1095,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleClipping: (id) => {
-      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer || !tiledCore.setLayerClipping) return;
       tiledCore.setLayerClipping(id, !layer.clipping);
@@ -1035,7 +1104,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleReference: (id) => {
-      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer || !tiledCore.setLayerReference) return;
       tiledCore.setLayerReference(id, !layer.reference);
@@ -1055,7 +1123,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     setTagColor: (id, tag) => {
-      if (filterEditsLocked()) return;
       if (!tiledCore.setLayerTagColor) return;
       tiledCore.setLayerTagColor(id, tag);
       afterEngine(() => {
@@ -1064,7 +1131,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     rename: (id, name) => {
-      if (filterEditsLocked()) return;
       engine.renameLayer(id, name);
       afterEngine(() => {
         noteEdit();
@@ -1072,11 +1138,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     opacityPreview: (id, percent) => {
-      if (filterEditsLocked()) return;
       tiledCore.previewLayerOpacity?.(id, percent / 100);
     },
     opacityCommit: (id, percent) => {
-      if (filterEditsLocked()) return;
       engine.setLayerOpacity(id, percent / 100);
       afterEngine(() => {
         noteEdit();
@@ -1084,7 +1148,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     duplicate: (id) => {
-      if (filterEditsLocked()) return;
       if (!tiledCore.duplicateLayer) return;
       tiledCore.duplicateLayer(id);
       afterEngine(() => {
@@ -1094,7 +1157,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     fill: (id) => {
-      if (filterEditsLocked()) return;
       if (!tiledCore.fillLayer) return;
       tiledCore.fillLayer(id, engine.getParams().color || "#000000");
       afterEngine(() => {
@@ -1104,7 +1166,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     flip: (id, axis) => {
-      if (filterEditsLocked()) return;
       if (!tiledCore.flipLayer) return;
       tiledCore.flipLayer(id, axis);
       afterEngine(() => {
@@ -1114,7 +1175,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     invert: (id) => {
-      if (filterEditsLocked()) return;
       if (!tiledCore.invertLayer) return;
       tiledCore.invertLayer(id);
       afterEngine(() => {
@@ -1124,7 +1184,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     selectAlpha: (id) => {
-      if (filterEditsLocked()) return;
       if (!tiledCore.selectLayerAlpha) return;
       void tiledCore.selectLayerAlpha(id).then((ok) => {
         if (!ok) {
@@ -1138,7 +1197,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     mergeSelected: (ids) => {
-      if (filterEditsLocked()) return;
       if (!tiledCore.mergeSelectedLayers) return;
       tiledCore.mergeSelectedLayers(ids);
       afterEngine(() => {
@@ -1147,7 +1205,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     stampVisible: () => {
-      if (filterEditsLocked()) return;
       if (!tiledCore.stampVisibleLayers) return;
       tiledCore.stampVisibleLayers();
       afterEngine(() => {
@@ -1157,7 +1214,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     deleteHidden: () => {
-      if (filterEditsLocked()) return;
       if (!tiledCore.deleteHiddenLayers) return;
       tiledCore.deleteHiddenLayers();
       afterEngine(() => {
@@ -1165,32 +1221,23 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         renderLayers();
       });
     },
-    // Stub has no preview pipeline, so the properties row stays hidden.
-    ...(typeof tiledCore.beginLayerFilter === "function"
-      ? {
-          filterBegin: (id: string) => tiledCore.beginLayerFilter?.(id) ?? Promise.resolve(false),
-          filterPreview: (payload: LayerFilterPayload) => {
-            tiledCore.previewLayerFilter?.(payload);
-          },
-          filterShowOriginal: () => {
-            tiledCore.showLayerFilterOriginal?.();
-          },
-          filterCommit: (label: string) => {
-            if (!tiledCore.commitLayerFilter) return;
-            tiledCore.commitLayerFilter(label);
-            afterEngine(() => {
-              layerPixelsDirty = true;
-              noteEdit();
-              renderLayers();
-            });
-          },
-          filterCancel: () => {
-            tiledCore.cancelLayerFilter?.();
-          },
-        }
-      : {}),
+    filterBegin: (id) => tiledCore.beginLayerFilter?.(id) ?? Promise.resolve(false),
+    filterPreview: (payload) => {
+      tiledCore.previewLayerFilter?.(payload);
+    },
+    filterCommit: (label) => {
+      if (!tiledCore.commitLayerFilter) return;
+      tiledCore.commitLayerFilter(label);
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+      });
+    },
+    filterCancel: () => {
+      tiledCore.cancelLayerFilter?.();
+    },
     createGroup: () => {
-      if (filterEditsLocked()) return;
       engine.createGroup?.();
       afterEngine(() => {
         noteEdit();
@@ -1198,7 +1245,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     wrapInGroup: (id) => {
-      if (filterEditsLocked()) return;
       // Wrap means: new group on top, the layer becomes its only child.
       const layered = engine as typeof engine & {
         applyLayer?: (body: { op: string; [key: string]: unknown }) => Promise<{ ok: boolean; active: string }>;
@@ -1219,7 +1265,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       })();
     },
     unparent: (id) => {
-      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       if (layer.kind === "group") {
@@ -1234,7 +1279,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     blend: (id, mode) => {
-      if (filterEditsLocked()) return;
       engine.setLayerBlend?.(id, mode);
       afterEngine(() => {
         noteEdit();
@@ -1242,7 +1286,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleMask: (id) => {
-      if (filterEditsLocked()) return;
       const layer = engine.listLayers().find((item) => item.id === id);
       if (!layer) return;
       const enabled = !layer.maskEnabled;
@@ -1257,7 +1300,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       });
     },
     toggleMaskEditing: (id) => {
-      if (filterEditsLocked()) return;
       engine.setActiveLayer(id);
       const next = !isMaskEditing();
       engine.setMaskEditing?.(next);
@@ -1272,7 +1314,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     // simply get a strip that only accepts tap commands.
     move: engine.insertLayer
       ? (ids, parentId, index) => {
-          if (filterEditsLocked()) return;
           const ok =
             ids.length > 1
               ? engine.moveLayers?.(ids, parentId, index)
@@ -1359,7 +1400,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // opening palette also folds the rail flyout and the layer detail menu.
   bridge.hooks.onMobilePaletteChange = (isOpen) => {
     if (!isOpen) return;
-    bridge.apis.layerDrawer?.close();
+    // A locked layer sheet stays up; an unlocked one still yields to the palette.
+    if (!bridge.apis.layerDrawer?.isPinned()) bridge.apis.layerDrawer?.close();
     closeLayerDetails();
     setToolMenu(false);
   };
@@ -1388,6 +1430,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       return;
     }
     bridge.ui.colorPair = snap;
+    pluginEventSoon(pluginActiveIds.value, "color.foreground", { color: snap.foreground });
+    pluginEventSoon(pluginActiveIds.value, "color.background", { color: snap.background });
   }
 
   /** Pushes fg/bg into the brush engine and schedules a Vue colour sync. */
@@ -1493,10 +1537,71 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Applies a rail / flyout / library entry: engine params + immediate chrome.
    * Skips colour-pair object recreation, edge-slider reflow, and layer thumbnail work.
    */
+  /** True when a plugin tool currently owns the canvas. */
+  function activePluginToolSelected(): boolean {
+    return activePluginTool.value != null;
+  }
+
+  /** Current board colour and brush, in the plugin sample units. */
+  function boardPluginStyle() {
+    const params = engine.getParams();
+    const entry = findEntry(activeEntryId);
+    const selected = activePluginTool.value
+      ? "plugin"
+      : entry?.viewportTool || entry?.tool || params.tool;
+    return {
+      size: params.size,
+      color: hexRgba(params.color, params.opacity ?? 1),
+      color2: hexRgba(params.color2, params.opacity ?? 1),
+      erase: params.tool === "eraser",
+      width,
+      height,
+      name: params.presetId ?? params.tool,
+      opacity: params.opacity ?? 1,
+      tool: params.tool,
+      selected,
+      pluginTool: activePluginTool.value,
+      selectionMode: bridge.ui.selectionMode,
+    };
+  }
+
+  /** Gallery reads used while the board is open. */
+  function boardGalleryHooks() {
+    return {
+      folders: () => library.listFolders().map((folder) => ({ id: folder.id, name: folder.name })),
+      documents: (folder?: string | null) => {
+        const folderId = folder || library.getDocument(documentId)?.folderId || "";
+        return library.listDocuments(folderId).map((doc) => ({
+          id: doc.id,
+          title: doc.title,
+          folder: doc.folderId,
+        }));
+      },
+      thumbnail: async (id: string) => {
+        const doc = library.getDocument(id);
+        if (!doc) return [];
+        const url = await library.thumbObjectUrl(doc);
+        if (!url) return [];
+        const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+        URL.revokeObjectURL(url);
+        return Array.from(bytes);
+      },
+      create: async (docWidth: number, docHeight: number, title: string) => {
+        const folderId = library.getDocument(documentId)?.folderId || "";
+        const doc = await library.createDocument({ folderId, title, width: docWidth, height: docHeight });
+        return { id: doc.id, width: doc.width, height: doc.height, title: doc.title };
+      },
+    };
+  }
+
   function applyEntry(entryId: string): void {
     if (document.documentElement.dataset.layoutEdit === "1") return;
-    if (filterEditsLocked()) return;
     quickShapeEdit?.commit();
+    if (activePluginToolSelected()) {
+      cancelPluginPointer();
+      clearPluginTool();
+      void (engine as { pluginDoc?: (command: object) => Promise<string> }).pluginDoc?.({ op: "strokeCancel" });
+    }
     const entry = findEntry(entryId);
     if (!entry) return;
     activeEntryId = entry.id;
@@ -1539,6 +1644,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setToolMenu(false);
     if (maskChanged) renderLayers({ thumbs: false });
     scheduleToolSwitchSync();
+    notePluginTool();
   }
 
   // Initial push: engine colours and the saved recent ring onto the bridge.
@@ -1547,176 +1653,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Opens the layer list: float sheet under #cornerLayersBtn, or the right dock. */
   function openLayersSurface(): void {
-    if (document.documentElement.dataset.chrome === "float") bridge.apis.layerDrawer?.open(true);
+    if (document.documentElement.dataset.chrome === "float") bridge.apis.layerDrawer?.open();
     else revealRightDock("#dockRightBottom");
   }
-
-  /** True while a filter parameter bar is open, so other edits stay blocked. */
-  function filterEditsLocked(): boolean {
-    return Boolean(bridge.ui.filterUi.activeId);
-  }
-
-  /** Alpha lock of the layer the filter session is previewing. */
-  function filterLayerAlphaLock(): boolean {
-    const id = bridge.ui.filterUi.layerId;
-    return Boolean(engine.listLayers().find((layer) => layer.id === id)?.alphaLock);
-  }
-
-  /** Recomputes whether the check button may write pixels. */
-  function syncFilterConfirm(): void {
-    const id = bridge.ui.filterUi.activeId;
-    const params = bridge.ui.filterUi.params;
-    bridge.ui.filterUi.confirmEnabled = Boolean(
-      id &&
-        params &&
-        filterConfirmAllowed(id, params, {
-          sessionOpen: bridge.ui.filterUi.sessionOpen,
-          alphaLock: filterLayerAlphaLock(),
-        }),
-    );
-  }
-
-  /** Clears filter chrome. `cancelEngine` restores pixels when the session is still open. */
-  function dismissFilterUi(cancelEngine: boolean): void {
-    if (filterPreviewRaf) {
-      cancelAnimationFrame(filterPreviewRaf);
-      filterPreviewRaf = 0;
-    }
-    if (cancelEngine && bridge.ui.filterUi.sessionOpen) {
-      tiledCore.cancelLayerFilter?.();
-    }
-    filterParams = null;
-    bridge.ui.filterUi = {
-      listOpen: false,
-      layerId: "",
-      activeId: null,
-      previewOn: true,
-      sessionOpen: false,
-      confirmEnabled: false,
-      params: null,
-    };
-    document.documentElement.removeAttribute("data-filter-bar");
-  }
-
-  /** Pushes the current parameters into the live preview, or restores the snapshot. */
-  function flushFilterPreview(): void {
-    filterPreviewRaf = 0;
-    const id = bridge.ui.filterUi.activeId;
-    const params = filterParams;
-    if (!id || !params || !bridge.ui.filterUi.sessionOpen || !bridge.ui.filterUi.previewOn) return;
-    const payload = payloadForFilter(id, params);
-    if (!payload) {
-      tiledCore.showLayerFilterOriginal?.();
-      return;
-    }
-    tiledCore.previewLayerFilter?.(payload);
-  }
-
-  /** Opens the filter list for one paint layer. */
-  function openFilterList(layerId: string): void {
-    dismissFilterUi(true);
-    bridge.ui.filterUi = {
-      listOpen: true,
-      layerId,
-      activeId: null,
-      previewOn: true,
-      sessionOpen: false,
-      confirmEnabled: false,
-      params: null,
-    };
-  }
-
-  /**
-   * Moves the open filter onto `nextId`.
-   * The previous layer is restored; a locked layer or group keeps the old session.
-   */
-  async function retargetFilterLayer(nextId: string, previousId: string): Promise<void> {
-    const next = engine.listLayers().find((layer) => layer.id === nextId);
-    if (!next || next.kind !== "paint" || next.locked) {
-      engine.setActiveLayer(previousId);
-      afterEngine(() => renderLayers());
-      return;
-    }
-    if (bridge.ui.filterUi.sessionOpen) tiledCore.cancelLayerFilter?.();
-    bridge.ui.filterUi.layerId = nextId;
-    const ok = (await tiledCore.beginLayerFilter?.(nextId)) ?? false;
-    bridge.ui.filterUi.sessionOpen = ok;
-    syncFilterConfirm();
-    if (ok && bridge.ui.filterUi.previewOn) flushFilterPreview();
-    else if (ok) tiledCore.showLayerFilterOriginal?.();
-  }
-
-  /** Writes a dragged canvas center into the open filter parameters. */
-  function moveFilterCenter(sampleX: number, sampleY: number): void {
-    if (!filterParams || !bridge.ui.filterUi.activeId) return;
-    filterParams = {
-      ...filterParams,
-      centerX: Math.min(1, Math.max(0, sampleX)),
-      centerY: Math.min(1, Math.max(0, sampleY)),
-    };
-    bridge.ui.filterUi.params = filterParams;
-  }
-
-  bridge.actions.filters = {
-    openList: (layerId) => openFilterList(layerId),
-    closeList: () => dismissFilterUi(true),
-    pick: async (id: FilterId) => {
-      const layerId = bridge.ui.filterUi.layerId;
-      filterParams = defaultParamState(id);
-      bridge.ui.filterUi.listOpen = false;
-      bridge.ui.filterUi.activeId = id;
-      bridge.ui.filterUi.previewOn = true;
-      bridge.ui.filterUi.params = filterParams;
-      document.documentElement.setAttribute("data-filter-bar", "open");
-      if (!layerId) {
-        bridge.ui.filterUi.sessionOpen = false;
-        syncFilterConfirm();
-        return;
-      }
-      const ok = (await tiledCore.beginLayerFilter?.(layerId)) ?? false;
-      bridge.ui.filterUi.sessionOpen = ok;
-      syncFilterConfirm();
-      if (!ok) return;
-      flushFilterPreview();
-    },
-    setValues: (values) => {
-      filterParams = values;
-      bridge.ui.filterUi.params = values;
-      syncFilterConfirm();
-      if (!bridge.ui.filterUi.previewOn || !bridge.ui.filterUi.sessionOpen) return;
-      if (filterPreviewRaf) return;
-      filterPreviewRaf = requestAnimationFrame(flushFilterPreview);
-    },
-    setPreview: (on) => {
-      bridge.ui.filterUi.previewOn = on;
-      if (!bridge.ui.filterUi.sessionOpen) return;
-      if (on) flushFilterPreview();
-      else tiledCore.showLayerFilterOriginal?.();
-    },
-    openLayers: () => openLayersSurface(),
-    confirm: () => {
-      const id = bridge.ui.filterUi.activeId;
-      if (!id || !bridge.ui.filterUi.confirmEnabled || !filterParams) return;
-      if (filterPreviewRaf) {
-        cancelAnimationFrame(filterPreviewRaf);
-        filterPreviewRaf = 0;
-      }
-      // Confirm writes the effect even when the preview toggle is showing the original.
-      const payload = payloadForFilter(id, filterParams);
-      if (payload) tiledCore.previewLayerFilter?.(payload);
-      const label = filterEntry(id).label;
-      afterEngine(() => {
-        tiledCore.commitLayerFilter?.(label);
-        dismissFilterUi(false);
-        afterEngine(() => {
-          layerPixelsDirty = true;
-          noteEdit();
-          renderLayers();
-        });
-      });
-    },
-    cancel: () => dismissFilterUi(true),
-  };
 
   /** Scrolls a right-dock section into view, opening the dock when it is folded. */
   function revealRightDock(selector: string): void {
@@ -1739,6 +1678,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   bridge.actions.applySampleAllLayers = (allLayers) => applySampleAllLayers(allLayers);
   bridge.actions.applySelectionMode = (mode) => applySelectionMode(mode);
   bridge.actions.selectAll = () => finishSelectionCommand(engine.selectAll?.());
+  /** Drops the current selection. The shortcut uses the same clear path. */
+  bridge.actions.clearSelection = () => {
+    if (!engine.hasSelection?.()) return;
+    finishSelectionCommand(engine.clearSelection?.());
+  };
   bridge.actions.undo = () => performUndo();
   bridge.actions.redo = () => performRedo();
   bridge.actions.toggleBrushEraser = () => toggleBrushEraser();
@@ -1752,8 +1696,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   // intents pick the surface that matches the current chrome (dock vs. sheet).
   bridge.actions.chrome = {
     openColor: () => {
-      if (document.documentElement.dataset.handset === "1") bridge.apis.mobilePalette?.open();
-      else revealRightDock("#colorPickerMount");
+      // Float chrome has no right dock. The rail button opens the same floater
+      // as the puck, but on the left beside the rail. A second tap closes it.
+      if (document.documentElement.dataset.chrome === "float") {
+        const palette = bridge.apis.mobilePalette;
+        if (!palette) return;
+        if (palette.isOpen() && palette.side() === "left") palette.close();
+        else palette.open("left");
+        return;
+      }
+      revealRightDock("#colorPickerMount");
     },
     openLayers: () => openLayersSurface(),
     // Function declaration below; hoisting keeps this reference valid.
@@ -1838,6 +1790,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     modifyAction = MODIFY_ORDER[(idx + 1) % MODIFY_ORDER.length] ?? "eyedropper";
     writeSoModifyAction(modifyAction);
     syncModifyBtn();
+  mountUiProximityHide(stage);
   });
 
   // Restore the remembered brush preset onto the engine.
@@ -1899,6 +1852,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (dockRight) dockRight.dataset.context = context;
     mobileSizeBar?.toggleAttribute("hidden", context === "view");
     syncHistoryButtons();
+    notePluginTool();
     renderLayers({ thumbs: false });
     if (statusEl) {
       const caps = engine.capabilities();
@@ -1927,6 +1881,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   let historyBurst = 0;
   let historyBurstQueued = false;
+  /** Command ids waiting for the undo/redo burst to finish. */
+  const pendingCommandAfter: string[] = [];
   /** Accumulated `.hcpcan` head moves to apply after the canvas catches up. */
   let historyLogDelta = 0;
   let historyChromeRaf = 0;
@@ -1948,7 +1904,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     historyBurstQueued = false;
     const delta = historyBurst;
     historyBurst = 0;
-    if (!delta) return;
+    const afterIds = pendingCommandAfter.splice(0);
+    if (!delta) {
+      for (const commandId of afterIds) pluginCommandAfter(commandId);
+      return;
+    }
 
     const runner = engine as { runHistory?: (steps: number) => number | Promise<number> };
     let moved = 0;
@@ -1961,14 +1921,21 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       while (moved < delta && engine.redo()) moved += 1;
     }
     // Filter sessions block undo, so a burst should not reach an open preview.
-    if (!moved) return;
+    if (!moved) {
+      for (const commandId of afterIds) pluginCommandAfter(commandId);
+      return;
+    }
 
     void refreshAnimation();
     syncHistoryButtons();
     historyLogDelta += moved;
+    // Undo and redo change the saved picture. Plugins hear that without waiting.
+    pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo: moved < 0 });
+    notePluginSite();
     if (!historyChromeRaf) {
       historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
     }
+    for (const commandId of afterIds) pluginCommandAfter(commandId);
   }
 
   /**
@@ -2017,17 +1984,25 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     safeAreaOverlay?.sync();
   }
 
-  /** Undo one step (coalesced with same-frame repeats). */
-  function performUndo(): void {
-    if (filterEditsLocked()) return;
-    quickShapeEdit?.commit();
-    queueHistoryStep(-1);
+  /** Undo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
+  function performUndo(alsoAfter?: string): void {
+    void pluginCommandBefore("document.undo", pluginActiveIds.value).then((cancelled) => {
+      if (cancelled) return;
+      quickShapeEdit?.commit();
+      if (alsoAfter) pendingCommandAfter.push(alsoAfter);
+      pendingCommandAfter.push("document.undo");
+      queueHistoryStep(-1);
+    });
   }
 
-  /** Redo one step (coalesced with same-frame repeats). */
-  function performRedo(): void {
-    if (filterEditsLocked()) return;
-    queueHistoryStep(1);
+  /** Redo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
+  function performRedo(alsoAfter?: string): void {
+    void pluginCommandBefore("document.redo", pluginActiveIds.value).then((cancelled) => {
+      if (cancelled) return;
+      if (alsoAfter) pendingCommandAfter.push(alsoAfter);
+      pendingCommandAfter.push("document.redo");
+      queueHistoryStep(1);
+    });
   }
 
   /**
@@ -2227,7 +2202,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         return;
       case "toggle-layers":
         if (bridge.apis.layerDrawer?.isOpen()) bridge.apis.layerDrawer.close();
-        else bridge.apis.layerDrawer?.open(true);
+        else bridge.apis.layerDrawer?.open();
         return;
       case "brush-smaller": {
         const current = engine.getParams().size;
@@ -2259,9 +2234,34 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   const paintDodge = createPaintDodge(root);
 
+  const wetOverlay = createWetOverlay(canvas);
+  const engineWithBlit = engine as typeof engine & {
+    setBrushBlitListener?: (handler: (() => void) | null) => void;
+  };
+  engineWithBlit.setBrushBlitListener?.(() => {
+    wetOverlay.clear();
+  });
+
+  // Debounce heavy post-stroke preview/thumbnail updates so rapid consecutive
+  // strokes never queue behind thumbnail renders on mobile devices.
+  let deferredPreviewTimer = 0;
+  function scheduleDeferredPostStrokeUi(): void {
+    if (deferredPreviewTimer) window.clearTimeout(deferredPreviewTimer);
+    deferredPreviewTimer = window.setTimeout(() => {
+      deferredPreviewTimer = 0;
+      if (canvasPointer?.isDrawing()) {
+        scheduleDeferredPostStrokeUi();
+        return;
+      }
+      void refreshAnimation();
+      selectionOverlay?.sync();
+    }, 280);
+  }
+
   canvasPointer = createCanvasPointer({
     canvas,
     tileCanvas,
+    wetOverlay,
     stage,
     viewport,
     engine,
@@ -2282,10 +2282,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     commitEdit: () => {
       afterEngine(() => {
         noteEdit();
-        void refreshAnimation();
         syncHistoryButtons();
-        selectionOverlay?.sync();
-    safeAreaOverlay?.sync();
+        scheduleDeferredPostStrokeUi();
+        safeAreaOverlay?.sync();
       });
     },
     hideCursor: () => brushCursor.setVisible(false),
@@ -2294,15 +2293,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     onQuickShapePending: () => quickShapeEdit?.showPending(),
     quickShapeEditing: () => quickShapeEdit?.isEditing() ?? false,
     commitQuickShape: () => quickShapeEdit?.commit(),
-    paintBlocked: () => Boolean(bridge.ui.filterUi.activeId),
-    filterCenterActive: () => {
-      const id = bridge.ui.filterUi.activeId;
-      return Boolean(id && filterHasCenter(id));
-    },
-    moveFilterCenter: (x, y) => moveFilterCenter(x, y),
-    symmetryBeginDrag: (sample) => symmetryOverlay?.beginDrag(sample, viewport.state().scale) ?? false,
-    symmetryDrag: (sample) => symmetryOverlay?.drag(sample),
-    symmetryEndDrag: () => symmetryOverlay?.endDrag(),
   });
 
   quickShapeEdit = createQuickShapeEdit({
@@ -2320,6 +2310,32 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     onChanged: () => {
       autosave.schedule();
       syncHistoryButtons();
+    },
+    selectionStyle: () => {
+      const tool = findEntry(activeEntryId)?.tool;
+      if (tool === "selectRect") return "rect";
+      if (tool === "selectWand") return "wand";
+      return "lasso";
+    },
+    /** Switches the rail to the style picked in the floating menu. The selection stays. */
+    onStyle: (style) => {
+      applyEntry(style === "rect" ? "core.select.rect" : style === "wand" ? "core.select.wand" : "core.select.lasso");
+      selectionOverlay?.sync();
+    },
+    selectionMode: () => bridge.ui.selectionMode,
+    /** Applies the popup choice, and switches to lasso when the rail is not already a selection tool. */
+    onMode: (mode) => {
+      applySelectionMode(mode);
+      const tool = findEntry(activeEntryId)?.tool;
+      if (tool !== "selectRect" && tool !== "selectLasso" && tool !== "selectWand") {
+        applyEntry("core.select.lasso");
+      }
+    },
+    onPixelsChanged: () => {
+      layerPixelsDirty = true;
+      noteEdit();
+      renderLayers();
+      selectionOverlay?.sync();
     },
   });
   selectionOverlay.sync();
@@ -2367,7 +2383,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   };
   stopSymmetryListen = onSymmetryChange(() => pushSymmetry());
   pushSymmetry();
-
   /** Wheel settles into one draft write instead of a save per tick. */
   let wheelSettle = 0;
 
@@ -2535,10 +2550,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
-  /** Stores the combine mode used by the next selection gesture. */
+  /** Stores the combine mode used by the next selection gesture and refreshes the floating mode button. */
   function applySelectionMode(mode: SelectionMode): void {
     bridge.ui.selectionMode = mode;
     storeSelectionMode(mode);
+    notePluginTool();
+    selectionOverlay?.sync();
   }
 
   /**
@@ -2573,7 +2590,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */
   function applySize(raw: string): void {
-    if (filterEditsLocked()) return;
     const parsed = Number(raw);
     const size = Number.isFinite(parsed) ? Math.min(128, Math.max(1, Math.round(parsed))) : 1;
     const current = engine.getParams().size;
@@ -2708,9 +2724,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Downloads the open painting in the format the user picked.
    * The gallery copy is left as it is.
    */
-  async function exportDocumentFile(format: StillExportFormat, currentFrameOnly = false, frame = 1): Promise<void> {
-    const animation = animationSnapshot();
-    const zipFrames = Boolean(animation?.animation) && (format === "png" || format === "jpg") && !currentFrameOnly;
+  async function exportDocumentFile(
+    format: StillExportFormat | `plugin:${string}`,
+    currentFrameOnly = false,
+    frame = 1,
+  ): Promise<void> {
     const stem = currentFrameOnly ? `${exportStem()}-frame-${frame}` : exportStem();
     const kinds: Record<StillExportFormat, { fileName: string; kind: SaveFileKind; label: string }> = {
       png: { fileName: `${stem}.png`, kind: { description: "PNG", mime: "image/png", extension: ".png" }, label: "PNG" },
@@ -2726,17 +2744,39 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         label: "PSD",
       },
     };
+    if (format.startsWith("plugin:")) {
+      const [, pluginId, exporterId] = format.split(":");
+      const exported = JSON.parse(
+        await pluginCall({
+          op: "export",
+          pluginId: pluginId ?? "",
+          exporterId: exporterId ?? "",
+          sab: new SharedArrayBuffer(8),
+        }),
+      ) as { ok?: boolean; bytes?: number[]; error?: string };
+      if (!exported.ok) throw new Error(exported.error || "插件导出失败");
+      const extension = pluginExporters().find((item) => item.id === exporterId)?.extensions[0] ?? "bin";
+      const blob = new Blob([new Uint8Array(exported.bytes ?? [])], { type: "application/octet-stream" });
+      const saved = await saveBlobAs(blob, `${stem}.${extension}`, {
+        description: extension.toUpperCase(),
+        mime: "application/octet-stream",
+        extension: `.${extension}`,
+      });
+      if (saved) notify(`已导出 .${extension}`, "success");
+      return;
+    }
+    const animation = animationSnapshot();
+    const zipFrames =
+      Boolean(animation?.animation) && (format === "png" || format === "jpg") && !currentFrameOnly;
     const spec = zipFrames
       ? {
           fileName: `${exportStem()}-frames.zip`,
           kind: { description: "ZIP", mime: "application/zip", extension: ".zip" },
           label: format === "jpg" ? "JPG 序列" : "PNG 序列",
         }
-      : kinds[format];
+      : kinds[format as StillExportFormat];
     let blob: Blob;
-    if (zipFrames) {
-      blob = await exportAnimationFrameZip(format === "jpg" ? "jpg" : "png");
-    } else if (format === "png") {
+    if (format === "png") {
       blob = await engine.exportComposite();
     } else if (format === "jpg") {
       blob = await compositeAsJpeg(await engine.exportComposite());
@@ -2752,25 +2792,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     const saved = await saveBlobAs(blob, spec.fileName, spec.kind);
     if (saved) notify(`已导出 ${spec.label}`, "success");
-  }
-
-  /** Packs every animation frame as PNG or JPG. Onion skin stays out of each still. */
-  async function exportAnimationFrameZip(format: "png" | "jpg"): Promise<Blob> {
-    const snap = animationSnapshot();
-    const count = snap?.frameCount ?? 0;
-    if (!snap?.animation || count < 1) throw new Error("没有可导出的帧");
-    if (!engine.exportFrameAt) throw new Error("当前引擎不能按帧导出");
-    const files: { name: string; bytes: Uint8Array }[] = [];
-    const extension = format === "jpg" ? "jpg" : "png";
-    for (let index = 0; index < count; index += 1) {
-      const png = await engine.exportFrameAt(index);
-      const still = format === "jpg" ? await compositeAsJpeg(png) : png;
-      files.push({
-        name: `${exportStem()}-frame-${index + 1}.${extension}`,
-        bytes: new Uint8Array(await still.arrayBuffer()),
-      });
-    }
-    return storeZip(files);
   }
 
   /**
@@ -3193,6 +3214,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setStudioMoreOpen(false);
     const snap = animationSnapshot();
     const storedAudio = animationStoredAudioAsset();
+    const extra = pluginExporters().map((format) => ({
+      id: `plugin:${format.pluginId}:${format.id}` as const,
+      label: format.extensions[0] ? `.${format.extensions[0]}` : format.id,
+      hint: "插件格式",
+    }));
     void openExportFormatDialog(
       snap?.animation
         ? {
@@ -3203,6 +3229,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
             tags: snap.tags,
           }
         : undefined,
+      extra,
     )
       .then((choice) => {
         if (!choice) return undefined;
@@ -3337,6 +3364,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Tool ids come from `TOOL_BY_SHORTCUT`.
    */
   function runShortcut(id: string, clientX: number, clientY: number): void {
+    void pluginCommandBefore(id, pluginActiveIds.value).then((cancelled) => {
+      if (!cancelled) runShortcutNow(id, clientX, clientY);
+    });
+  }
+
+  /** Runs one shortcut after `command.before` subscribers have answered. */
+  function runShortcutNow(id: string, clientX: number, clientY: number): void {
+    applyShortcutNow(id, clientX, clientY);
+    // Undo, redo, and save finish later and announce `command.after` themselves.
+    if (id !== "edit.undo" && id !== "edit.redo" && id !== "file.save") pluginCommandAfter(id);
+  }
+
+  /** Applies one shortcut. The caller announces `command.after` when the command is done. */
+  function applyShortcutNow(id: string, clientX: number, clientY: number): void {
     const toolEntry = TOOL_BY_SHORTCUT[id];
     if (toolEntry) {
       applyEntry(toolEntry);
@@ -3351,15 +3392,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         })
         .finally(() => {
           leaveOrSaveBusy = false;
+          pluginCommandAfter(id);
         });
       return;
     }
     if (id === "edit.undo") {
-      performUndo();
+      performUndo(id);
       return;
     }
     if (id === "edit.redo") {
-      performRedo();
+      performRedo(id);
       return;
     }
     if (id === "brush.smaller" || id === "brush.larger") {
@@ -3409,6 +3451,33 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       finishSelectionCommand(engine.invertSelection?.());
       return;
     }
+    if (id === "edit.copy") {
+      if (!engine.hasSelection?.()) return;
+      finishSelectionCommand(engine.copySelection?.());
+      return;
+    }
+    if (id === "edit.cut") {
+      if (!engine.hasSelection?.()) return;
+      if (!engine.cutSelection?.()) return;
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+        selectionOverlay?.sync();
+      });
+      return;
+    }
+    if (id === "edit.paste") {
+      if (!engine.hasSelectionClipboard?.()) return;
+      if (!engine.pasteSelection?.()) return;
+      afterEngine(() => {
+        layerPixelsDirty = true;
+        noteEdit();
+        renderLayers();
+        selectionOverlay?.sync();
+      });
+      return;
+    }
     if (id === "layer.add") {
       runLayerAction("add");
       return;
@@ -3451,29 +3520,24 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       event.preventDefault();
       return;
     }
-    if (event.key === "Escape" && bridge.ui.filterUi.listOpen && !bridge.ui.filterUi.activeId) {
-      event.preventDefault();
-      dismissFilterUi(true);
-      return;
-    }
-    if (filterEditsLocked() && event.key === "Escape") {
-      event.preventDefault();
-      return;
-    }
     const chord = chordFromKeyboardEvent(event);
     if (!chord) return;
     const action = findShortcut(chord);
-    if (!action || action.kind === "wheel") return;
+    if (!action) {
+      const pluginCommand = pluginShortcutFor(chord);
+      if (!pluginCommand || isTextTarget(event.target)) return;
+      event.preventDefault();
+      // `runPluginCommand` already asks `command.before`. Asking here would deliver it twice.
+      void runPluginCommand(pluginCommand.pluginId, pluginCommand.id);
+      return;
+    }
+    if (action.kind === "wheel") return;
     if (isTextTarget(event.target) && action.id !== "edit.undo" && action.id !== "edit.redo") return;
     if (action.id === "animation.prev" || action.id === "animation.next") {
       if (document.documentElement.dataset.chrome !== "dock" || !animationSnapshot()?.animation) return;
     }
     if (action.kind === "hold") {
       if (!event.repeat) beginPanHold(event.code);
-      event.preventDefault();
-      return;
-    }
-    if (filterEditsLocked() && action.id !== "view.zoomIn" && action.id !== "view.zoomOut") {
       event.preventDefault();
       return;
     }
@@ -3529,19 +3593,56 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     runShortcut(action.id, event.clientX, event.clientY);
   };
 
+  /** Redraws after a plugin command changed the painting worker document. */
+  const onPluginDocument = (event: Event) => {
+    const undo = Boolean((event as CustomEvent<{ undo?: boolean }>).detail?.undo);
+    const refresh = (engine as { refreshAfterPlugin?: () => Promise<void> }).refreshAfterPlugin;
+    void refresh?.call(engine).then(() => {
+      renderLayers({ thumbs: true });
+      noteEdit(undo);
+    });
+  };
+  window.addEventListener("hcp-plugin-document", onPluginDocument);
+  bindPluginBoard({
+    style: () => boardPluginStyle(),
+    selectTool: (pluginId, toolId) => {
+      selectPluginTool(pluginId, toolId);
+      notePluginTool();
+    },
+    documentMeta: () => ({
+      id: documentId,
+      title: docTitle,
+      modified: packageDirty,
+      pluginName: (pluginId) => pluginNames.value[pluginId] ?? pluginId,
+    }),
+  });
+  bindPluginCommandGate((commandId) => pluginCommandBefore(commandId, pluginActiveIds.value));
+  bindPluginEventIds(() => pluginActiveIds.value);
+  pluginNotedLayer = engine.activeLayerId();
+  pluginNotedSelection = JSON.stringify(engine.selectionBounds?.() ?? null);
+  pluginNotedTool = "";
+  notePluginTool();
+  pluginEventSoon(pluginActiveIds.value, "document.activated", { id: documentId });
+  bindPluginInput({
+    width,
+    height,
+    pressure: (sample) => sample.pressure ?? 0.5,
+    isEraser: () => engine.getParams().tool === "eraser",
+    brushInfo: () => {
+      const params = engine.getParams();
+      return { id: params.presetId ?? params.tool, size: params.size };
+    },
+  });
+  bindPluginGallery(boardGalleryHooks());
+  setSamplePlugins([...pluginSampleIds.value]);
+
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onBlur);
   stage.addEventListener("pointerdown", () => {
-    stopAnimationPlaybackFromPointer();
+    stopAnimationPlayback();
     void refreshAnimation();
   }, true);
-  /** Clears a stop-press mark if the canvas never consumed that pointer. */
-  const clearStoppedPress = () => {
-    clearPlaybackPaintSuppress();
-  };
-  stage.addEventListener("pointerup", clearStoppedPress, true);
-  stage.addEventListener("pointercancel", clearStoppedPress, true);
   stage.addEventListener("pointerdown", onShortcutPointerDown, true);
   stage.addEventListener("pointerup", onShortcutPointerUp, true);
   stage.addEventListener("pointercancel", onShortcutPointerUp, true);
@@ -3612,6 +3713,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     onAnimationAudioAssetChange(null);
     void bindAnimationEngine(null);
     paintDodge.end();
+    if (deferredPreviewTimer) window.clearTimeout(deferredPreviewTimer);
+    engineWithBlit.setBrushBlitListener?.(null);
+    wetOverlay.destroy();
     canvasPointer?.destroy();
     quickShapeEdit?.destroy();
     selectionOverlay?.destroy();
@@ -3631,6 +3735,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     stage.removeEventListener("pointercancel", onShortcutPointerUp, true);
     stage.removeEventListener("contextmenu", onStageContextMenu, true);
     window.removeEventListener("resize", onResize);
+    window.removeEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
+    window.removeEventListener(CANVAS_SAMPLING_EVENT, onCanvasSampling);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("pagehide", onPageHide);
     stopBrowserFullscreen();
@@ -3664,6 +3770,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     autosave.destroy();
     dropPersistBridge();
     for (const preview of sizePreviews) preview.destroy();
+    window.removeEventListener("hcp-plugin-document", onPluginDocument);
+    bindPluginPaint(null);
+    bindPluginBoard(null);
+    bindPluginCommandGate(null);
+    bindPluginEventIds(null);
+    bindPluginGallery(null);
+    bindPluginInput(null);
+    cancelPluginPointer();
+    clearPluginTool();
     engine.destroy();
   };
 }

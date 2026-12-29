@@ -43,6 +43,8 @@ const ARC_LOOK: Record<string, ArcLook> = {
   "classic/gpen": { base: 6.2, alpha: 1 },
   "classic/fineliner": { base: 3.2, alpha: 1 },
   "classic/speed": { base: 5.0, alpha: 0.95 },
+  "classic/dry-ink": { base: 6.0, alpha: 0.92 },
+  "classic/wet-ink": { base: 7.4, alpha: 0.62, blur: 1.4 },
   "classic/airbrush-soft": { base: 11.5, alpha: 0.42, blur: 3.2 },
   "classic/airbrush-flow": { base: 9.5, alpha: 0.62, blur: 2.2 },
   "classic/airbrush-hard": { base: 8.5, alpha: 0.78, blur: 0.8 },

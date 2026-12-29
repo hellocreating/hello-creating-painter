@@ -7,11 +7,11 @@ SPDX-License-Identifier: MPL-2.0
 <script setup lang="ts">
 /**
  * Floating layer properties panel combining Sketchbook's compact 4-column action
- * grid + opacity slider + drill-down rows with grouped blend modes and
- * 8-color tags, plus alpha-lock, clipping mask, reference, select-alpha,
- * fill, invert, and a filter entry that opens the board filter list.
+ * grid + opacity slider + drill-down rows with Huashijie Pro's grouped blend
+ * modes, 8-color tags, and live-preview Fx/adjustments, plus Procreate's
+ * alpha-lock, clipping mask, reference, select-alpha, fill, and invert actions.
  */
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import {
   LAYER_BLEND_MODES,
   type LayerBlendGroup,
@@ -21,18 +21,62 @@ import {
 import { iconHtml } from "../icons";
 import UiSwitch from "../ui/UiSwitch.vue";
 import {
+  LAYER_BLEND_GROUP_CLASS,
+  LAYER_BLEND_GROUP_TITLE_CLASS,
+  LAYER_DETAIL_ACTION_ACTIVE_CLASS,
+  LAYER_DETAIL_ACTION_CLASS,
+  LAYER_DETAIL_ACTION_DANGER_CLASS,
+  LAYER_DETAIL_BACK_CLASS,
+  LAYER_DETAIL_DISMISS_CLASS,
+  LAYER_DETAIL_DIVIDER_CLASS,
+  LAYER_DETAIL_GRID_CLASS,
+  LAYER_DETAIL_HEAD_CLASS,
+  LAYER_DETAIL_NAME_CLASS,
+  LAYER_DETAIL_OPACITY_BLOCK_CLASS,
+  LAYER_DETAIL_OPACITY_TOP_CLASS,
+  LAYER_DETAIL_PILL_ACTIVE_CLASS,
+  LAYER_DETAIL_PILL_CLASS,
+  LAYER_DETAIL_ROOT_CLASS,
+  LAYER_DETAIL_ROW_CLASS,
+  LAYER_DETAIL_ROW_SIDE_CLASS,
+  LAYER_DETAIL_ROW_VAL_CLASS,
+  LAYER_DETAIL_ROWS_CLASS,
+  LAYER_DETAIL_SLIDER_CLASS,
+  LAYER_DETAIL_STATIC_ROW_CLASS,
+  LAYER_DETAIL_SUBLIST_CLASS,
+  LAYER_FX_BODY_CLASS,
+  LAYER_FX_BTN_CLASS,
+  LAYER_FX_BTN_PRIMARY_CLASS,
+  LAYER_FX_CONTROL_CLASS,
+  LAYER_FX_FOOTER_CLASS,
+  LAYER_FX_MODE_BTN_ACTIVE_CLASS,
+  LAYER_FX_MODE_BTN_CLASS,
+  LAYER_FX_MODE_ROW_CLASS,
+  LAYER_FX_SWATCH_ACTIVE_CLASS,
+  LAYER_FX_SWATCH_CLASS,
+  LAYER_FX_SWATCH_LABEL_CLASS,
+  LAYER_FX_SWATCHES_CLASS,
+  LAYER_FX_TAB_ACTIVE_CLASS,
+  LAYER_FX_TAB_CLASS,
+  LAYER_FX_TABS_CLASS,
+  LAYER_SUB_ITEM_CLASS,
+  LAYER_SUB_ITEM_SELECTED_CLASS,
+} from "./layer-detail-tw";
+import {
   animationSnapshot,
   onAnimationChange,
   runAnimation,
 } from "../animation/animation-state";
 import {
   LAYER_TAG_COLORS,
+  type LayerFilterPayload,
   type LayerOps,
   type LayerPanelCapabilities,
   type LayerView,
 } from "./layer-types";
 
-type Subview = "main" | "blend" | "tag";
+type Subview = "main" | "blend" | "tag" | "fx";
+type FxTab = "hsl" | "balance" | "blur" | "edge";
 type GridActionId =
   | "duplicate"
   | "fill"
@@ -75,16 +119,45 @@ const emit = defineEmits<{
   (e: "close"): void;
   (e: "rename", host: HTMLElement): void;
   (e: "resize"): void;
-  (e: "openFilters"): void;
 }>();
 
 const panelEl = ref<HTMLElement | null>(null);
 const subview = ref<Subview>("main");
+const fxTab = ref<FxTab>("hsl");
 
 /** Live opacity percentage while the slider is dragged. */
 const opacityDraft = ref(Math.round(props.view.opacity * 100));
 let opacityDragging = false;
 let opacityPreviewRaf = 0;
+
+/** Live non-destructive filter preview state. */
+let filterActive = false;
+let filterPreviewRaf = 0;
+
+const fxHsl = reactive({ hue: 0, saturation: 0, lightness: 0 });
+const fxBalance = reactive({ red: 0, green: 0, blue: 0 });
+const fxBlur = reactive({ radius: 4 });
+const fxEdge = reactive<{
+  mode: "watercolor" | "stroke";
+  width: number;
+  strength: number;
+  hardness: number;
+  color: [number, number, number, number];
+}>({
+  mode: "watercolor",
+  width: 3,
+  strength: 55,
+  hardness: 45,
+  color: [20, 20, 20, 255],
+});
+
+const EDGE_SWATCHES: ReadonlyArray<{ label: string; rgba: [number, number, number, number]; cssVar: string }> = [
+  { label: "墨黑", rgba: [20, 20, 20, 255], cssVar: "var(--ui-ink)" },
+  { label: "纯白", rgba: [255, 255, 255, 255], cssVar: "var(--ui-paper)" },
+  { label: "红", rgba: [217, 83, 79, 255], cssVar: "var(--ui-tag-red)" },
+  { label: "蓝", rgba: [74, 104, 168, 255], cssVar: "var(--ui-tag-blue)" },
+  { label: "绿", rgba: [88, 139, 82, 255], cssVar: "var(--ui-tag-green)" },
+];
 
 const BLEND_GROUPS: ReadonlyArray<{ id: LayerBlendGroup; label: string }> = [
   { id: "normal", label: "常规" },
@@ -131,8 +204,7 @@ function toggleStaticLayer(isStatic: boolean): void {
   if (!row) return;
   void runAnimation({ op: "animated", id: row.id, value: !isStatic });
 }
-/** Paint layers that are unlocked and backed by a preview session can open the filter list. */
-const canOpenFilters = computed(
+const canRunFx = computed(
   () => !isGroup.value && !props.view.locked && Boolean(props.ops?.filterBegin),
 );
 
@@ -175,14 +247,123 @@ const gridActions = computed(() => {
   ];
 });
 
-/** Opens the board filter list for this paint layer. Pixels change only after a filter is chosen. */
-function openFilters(): void {
-  if (!canOpenFilters.value) return;
-  emit("openFilters");
+function cancelActiveFilter(): void {
+  if (filterPreviewRaf) {
+    cancelAnimationFrame(filterPreviewRaf);
+    filterPreviewRaf = 0;
+  }
+  if (!filterActive) return;
+  filterActive = false;
+  props.ops?.filterCancel?.();
 }
 
-/** Switches the properties panel between the main list and a drill-down page. */
+function resetFxValues(): void {
+  fxHsl.hue = 0;
+  fxHsl.saturation = 0;
+  fxHsl.lightness = 0;
+  fxBalance.red = 0;
+  fxBalance.green = 0;
+  fxBalance.blue = 0;
+  fxBlur.radius = 4;
+  fxEdge.mode = "watercolor";
+  fxEdge.width = 3;
+  fxEdge.strength = 55;
+  fxEdge.hardness = 45;
+  fxEdge.color = [20, 20, 20, 255];
+}
+
+function currentFilterPayload(): LayerFilterPayload {
+  if (fxTab.value === "hsl") {
+    return {
+      filter: "hsl",
+      hue: fxHsl.hue,
+      saturation: fxHsl.saturation,
+      lightness: fxHsl.lightness,
+    };
+  }
+  if (fxTab.value === "balance") {
+    return {
+      filter: "colorBalance",
+      red: fxBalance.red,
+      green: fxBalance.green,
+      blue: fxBalance.blue,
+    };
+  }
+  if (fxTab.value === "blur") {
+    return { filter: "blur", radius: Math.round(fxBlur.radius) };
+  }
+  return {
+    filter: "edge",
+    mode: fxEdge.mode,
+    width: Math.round(fxEdge.width),
+    strength: fxEdge.strength / 100,
+    hardness: fxEdge.hardness / 100,
+    color: [...fxEdge.color],
+  };
+}
+
+function scheduleFilterPreview(): void {
+  if (!filterActive) return;
+  if (filterPreviewRaf) return;
+  filterPreviewRaf = requestAnimationFrame(() => {
+    filterPreviewRaf = 0;
+    if (!filterActive) return;
+    props.ops?.filterPreview?.(currentFilterPayload());
+  });
+}
+
+async function openFxSubview(): Promise<void> {
+  if (!canRunFx.value || !props.ops?.filterBegin) return;
+  resetFxValues();
+  fxTab.value = "hsl";
+  const ok = await props.ops.filterBegin(props.view.id);
+  if (!ok) return;
+  filterActive = true;
+  subview.value = "fx";
+  emit("resize");
+}
+
+function selectFxTab(tab: FxTab): void {
+  if (fxTab.value === tab) return;
+  fxTab.value = tab;
+  scheduleFilterPreview();
+  emit("resize");
+}
+
+function onFxReset(): void {
+  resetFxValues();
+  if (fxTab.value === "blur") fxBlur.radius = 0;
+  if (fxTab.value === "edge") fxEdge.strength = 0;
+  scheduleFilterPreview();
+}
+
+function onFxCancel(): void {
+  cancelActiveFilter();
+  subview.value = "main";
+  emit("resize");
+}
+
+function onFxCommit(): void {
+  if (!filterActive) return;
+  if (filterPreviewRaf) {
+    cancelAnimationFrame(filterPreviewRaf);
+    filterPreviewRaf = 0;
+    props.ops?.filterPreview?.(currentFilterPayload());
+  }
+  const labels: Record<FxTab, string> = {
+    hsl: "HSL 调整",
+    balance: "色彩平衡",
+    blur: "高斯模糊",
+    edge: fxEdge.mode === "stroke" ? "描边效果" : "水彩边缘",
+  };
+  filterActive = false;
+  props.ops?.filterCommit?.(labels[fxTab.value]);
+  subview.value = "main";
+  emit("resize");
+}
+
 function setSubview(next: Subview): void {
+  if (subview.value === "fx" && next !== "fx") cancelActiveFilter();
   subview.value = next;
   emit("resize");
 }
@@ -292,12 +473,18 @@ function onPickTag(tag: LayerTagColor): void {
 }
 
 function handleClose(): void {
+  cancelActiveFilter();
   emit("close");
+}
+
+function isSameRgba(a: [number, number, number, number], b: [number, number, number, number]): boolean {
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
 }
 
 watch(
   () => props.view.id,
   () => {
+    cancelActiveFilter();
     subview.value = "main";
     opacityDraft.value = Math.round(props.view.opacity * 100);
     emit("resize");
@@ -313,15 +500,16 @@ watch(
 
 onBeforeUnmount(() => {
   if (opacityPreviewRaf) cancelAnimationFrame(opacityPreviewRaf);
+  cancelActiveFilter();
 });
 
-defineExpose({ panelEl });
+defineExpose({ panelEl, cancelActiveFilter });
 </script>
 
 <template>
   <div
     ref="panelEl"
-    class="layer-detail"
+    :class="LAYER_DETAIL_ROOT_CLASS"
     role="dialog"
     aria-label="图层设置"
     :style="{ ...popoverStyle, position: 'fixed' }"
@@ -329,9 +517,9 @@ defineExpose({ panelEl });
   >
     <!-- ── Main Properties View ── -->
     <template v-if="subview === 'main'">
-      <div class="layer-detail-head">
+      <div :class="LAYER_DETAIL_HEAD_CLASS">
         <span
-          class="layer-detail-name"
+          :class="LAYER_DETAIL_NAME_CLASS"
           data-detail-rename
           role="button"
           tabindex="0"
@@ -340,117 +528,118 @@ defineExpose({ panelEl });
           @keydown.enter.prevent="emit('rename', $event.currentTarget as HTMLElement)"
           @keydown.space.prevent="emit('rename', $event.currentTarget as HTMLElement)"
         >
-          <span class="layer-detail-name-text">{{ view.name }}</span>
-          <span class="layer-detail-edit-hint" v-html="iconHtml('edit', 'layer-detail-edit-icon')"></span>
+          <span class="overflow-hidden text-ellipsis whitespace-nowrap">{{ view.name }}</span>
+          <span class="shrink-0 text-[var(--ui-muted)] opacity-70" v-html="iconHtml('edit', 'h-[13px] w-[13px]')"></span>
         </span>
-        <span class="layer-detail-index">{{ indexLabel }}</span>
-        <button type="button" class="layer-detail-dismiss" aria-label="关闭图层设置" @click="handleClose">
-          <span v-html="iconHtml('close', 'layer-detail-close-icon')"></span>
+        <span class="shrink-0 text-[length:var(--ui-font-xs)] text-[var(--ui-muted)]">{{ indexLabel }}</span>
+        <button type="button" :class="LAYER_DETAIL_DISMISS_CLASS" aria-label="关闭图层设置" @click="handleClose">
+          <span v-html="iconHtml('close', 'h-[15px] w-[15px]')"></span>
         </button>
       </div>
 
-      <div class="layer-detail-grid">
+      <div :class="LAYER_DETAIL_GRID_CLASS">
         <button
           v-for="item in gridActions"
           :key="item.id"
           type="button"
-          class="layer-detail-action"
-          :class="{ 'is-active': item.active, 'is-danger': item.id === 'delete' }"
+          :class="[
+            LAYER_DETAIL_ACTION_CLASS,
+            item.active ? LAYER_DETAIL_ACTION_ACTIVE_CLASS : '',
+            item.id === 'delete' ? LAYER_DETAIL_ACTION_DANGER_CLASS : '',
+          ]"
           :data-layer-prop-action="item.id"
           :disabled="item.disabled"
           @click="onGridAction(item.id)"
         >
-          <span v-html="iconHtml(item.icon, 'layer-detail-icon')"></span>
+          <span v-html="iconHtml(item.icon, 'h-[18px] w-[18px]')"></span>
           <span>{{ item.label }}</span>
         </button>
       </div>
 
       <!-- Compact secondary utilities (Procreate/Huashijie extras) -->
-      <div v-if="!isGroup" class="layer-detail-pills">
+      <div v-if="!isGroup" class="layer-detail-pills mb-2 mt-0 flex flex-wrap gap-1">
         <button
           type="button"
-          class="layer-detail-pill"
+          :class="LAYER_DETAIL_PILL_CLASS"
           data-layer-prop-action="selectAlpha"
           :disabled="!ops?.selectAlpha"
           @click="ops?.selectAlpha?.(view.id)"
         >
-          <span v-html="iconHtml('select_alpha', 'layer-detail-pill-icon')"></span><span>选区</span>
+          <span v-html="iconHtml('select_alpha', 'h-[13px] w-[13px]')"></span><span>选区</span>
         </button>
         <button
           type="button"
-          class="layer-detail-pill"
+          :class="LAYER_DETAIL_PILL_CLASS"
           data-layer-prop-action="invert"
           :disabled="view.locked || !ops?.invert"
           @click="ops?.invert?.(view.id)"
         >
-          <span v-html="iconHtml('invert_colors', 'layer-detail-pill-icon')"></span><span>反相</span>
+          <span v-html="iconHtml('invert_colors', 'h-[13px] w-[13px]')"></span><span>反相</span>
         </button>
         <button
           v-if="caps.masks"
           type="button"
-          class="layer-detail-pill"
-          :class="{ 'is-active': view.maskEnabled }"
+          :class="[LAYER_DETAIL_PILL_CLASS, view.maskEnabled ? LAYER_DETAIL_PILL_ACTIVE_CLASS : '']"
           :aria-pressed="view.maskEnabled"
           data-layer-prop-action="mask"
           @click="ops?.toggleMask(view.id)"
         >
-          <span v-html="iconHtml('contrast', 'layer-detail-pill-icon')"></span>
+          <span v-html="iconHtml('contrast', 'h-[13px] w-[13px]')"></span>
           <span>{{ view.maskEnabled ? "蒙版开" : "蒙版" }}</span>
         </button>
         <button
           v-if="caps.masks && view.maskEnabled"
           type="button"
-          class="layer-detail-pill"
-          :class="{ 'is-active': maskEditing }"
+          :class="[LAYER_DETAIL_PILL_CLASS, maskEditing ? LAYER_DETAIL_PILL_ACTIVE_CLASS : '']"
           :aria-pressed="maskEditing"
           data-layer-prop-action="maskEdit"
           @click="ops?.toggleMaskEditing(view.id)"
         >
-          <span v-html="iconHtml('brush', 'layer-detail-pill-icon')"></span>
+          <span v-html="iconHtml('brush', 'h-[13px] w-[13px]')"></span>
           <span>{{ maskEditing ? "退蒙版" : "画蒙版" }}</span>
         </button>
         <button
           v-if="caps.groups"
           type="button"
-          class="layer-detail-pill"
+          :class="LAYER_DETAIL_PILL_CLASS"
           data-layer-prop-action="groupToggle"
           @click="view.parentId ? ops?.unparent(view.id) : ops?.wrapInGroup(view.id)"
         >
-          <span v-html="iconHtml(view.parentId ? 'folder_off' : 'create_new_folder', 'layer-detail-pill-icon')"></span>
+          <span v-html="iconHtml(view.parentId ? 'folder_off' : 'create_new_folder', 'h-[13px] w-[13px]')"></span>
           <span>{{ view.parentId ? "移出组" : "编组" }}</span>
         </button>
         <button
           type="button"
-          class="layer-detail-pill"
+          :class="LAYER_DETAIL_PILL_CLASS"
           :disabled="!canUp"
           aria-label="上移图层"
           @click="ops?.action('up')"
         >
-          <span v-html="iconHtml('arrow_upward', 'layer-detail-pill-icon')"></span><span>上移</span>
+          <span v-html="iconHtml('arrow_upward', 'h-[13px] w-[13px]')"></span><span>上移</span>
         </button>
         <button
           type="button"
-          class="layer-detail-pill"
+          :class="LAYER_DETAIL_PILL_CLASS"
           :disabled="!canDown"
           aria-label="下移图层"
           @click="ops?.action('down')"
         >
-          <span v-html="iconHtml('arrow_downward', 'layer-detail-pill-icon')"></span><span>下移</span>
+          <span v-html="iconHtml('arrow_downward', 'h-[13px] w-[13px]')"></span><span>下移</span>
         </button>
         <button
           v-if="canDeleteHidden && ops?.deleteHidden"
           type="button"
-          class="layer-detail-pill"
+          :class="LAYER_DETAIL_PILL_CLASS"
           data-layer-prop-action="deleteHidden"
           @click="ops?.deleteHidden?.()"
         >
-          <span v-html="iconHtml('delete_hidden', 'layer-detail-pill-icon')"></span><span>删隐藏</span>
+          <span v-html="iconHtml('delete_hidden', 'h-[13px] w-[13px]')"></span><span>删隐藏</span>
         </button>
       </div>
 
-      <div class="layer-detail-divider" aria-hidden="true"></div>
+      <div :class="LAYER_DETAIL_DIVIDER_CLASS" aria-hidden="true"></div>
 
-      <label v-if="animLayerRow" class="layer-detail-row layer-detail-static-row">
+      <label v-if="animLayerRow" :class="LAYER_DETAIL_STATIC_ROW_CLASS">
         <span>静态层（背景/前景）</span>
         <UiSwitch
           :model-value="!animLayerRow.animated"
@@ -460,14 +649,14 @@ defineExpose({ panelEl });
       </label>
 
       <!-- Full-width live opacity slider -->
-      <label v-if="!isGroup" class="layer-detail-opacity-block">
-        <span class="layer-detail-opacity-top">
+      <label v-if="!isGroup" :class="LAYER_DETAIL_OPACITY_BLOCK_CLASS">
+        <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS">
           <span class="layer-detail-opacity-label">不透明度</span>
-          <span class="layer-detail-opacity-value">{{ Math.round(opacityDraft) }}%</span>
+          <span class="tabular-nums text-[var(--ui-text)]">{{ Math.round(opacityDraft) }}%</span>
         </span>
         <input
           v-model.number="opacityDraft"
-          class="layer-detail-slider"
+          :class="LAYER_DETAIL_SLIDER_CLASS"
           type="range"
           min="0"
           max="100"
@@ -481,60 +670,61 @@ defineExpose({ panelEl });
       </label>
 
       <!-- Drill-down rows (Sketchbook layout + Huashijie Pro subpanels) -->
-      <div class="layer-detail-rows">
+      <div :class="LAYER_DETAIL_ROWS_CLASS">
         <button
           v-if="!isGroup && caps.blend"
           type="button"
-          class="layer-detail-row"
+          :class="LAYER_DETAIL_ROW_CLASS"
           data-layer-subview-btn="blend"
           @click="setSubview('blend')"
         >
-          <span class="layer-detail-row-left">
-            <span v-html="iconHtml('contrast', 'layer-detail-row-icon')"></span>
+          <span :class="LAYER_DETAIL_ROW_SIDE_CLASS">
+            <span v-html="iconHtml('contrast', 'h-[15px] w-[15px] text-[var(--ui-muted)]')"></span>
             <span>混合模式</span>
           </span>
-          <span class="layer-detail-row-right">
-            <span class="layer-detail-row-val">{{ currentBlendLabel }}</span>
-            <span v-html="iconHtml('chevron_right', 'layer-detail-row-arrow')"></span>
+          <span :class="LAYER_DETAIL_ROW_SIDE_CLASS">
+            <span :class="LAYER_DETAIL_ROW_VAL_CLASS">{{ currentBlendLabel }}</span>
+            <span v-html="iconHtml('chevron_right', 'h-[15px] w-[15px] text-[var(--ui-muted)]')"></span>
           </span>
         </button>
 
         <button
           v-if="ops?.setTagColor"
           type="button"
-          class="layer-detail-row"
+          :class="LAYER_DETAIL_ROW_CLASS"
           data-layer-subview-btn="tag"
           @click="setSubview('tag')"
         >
-          <span class="layer-detail-row-left">
-            <span v-html="iconHtml('tag', 'layer-detail-row-icon')"></span>
+          <span :class="LAYER_DETAIL_ROW_SIDE_CLASS">
+            <span v-html="iconHtml('tag', 'h-[15px] w-[15px] text-[var(--ui-muted)]')"></span>
             <span>标记颜色</span>
           </span>
-          <span class="layer-detail-row-right">
+          <span :class="LAYER_DETAIL_ROW_SIDE_CLASS">
             <span
-              class="layer-tag-dot"
+              class="layer-tag-dot h-2.5 w-2.5 rounded-full border border-[var(--ui-line-control)]"
               :class="{ 'is-empty': !currentTagMeta.cssVar }"
               :style="currentTagMeta.cssVar ? { background: currentTagMeta.cssVar } : undefined"
             ></span>
-            <span class="layer-detail-row-val">{{ currentTagMeta.label }}</span>
-            <span v-html="iconHtml('chevron_right', 'layer-detail-row-arrow')"></span>
+            <span :class="LAYER_DETAIL_ROW_VAL_CLASS">{{ currentTagMeta.label }}</span>
+            <span v-html="iconHtml('chevron_right', 'h-[15px] w-[15px] text-[var(--ui-muted)]')"></span>
           </span>
         </button>
 
         <button
           v-if="!isGroup && ops?.filterBegin"
           type="button"
-          class="layer-detail-row"
-          data-layer-subview-btn="filters"
-          :disabled="!canOpenFilters"
-          @click="openFilters"
+          :class="LAYER_DETAIL_ROW_CLASS"
+          data-layer-subview-btn="fx"
+          :disabled="!canRunFx"
+          @click="openFxSubview"
         >
-          <span class="layer-detail-row-left">
-            <span v-html="iconHtml('sparkles', 'layer-detail-row-icon')"></span>
-            <span>滤镜</span>
+          <span :class="LAYER_DETAIL_ROW_SIDE_CLASS">
+            <span v-html="iconHtml('sparkles', 'h-[15px] w-[15px] text-[var(--ui-muted)]')"></span>
+            <span>调整与效果 (Fx)</span>
           </span>
-          <span class="layer-detail-row-right">
-            <span v-html="iconHtml('chevron_right', 'layer-detail-row-arrow')"></span>
+          <span :class="LAYER_DETAIL_ROW_SIDE_CLASS">
+            <span :class="LAYER_DETAIL_ROW_VAL_CLASS">HSL / 模糊 / 描边</span>
+            <span v-html="iconHtml('chevron_right', 'h-[15px] w-[15px] text-[var(--ui-muted)]')"></span>
           </span>
         </button>
       </div>
@@ -542,24 +732,23 @@ defineExpose({ panelEl });
 
     <!-- ── Grouped Blend Modes Subview ── -->
     <template v-else-if="subview === 'blend'">
-      <div class="layer-detail-subhead">
-        <button type="button" class="layer-detail-back" aria-label="返回图层设置" @click="setSubview('main')">
-          <span v-html="iconHtml('chevron_left', 'layer-detail-close-icon')"></span>
+      <div :class="LAYER_DETAIL_HEAD_CLASS">
+        <button type="button" :class="LAYER_DETAIL_BACK_CLASS" aria-label="返回图层设置" @click="setSubview('main')">
+          <span v-html="iconHtml('chevron_left', 'h-[15px] w-[15px]')"></span>
           <span>混合模式</span>
         </button>
-        <button type="button" class="layer-detail-dismiss" aria-label="关闭图层设置" @click="handleClose">
-          <span v-html="iconHtml('close', 'layer-detail-close-icon')"></span>
+        <button type="button" :class="LAYER_DETAIL_DISMISS_CLASS" aria-label="关闭图层设置" @click="handleClose">
+          <span v-html="iconHtml('close', 'h-[15px] w-[15px]')"></span>
         </button>
       </div>
-      <div class="layer-detail-sublist" role="listbox" aria-label="混合模式列表">
-        <div v-for="group in groupedBlends" :key="group.id" class="layer-blend-group">
-          <div class="layer-blend-group-title">{{ group.label }}</div>
+      <div :class="LAYER_DETAIL_SUBLIST_CLASS" role="listbox" aria-label="混合模式列表">
+        <div v-for="group in groupedBlends" :key="group.id" :class="LAYER_BLEND_GROUP_CLASS">
+          <div :class="LAYER_BLEND_GROUP_TITLE_CLASS">{{ group.label }}</div>
           <button
             v-for="mode in group.modes"
             :key="mode.id"
             type="button"
-            class="layer-sub-item"
-            :class="{ 'is-selected': view.blend === mode.id }"
+            :class="[LAYER_SUB_ITEM_CLASS, view.blend === mode.id ? LAYER_SUB_ITEM_SELECTED_CLASS : '']"
             :data-blend-mode="mode.id"
             role="option"
             :aria-selected="view.blend === mode.id"
@@ -569,7 +758,7 @@ defineExpose({ panelEl });
             <span
               v-if="view.blend === mode.id"
               class="layer-sub-check"
-              v-html="iconHtml('check', 'layer-sub-check-icon')"
+              v-html="iconHtml('check', 'h-[15px] w-[15px]')"
             ></span>
           </button>
         </div>
@@ -578,30 +767,29 @@ defineExpose({ panelEl });
 
     <!-- ── Color Tag Subview ── -->
     <template v-else-if="subview === 'tag'">
-      <div class="layer-detail-subhead">
-        <button type="button" class="layer-detail-back" aria-label="返回图层设置" @click="setSubview('main')">
-          <span v-html="iconHtml('chevron_left', 'layer-detail-close-icon')"></span>
+      <div :class="LAYER_DETAIL_HEAD_CLASS">
+        <button type="button" :class="LAYER_DETAIL_BACK_CLASS" aria-label="返回图层设置" @click="setSubview('main')">
+          <span v-html="iconHtml('chevron_left', 'h-[15px] w-[15px]')"></span>
           <span>图层标记颜色</span>
         </button>
-        <button type="button" class="layer-detail-dismiss" aria-label="关闭图层设置" @click="handleClose">
-          <span v-html="iconHtml('close', 'layer-detail-close-icon')"></span>
+        <button type="button" :class="LAYER_DETAIL_DISMISS_CLASS" aria-label="关闭图层设置" @click="handleClose">
+          <span v-html="iconHtml('close', 'h-[15px] w-[15px]')"></span>
         </button>
       </div>
-      <div class="layer-detail-sublist" role="listbox" aria-label="图层标记颜色">
+      <div :class="LAYER_DETAIL_SUBLIST_CLASS" role="listbox" aria-label="图层标记颜色">
         <button
           v-for="tag in LAYER_TAG_COLORS"
           :key="tag.id"
           type="button"
-          class="layer-sub-item"
-          :class="{ 'is-selected': view.tagColor === tag.id }"
+          :class="[LAYER_SUB_ITEM_CLASS, view.tagColor === tag.id ? LAYER_SUB_ITEM_SELECTED_CLASS : '']"
           :data-tag-color="tag.id"
           role="option"
           :aria-selected="view.tagColor === tag.id"
           @click="onPickTag(tag.id)"
         >
-          <span class="layer-tag-choice">
+          <span class="layer-tag-choice inline-flex items-center gap-2">
             <span
-              class="layer-tag-swatch"
+              class="layer-tag-swatch h-4 w-4 border border-[var(--ui-line-control)]"
               :class="{ 'is-empty': !tag.cssVar }"
               :style="tag.cssVar ? { background: tag.cssVar } : undefined"
             ></span>
@@ -610,9 +798,142 @@ defineExpose({ panelEl });
           <span
             v-if="view.tagColor === tag.id"
             class="layer-sub-check"
-            v-html="iconHtml('check', 'layer-sub-check-icon')"
+            v-html="iconHtml('check', 'h-[15px] w-[15px]')"
           ></span>
         </button>
+      </div>
+    </template>
+
+    <!-- ── Live-Preview Adjustments & Fx Subview ── -->
+    <template v-else-if="subview === 'fx'">
+      <div :class="LAYER_DETAIL_HEAD_CLASS">
+        <button type="button" :class="LAYER_DETAIL_BACK_CLASS" aria-label="取消并返回" @click="onFxCancel">
+          <span v-html="iconHtml('chevron_left', 'h-[15px] w-[15px]')"></span>
+          <span>调整与效果</span>
+        </button>
+        <button type="button" :class="LAYER_DETAIL_DISMISS_CLASS" aria-label="取消并关闭" @click="handleClose">
+          <span v-html="iconHtml('close', 'h-[15px] w-[15px]')"></span>
+        </button>
+      </div>
+
+      <div :class="LAYER_FX_TABS_CLASS" role="tablist">
+        <button
+          type="button"
+          :class="[LAYER_FX_TAB_CLASS, fxTab === 'hsl' ? LAYER_FX_TAB_ACTIVE_CLASS : '']"
+          role="tab"
+          :aria-selected="fxTab === 'hsl'"
+          data-fx-tab="hsl"
+          @click="selectFxTab('hsl')"
+        >HSL</button>
+        <button
+          type="button"
+          :class="[LAYER_FX_TAB_CLASS, fxTab === 'balance' ? LAYER_FX_TAB_ACTIVE_CLASS : '']"
+          role="tab"
+          :aria-selected="fxTab === 'balance'"
+          data-fx-tab="balance"
+          @click="selectFxTab('balance')"
+        >色彩平衡</button>
+        <button
+          type="button"
+          :class="[LAYER_FX_TAB_CLASS, fxTab === 'blur' ? LAYER_FX_TAB_ACTIVE_CLASS : '']"
+          role="tab"
+          :aria-selected="fxTab === 'blur'"
+          data-fx-tab="blur"
+          @click="selectFxTab('blur')"
+        >模糊</button>
+        <button
+          type="button"
+          :class="[LAYER_FX_TAB_CLASS, fxTab === 'edge' ? LAYER_FX_TAB_ACTIVE_CLASS : '']"
+          role="tab"
+          :aria-selected="fxTab === 'edge'"
+          data-fx-tab="edge"
+          @click="selectFxTab('edge')"
+        >边缘 Fx</button>
+      </div>
+
+      <div :class="LAYER_FX_BODY_CLASS">
+        <template v-if="fxTab === 'hsl'">
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>色相</span><span>{{ fxHsl.hue }}°</span></span>
+            <input v-model.number="fxHsl.hue" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="-180" max="180" step="1" @input="scheduleFilterPreview" />
+          </label>
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>饱和度</span><span>{{ fxHsl.saturation }}%</span></span>
+            <input v-model.number="fxHsl.saturation" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
+          </label>
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>明度</span><span>{{ fxHsl.lightness }}%</span></span>
+            <input v-model.number="fxHsl.lightness" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
+          </label>
+        </template>
+
+        <template v-else-if="fxTab === 'balance'">
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>青 / 红</span><span>{{ fxBalance.red }}</span></span>
+            <input v-model.number="fxBalance.red" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
+          </label>
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>品红 / 绿</span><span>{{ fxBalance.green }}</span></span>
+            <input v-model.number="fxBalance.green" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
+          </label>
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>黄 / 蓝</span><span>{{ fxBalance.blue }}</span></span>
+            <input v-model.number="fxBalance.blue" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="-100" max="100" step="1" @input="scheduleFilterPreview" />
+          </label>
+        </template>
+
+        <template v-else-if="fxTab === 'blur'">
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>模糊半径</span><span>{{ fxBlur.radius }} px</span></span>
+            <input v-model.number="fxBlur.radius" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="0" max="40" step="1" @input="scheduleFilterPreview" />
+          </label>
+        </template>
+
+        <template v-else>
+          <div :class="LAYER_FX_MODE_ROW_CLASS">
+            <button
+              type="button"
+              :class="[LAYER_FX_MODE_BTN_CLASS, fxEdge.mode === 'watercolor' ? LAYER_FX_MODE_BTN_ACTIVE_CLASS : '']"
+              @click="fxEdge.mode = 'watercolor'; scheduleFilterPreview()"
+            >水彩边缘</button>
+            <button
+              type="button"
+              :class="[LAYER_FX_MODE_BTN_CLASS, fxEdge.mode === 'stroke' ? LAYER_FX_MODE_BTN_ACTIVE_CLASS : '']"
+              @click="fxEdge.mode = 'stroke'; scheduleFilterPreview()"
+            >描边</button>
+          </div>
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>宽度</span><span>{{ fxEdge.width }} px</span></span>
+            <input v-model.number="fxEdge.width" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="1" max="20" step="1" @input="scheduleFilterPreview" />
+          </label>
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>强度</span><span>{{ fxEdge.strength }}%</span></span>
+            <input v-model.number="fxEdge.strength" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="0" max="100" step="1" @input="scheduleFilterPreview" />
+          </label>
+          <label :class="LAYER_FX_CONTROL_CLASS">
+            <span :class="LAYER_DETAIL_OPACITY_TOP_CLASS"><span>硬度</span><span>{{ fxEdge.hardness }}%</span></span>
+            <input v-model.number="fxEdge.hardness" :class="LAYER_DETAIL_SLIDER_CLASS" type="range" min="0" max="100" step="1" @input="scheduleFilterPreview" />
+          </label>
+          <div v-if="fxEdge.mode === 'stroke'" :class="LAYER_FX_SWATCHES_CLASS">
+            <span :class="LAYER_FX_SWATCH_LABEL_CLASS">描边色</span>
+            <button
+              v-for="swatch in EDGE_SWATCHES"
+              :key="swatch.label"
+              type="button"
+              :class="[LAYER_FX_SWATCH_CLASS, isSameRgba(fxEdge.color, swatch.rgba) ? LAYER_FX_SWATCH_ACTIVE_CLASS : '']"
+              :style="{ background: swatch.cssVar }"
+              :title="swatch.label"
+              :aria-label="swatch.label"
+              @click="fxEdge.color = [...swatch.rgba]; scheduleFilterPreview()"
+            ></button>
+          </div>
+        </template>
+      </div>
+
+      <div :class="LAYER_FX_FOOTER_CLASS">
+        <button type="button" :class="LAYER_FX_BTN_CLASS" @click="onFxReset">重置</button>
+        <button type="button" :class="LAYER_FX_BTN_CLASS" data-fx-cancel @click="onFxCancel">取消</button>
+        <button type="button" :class="[LAYER_FX_BTN_CLASS, LAYER_FX_BTN_PRIMARY_CLASS]" data-fx-apply @click="onFxCommit">应用</button>
       </div>
     </template>
   </div>

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -22,6 +23,8 @@ const OPS_NAME: &str = "ops.jsonl";
 const DOCUMENT_NAME: &str = "document.hcpd";
 /// Directory prefix for optional embedded reference audio assets.
 const AUDIO_PREFIX: &str = "audio/";
+/// Plugin document data. Missing on files saved before plugins wrote this block.
+const PLUGIN_DATA_NAME: &str = "plugin-data.json";
 
 /// Builds a draft `.hcpcan` zip directly from raw `HCPD` bytes without base64/JSON
 /// overhead, using fast deflate so autosave stays off the critical path.
@@ -48,11 +51,13 @@ pub fn create_draft_zip_bytes(
     if !saved_at.is_empty() {
         manifest["savedAt"] = json!(saved_at);
     }
+    let plugin = plugin_data_for_save(Some(document), None);
     encode_zip_with_compression(
         &manifest.to_string(),
         OpsPayload::Plain(b""),
         Some(document),
         &[],
+        plugin.as_deref(),
         Compression::fast(),
     )
 }
@@ -120,14 +125,26 @@ pub fn put_document_bytes(
         .into_iter()
         .map(|(name, raw)| AudioPayload::Raw(name, raw))
         .collect();
+    let previous = if existing_zip.is_empty() { None } else { Some(existing_zip) };
+    let plugin = plugin_data_for_save(Some(document), previous);
     let zip = encode_zip_with_compression(
         &manifest.to_string(),
         ops_payload,
         Some(document),
         &audio_payloads,
+        plugin.as_deref(),
         Compression::fast(),
     )?;
     Ok((zip, hash))
+}
+
+/// Reads `plugin-data.json`. Archives without that member return `{}`.
+pub fn read_plugin_data_bytes(zip: &[u8]) -> Result<Vec<u8>, String> {
+    let members = scan_zip_members(zip)?;
+    let Some(raw) = members.plugin_data else {
+        return Ok(b"{}".to_vec());
+    };
+    inflate(raw.method, raw.stored, raw.uncomp_size)
 }
 
 /// Extracts and inflates ONLY `document.hcpd` from a `.hcpcan` archive.
@@ -179,11 +196,13 @@ pub fn put_audio_asset_bytes(existing_zip: &[u8], asset_path: &str, bytes: &[u8]
         None => OpsPayload::Plain(b""),
     };
     let doc_payload = members.document.map(DocPayload::Raw);
+    let plugin = read_plugin_data_bytes(existing_zip).ok();
     encode_zip_raw_doc(
         &manifest_text,
         ops_payload,
         doc_payload,
         &[AudioPayload::Plain(path, bytes)],
+        plugin.as_deref(),
         Compression::fast(),
     )
 }
@@ -199,7 +218,8 @@ pub fn remove_audio_asset_bytes(existing_zip: &[u8]) -> Result<Vec<u8>, String> 
         None => OpsPayload::Plain(b""),
     };
     let doc_payload = members.document.map(DocPayload::Raw);
-    encode_zip_raw_doc(&manifest_text, ops_payload, doc_payload, &[], Compression::fast())
+    let plugin = read_plugin_data_bytes(existing_zip).ok();
+    encode_zip_raw_doc(&manifest_text, ops_payload, doc_payload, &[], plugin.as_deref(), Compression::fast())
 }
 
 /// Reads an optional `audio/*` member from a `.hcpcan` archive.
@@ -259,7 +279,8 @@ fn create_archive(value: &Value) -> Result<Value, String> {
     if let Some(ref bytes) = document {
         manifest["saved"] = json!({ "rev": 0, "docSha256": sha256_hex(bytes) });
     }
-    let zip = encode_zip(&manifest.to_string(), b"", document.as_deref())?;
+    let plugin = plugin_data_for_save(document.as_deref(), None);
+    let zip = encode_zip(&manifest.to_string(), b"", document.as_deref(), plugin.as_deref())?;
     Ok(json!({
         "ok": true,
         "zipBase64": STANDARD.encode(zip),
@@ -325,7 +346,8 @@ fn append_archive(value: &Value) -> Result<Value, String> {
         return Err("ops_rewritten".to_string());
     }
     manifest["head"] = json!(rev);
-    let zip = encode_zip(&manifest.to_string(), &next_ops, document.as_deref())?;
+    let plugin = plugin_data_for_save(document.as_deref(), Some(&zip));
+    let zip = encode_zip(&manifest.to_string(), &next_ops, document.as_deref(), plugin.as_deref())?;
     Ok(json!({
         "ok": true,
         "zipBase64": STANDARD.encode(zip),
@@ -350,7 +372,8 @@ fn step_archive(value: &Value) -> Result<Value, String> {
         head
     };
     manifest["head"] = json!(next);
-    let zip = encode_zip(&manifest.to_string(), &ops, document.as_deref())?;
+    let plugin = plugin_data_for_save(document.as_deref(), Some(&zip));
+    let zip = encode_zip(&manifest.to_string(), &ops, document.as_deref(), plugin.as_deref())?;
     let (_again, ops_again, _) = decode_zip(&zip)?;
     if ops_again != ops {
         return Err("ops_rewritten".to_string());
@@ -401,11 +424,13 @@ fn put_document(value: &Value) -> Result<Value, String> {
         .into_iter()
         .map(|(name, raw)| AudioPayload::Raw(name, raw))
         .collect();
+    let plugin = plugin_data_for_save(Some(&document), Some(&zip));
     let zip = encode_zip_with_compression(
         &manifest.to_string(),
         ops_payload,
         Some(&document),
         &audio_payloads,
+        plugin.as_deref(),
         Compression::fast(),
     )?;
     Ok(json!({
@@ -511,6 +536,7 @@ struct ScannedMembers<'a> {
     ops: Option<RawMember<'a>>,
     document: Option<RawMember<'a>>,
     audio: Vec<(&'a str, RawMember<'a>)>,
+    plugin_data: Option<RawMember<'a>>,
 }
 
 /// Either uncompressed `ops.jsonl` bytes to deflate, or an existing zip member copied verbatim.
@@ -532,8 +558,19 @@ enum AudioPayload<'a> {
 }
 
 /// Writes manifest, ops, and optional document snapshot. `ops` keeps its newlines.
-fn encode_zip(manifest: &str, ops: &[u8], document: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    encode_zip_with_compression(manifest, OpsPayload::Plain(ops), document, &[], Compression::fast())
+fn encode_zip(manifest: &str, ops: &[u8], document: Option<&[u8]>, plugin_data: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    encode_zip_with_compression(manifest, OpsPayload::Plain(ops), document, &[], plugin_data, Compression::fast())
+}
+
+/// Plugin data to store beside a snapshot. Real HCPD supplies it; older or foreign bytes keep the previous block.
+fn plugin_data_for_save(document: Option<&[u8]>, previous_zip: Option<&[u8]>) -> Option<Vec<u8>> {
+    if let Some(bytes) = document {
+        if let Some(json) = hcp_document::plugin_data_json_from_snapshot(bytes) {
+            return Some(json.into_bytes());
+        }
+    }
+    let zip = previous_zip?;
+    read_plugin_data_bytes(zip).ok()
 }
 
 /// Writes a `.hcpcan` zip using the caller-selected deflate compression level.
@@ -542,9 +579,10 @@ fn encode_zip_with_compression(
     ops: OpsPayload<'_>,
     document: Option<&[u8]>,
     audio: &[AudioPayload<'_>],
+    plugin_data: Option<&[u8]>,
     level: Compression,
 ) -> Result<Vec<u8>, String> {
-    encode_zip_raw_doc(manifest, ops, document.map(DocPayload::Plain), audio, level)
+    encode_zip_raw_doc(manifest, ops, document.map(DocPayload::Plain), audio, plugin_data, level)
 }
 
 /// Core `.hcpcan` zip writer supporting raw passthrough for ops, document, and audio members.
@@ -553,6 +591,7 @@ fn encode_zip_raw_doc(
     ops: OpsPayload<'_>,
     document: Option<DocPayload<'_>>,
     audio: &[AudioPayload<'_>],
+    plugin_data: Option<&[u8]>,
     level: Compression,
 ) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
@@ -590,6 +629,9 @@ fn encode_zip_raw_doc(
                 });
             }
         }
+    }
+    if let Some(bytes) = plugin_data {
+        write_member(&mut out, &mut central, &mut count, PLUGIN_DATA_NAME, bytes, level)?;
     }
     let central_offset = out.len() as u32;
     out.extend_from_slice(&central);
@@ -717,6 +759,7 @@ fn scan_zip_members(zip: &[u8]) -> Result<ScannedMembers<'_>, String> {
     let mut ops = None;
     let mut document = None;
     let mut audio = Vec::new();
+    let mut plugin_data = None;
     let mut offset = 0usize;
     while offset + 4 <= zip.len() {
         let sig = u32::from_le_bytes(zip[offset..offset + 4].try_into().unwrap());
@@ -753,10 +796,12 @@ fn scan_zip_members(zip: &[u8]) -> Result<ScannedMembers<'_>, String> {
             document = Some(member);
         } else if name.starts_with(AUDIO_PREFIX) && name.len() > AUDIO_PREFIX.len() {
             audio.push((name, member));
+        } else if name == PLUGIN_DATA_NAME {
+            plugin_data = Some(member);
         }
         offset = data_end;
     }
-    Ok(ScannedMembers { manifest, ops, document, audio })
+    Ok(ScannedMembers { manifest, ops, document, audio, plugin_data })
 }
 
 /// Reads `manifest.json`, `ops.jsonl`, and optional `document.hcpd`. Extra members are ignored.
@@ -1117,5 +1162,29 @@ mod tests {
         // Path traversal is rejected.
         assert!(put_audio_asset_bytes(&base_zip, "audio/../evil.mp3", fake_mp3).is_err());
         assert!(put_audio_asset_bytes(&base_zip, "other/track.mp3", fake_mp3).is_err());
+    }
+
+    #[test]
+    fn plugin_data_round_trips_and_old_archives_open() {
+        let mut doc = hcp_document::Document::new(4, 4, [255, 255, 255, 255]).unwrap();
+        assert!(doc.set_plugin_data_json(r#"{"org.example.hello":{"note":"kept"}}"#));
+        let blob = doc.export_state();
+        let (zip, _) = put_document_bytes(&[], "doc-plugin", 4, 4, "#ffffff", "", Some(0), None, &blob).unwrap();
+        let stored = read_plugin_data_bytes(&zip).unwrap();
+        assert!(String::from_utf8(stored).unwrap().contains("kept"));
+        let mut opened = hcp_document::Document::new(4, 4, [0, 0, 0, 255]).unwrap();
+        opened.import_state(&read_document_bytes(&zip).unwrap()).unwrap();
+        assert!(opened.plugin_data_json().contains("kept"));
+
+        let plain = hcp_document::Document::new(4, 4, [255, 255, 255, 255]).unwrap().export_state();
+        let created = hcpcan_json(&json!({
+            "op": "create",
+            "documentId": "old",
+            "width": 4,
+            "height": 4,
+            "documentBase64": STANDARD.encode(&plain)
+        }).to_string());
+        let old_zip = STANDARD.decode(zip_of(&created)).unwrap();
+        assert_eq!(read_plugin_data_bytes(&old_zip).unwrap(), br#"{}"#);
     }
 }

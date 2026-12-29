@@ -12,6 +12,17 @@ SPDX-License-Identifier: MPL-2.0
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import AnimationSettings from "./AnimationSettings.vue";
 import {
+  ANIM_ACTION_BTN_CLASS,
+  ANIM_CELL_CLASS,
+  ANIM_FRAME_NO_CLASS,
+  ANIM_FRAME_POP_ENTER_ACTIVE_CLASS,
+  ANIM_FRAME_POP_FROM_CLASS,
+  ANIM_FRAME_POP_LEAVE_ACTIVE_CLASS,
+  ANIM_MENU_BTN_CLASS,
+  ANIM_MENU_CLASS,
+  ANIM_TIMELINE_CLASS,
+} from "./animation-tw";
+import {
   animationPlaying,
   animationSnapshot,
   animationCelThumbUrl,
@@ -48,8 +59,6 @@ const waveformExpanded = ref(true);
 const waveformVer = ref(animationWaveformVersion());
 const waveCanvas = ref<HTMLCanvasElement | null>(null);
 const drag = ref<{ id: string; from: number } | null>(null);
-const dropFrame = ref<number | null>(null);
-let dragMoved = false;
 const thumbs = ref<Record<string, string>>({});
 let thumbGen = 0;
 
@@ -411,105 +420,43 @@ function collapseTimeline(): void {
   setAnimationFrameStripVisible(false);
 }
 
-/** Selects the frame and layer, and stops playback. A completed cel drag skips this click. */
+/** Selects the frame and layer, and stops playback. */
 function onCell(frame: number, layerId: string): void {
-  if (dragMoved) {
-    dragMoved = false;
-    return;
-  }
   void selectAnimationCell(frame, layerId);
-}
-
-/** Finds the same-layer cell under the pointer, if the pointer is over one. */
-function celUnderPointer(event: PointerEvent, layerId: string): number | null {
-  const node = document.elementFromPoint(event.clientX, event.clientY);
-  const cell = node instanceof Element ? node.closest<HTMLElement>(".anim-cell") : null;
-  if (!cell || cell.dataset.layer !== layerId) return null;
-  const frame = Number(cell.dataset.frame);
-  return Number.isInteger(frame) ? frame : null;
 }
 
 /** Starts dragging a cel that belongs to this layer. */
 function onCelDown(event: PointerEvent, layerId: string, frame: number): void {
   const layer = snap.value?.layers.find((row) => row.id === layerId);
   if (!layer?.animated || !layer.cels.includes(frame)) return;
-  dragMoved = false;
-  dropFrame.value = null;
   drag.value = { id: layerId, from: frame };
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 }
 
-/** Updates the drop preview while a cel is dragged across the same layer. */
-function onCelMove(event: PointerEvent, layerId: string): void {
+/** Drops the dragged cel onto another frame of the same layer. */
+function onCelUp(frame: number, layerId: string): void {
   const moving = drag.value;
-  if (!moving || moving.id !== layerId) return;
-  const target = celUnderPointer(event, layerId);
-  if (target != null && target !== moving.from) dragMoved = true;
-  // Light snap: if dragging near a marker within 1 frame, prefer the marker frame.
-  let snapped = target;
-  if (target != null && snap.value?.markers.length) {
-    const exact = snap.value.markers.find((m) => m.frame === target);
-    if (exact) snapped = exact.frame;
-  }
-  dropFrame.value = snapped;
-}
-
-/** Drops the dragged cel onto the cell under the pointer. */
-function onCelUp(event: PointerEvent, layerId: string): void {
-  const moving = drag.value;
-  const target = moving ? celUnderPointer(event, layerId) : null;
   drag.value = null;
-  dropFrame.value = null;
-  if (!moving || moving.id !== layerId || target == null || moving.from === target) return;
-  dragMoved = true;
-  void runAnimation({ op: "moveCel", id: layerId, from: moving.from, to: target }).then(() => {
-    void selectAnimationCell(target, layerId);
-  });
-}
-
-/** Clears a cancelled cel drag without moving the drawing. */
-function onCelCancel(): void {
-  drag.value = null;
-  dropFrame.value = null;
+  if (!moving || moving.id !== layerId || moving.from === frame) return;
+  void runAnimation({ op: "moveCel", id: layerId, from: moving.from, to: frame });
 }
 
 /** Sets how many frames the current cel stays visible. */
-async function onHold(): Promise<void> {
+function onHold(): void {
   const layer = snap.value?.layers.find((row) => row.id === snap.value?.active);
   if (!layer?.animated) return;
   const cel = [...layer.cels].reverse().find((frame) => frame <= (snap.value?.current ?? 0));
   if (cel == null) return;
-  const raw = await askText({
-    title: "停留帧数",
-    label: "帧数",
-    value: "2",
-    confirmLabel: "应用",
-    emptyMessage: "请输入帧数",
-    validate: (value) => {
-      const framesHold = Number(value);
-      if (!Number.isInteger(framesHold) || framesHold < 1) return "请输入大于 0 的整数";
-      return null;
-    },
-  });
-  if (raw == null) return;
-  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: Number(raw) });
+  const raw = window.prompt("停留帧数", "2");
+  const framesHold = Number(raw);
+  if (!Number.isFinite(framesHold) || framesHold < 1) return;
+  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: Math.round(framesHold) });
 }
 
-/** Toggles the active layer between static and animated. Static needs a confirm. */
-async function onStatic(): Promise<void> {
+/** Toggles the active layer between static and animated. */
+function onStatic(): void {
   const layer = snap.value?.layers.find((row) => row.id === snap.value?.active);
   if (!layer) return;
-  if (layer.animated) {
-    const choice = await openDialog({
-      title: "改为静态层",
-      message: "各帧将共用当前这张画，其它帧上原来单独画的内容不再显示。可以取消，之后也可以撤销。",
-      buttons: [
-        { label: "取消", value: "cancel" },
-        { label: "改为静态层", value: "accept", primary: true },
-      ],
-    }).result;
-    if (choice !== "accept") return;
-  }
   void runAnimation({ op: "animated", id: layer.id, value: !layer.animated });
 }
 
@@ -522,14 +469,14 @@ const activeAnimated = computed(() => {
 <template>
   <section
     v-if="snap?.animation"
-    class="anim-timeline"
+    :class="ANIM_TIMELINE_CLASS"
     aria-label="动画时间轴"
   >
-    <div class="anim-timeline-tools">
-      <div class="anim-bar-head">
-        <div class="anim-timeline-transport">
-          <button type="button" class="anim-bar-action" @click="collapseTimeline">折叠</button>
-          <button type="button" class="anim-bar-action" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
+    <div class="anim-timeline-tools relative flex flex-col items-stretch">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <button type="button" :class="ANIM_ACTION_BTN_CLASS" @click="collapseTimeline">折叠</button>
+          <button type="button" :class="ANIM_ACTION_BTN_CLASS" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
           <span class="anim-frame-readout">{{ (snap?.current ?? 0) + 1 }} / {{ snap?.frameCount ?? 0 }}</span>
           <span
             v-if="uniqueCelOverLimit"
@@ -539,11 +486,11 @@ const activeAnimated = computed(() => {
             独立帧 {{ snap?.uniqueCelCount }}/{{ snap?.uniqueCelSoftLimit }}
           </span>
         </div>
-        <div class="anim-bar-head-end">
+        <div class="flex items-center gap-2">
           <button
             v-if="snap?.audio"
             type="button"
-            class="anim-bar-action"
+            :class="ANIM_ACTION_BTN_CLASS"
             :aria-pressed="waveformExpanded"
             @click="waveformExpanded = !waveformExpanded"
           >
@@ -552,39 +499,45 @@ const activeAnimated = computed(() => {
           <button
             v-if="snap?.audio"
             type="button"
-            class="anim-bar-action"
+            :class="ANIM_ACTION_BTN_CLASS"
             :aria-pressed="snap.audio.muted"
             @click="toggleAudioMute"
           >
             {{ snap.audio.muted ? "已静音" : "声音" }}
           </button>
-          <button type="button" class="anim-bar-action" title="添加/编辑当前帧标记 (M)" @click="editMarkerAt(snap?.current ?? 0)">标记</button>
-          <button type="button" class="anim-bar-action" title="新建分段标签 (Tag)" @click="createTagDialog">段落</button>
-          <button type="button" class="anim-bar-action" :aria-expanded="menu" aria-haspopup="menu" @click="toggleFrameMenu">帧</button>
-          <button type="button" class="anim-bar-action" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
-          <button type="button" class="anim-bar-action" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
+          <button type="button" :class="ANIM_ACTION_BTN_CLASS" title="添加/编辑当前帧标记 (M)" @click="editMarkerAt(snap?.current ?? 0)">标记</button>
+          <button type="button" :class="ANIM_ACTION_BTN_CLASS" title="新建分段标签 (Tag)" @click="createTagDialog">段落</button>
+          <button type="button" :class="ANIM_ACTION_BTN_CLASS" :aria-expanded="menu" aria-haspopup="menu" @click="toggleFrameMenu">帧</button>
+          <button type="button" :class="ANIM_ACTION_BTN_CLASS" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
+          <button type="button" :class="ANIM_ACTION_BTN_CLASS" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
         </div>
       </div>
-      <Transition name="anim-frame-pop">
-        <div v-if="menu" class="anim-frame-menu" role="menu" aria-label="帧操作">
-          <button type="button" role="menuitem" @click="selectAnimationCell(Math.max(0, (snap?.current ?? 0) - 1))">上一帧</button>
-          <button type="button" role="menuitem" @click="selectAnimationCell(Math.min((snap?.frameCount ?? 1) - 1, (snap?.current ?? 0) + 1))">下一帧</button>
-          <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
-          <button type="button" role="menuitem" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
-          <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
-          <button type="button" role="menuitem" @click="menu = false; void onLinkCopyToNext()">引用复制</button>
-          <button v-if="activeCelLinked" type="button" role="menuitem" @click="menu = false; onUnlinkCurrentCel()">解除引用</button>
-          <button type="button" role="menuitem" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
-          <button type="button" role="menuitem" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
-          <button type="button" role="menuitem" title="快捷一拍二 (Alt+2)" @click="menu = false; applyQuickHold(2)">一拍二</button>
-          <button type="button" role="menuitem" title="快捷一拍三 (Alt+3)" @click="menu = false; applyQuickHold(3)">一拍三</button>
-          <button type="button" role="menuitem" @click="menu = false; void onHold()">停留</button>
-          <button type="button" role="menuitem" @click="menu = false; void onStatic()">{{ activeAnimated ? "静态层" : "动画层" }}</button>
+      <Transition
+        name="anim-frame-pop"
+        :enter-active-class="ANIM_FRAME_POP_ENTER_ACTIVE_CLASS"
+        :leave-active-class="ANIM_FRAME_POP_LEAVE_ACTIVE_CLASS"
+        :enter-from-class="ANIM_FRAME_POP_FROM_CLASS"
+        :leave-to-class="ANIM_FRAME_POP_FROM_CLASS"
+      >
+        <div v-if="menu" :class="[ANIM_MENU_CLASS, 'max-w-[calc(100%-12px)] flex-wrap justify-center whitespace-normal']" role="menu" aria-label="帧操作">
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="selectAnimationCell(Math.max(0, (snap?.current ?? 0) - 1))">上一帧</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="selectAnimationCell(Math.min((snap?.frameCount ?? 1) - 1, (snap?.current ?? 0) + 1))">下一帧</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; void onLinkCopyToNext()">引用复制</button>
+          <button v-if="activeCelLinked" type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; onUnlinkCurrentCel()">解除引用</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" title="快捷一拍二 (Alt+2)" @click="menu = false; applyQuickHold(2)">一拍二</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" title="快捷一拍三 (Alt+3)" @click="menu = false; applyQuickHold(3)">一拍三</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; onHold()">停留</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; onStatic()">{{ activeAnimated ? "静态层" : "动画层" }}</button>
         </div>
       </Transition>
       <AnimationSettings v-if="settingsOpen" />
     </div>
-    <div class="anim-timeline-grid">
+    <div class="anim-timeline-grid flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto">
       <div
         v-if="snap?.tags.length"
         class="anim-tags-row"
@@ -609,17 +562,17 @@ const activeAnimated = computed(() => {
           <span class="anim-tag-name">{{ tag.name }}</span>
         </button>
       </div>
-      <div class="anim-ruler">
+      <div class="anim-ruler flex items-center gap-0.5">
         <button
           v-for="frame in frames"
           :key="frame"
           type="button"
-          class="anim-frame-no"
-          :class="{
-            'is-current': frame === snap?.current,
-            'has-marker': Boolean(markerAtFrame(frame)),
-            'is-in-playrange': Boolean(snap?.activeTagId) && frame >= (snap?.playStart ?? 0) && frame <= (snap?.playEnd ?? 0),
-          }"
+          :class="[
+            ANIM_FRAME_NO_CLASS,
+            frame === snap?.current ? 'outline outline-1 outline-[var(--ui-accent)]' : '',
+            Boolean(markerAtFrame(frame)) ? 'has-marker' : '',
+            Boolean(snap?.activeTagId) && frame >= (snap?.playStart ?? 0) && frame <= (snap?.playEnd ?? 0) ? 'is-in-playrange' : '',
+          ]"
           :title="markerAtFrame(frame)?.label ? `第 ${frame + 1} 帧 · ${markerAtFrame(frame)?.label}` : `第 ${frame + 1} 帧`"
           @click="onFrameNo(frame)"
         >
@@ -651,31 +604,30 @@ const activeAnimated = computed(() => {
       <div
         v-for="layer in rows"
         :key="layer.id"
-        class="anim-layer-row"
-        :class="{ 'is-active': layer.id === snap?.active }"
+        class="flex items-center gap-0.5"
+        :class="layer.id === snap?.active ? 'outline outline-1 outline-offset-1 outline-[var(--ui-accent)]' : ''"
       >
         <button
           v-for="frame in frames"
           :key="frame"
           type="button"
-          class="anim-cell"
           :class="[
-            `is-${cellKind(layer.id, frame)}`,
-            {
-              'is-current': frame === snap?.current,
-              'is-drop': dropFrame === frame && drag?.id === layer.id,
-              'is-linked': celLinkGroup(layer.id, frame) > 0,
-            },
+            ANIM_CELL_CLASS,
+            cellKind(layer.id, frame) === 'paint' ? 'bg-[#d8d2c4]' : '',
+            cellKind(layer.id, frame) === 'hold' ? 'shadow-[inset_0_-2px_0_#c4b48a]' : '',
+            frame === snap?.current ? 'outline outline-1 outline-[var(--ui-accent)]' : '',
+            celLinkGroup(layer.id, frame) > 0 ? 'is-linked' : '',
           ]"
-          :data-layer="layer.id"
-          :data-frame="frame"
           @click="onCell(frame, layer.id)"
           @pointerdown="onCelDown($event, layer.id, frame)"
-          @pointermove="onCelMove($event, layer.id)"
-          @pointerup="onCelUp($event, layer.id)"
-          @pointercancel="onCelCancel"
+          @pointerup="onCelUp(frame, layer.id)"
         >
-          <img v-if="thumbs[`${layer.id}:${frame}`]" :src="thumbs[`${layer.id}:${frame}`]" alt="" />
+          <img
+            v-if="thumbs[`${layer.id}:${frame}`]"
+            :src="thumbs[`${layer.id}:${frame}`]"
+            alt=""
+            class="pointer-events-none block h-full w-full object-contain"
+          />
           <span v-if="celLinkGroup(layer.id, frame) > 0" class="anim-link-badge" title="引用赛璐璐（同步编辑）">∞</span>
         </button>
       </div>

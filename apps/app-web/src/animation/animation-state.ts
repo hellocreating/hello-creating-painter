@@ -459,24 +459,6 @@ export function stopAnimationPlayback(): void {
   emit();
 }
 
-/** Stops playback from a canvas press and marks that press so it does not paint. */
-export function stopAnimationPlaybackFromPointer(): void {
-  if (playing) suppressPaintAfterPlaybackStop = true;
-  stopAnimationPlayback();
-}
-
-/** True once for the press that stopped playback. Later presses paint normally. */
-export function consumePlaybackPaintSuppress(): boolean {
-  if (!suppressPaintAfterPlaybackStop) return false;
-  suppressPaintAfterPlaybackStop = false;
-  return true;
-}
-
-/** Drops a leftover stop-press mark after that pointer is released. */
-export function clearPlaybackPaintSuppress(): void {
-  suppressPaintAfterPlaybackStop = false;
-}
-
 /** Whether playback is running. */
 export function animationPlaying(): boolean {
   return playing;

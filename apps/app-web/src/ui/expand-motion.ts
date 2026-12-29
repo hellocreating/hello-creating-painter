@@ -2,6 +2,15 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+import {
+  EXPAND_FOLD_CLASS,
+  EXPAND_MODAL_CLASS,
+  EXPAND_POPOVER_CLASS,
+  EXPAND_SCRIM_CLASS,
+  EXPAND_SHEET_CLASS,
+  EXPAND_SHEET_FROM_RIGHT_CLASS,
+} from "./expand-motion-tw";
+
 /**
  * Imperative expand / collapse for chrome that is not Vue-owned.
  * Sets data-expand and kind classes; waits for leave transition before
@@ -16,11 +25,11 @@ export type ExpandKind = "sheet" | "popover" | "fold" | "modal" | "scrim";
 
 /** CSS class names for each expand kind (also used by Vue templates). */
 export const EXPAND_KIND_CLASS: Record<ExpandKind, string> = {
-  sheet: "ui-expand is-sheet",
-  popover: "ui-expand is-popover",
-  fold: "ui-expand is-fold",
-  modal: "ui-expand is-modal",
-  scrim: "ui-expand is-scrim",
+  sheet: EXPAND_SHEET_CLASS,
+  popover: EXPAND_POPOVER_CLASS,
+  fold: EXPAND_FOLD_CLASS,
+  modal: EXPAND_MODAL_CLASS,
+  scrim: EXPAND_SCRIM_CLASS,
 };
 
 /** Vue <Transition> name for each kind. */
@@ -32,14 +41,6 @@ export const EXPAND_TRANSITION_NAME: Record<
   popover: "ui-expand-popover",
   modal: "ui-expand-modal",
   scrim: "ui-expand-scrim",
-};
-
-const KIND_MODIFIER: Record<ExpandKind, string> = {
-  sheet: "is-sheet",
-  popover: "is-popover",
-  fold: "is-fold",
-  modal: "is-modal",
-  scrim: "is-scrim",
 };
 
 /** Soft timeout so a missing transitionend still clears the leave path. */
@@ -61,9 +62,14 @@ export function ensureExpandClasses(
   kind: ExpandKind,
   extraClass?: string,
 ): void {
-  el.classList.add("ui-expand", KIND_MODIFIER[kind]);
+  const extras = extraClass?.split(/\s+/).filter(Boolean) ?? [];
+  const fromRightSheet = kind === "sheet" && extras.includes("is-from-right");
+  const tokens = (fromRightSheet ? EXPAND_SHEET_FROM_RIGHT_CLASS : EXPAND_KIND_CLASS[kind]).split(/\s+/);
+  for (const part of tokens) {
+    if (part) el.classList.add(part);
+  }
   if (extraClass) {
-    for (const part of extraClass.split(/\s+/)) {
+    for (const part of extras) {
       if (part) el.classList.add(part);
     }
   }

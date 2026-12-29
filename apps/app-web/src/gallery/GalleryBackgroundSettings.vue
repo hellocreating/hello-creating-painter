@@ -10,6 +10,13 @@ SPDX-License-Identifier: MPL-2.0
  * clear it, set brightness, scale it, and start moving it on the gallery page.
  */
 import { onMounted, ref } from "vue";
+import {
+  SETTINGS_FIELD_CLASS,
+  SETTINGS_FIELD_LABEL_CLASS,
+  SETTINGS_SECTION_TEXT_CLASS,
+  SETTINGS_SECTION_TITLE_CLASS,
+} from "../ui/settings-tw";
+import { UI_BTN_CLASS } from "../ui/ui-tw";
 import type { GalleryLibrary } from "@hcp/gallery";
 import { openDialog } from "../ui/dialog";
 import { notify } from "../ui/feedback";
@@ -162,18 +169,19 @@ onMounted(() => {
 </script>
 
 <template>
-  <h3 class="settings-section-title">图库背景</h3>
-  <p class="settings-section-text">
+  <h3 :class="SETTINGS_SECTION_TITLE_CLASS">图库背景</h3>
+  <p :class="SETTINGS_SECTION_TEXT_CLASS">
     导入一张作品或图片作为图库背景。背景按比例完整放入页面，可以留白，也可以缩放和移动。亮度 100 是原图，0 与没有背景图时相同。
   </p>
-  <div class="gallery-bg-actions">
-    <button type="button" class="ui-btn is-primary" @click="onImportClick">导入</button>
-    <button v-if="hasImage" type="button" class="ui-btn" @click="onClear">清除</button>
-    <button v-if="hasImage" type="button" class="ui-btn" @click="onAdjustClick">移动背景</button>
+  <div class="mb-3 flex gap-2">
+    <button type="button" :class="[UI_BTN_CLASS, 'is-primary !rounded-lg']" @click="onImportClick">导入</button>
+    <button v-if="hasImage" type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="onClear">清除</button>
+    <button v-if="hasImage" type="button" :class="[UI_BTN_CLASS, '!rounded-lg']" @click="onAdjustClick">移动背景</button>
   </div>
-  <label class="settings-field gallery-bg-brightness">
-    <span class="settings-field-label">背景亮度</span>
+  <label :class="[SETTINGS_FIELD_CLASS, 'gallery-bg-brightness']">
+    <span :class="SETTINGS_FIELD_LABEL_CLASS">背景亮度</span>
     <input
+      class="min-w-0 flex-1"
       type="range"
       min="0"
       max="100"
@@ -183,11 +191,12 @@ onMounted(() => {
       aria-label="背景亮度"
       @input="onBrightnessInput"
     />
-    <span class="gallery-bg-brightness-value">{{ brightness }}</span>
+    <span class="gallery-bg-brightness-value w-[2.2em] text-right tabular-nums">{{ brightness }}</span>
   </label>
-  <label class="settings-field gallery-bg-brightness">
-    <span class="settings-field-label">背景缩放</span>
+  <label :class="[SETTINGS_FIELD_CLASS, 'gallery-bg-brightness']">
+    <span :class="SETTINGS_FIELD_LABEL_CLASS">背景缩放</span>
     <input
+      class="min-w-0 flex-1"
       type="range"
       min="25"
       max="400"
@@ -197,7 +206,7 @@ onMounted(() => {
       aria-label="背景缩放"
       @input="onScaleInput"
     />
-    <span class="gallery-bg-brightness-value">{{ scalePercent }}</span>
+    <span class="gallery-bg-brightness-value w-[2.2em] text-right tabular-nums">{{ scalePercent }}</span>
   </label>
   <input
     ref="fileInput"

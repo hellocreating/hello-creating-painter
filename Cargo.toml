@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: 2026 baitang_bt
+# SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 #
 # SPDX-License-Identifier: MPL-2.0
 
@@ -12,7 +13,9 @@ members = [
   "crates/hcp-collab-api",
   "crates/hcp-gallery",
   "crates/hcp-file",
+  "crates/hcp-plugin-host",
   "crates/hcp-ffi",
+  "crates/hcp-platform-api",
   "crates/hcp-wasm",
 ]
 

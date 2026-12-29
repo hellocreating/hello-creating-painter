@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 baitang_bt
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "hcp-platform-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Dependency-inversion platform ports (storage, file dialogs, surface presenter, input, lifecycle) for HCP."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
