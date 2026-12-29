@@ -174,6 +174,29 @@ mod bind {
         hcp_file::read_manifest_json(zip).unwrap_or_default()
     }
 
+    /// Writes or replaces the single optional `audio/*` member in a `.hcpcan` archive.
+    #[wasm_bindgen]
+    pub fn file_hcpcan_put_audio_asset_bytes(existing_zip: &[u8], asset_path: &str, bytes: &[u8]) -> Vec<u8> {
+        hcp_file::put_audio_asset_bytes(existing_zip, asset_path, bytes).unwrap_or_default()
+    }
+
+    /// Removes all `audio/*` members from a `.hcpcan` archive.
+    #[wasm_bindgen]
+    pub fn file_hcpcan_remove_audio_asset_bytes(existing_zip: &[u8]) -> Vec<u8> {
+        hcp_file::remove_audio_asset_bytes(existing_zip).unwrap_or_default()
+    }
+
+    /// Reads an `audio/*` member from a `.hcpcan` archive (empty `asset_path` reads the first entry).
+    #[wasm_bindgen]
+    pub fn file_hcpcan_read_audio_asset_bytes(zip: &[u8], asset_path: &str) -> Vec<u8> {
+        let target = if asset_path.is_empty() { None } else { Some(asset_path) };
+        hcp_file::read_audio_asset_bytes(zip, target)
+            .ok()
+            .flatten()
+            .map(|(_, bytes)| bytes)
+            .unwrap_or_default()
+    }
+
     /// Encodes or decodes a PSD subset for import/export (not default save).
     #[wasm_bindgen]
     pub fn file_psd(request_json: &str) -> String {
@@ -743,6 +766,32 @@ mod bind {
         CORE.lock().ok().and_then(|guard| guard.as_ref().map(|session| session.frame())).unwrap_or_default()
     }
 
+    /// Current-frame composite without onion skin, for PNG and JPG export.
+    #[wasm_bindgen]
+    pub fn core_export_composite() -> Vec<u8> {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.export_composite()))
+            .unwrap_or_default()
+    }
+
+    /// One animation frame without onion skin. Empty when the frame is out of range.
+    #[wasm_bindgen]
+    pub fn core_export_frame_at(frame: u32) -> Vec<u8> {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.export_frame_at(frame)))
+            .unwrap_or_default()
+    }
+
+    /// One animation frame composited onto a transparent canvas (bottom static background skipped).
+    #[wasm_bindgen]
+    pub fn core_export_frame_at_transparent(frame: u32) -> Vec<u8> {
+        CORE.lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.export_frame_at_transparent(frame)))
+            .unwrap_or_default()
+    }
     /// Returns one source-over rectangle as straight RGBA, clipped to the document.
     #[wasm_bindgen]
     pub fn core_frame_rect(x: u32, y: u32, width: u32, height: u32) -> Vec<u8> {

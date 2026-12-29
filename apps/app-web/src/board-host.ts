@@ -20,8 +20,11 @@ import {
   base64ToBytes,
   createAbcbruPackage,
   hcpcan,
+  putHcpcanAudioAssetBytes,
   putHcpcanDocumentBytes,
   readAbcbruFile,
+  readHcpcanAudioAssetBytes,
+  removeHcpcanAudioAssetBytes,
 } from "@hcp/gallery";
 import {
   ColorPairState,
@@ -42,17 +45,28 @@ import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-
 import { createWetOverlay } from "./canvas/wet-overlay";
 import {
   animationSnapshot,
+  animationStoredAudioAsset,
   bindAnimationEngine,
   enableAnimation,
+  onAnimationAudioAssetChange,
   onAnimationChange,
   onAnimationEdit,
   refreshAnimation,
+  restoreReferenceAudioBytes,
   selectAnimationCell,
   stopAnimationPlayback,
   type AnimationEngine,
 } from "./animation/animation-state";
+import { audioAssetPath } from "./animation/audio-clock";
 import { createQuickShapeEdit, type QuickShapeEditHandle } from "./canvas/quick-shape-edit";
 import { createSelectionOverlay, type SelectionOverlayHandle } from "./canvas/selection-overlay";
+import { createSafeAreaOverlay, type SafeAreaOverlayHandle } from "./canvas/safe-area-overlay";
+import { createSymmetryOverlay, type SymmetryOverlayHandle } from "./canvas/symmetry-overlay";
+import {
+  engineSymmetry,
+  onSymmetryChange,
+  resetSymmetry,
+} from "./canvas/symmetry-state";
 import { createTouchGestures } from "./canvas/touch-gestures";
 import { exportAnimationFile } from "./animation/export-animation";
 import {
@@ -262,6 +276,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setLayerAlphaLock?(id: string, enabled: boolean): void;
     setLayerClipping?(id: string, enabled: boolean): void;
     setLayerReference?(id: string, enabled: boolean): void;
+    setLayerExcludeFromExport?(id: string, enabled: boolean): void;
     setLayerTagColor?(id: string, tagColor: LayerTagColor): void;
     duplicateLayer?(id: string): boolean;
     fillLayer?(id: string, hexColor: string): boolean;
@@ -337,6 +352,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   const brushCursor = createBrushCursor(stage);
   /** Marching ants + invert/clear chrome. Declared before the viewport so onChange can reach it. */
   let selectionOverlay: SelectionOverlayHandle | null = null;
+  /** View-only safe-area (90%/80%) and rule-of-thirds guides. */
+  let safeAreaOverlay: SafeAreaOverlayHandle | null = null;
+  /** Dashed axis and edit handles. Declared before the viewport so scale changes can redraw them. */
+  let symmetryOverlay: SymmetryOverlayHandle | null = null;
+  let stopSymmetryListen: (() => void) | null = null;
 
   // View math is in Rust. This shell only writes the CSS transform. The engine stays 1:1.
   const viewport = createCanvasViewport({
@@ -354,6 +374,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       }
       brushCursor.setScale(state.scale);
       selectionOverlay?.followView();
+      safeAreaOverlay?.sync();
+      symmetryOverlay?.sync();
     },
   });
 
@@ -504,9 +526,43 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
   }
 
+  let pendingAudioSync: "none" | "set" | "clear" = "none";
+  onAnimationAudioAssetChange((asset) => {
+    pendingAudioSync = asset ? "set" : "clear";
+    packageDirty = true;
+  });
+
+  /** Applies pending reference audio attachment/removal to a packed `.hcpcan` archive. */
+  function syncAudioIntoZip(zip: Uint8Array): Uint8Array {
+    if (pendingAudioSync === "set") {
+      const stored = animationStoredAudioAsset();
+      if (stored && stored.bytes.length > 0) {
+        const updated = putHcpcanAudioAssetBytes(zip, stored.assetPath, stored.bytes);
+        if (updated.length > 0) return updated;
+      }
+    } else if (pendingAudioSync === "clear") {
+      const stripped = removeHcpcanAudioAssetBytes(zip);
+      if (stripped.length > 0) return stripped;
+    }
+    return zip;
+  }
+
   const animationEngine = engine as typeof engine & Partial<AnimationEngine>;
   if (typeof animationEngine.animationCommand === "function" && typeof animationEngine.frameThumbAt === "function") {
     await bindAnimationEngine(animationEngine as AnimationEngine);
+    const openedAnimAudio = animationSnapshot()?.audio;
+    if (openedAnimAudio && openState?.kind === "hcpcan") {
+      const sourceZip =
+        openState.draftZip && openState.draftZip.length > 0 && packageDirty
+          ? openState.draftZip
+          : openState.projectZip;
+      if (sourceZip && sourceZip.length > 0) {
+        const audioBytes = readHcpcanAudioAssetBytes(sourceZip, audioAssetPath(openedAnimAudio));
+        if (audioBytes.length > 0) {
+          void restoreReferenceAudioBytes(openedAnimAudio, audioBytes);
+        }
+      }
+    }
   }
 
   /**
@@ -763,6 +819,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       clipping: Boolean(layer.clipping),
       reference: Boolean(layer.reference),
       tagColor: (layer.tagColor ?? 0) as LayerTagColor,
+      excludeFromExport: Boolean(layer.excludeFromExport),
       // Only the active layer is re-encoded. Other rows keep the last PNG so an
       // idle pass does not toDataURL the whole stack.
       thumbnail:
@@ -797,7 +854,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       views
         .map(
           (layer) =>
-            `${layer.id}:${layer.name}:${layer.visible ? 1 : 0}${layer.locked ? 1 : 0}${layer.alphaLock ? 1 : 0}${layer.clipping ? 1 : 0}${layer.reference ? 1 : 0}:${layer.tagColor}:${layer.opacity}:${layer.kind}:${layer.parentId}:${layer.blend}:${layer.maskEnabled ? 1 : 0}:${layer.thumbnail ? 1 : 0}`,
+            `${layer.id}:${layer.name}:${layer.visible ? 1 : 0}${layer.locked ? 1 : 0}${layer.alphaLock ? 1 : 0}${layer.clipping ? 1 : 0}${layer.reference ? 1 : 0}${layer.excludeFromExport ? 1 : 0}:${layer.tagColor}:${layer.opacity}:${layer.kind}:${layer.parentId}:${layer.blend}:${layer.maskEnabled ? 1 : 0}:${layer.thumbnail ? 1 : 0}`,
         )
         .join("|"),
     ].join(";");
@@ -1055,6 +1112,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         renderLayers();
       });
     },
+    toggleExcludeFromExport: (id) => {
+      const layer = engine.listLayers().find((item) => item.id === id);
+      if (!layer || !tiledCore.setLayerExcludeFromExport) return;
+      tiledCore.setLayerExcludeFromExport(id, !layer.excludeFromExport);
+      afterEngine(() => {
+        noteEdit();
+        renderLayers();
+      });
+    },
     setTagColor: (id, tag) => {
       if (!tiledCore.setLayerTagColor) return;
       tiledCore.setLayerTagColor(id, tag);
@@ -1125,6 +1191,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         }
         noteEdit();
         selectionOverlay?.sync();
+    safeAreaOverlay?.sync();
         renderLayers({ thumbs: false });
       });
     },
@@ -1913,6 +1980,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     layerPixelsDirty = true;
     renderLayers({ thumbs: false });
     selectionOverlay?.sync();
+    safeAreaOverlay?.sync();
   }
 
   /** Undo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
@@ -2215,6 +2283,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         noteEdit();
         syncHistoryButtons();
         scheduleDeferredPostStrokeUi();
+        safeAreaOverlay?.sync();
       });
     },
     hideCursor: () => brushCursor.setVisible(false),
@@ -2270,6 +2339,49 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   selectionOverlay.sync();
 
+  resetSymmetry();
+  symmetryOverlay = createSymmetryOverlay({
+    surface,
+    getSize: () => ({ width: canvas.width, height: canvas.height }),
+    getScale: () => viewport.state().scale,
+  });
+  safeAreaOverlay = createSafeAreaOverlay({
+    surface,
+    getSize: () => ({ width: canvas.width, height: canvas.height }),
+    getScale: () => viewport.state().scale,
+  });
+  const safeAreaBtn = root.querySelector<HTMLButtonElement>("#safeAreaBtn");
+  const thirdsGridBtn = root.querySelector<HTMLButtonElement>("#thirdsGridBtn");
+  const syncViewGuidesButtons = (): void => {
+    const st = safeAreaOverlay?.state();
+    if (!st) return;
+    if (safeAreaBtn) {
+      safeAreaBtn.setAttribute("aria-pressed", String(st.safeArea));
+      safeAreaBtn.classList.toggle("is-active", st.safeArea);
+    }
+    if (thirdsGridBtn) {
+      thirdsGridBtn.setAttribute("aria-pressed", String(st.thirds));
+      thirdsGridBtn.classList.toggle("is-active", st.thirds);
+    }
+  };
+  syncViewGuidesButtons();
+  safeAreaBtn?.addEventListener("click", () => {
+    const next = !(safeAreaOverlay?.state().safeArea ?? false);
+    safeAreaOverlay?.setSafeArea(next);
+    syncViewGuidesButtons();
+  });
+  thirdsGridBtn?.addEventListener("click", () => {
+    const next = !(safeAreaOverlay?.state().thirds ?? false);
+    safeAreaOverlay?.setThirds(next);
+    syncViewGuidesButtons();
+  });
+  /** Pushes the session axis into the engine and redraws the dashed guides. */
+  const pushSymmetry = (): void => {
+    engine.setSymmetry?.(engineSymmetry());
+    symmetryOverlay?.sync();
+  };
+  stopSymmetryListen = onSymmetryChange(() => pushSymmetry());
+  pushSymmetry();
   /** Wheel settles into one draft write instead of a save per tick. */
   let wheelSettle = 0;
 
@@ -2454,6 +2566,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     afterEngine(() => {
       noteEdit();
       selectionOverlay?.sync();
+    safeAreaOverlay?.sync();
       syncHistoryButtons();
     });
   }
@@ -2602,7 +2715,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       opsBytes: saveCtx.opsBytes,
       hcpdBytes: exported.bytes,
     });
-    return new Blob([packed.zip as BlobPart], { type: "application/octet-stream" });
+    const finalZip = syncAudioIntoZip(packed.zip);
+    return new Blob([finalZip as BlobPart], { type: "application/octet-stream" });
   }
 
   /**
@@ -2786,6 +2900,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         });
       }
 
+      const finalZip = syncAudioIntoZip(packed.zip);
       const thumbBytes = new Uint8Array(await thumbBlob.arrayBuffer());
       const saved = await library.saveDocumentFast({
         docId: documentId,
@@ -2793,12 +2908,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         width: exported.width,
         height: exported.height,
         background: exported.background,
-        zipBytes: packed.zip,
+        zipBytes: finalZip,
         docSha256: packed.docSha256,
         view,
         thumbBytes,
         savedAt,
       });
+      pendingAudioSync = "none";
       docTitle = saved.title;
       const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");
       if (titleEl) titleEl.textContent = docTitle;
@@ -3096,12 +3212,24 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   root.querySelector("#exportBtn")?.addEventListener("click", () => {
     setStudioMoreOpen(false);
     const snap = animationSnapshot();
+    const storedAudio = animationStoredAudioAsset();
     const extra = pluginExporters().map((format) => ({
       id: `plugin:${format.pluginId}:${format.id}` as const,
       label: format.extensions[0] ? `.${format.extensions[0]}` : format.id,
       hint: "插件格式",
     }));
-    void openExportFormatDialog(snap?.animation ? { frame: snap.current + 1 } : undefined, extra)
+    void openExportFormatDialog(
+      snap?.animation
+        ? {
+            frame: snap.current + 1,
+            frameCount: snap.frameCount,
+            hasAudio: Boolean(storedAudio),
+            hasMarkers: snap.markers.length > 0,
+            tags: snap.tags,
+          }
+        : undefined,
+      extra,
+    )
       .then((choice) => {
         if (!choice) return undefined;
         if (choice.format === "gif" || choice.format === "mp4" || choice.format === "png-zip") {
@@ -3109,10 +3237,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           const animEngine = engine as typeof engine & {
             animationCommand?: (body: object) => Promise<string>;
             frameThumbAt?: (frame: number, maxSize: number) => Promise<Uint8Array>;
+            exportFramePngAt?: (frame: number, transparent?: boolean) => Promise<Uint8Array>;
           };
           if (!animEngine.animationCommand || !animEngine.frameThumbAt) {
             throw new Error("当前引擎不支持导出动画帧");
           }
+          const audioForExport =
+            choice.format === "mp4" && choice.includeAudio && storedAudio
+              ? {
+                  bytes: storedAudio.bytes,
+                  fileName: storedAudio.meta.fileName,
+                  offsetMs: storedAudio.meta.offsetMs,
+                  volume: storedAudio.meta.volume,
+                }
+              : null;
           return exportAnimationFile({
             engine: animEngine as import("./animation/animation-state").AnimationEngine,
             frameCount: snap.frameCount,
@@ -3120,6 +3258,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
             maxSize: Math.max(canvas.width || 1024, canvas.height || 1024),
             format: choice.format,
             baseName: (options.documentId || "animation").replace(/[^\w\u4e00-\u9fa5-]+/g, "_"),
+            startFrame: choice.startFrame,
+            endFrame: choice.endFrame,
+            transparentBackground: choice.transparentBackground,
+            markers: snap.markers,
+            includeMarkersJson: choice.includeMarkersJson,
+            audio: audioForExport,
             onProgress: (label) => notify(label, "info"),
           });
         }
@@ -3515,6 +3659,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     tileViewport?.invalidateLayout();
     edgeSliders?.place();
     selectionOverlay?.sync();
+    safeAreaOverlay?.sync();
   };
   const onResize = () => {
     if (resizeRaf) return;
@@ -3564,6 +3709,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   return () => {
     stopAnimationPlayback();
+    onAnimationAudioAssetChange(null);
     void bindAnimationEngine(null);
     paintDodge.end();
     if (deferredPreviewTimer) window.clearTimeout(deferredPreviewTimer);
@@ -3572,6 +3718,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     canvasPointer?.destroy();
     quickShapeEdit?.destroy();
     selectionOverlay?.destroy();
+    stopSymmetryListen?.();
+    stopSymmetryListen = null;
+    symmetryOverlay?.destroy();
+    symmetryOverlay = null;
+    safeAreaOverlay?.destroy();
+    safeAreaOverlay = null;
+    resetSymmetry();
     unmountDocks();
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("keyup", onKeyUp);

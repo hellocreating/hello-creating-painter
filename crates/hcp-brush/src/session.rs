@@ -1924,6 +1924,46 @@ impl Session {
         self.document.preview_bytes()
     }
 
+    /// Current-frame composite without onion skin or `exclude_from_export` guide layers.
+    pub fn export_composite(&self) -> Vec<u8> {
+        self.document.composite_for_export().bytes
+    }
+
+    /// One animation frame without onion skin or `exclude_from_export` guide layers.
+    pub fn export_frame_at(&self, frame: u32) -> Vec<u8> {
+        if self.document.is_animation() {
+            let Some(anim) = self.document.animation_state() else {
+                return Vec::new();
+            };
+            if frame >= anim.frame_count {
+                return Vec::new();
+            }
+            return self.document.composite_frame_for_export(frame, false);
+        }
+        if frame == 0 {
+            self.export_composite()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// One animation frame composited onto a transparent background (guide layers & bottom static bg skipped).
+    pub fn export_frame_at_transparent(&self, frame: u32) -> Vec<u8> {
+        if self.document.is_animation() {
+            let Some(anim) = self.document.animation_state() else {
+                return Vec::new();
+            };
+            if frame >= anim.frame_count {
+                return Vec::new();
+            }
+            return self.document.composite_frame_for_export(frame, true);
+        }
+        if frame == 0 {
+            self.document.composite_frame_for_export(0, true)
+        } else {
+            Vec::new()
+        }
+    }
     /// Runs one animation command and returns the timeline JSON.
     pub fn animation(&mut self, command_json: &str) -> String {
         let command = match serde_json::from_str::<Value>(command_json) {
@@ -1971,6 +2011,75 @@ impl Session {
                     .set_onion_preview(command.get("value").and_then(Value::as_bool).unwrap_or(false));
                 true
             }
+            "audio.set" => {
+                let asset_id = command.get("assetId").and_then(Value::as_str).unwrap_or("").to_string();
+                let file_name = command.get("fileName").and_then(Value::as_str).unwrap_or("").to_string();
+                let mime_type = command.get("mimeType").and_then(Value::as_str).unwrap_or("").to_string();
+                let duration_ms = command.get("durationMs").and_then(Value::as_u64).unwrap_or(0);
+                let offset_ms = command.get("offsetMs").and_then(Value::as_i64).unwrap_or(0);
+                let volume = command.get("volume").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+                let muted = command.get("muted").and_then(Value::as_bool).unwrap_or(false);
+                self.document.set_reference_audio(hcp_document::ReferenceAudioMeta {
+                    asset_id,
+                    file_name,
+                    mime_type,
+                    duration_ms,
+                    offset_ms,
+                    volume,
+                    muted,
+                })
+            }
+            "audio.update" => {
+                let offset_ms = command.get("offsetMs").and_then(Value::as_i64);
+                let volume = command.get("volume").and_then(Value::as_f64).map(|v| v as f32);
+                let muted = command.get("muted").and_then(Value::as_bool);
+                self.document.update_reference_audio(offset_ms, volume, muted)
+            }
+            "audio.clear" => self.document.clear_reference_audio(),
+            "marker.set" => {
+                let id = command.get("id").and_then(Value::as_str).map(str::to_string);
+                let frame = command
+                    .get("frame")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as u32)
+                    .unwrap_or_else(|| {
+                        self.document.animation_state().map(|a| a.current).unwrap_or(0)
+                    });
+                let label = command.get("label").and_then(Value::as_str).unwrap_or("").to_string();
+                let color = command.get("color").and_then(Value::as_str).map(str::to_string);
+                self.document.set_marker(id, frame, label, color).is_some()
+            }
+            "marker.delete" => {
+                let id = command.get("id").and_then(Value::as_str).unwrap_or("");
+                self.document.delete_marker(id)
+            }
+            "tag.set" => {
+                let id = command.get("id").and_then(Value::as_str).map(str::to_string);
+                let name = command.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let start = command.get("startFrame").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let end = command.get("endFrame").and_then(Value::as_u64).unwrap_or(start as u64) as u32;
+                let color = command.get("color").and_then(Value::as_str).map(str::to_string);
+                self.document.set_tag(id, name, start, end, color).is_some()
+            }
+            "tag.delete" => {
+                let id = command.get("id").and_then(Value::as_str).unwrap_or("");
+                self.document.delete_tag(id)
+            }
+            "playRange" => {
+                let start = command.get("start").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let end = command.get("end").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let tag_id = command.get("tagId").and_then(Value::as_str).map(str::to_string);
+                self.document.set_play_range(start, end, tag_id)
+            }
+            "linkCel" => self.document.link_cel(
+                command.get("id").and_then(Value::as_str).unwrap_or(""),
+                command.get("srcFrame").and_then(Value::as_u64).unwrap_or(0) as u32,
+                command.get("dstFrame").and_then(Value::as_u64).unwrap_or(0) as u32,
+            ),
+            "unlinkCel" => self.document.unlink_cel(
+                command.get("id").and_then(Value::as_str).unwrap_or(""),
+                command.get("frame").and_then(Value::as_u64).unwrap_or(0) as u32,
+            ),
             _ => return fail("bad_command"),
         };
         if !ok && op != "query" {
@@ -1998,6 +2107,10 @@ impl Session {
                     .iter()
                     .map(|frame| self.document.cel_hold_end(&layer.id, *frame).unwrap_or(*frame))
                     .collect();
+                let linked: Vec<u64> = cels
+                    .iter()
+                    .map(|frame| self.document.cel_link_group(&layer.id, *frame).unwrap_or(0))
+                    .collect();
                 json!({
                     "id": layer.id,
                     "name": layer.name,
@@ -2005,6 +2118,44 @@ impl Session {
                     "cels": cels,
                     "painted": painted,
                     "holds": holds,
+                    "linked": linked,
+                })
+            })
+            .collect();
+        let audio_json = match &anim.audio {
+            Some(audio) => json!({
+                "assetId": audio.asset_id,
+                "fileName": audio.file_name,
+                "mimeType": audio.mime_type,
+                "durationMs": audio.duration_ms,
+                "offsetMs": audio.offset_ms,
+                "volume": audio.volume,
+                "muted": audio.muted,
+            }),
+            None => Value::Null,
+        };
+        let markers_json: Vec<Value> = anim
+            .markers
+            .iter()
+            .map(|m| {
+                json!({
+                    "id": m.id,
+                    "frame": m.frame,
+                    "label": m.label,
+                    "color": m.color,
+                })
+            })
+            .collect();
+        let tags_json: Vec<Value> = anim
+            .tags
+            .iter()
+            .map(|t| {
+                json!({
+                    "id": t.id,
+                    "name": t.name,
+                    "startFrame": t.start_frame,
+                    "endFrame": t.end_frame,
+                    "color": t.color,
                 })
             })
             .collect();
@@ -2026,6 +2177,12 @@ impl Session {
             "onionNext": anim.onion_next,
             "onionOn": self.document.onion_preview(),
             "active": self.document.active_id(),
+            "audio": audio_json,
+            "markers": markers_json,
+            "tags": tags_json,
+            "activeTagId": anim.active_tag_id,
+            "uniqueCelCount": self.document.unique_cel_buffer_count(),
+            "uniqueCelSoftLimit": 360,
             "layers": layers,
         })
         .to_string()
@@ -2083,6 +2240,9 @@ impl Session {
             "reference" => self
                 .document
                 .set_reference(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
+            "excludeFromExport" => self
+                .document
+                .set_exclude_from_export(id, command.get("value").and_then(Value::as_bool).unwrap_or(false)),
             "tagColor" => self
                 .document
                 .set_tag_color(id, command.get("value").and_then(Value::as_u64).unwrap_or(0) as u8),
@@ -2789,6 +2949,7 @@ fn layer_json(layers: Vec<LayerView>) -> Value {
                     "clipping": layer.clipping,
                     "reference": layer.reference,
                     "tagColor": layer.tag_color,
+                    "excludeFromExport": layer.exclude_from_export,
                     "animated": layer.animated
                 })
             })

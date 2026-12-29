@@ -25,6 +25,23 @@ export type ExportChoice = {
   /** Animation still export: only the frame currently selected. */
   currentFrameOnly: boolean;
   frame: number;
+  /** MP4 export: mux the attached reference audio track when available. */
+  includeAudio: boolean;
+  /** Inclusive 0-based export frame range for animation formats. */
+  startFrame: number;
+  endFrame: number;
+  /** PNG sequence ZIP: omit paper & bottom static background layer for alpha export. */
+  transparentBackground: boolean;
+  /** PNG sequence ZIP: include `markers.json` alongside numbered frames. */
+  includeMarkersJson: boolean;
+};
+
+export type ExportAnimationMeta = {
+  frame: number;
+  frameCount?: number;
+  hasAudio?: boolean;
+  hasMarkers?: boolean;
+  tags?: Array<{ id: string; name: string; startFrame: number; endFrame: number }>;
 };
 
 const FORMATS: { id: ExportFormat; label: string; hint: string; animationOnly?: boolean }[] = [
@@ -43,12 +60,18 @@ const FORMATS: { id: ExportFormat; label: string; hint: string; animationOnly?: 
  * Resolves with the choice, or null when the dialog is cancelled.
  */
 export function openExportFormatDialog(
-  animation?: { frame: number },
+  animation?: ExportAnimationMeta,
   extraFormats: { id: ExportFormat; label: string; hint: string }[] = [],
 ): Promise<ExportChoice | null> {
+  const totalFrames = Math.max(1, animation?.frameCount ?? 1);
   let format: ExportFormat = "png";
   const formats = [...FORMATS, ...extraFormats];
   let currentFrameOnly = Boolean(animation);
+  let includeAudio = Boolean(animation?.hasAudio);
+  let startFrame = 0;
+  let endFrame = totalFrames - 1;
+  let transparentBackground = false;
+  let includeMarkersJson = Boolean(animation?.hasMarkers);
   const body = document.createElement("div");
   body.className = DIALOG_FIELD_CLASS;
 
@@ -73,11 +96,127 @@ export function openExportFormatDialog(
   mountUiSwitch(frameInput);
   frameRow.hidden = !animation;
 
-  /** Shows the current-frame option only for still image formats on an animation. */
+  const frameHint = document.createElement("p");
+  frameHint.className = "timelapse-preview";
+  frameHint.hidden = true;
+
+  const audioRow = document.createElement("label");
+  audioRow.className = "timelapse-radio";
+  const audioInput = document.createElement("input");
+  audioInput.type = "checkbox";
+  audioInput.checked = Boolean(animation?.hasAudio);
+  audioInput.disabled = !animation?.hasAudio;
+  const audioText = document.createElement("span");
+  audioText.textContent = animation?.hasAudio ? "包含参考音频" : "包含参考音频（未导入音频）";
+  audioRow.append(audioInput, audioText);
+  audioRow.hidden = true;
+
+  const rangeWrap = document.createElement("div");
+  rangeWrap.className = "ui-dialog-field";
+  rangeWrap.hidden = true;
+  const rangeLabel = document.createElement("label");
+  rangeLabel.className = "timelapse-radio";
+  const rangeText = document.createElement("span");
+  rangeText.textContent = "导出范围";
+  const rangeSelect = document.createElement("select");
+  rangeSelect.className = "gesture-select";
+  const optAll = document.createElement("option");
+  optAll.value = "all";
+  optAll.textContent = `整段 (1–${totalFrames})`;
+  rangeSelect.append(optAll);
+  for (const tag of animation?.tags ?? []) {
+    const opt = document.createElement("option");
+    opt.value = `tag:${tag.id}`;
+    opt.textContent = `段落：${tag.name} (${tag.startFrame + 1}–${tag.endFrame + 1})`;
+    rangeSelect.append(opt);
+  }
+  const optCustom = document.createElement("option");
+  optCustom.value = "custom";
+  optCustom.textContent = "自定义起止帧";
+  rangeSelect.append(optCustom);
+  rangeLabel.append(rangeText, rangeSelect);
+
+  const customRow = document.createElement("div");
+  customRow.className = "timelapse-radio-row";
+  customRow.hidden = true;
+  const startInput = document.createElement("input");
+  startInput.type = "number";
+  startInput.min = "1";
+  startInput.max = String(totalFrames);
+  startInput.value = "1";
+  startInput.className = "anim-settings-val anim-settings-num";
+  startInput.ariaLabel = "起始帧";
+  const endInput = document.createElement("input");
+  endInput.type = "number";
+  endInput.min = "1";
+  endInput.max = String(totalFrames);
+  endInput.value = String(totalFrames);
+  endInput.className = "anim-settings-val anim-settings-num";
+  endInput.ariaLabel = "结束帧";
+  const dash = document.createElement("span");
+  dash.textContent = "–";
+  customRow.append(startInput, dash, endInput);
+  rangeWrap.append(rangeLabel, customRow);
+
+  const transparentRow = document.createElement("label");
+  transparentRow.className = "timelapse-radio";
+  const transparentInput = document.createElement("input");
+  transparentInput.type = "checkbox";
+  transparentInput.checked = false;
+  const transparentText = document.createElement("span");
+  transparentText.textContent = "透明背景（自动隐藏底色与背景静态层）";
+  transparentRow.append(transparentInput, transparentText);
+  transparentRow.hidden = true;
+
+  const markersRow = document.createElement("label");
+  markersRow.className = "timelapse-radio";
+  const markersInput = document.createElement("input");
+  markersInput.type = "checkbox";
+  markersInput.checked = Boolean(animation?.hasMarkers);
+  const markersText = document.createElement("span");
+  markersText.textContent = "附带 markers.json（帧号、毫秒与歌词标记）";
+  markersRow.append(markersInput, markersText);
+  markersRow.hidden = true;
+
+  /** Syncs selected export frame span from the range dropdown and custom inputs. */
+  function syncRangeValues(): void {
+    const mode = rangeSelect.value;
+    customRow.hidden = mode !== "custom";
+    if (mode === "all") {
+      startFrame = 0;
+      endFrame = totalFrames - 1;
+    } else if (mode.startsWith("tag:")) {
+      const id = mode.slice(4);
+      const tag = (animation?.tags ?? []).find((t) => t.id === id);
+      if (tag) {
+        startFrame = tag.startFrame;
+        endFrame = tag.endFrame;
+      }
+    } else {
+      const s = Math.max(1, Math.min(totalFrames, Number(startInput.value) || 1));
+      const e = Math.max(s, Math.min(totalFrames, Number(endInput.value) || totalFrames));
+      startFrame = s - 1;
+      endFrame = e - 1;
+    }
+  }
+
+  /** Shows format-specific animation options (still current-frame, Tag range, MP4 audio, transparent PNG ZIP). */
   function syncFrameOption(): void {
     const still = format === "png" || format === "jpg";
+    const isAnimFmt = format === "gif" || format === "mp4" || format === "png-zip";
     frameRow.hidden = !animation || !still;
     currentFrameOnly = Boolean(animation) && still && frameInput.checked;
+    const zipAll = Boolean(animation) && still && !frameInput.checked;
+    frameHint.hidden = !zipAll;
+    frameHint.textContent = zipAll ? "将下载包含全部帧的 zip，不含洋葱皮。" : "";
+    rangeWrap.hidden = !animation || !isAnimFmt;
+    audioRow.hidden = !animation || format !== "mp4";
+    includeAudio = Boolean(animation?.hasAudio) && format === "mp4" && audioInput.checked;
+    transparentRow.hidden = !animation || format !== "png-zip";
+    transparentBackground = Boolean(animation) && format === "png-zip" && transparentInput.checked;
+    markersRow.hidden = !animation || format !== "png-zip" || !animation.hasMarkers;
+    includeMarkersJson = Boolean(animation?.hasMarkers) && format === "png-zip" && markersInput.checked;
+    syncRangeValues();
   }
 
   for (const info of formats) {
@@ -103,7 +242,25 @@ export function openExportFormatDialog(
   frameInput.addEventListener("change", () => {
     syncFrameOption();
   });
-  body.append(row, hint, frameRow);
+  audioInput.addEventListener("change", () => {
+    syncFrameOption();
+  });
+  rangeSelect.addEventListener("change", () => {
+    syncRangeValues();
+  });
+  startInput.addEventListener("change", () => {
+    syncRangeValues();
+  });
+  endInput.addEventListener("change", () => {
+    syncRangeValues();
+  });
+  transparentInput.addEventListener("change", () => {
+    syncFrameOption();
+  });
+  markersInput.addEventListener("change", () => {
+    syncFrameOption();
+  });
+  body.append(row, hint, frameRow, frameHint, rangeWrap, audioRow, transparentRow, markersRow);
   syncFrameOption();
 
   const dialog = openDialog({
@@ -118,7 +275,16 @@ export function openExportFormatDialog(
   });
   return dialog.result.then((value) =>
     value === "export"
-      ? { format, currentFrameOnly, frame: animation?.frame ?? 1 }
+      ? {
+          format,
+          currentFrameOnly,
+          frame: animation?.frame ?? 1,
+          includeAudio,
+          startFrame,
+          endFrame,
+          transparentBackground,
+          includeMarkersJson,
+        }
       : null,
   );
 }

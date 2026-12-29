@@ -32,6 +32,9 @@ import { enginePresetId } from "../tools/tool-set";
 import {
   core_document_export,
   core_export_psd,
+  core_export_composite,
+  core_export_frame_at,
+  core_export_frame_at_transparent,
   core_document_export_draft,
   core_document_import,
   core_dirty_rects,
@@ -159,6 +162,7 @@ type LayerRow = {
   clipping?: boolean;
   reference?: boolean;
   tagColor?: number;
+  excludeFromExport?: boolean;
 };
 
 /** Layer filter preview payload forwarded to `Session::layer`. */
@@ -1183,6 +1187,7 @@ class CoreBrushEngine implements WebBrushEngine {
       clipping: Boolean(layer.clipping),
       reference: Boolean(layer.reference),
       tagColor: clampTagColor(layer.tagColor),
+      excludeFromExport: Boolean(layer.excludeFromExport),
     }));
   }
 
@@ -1253,6 +1258,11 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Sets the organizational color tag (0..7) for a layer or group. */
   setLayerTagColor(id: string, tagColor: LayerTagColor): void {
     this.command({ op: "tagColor", id, value: tagColor });
+  }
+
+  /** Marks or clears a layer as a guide layer omitted from PNG/JPG/GIF/MP4/PNG-ZIP exports. */
+  setLayerExcludeFromExport(id: string, enabled: boolean): void {
+    this.command({ op: "excludeFromExport", id, value: enabled });
   }
 
   /** Duplicates a paint layer directly above it. */
@@ -1769,15 +1779,57 @@ class CoreBrushEngine implements WebBrushEngine {
     return Promise.resolve(bytes);
   }
 
-  /** Exports the composited frame as a PNG blob. Waits until a worker frame is on the canvas. */
+  /** Exports the composited frame as a PNG blob (skips onion skin and guide layers). */
   async exportComposite(): Promise<Blob> {
-    if (this.remote) await this.enqueue(() => this.pullFrame(true));
-    else {
-      this.flushPresent();
-      if (this.tileViewport?.isActive()) this.presentFullMain();
+    const rgba = await this.readExportCompositeRgba();
+    return this.rgbaToPng(rgba);
+  }
+
+  /** Reads the current-frame export composite RGBA (without onion skin or guide layers). */
+  private async readExportCompositeRgba(): Promise<Uint8Array> {
+    if (this.remote) {
+      return this.enqueue(async () => {
+        const bytes = (await this.post({ op: "exportComposite" })) as Uint8Array;
+        return bytes instanceof Uint8Array ? bytes : new Uint8Array();
+      });
     }
+    this.flushPresent();
+    return new Uint8Array(core_export_composite());
+  }
+
+  /** Reads one frame composite used by animation export (optionally transparent without bottom background). */
+  private async readExportFrameRgba(frame: number, transparent = false): Promise<Uint8Array> {
+    if (this.remote) {
+      return this.enqueue(async () => {
+        const bytes = (await this.post({ op: "exportFrameAt", frame, transparent })) as Uint8Array;
+        return bytes instanceof Uint8Array ? bytes : new Uint8Array();
+      });
+    }
+    this.flushPresent();
+    return new Uint8Array(transparent ? core_export_frame_at_transparent(frame) : core_export_frame_at(frame));
+  }
+
+  /** Exports one animation frame as PNG bytes at document resolution (optionally transparent). */
+  async exportFramePngAt(frame: number, transparent = false): Promise<Uint8Array> {
+    const rgba = await this.readExportFrameRgba(frame, transparent);
+    const blob = await this.rgbaToPng(rgba);
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+
+  /** Encodes straight RGBA as a PNG blob at the document size. */
+  private rgbaToPng(rgba: Uint8Array): Promise<Blob> {
+    const need = this.width * this.height * 4;
+    if (rgba.length !== need) return Promise.reject(new Error("导出画面失败"));
+    const scratch = document.createElement("canvas");
+    scratch.width = this.width;
+    scratch.height = this.height;
+    const ctx = scratch.getContext("2d", { colorSpace: "srgb" });
+    if (!ctx) return Promise.reject(new Error("2d context unavailable"));
+    const image = new ImageData(this.width, this.height);
+    image.data.set(rgba);
+    ctx.putImageData(image, 0, 0);
     return new Promise((resolve, reject) => {
-      this.canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png");
+      scratch.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png");
     });
   }
 

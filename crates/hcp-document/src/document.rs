@@ -95,12 +95,29 @@ pub struct LayerView {
     pub clipping: bool,
     pub reference: bool,
     pub tag_color: u8,
+    /// True when the layer is a guide/reference layer visible on canvas but omitted on export.
+    pub exclude_from_export: bool,
     /// True when the layer draws a separate cel on each frame.
     pub animated: bool,
 }
 
+/// Metadata for the single optional reference audio track attached to an animation.
+/// Encoded audio bytes are stored separately in the `.hcpcan` archive under `audio/<asset_id>.<ext>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenceAudioMeta {
+    pub asset_id: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub duration_ms: u64,
+    /// Animation timestamp (in ms) aligned to audio 0ms; negative skips the audio intro.
+    pub offset_ms: i64,
+    /// Playback gain in `0.0..=1.0`.
+    pub volume: f32,
+    pub muted: bool,
+}
+
 /// Saved animation header. Current frame is view state kept here so a session can resume.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AnimationState {
     pub frame_count: u32,
     pub current: u32,
@@ -119,6 +136,14 @@ pub struct AnimationState {
     pub onion_opacity: u8,
     /// When true, the current frame is drawn softer so neighbor ghosts stay visible.
     pub onion_blend: bool,
+    /// Optional single reference audio track for beat-synced animation playback.
+    pub audio: Option<ReferenceAudioMeta>,
+    /// Beat/lyric markers sorted by frame.
+    pub markers: Vec<hcp_animation::TimelineMarker>,
+    /// Named inclusive frame ranges for segmented looping and export.
+    pub tags: Vec<hcp_animation::FrameTag>,
+    /// Active segment tag id driving `play_start..=play_end`, if any.
+    pub active_tag_id: Option<String>,
 }
 
 /// What the last undo step restored. Tests use this to tell a dab from a structure edit.
@@ -149,10 +174,14 @@ pub(crate) struct Layer {
     pub(crate) reference: bool,
     /// Optional color tag: 0 = none, 1..=7 = red, orange, yellow, green, cyan, blue, purple.
     pub(crate) tag_color: u8,
+    /// When true, visible on canvas but omitted from PNG/JPG/GIF/MP4/PNG-ZIP exports.
+    pub(crate) exclude_from_export: bool,
     /// When true, this layer has its own drawing per frame. Static layers share `pixels`.
     pub(crate) animated: bool,
     /// Owned cels keyed by frame. The current frame's cel is also mirrored in `pixels` when owned.
     pub(crate) cels: BTreeMap<u32, Arc<Vec<u8>>>,
+    /// Optional shared cel-buffer group id per frame. Frames sharing one id stay linked on edits.
+    pub(crate) cel_buffer_ids: BTreeMap<u32, u64>,
     /// False while `pixels` is only a hold preview of an earlier cel.
     pub(crate) owns_current: bool,
 }
@@ -628,6 +657,7 @@ impl Document {
                 clipping: layer.clipping,
                 reference: layer.reference,
                 tag_color: layer.tag_color,
+                exclude_from_export: layer.exclude_from_export,
                 animated: layer.animated,
             })
             .collect()
@@ -795,6 +825,19 @@ impl Document {
             }
         }
         self.layers[index].reference = enabled;
+        true
+    }
+
+    /// Marks or clears a layer as a guide layer (visible on canvas, skipped during all exports).
+    pub fn set_exclude_from_export(&mut self, id: &str, enabled: bool) -> bool {
+        let Some(index) = self.index_of(id) else {
+            return false;
+        };
+        if self.layers[index].exclude_from_export == enabled {
+            return true;
+        }
+        self.push_structure(if enabled { "设为参考层（不导出）" } else { "恢复参与导出" });
+        self.layers[index].exclude_from_export = enabled;
         true
     }
 
@@ -1085,7 +1128,7 @@ impl Document {
     /// Stamps all visible layers onto a new transparent-background layer at the top of the stack.
     pub fn stamp_visible(&mut self) -> Option<String> {
         let mut stamped = vec![0u8; (self.width as usize) * (self.height as usize) * 4];
-        self.blend_children(&mut stamped, "", 0);
+        self.blend_children(&mut stamped, "", 0, false);
         self.push_structure("盖印可见图层");
         let id = self.alloc_id();
         let mut layer = self.blank_layer(id.clone(), "可见图层合并");
@@ -2029,13 +2072,27 @@ impl Document {
         Some(self.apply_inverse(step, false))
     }
 
-    /// Flattens paper and visible layers into one straight-RGBA frame.
+    /// Flattens paper and visible layers into one straight-RGBA frame (canvas display).
     pub fn composite(&self) -> Composite {
         let mut bytes = Vec::with_capacity((self.width * self.height * 4) as usize);
         for _ in 0..self.width * self.height {
             bytes.extend_from_slice(&self.paper);
         }
-        self.blend_children(&mut bytes, "", 0);
+        self.blend_children(&mut bytes, "", 0, false);
+        Composite {
+            width: self.width,
+            height: self.height,
+            bytes,
+        }
+    }
+
+    /// Flattens paper and visible exportable layers, omitting `exclude_from_export` guide layers.
+    pub fn composite_for_export(&self) -> Composite {
+        let mut bytes = Vec::with_capacity((self.width * self.height * 4) as usize);
+        for _ in 0..self.width * self.height {
+            bytes.extend_from_slice(&self.paper);
+        }
+        self.blend_children(&mut bytes, "", 0, true);
         Composite {
             width: self.width,
             height: self.height,
@@ -2256,8 +2313,10 @@ impl Document {
                     clipping: false,
                     reference: false,
                     tag_color: 0,
+                    exclude_from_export: false,
                     animated: false,
                     cels: BTreeMap::new(),
+                    cel_buffer_ids: BTreeMap::new(),
                     owns_current: false,
                 }
             })
@@ -2688,8 +2747,10 @@ impl Document {
             clipping: false,
             reference: false,
             tag_color: 0,
+            exclude_from_export: false,
             animated: self.animation.is_some(),
             cels: BTreeMap::new(),
+            cel_buffer_ids: BTreeMap::new(),
             owns_current: self.animation.is_some(),
         }
     }
@@ -2710,8 +2771,10 @@ impl Document {
             clipping: false,
             reference: false,
             tag_color: 0,
+            exclude_from_export: false,
             animated: false,
             cels: BTreeMap::new(),
+            cel_buffer_ids: BTreeMap::new(),
             owns_current: false,
         }
     }
@@ -2768,7 +2831,7 @@ impl Document {
         self.active = self.index_of(&active_id).unwrap_or(0);
     }
 
-    fn blend_children(&self, dst: &mut [u8], parent_id: &str, depth: u8) {
+    fn blend_children(&self, dst: &mut [u8], parent_id: &str, depth: u8, for_export: bool) {
         if depth > 32 {
             return;
         }
@@ -2784,13 +2847,13 @@ impl Document {
         for (pos, layer) in siblings.iter().enumerate() {
             let next_clips = siblings.get(pos + 1).is_some_and(|next| next.clipping);
             if !layer.clipping {
-                if !layer.visible || layer.opacity <= 0.0 {
+                if !layer.visible || layer.opacity <= 0.0 || (for_export && layer.exclude_from_export) {
                     clip_base_alpha = if next_clips { Some(vec![0; count]) } else { None };
                     continue;
                 }
                 let src = if layer.kind == LayerKind::Group {
                     let mut child = vec![0; count * 4];
-                    self.blend_children(&mut child, &layer.id, depth + 1);
+                    self.blend_children(&mut child, &layer.id, depth + 1, for_export);
                     child
                 } else {
                     masked_pixels(layer, width, height)
@@ -2807,12 +2870,12 @@ impl Document {
                 }
                 blend_buffer(dst, &src, width, height, layer.opacity, layer.blend);
             } else {
-                if !layer.visible || layer.opacity <= 0.0 {
+                if !layer.visible || layer.opacity <= 0.0 || (for_export && layer.exclude_from_export) {
                     continue;
                 }
                 let mut src = if layer.kind == LayerKind::Group {
                     let mut child = vec![0; count * 4];
-                    self.blend_children(&mut child, &layer.id, depth + 1);
+                    self.blend_children(&mut child, &layer.id, depth + 1, for_export);
                     child
                 } else {
                     masked_pixels(layer, width, height)
