@@ -16,6 +16,11 @@ SPDX-License-Identifier: MPL-2.0
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import {
+  BOARD_POPOVER_OPEN_EVENT,
+  notifyBoardPopoverOpen,
+  type BoardPopoverId,
+} from "../ui/popover-surface-tw";
 import { watchChrome } from "../platform";
 import { iconHtml } from "../icons";
 import { MOBILE_PALETTE_TOLERANCE_OFFSET_CLASS } from "../board/canvas-bars-tw";
@@ -106,9 +111,16 @@ function setOpen(next: boolean, nextSide: MobilePaletteSide = side.value): void 
   if (open.value === next && !sideChanged) return;
   const opened = open.value !== next;
   open.value = next;
+  if (opened && next) notifyBoardPopoverOpen("palette");
   if (opened) props.bridge.hooks.onMobilePaletteChange?.(next);
   if (next) void nextTick(placeSheet);
   else placeSheet();
+}
+
+/** Auto-closes the palette sheet when another top-right popover opens. */
+function onPeerPopoverOpen(event: Event): void {
+  const source = (event as CustomEvent<BoardPopoverId>).detail;
+  if (source !== "palette" && open.value) setOpen(false);
 }
 
 /** Puck tap toggles the sheet on the right and never bubbles into the canvas gestures. */
@@ -171,6 +183,7 @@ onMounted(() => {
   document.addEventListener("pointerdown", onDocPointerDown, true);
   document.addEventListener("keydown", onDocKey, true);
   window.addEventListener("resize", onViewportChange);
+  window.addEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
   // Widening back to the side docks hides this sheet; drop the open state.
   unwatchChrome = watchChrome((chrome) => {
     if (chrome === "dock") setOpen(false);
@@ -191,6 +204,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointerDown, true);
   document.removeEventListener("keydown", onDocKey, true);
   window.removeEventListener("resize", onViewportChange);
+  window.removeEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
   unwatchChrome?.();
   props.bridge.apis.mobilePalette = undefined;
 });

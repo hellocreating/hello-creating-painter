@@ -4,24 +4,27 @@
 
 /** Tailwind utility bundles for the layer properties popover and its Fx subviews. */
 
-export const LAYER_DETAIL_ROOT_CLASS =
-  "layer-detail fixed z-[var(--ui-z-sheet-float)] flex max-h-[min(82vh,560px)] w-[276px] max-w-[calc(100vw-16px)] flex-col overflow-hidden border border-[var(--ui-line-strong)] bg-[var(--ui-panel)] p-[var(--ui-space-3)] text-[var(--ui-text)] shadow-[var(--ui-shadow-3)]";
+import {
+  BOARD_POPOVER_ICON_BTN_CLASS,
+  BOARD_POPOVER_SURFACE_CLASS,
+} from "../ui/popover-surface-tw";
+
+export const LAYER_DETAIL_ROOT_CLASS = `layer-detail fixed z-[var(--ui-z-sheet-float)] flex max-h-[min(82vh,560px)] w-[280px] max-w-[calc(100vw-16px)] flex-col overflow-hidden p-[var(--ui-space-3)] ${BOARD_POPOVER_SURFACE_CLASS}`;
 export const LAYER_DETAIL_HEAD_CLASS = "layer-detail-head mb-2 mt-0 flex items-center gap-1.5";
 export const LAYER_DETAIL_BACK_CLASS =
   "layer-detail-back inline-flex min-w-0 flex-1 cursor-pointer items-center gap-1 border-0 bg-transparent py-[2px] pl-0 pr-1 text-[length:var(--ui-font-md)] font-bold text-[var(--ui-text)] hover:text-[var(--ui-accent-strong)]";
 export const LAYER_DETAIL_NAME_CLASS =
   "layer-detail-name inline-flex min-w-0 flex-1 cursor-text items-center gap-[5px] border-0 bg-transparent p-0 text-left text-[length:var(--ui-font-md)] font-bold text-inherit hover:text-[var(--ui-accent-strong)]";
-export const LAYER_DETAIL_DISMISS_CLASS =
-  "layer-detail-dismiss inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center border border-[var(--ui-line)] bg-[var(--ui-panel-2)] p-0 text-[var(--ui-muted)] hover:text-[var(--ui-text)]";
-export const LAYER_DETAIL_GRID_CLASS = "layer-detail-grid mb-2 mt-0 grid grid-cols-4 gap-[3px]";
+export const LAYER_DETAIL_DISMISS_CLASS = `layer-detail-dismiss ${BOARD_POPOVER_ICON_BTN_CLASS}`;
+export const LAYER_DETAIL_GRID_CLASS = "layer-detail-grid mb-2 mt-0 grid grid-cols-4 gap-1";
 export const LAYER_DETAIL_ACTION_CLASS =
-  "layer-detail-action flex min-h-12 cursor-pointer flex-col items-center justify-center gap-1 border border-transparent bg-[var(--ui-panel-2)] px-0.5 py-1.5 text-[length:var(--ui-font-xs)] leading-[1.1] text-[var(--ui-text)] hover:enabled:border-[var(--ui-line-strong)] hover:enabled:bg-[var(--ui-panel-3)] disabled:cursor-not-allowed disabled:opacity-[0.34]";
+  "layer-detail-action flex min-h-12 cursor-pointer flex-col items-center justify-center gap-1 rounded-[9px] border border-transparent bg-[var(--ui-panel-2)] px-0.5 py-1.5 text-[length:var(--ui-font-xs)] leading-[1.1] text-[var(--ui-text)] [transition:background_120ms_ease,border-color_120ms_ease] hover:enabled:border-[var(--ui-line-strong)] hover:enabled:bg-[var(--ui-panel-3)] disabled:cursor-not-allowed disabled:opacity-[0.34]";
 export const LAYER_DETAIL_ACTION_ACTIVE_CLASS =
   "!border-[var(--ui-accent-line)] !bg-[var(--ui-accent-weak)] !text-[var(--ui-accent-strong)]";
 export const LAYER_DETAIL_ACTION_DANGER_CLASS =
   "hover:enabled:!border-[var(--ui-danger)] hover:enabled:!bg-[var(--ui-danger-weak)] hover:enabled:!text-[var(--ui-danger)]";
 export const LAYER_DETAIL_PILL_CLASS =
-  "layer-detail-pill inline-flex h-[26px] cursor-pointer items-center gap-[3px] border border-[var(--ui-line)] bg-[var(--ui-panel-2)] px-[7px] py-0 text-[length:var(--ui-font-xs)] text-[var(--ui-text)] hover:enabled:bg-[var(--ui-panel-3)] disabled:cursor-not-allowed disabled:opacity-[0.34]";
+  "layer-detail-pill inline-flex h-[26px] cursor-pointer items-center gap-[3px] rounded-[7px] border border-[var(--ui-line)] bg-[var(--ui-panel-2)] px-[7px] py-0 text-[length:var(--ui-font-xs)] text-[var(--ui-text)] hover:enabled:bg-[var(--ui-panel-3)] disabled:cursor-not-allowed disabled:opacity-[0.34]";
 export const LAYER_DETAIL_PILL_ACTIVE_CLASS =
   "!border-[var(--ui-accent-line)] !bg-[var(--ui-accent-weak)] !text-[var(--ui-accent-strong)]";
 export const LAYER_DETAIL_DIVIDER_CLASS = "layer-detail-divider mx-0 mb-2 mt-0.5 h-px bg-[var(--ui-line)]";
@@ -33,9 +36,9 @@ export const LAYER_DETAIL_SLIDER_CLASS =
   "layer-detail-slider m-0 w-full [accent-color:var(--ui-accent)] [html[data-chrome=float]_&]:h-11 [html[data-chrome=float]_&]:[touch-action:none]";
 export const LAYER_DETAIL_ROWS_CLASS = "layer-detail-rows flex flex-col gap-1";
 export const LAYER_DETAIL_ROW_CLASS =
-  "layer-detail-row flex min-h-[34px] cursor-pointer items-center justify-between gap-2 border border-[var(--ui-line)] bg-[var(--ui-panel-2)] px-2 py-0 text-[length:var(--ui-font-sm)] text-[var(--ui-text)] hover:enabled:border-[var(--ui-line-strong)] hover:enabled:bg-[var(--ui-panel-3)] disabled:cursor-not-allowed disabled:opacity-[0.4]";
+  "layer-detail-row flex min-h-[34px] [@media(pointer:coarse)]:min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded-[9px] border border-[var(--ui-line)] bg-[var(--ui-panel-2)] px-2.5 py-0 text-[length:var(--ui-font-sm)] text-[var(--ui-text)] hover:enabled:border-[var(--ui-line-strong)] hover:enabled:bg-[var(--ui-panel-3)] disabled:cursor-not-allowed disabled:opacity-[0.4]";
 export const LAYER_DETAIL_STATIC_ROW_CLASS =
-  "layer-detail-row layer-detail-static-row flex min-h-[34px] cursor-pointer items-center justify-between gap-[var(--ui-space-2)] border border-[var(--ui-line)] bg-[var(--ui-panel-2)] px-0.5 py-1.5 text-[length:var(--ui-font-xs)] text-[var(--ui-text)] hover:border-[var(--ui-line-strong)] hover:bg-[var(--ui-panel-3)]";
+  "layer-detail-row layer-detail-static-row flex min-h-[34px] [@media(pointer:coarse)]:min-h-[40px] cursor-pointer items-center justify-between gap-[var(--ui-space-2)] rounded-[9px] border border-[var(--ui-line)] bg-[var(--ui-panel-2)] px-2 py-1.5 text-[length:var(--ui-font-xs)] text-[var(--ui-text)] hover:border-[var(--ui-line-strong)] hover:bg-[var(--ui-panel-3)]";
 export const LAYER_DETAIL_ROW_SIDE_CLASS = "inline-flex min-w-0 items-center gap-1.5";
 export const LAYER_DETAIL_ROW_VAL_CLASS =
   "layer-detail-row-val whitespace-nowrap text-[length:var(--ui-font-xs)] text-[var(--ui-muted)]";
