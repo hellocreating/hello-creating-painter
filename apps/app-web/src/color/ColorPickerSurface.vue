@@ -79,7 +79,7 @@ const isArtistic = computed(
 /** Working HSV kept between edits so hue survives pure black/white picks. */
 const hsv = ref<Hsv>({ h: 0, s: 0, v: 0 });
 /** Last settled color; the revert button returns here. */
-const committed = ref("#111827");
+const committed = ref("#000000");
 
 /**
  * External color change (eyedropper, slot switch, recent pick): re-derive.

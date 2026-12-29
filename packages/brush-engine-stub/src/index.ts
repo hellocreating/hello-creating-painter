@@ -866,7 +866,7 @@ function paintStubBox(
 
 /** Parses #rrggbb into channels. */
 function hexToRgb(value: string): { r: number; g: number; b: number } {
-  const color = /^#[0-9a-f]{6}$/i.test(value) ? value : "#111827";
+  const color = /^#[0-9a-f]{6}$/i.test(value) ? value : "#000000";
   return {
     r: parseInt(color.slice(1, 3), 16),
     g: parseInt(color.slice(3, 5), 16),

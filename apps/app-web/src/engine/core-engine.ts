@@ -330,7 +330,7 @@ class CoreBrushEngine implements WebBrushEngine {
     // Prefer GPU-friendly default alpha. willReadFrequently was dropped because
     // it forces a CPU surface and stalls mobile; alpha:false broke some tablet
     // Safari putImageData presentations, so leave alpha at the browser default.
-    const ctx = options.canvas.getContext("2d");
+    const ctx = options.canvas.getContext("2d", { colorSpace: "srgb" });
     if (!ctx) throw new Error("core engine requires a 2d canvas context");
     this.ctx = ctx;
     this.width = options.width || 1920;
@@ -1787,7 +1787,7 @@ class CoreBrushEngine implements WebBrushEngine {
     const scratch = document.createElement("canvas");
     scratch.width = this.width;
     scratch.height = this.height;
-    const ctx = scratch.getContext("2d");
+    const ctx = scratch.getContext("2d", { colorSpace: "srgb" });
     if (!ctx) {
       bitmap.close();
       throw new Error("2d context unavailable");
@@ -1896,7 +1896,7 @@ class CoreBrushEngine implements WebBrushEngine {
     const scratch = document.createElement("canvas");
     scratch.width = tw;
     scratch.height = th;
-    const ctx = scratch.getContext("2d");
+    const ctx = scratch.getContext("2d", { colorSpace: "srgb" });
     if (!ctx) throw new Error("2d context unavailable");
     const rgba = new Uint8ClampedArray(packed.buffer as ArrayBuffer, packed.byteOffset + 8, expected);
     ctx.putImageData(new ImageData(rgba, tw, th), 0, 0);
@@ -2101,7 +2101,7 @@ class CoreBrushEngine implements WebBrushEngine {
     const scratch = document.createElement("canvas");
     scratch.width = this.width;
     scratch.height = this.height;
-    const ctx = scratch.getContext("2d");
+    const ctx = scratch.getContext("2d", { colorSpace: "srgb" });
     if (!ctx) return null;
     ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), this.width, this.height), 0, 0);
     return scratch.toDataURL("image/png");
@@ -2938,7 +2938,7 @@ async function flattenLayerPngs(
   const scratch = document.createElement("canvas");
   scratch.width = width;
   scratch.height = height;
-  const ctx = scratch.getContext("2d");
+  const ctx = scratch.getContext("2d", { colorSpace: "srgb" });
   if (!ctx) return null;
   ctx.fillStyle = snap.background || "#ffffff";
   ctx.fillRect(0, 0, width, height);

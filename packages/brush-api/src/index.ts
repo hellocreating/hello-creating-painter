@@ -456,7 +456,7 @@ export type BrushEngineId = "core" | "stub";
 
 /** Default brush params for new engines / hosts. */
 export const DEFAULT_BRUSH_PARAMS: BrushParams = {
-  color: "#111827",
+  color: "#000000",
   color2: "#ffffff",
   size: 8,
   tool: "brush",

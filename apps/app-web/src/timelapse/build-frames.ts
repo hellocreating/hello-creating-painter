@@ -164,7 +164,7 @@ function replayStroke(
   const tool = (PAINT_TOOLS.has(payload.tool ?? "") ? payload.tool : "brush") as BrushTool;
   engine.setParams({
     tool,
-    color: typeof payload.color === "string" ? payload.color : "#111827",
+    color: typeof payload.color === "string" ? payload.color : "#000000",
     size: typeof payload.size === "number" && payload.size > 0 ? payload.size : 8,
     presetId: typeof payload.presetId === "string" ? payload.presetId : undefined,
   });
