@@ -457,6 +457,30 @@ onBeforeUnmount(() => {
                 @input="onOpacityInput"
               />
             </label>
+
+            <label class="brush-params-row">
+              <span class="brush-params-row-head">
+                <span class="brush-params-label">干湿墨度</span>
+                <span class="brush-params-val">
+                  {{
+                    feel.inkWetness < 0
+                      ? `干 ${Math.abs(feel.inkWetness)}%`
+                      : feel.inkWetness > 0
+                        ? `湿 ${feel.inkWetness}%`
+                        : "默认"
+                  }}
+                </span>
+              </span>
+              <input
+                v-model.number="feel.inkWetness"
+                type="range"
+                class="brush-params-slider"
+                min="-100"
+                max="100"
+                step="1"
+                aria-label="干湿墨度"
+              />
+            </label>
           </section>
 
           <section :class="BRUSH_PARAMS_GROUP_CLASS" aria-label="手感与笔锋">

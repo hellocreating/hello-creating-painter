@@ -21,8 +21,11 @@ use serde_json::{json, Value};
 
 use crate::feel::{FeelConfig, StrokeFeel};
 use crate::grain::{builtin_grain, GrainBinding, GrainMap};
+use crate::medium::{MediumSample, StrokeMediumState};
 use crate::mypaint_stroke::{apply_stroke_style, load_default_brush};
-use crate::presets::{preset_grain_spec, preset_taper_floor, willow_leaf_style};
+use crate::presets::{
+    preset_default_wetness, preset_grain_spec, preset_taper_floor, willow_leaf_style,
+};
 use crate::willow::{self, LeafPoint};
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
@@ -153,6 +156,12 @@ struct StrokeRuntime {
     feel: StrokeFeel,
     /// Feel sliders from the shell, before any preset taper floor is applied.
     user_feel: FeelConfig,
+    /// Per-stroke dry/wet ink medium tracker.
+    medium: StrokeMediumState,
+    /// User dry/wet offset in `-1.0..=1.0` (`0.0` = preset default).
+    user_wetness_offset: f32,
+    /// Preset's base smudge setting so wet boosts stay lossless across strokes.
+    smudge_base: f32,
     /// True once at least one dab landed on the open surface during this stroke.
     painted_any: bool,
     /// Active preset id (`classic/pen`, …) so custom grain overrides rebind live.
@@ -169,6 +178,7 @@ impl StrokeRuntime {
         let dabs_actual_base = brush.get(hokusai::BrushSetting::DabsPerActualRadius).base_value;
         let dabs_basic_base = brush.get(hokusai::BrushSetting::DabsPerBasicRadius).base_value;
         let aa_base = brush.get(hokusai::BrushSetting::AntiAliasing).base_value;
+        let smudge_base = brush.get(hokusai::BrushSetting::Smudge).base_value;
         let radius_inputs_base = brush.get(hokusai::BrushSetting::Radius).inputs.clone();
         let mut preset_cache = HashMap::new();
         preset_cache.insert("classic/pen".to_string(), brush.clone());
@@ -187,15 +197,24 @@ impl StrokeRuntime {
             bounds: None,
             feel: StrokeFeel::default(),
             user_feel: FeelConfig::default(),
+            medium: StrokeMediumState::default(),
+            user_wetness_offset: 0.0,
+            smudge_base,
             painted_any: false,
             active_preset_id: "classic/pen".to_string(),
             custom_grains: HashMap::new(),
         }
     }
 
+    /// Combined wetness in `-1.0..=1.0` from preset default plus user slider offset.
+    fn effective_wetness(&self) -> f32 {
+        (preset_default_wetness(&self.active_preset_id) + self.user_wetness_offset).clamp(-1.0, 1.0)
+    }
+
     /// Resolves and applies the grain binding for `preset_id` (`"preset:<id>"` custom
     /// override takes priority, then built-in preset grain spec against `custom_grains`
-    /// or `builtin_grain`).
+    /// or `builtin_grain`). Dry medium (`wetness < 0`) attaches fallback charcoal paper
+    /// tooth automatically when a preset has no built-in grain.
     fn bind_grain_for(&mut self, preset_id: &str) {
         let override_key = format!("preset:{preset_id}");
         if let Some(map) = self.custom_grains.get(&override_key) {
@@ -203,6 +222,7 @@ impl StrokeRuntime {
                 map: map.clone(),
                 scale: 1.0,
                 strength: 0.60,
+                dry_cutoff: 0.0,
             }));
             return;
         }
@@ -216,6 +236,16 @@ impl StrokeRuntime {
                 map,
                 scale,
                 strength,
+                dry_cutoff: 0.0,
+            }));
+        } else if self.effective_wetness() < -0.01 {
+            let dryness = -self.effective_wetness();
+            let map = builtin_grain("rough-charcoal");
+            self.surface.set_grain(map.map(|map| GrainBinding {
+                map,
+                scale: 0.90,
+                strength: (0.45 + 0.45 * dryness).clamp(0.0, 1.0),
+                dry_cutoff: 0.0,
             }));
         } else {
             self.surface.set_grain(None);
@@ -238,10 +268,12 @@ impl StrokeRuntime {
         self.dabs_actual_base = brush.get(hokusai::BrushSetting::DabsPerActualRadius).base_value;
         self.dabs_basic_base = brush.get(hokusai::BrushSetting::DabsPerBasicRadius).base_value;
         self.aa_base = brush.get(hokusai::BrushSetting::AntiAliasing).base_value;
+        self.smudge_base = brush.get(hokusai::BrushSetting::Smudge).base_value;
         self.radius_inputs_base = brush.get(hokusai::BrushSetting::Radius).inputs.clone();
         self.brush = brush;
         self.brush_state = BrushState::default();
         self.feel.reset();
+        self.medium.reset();
         self.style = None;
         self.hardness_override = None;
     }
@@ -267,8 +299,27 @@ impl StrokeRuntime {
     }
 
     /// Runs hokusai for one filtered pixel-space sample with the atomic batch already open.
-    fn dab_px(&mut self, sample: &Sample, x: f32, y: f32, pressure: f32, dtime: f64) {
+    fn dab_px(
+        &mut self,
+        sample: &Sample,
+        x: f32,
+        y: f32,
+        pressure: f32,
+        dtime: f64,
+        medium: MediumSample,
+    ) {
         self.sync_style(sample);
+        self.surface.set_grain_dry_cutoff(medium.dry_cutoff);
+        self.surface.set_wet_edge(medium.wet_edge);
+        let alpha = sample.color[3] as f32 / 255.0;
+        self.brush.get_mut(hokusai::BrushSetting::Opaque).base_value =
+            (self.opaque_base * alpha * medium.ink_gain).clamp(0.0, 2.0);
+        if medium.smudge_boost > 0.001 {
+            self.brush.get_mut(hokusai::BrushSetting::Smudge).base_value =
+                (self.smudge_base + medium.smudge_boost).clamp(0.0, 0.95);
+        } else {
+            self.brush.get_mut(hokusai::BrushSetting::Smudge).base_value = self.smudge_base;
+        }
         self.brush.stroke_to(
             &mut self.brush_state,
             &mut self.surface,
@@ -444,6 +495,15 @@ impl Session {
     pub fn set_feel(&mut self, config: FeelConfig) {
         self.stroke.user_feel = config.sanitized();
         self.apply_feel();
+    }
+
+    /// Sets the user's dry/wet ink medium offset (`-1.0` = dry flying-white, `0.0` = preset default, `+1.0` = wet rim).
+    pub fn set_ink_wetness(&mut self, wetness: f32) {
+        self.stroke.user_wetness_offset = if wetness.is_finite() {
+            wetness.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
     }
 
     /// Applies the shell feel. A preset taper floor, if any, still raises the tips.
@@ -863,8 +923,14 @@ impl Session {
                     .feel
                     .move_to(point.x, point.y, pressure, sample.diameter, dt)
             };
-            self.stroke
-                .dab_px(&dab, filtered.x, filtered.y, filtered.pressure, filtered.dtime);
+            self.stroke.dab_px(
+                &dab,
+                filtered.x,
+                filtered.y,
+                filtered.pressure,
+                filtered.dtime,
+                MediumSample::default(),
+            );
         }
         self.stroke.surface.end_atomic();
         self.stroke
@@ -970,9 +1036,11 @@ impl Session {
         self.willow_sample = None;
         self.willow_batch = false;
         self.reports.clear();
+        self.stroke.surface.set_wet_edge(0.0);
         self.stroke.surface.clear();
         self.stroke.brush_state.reset();
         self.stroke.feel.reset();
+        self.stroke.medium.reset();
         self.stroke.painted_any = false;
         self.stroke.style = None;
         self.stroke.bounds = None;
@@ -1108,8 +1176,16 @@ impl Session {
         };
         let begin_dt = sample.dtime.max(5.001);
         let pt = self.stroke.feel.begin(x_px, y_px, raw_p, begin_dt);
+        let medium = if self.painting_brush {
+            let wetness = self.stroke.effective_wetness();
+            self.stroke.medium.begin(wetness, pt.x, pt.y, sample.diameter)
+        } else {
+            self.stroke.medium.reset();
+            MediumSample::default()
+        };
         self.stroke.surface.begin_atomic();
-        self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
+        self.stroke
+            .dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime, medium);
         self.stroke.surface.end_atomic();
         self.last = Some((sample.x, sample.y));
         self.quick_samples.push(sample);
@@ -1165,8 +1241,16 @@ impl Session {
                 .stroke
                 .feel
                 .move_to(x_px, y_px, raw_p, sample.diameter, dt);
+            let medium = if self.painting_brush {
+                self.stroke
+                    .medium
+                    .move_to(pt.x, pt.y, pt.pressure, sample.diameter, pt.dtime)
+            } else {
+                MediumSample::default()
+            };
             self.stroke.surface.begin_atomic();
-            self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
+            self.stroke
+                .dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime, medium);
             self.stroke.surface.end_atomic();
         }
         self.last = Some((sample.x, sample.y));
@@ -1253,7 +1337,15 @@ impl Session {
                 .finish_steps(x_px, y_px, end_p, sample.diameter, dt);
             self.stroke.surface.begin_atomic();
             for pt in steps {
-                self.stroke.dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime);
+                let medium = if self.painting_brush {
+                    self.stroke
+                        .medium
+                        .move_to(pt.x, pt.y, pt.pressure, sample.diameter, pt.dtime)
+                } else {
+                    MediumSample::default()
+                };
+                self.stroke
+                    .dab_px(&sample, pt.x, pt.y, pt.pressure, pt.dtime, medium);
             }
             self.stroke.surface.end_atomic();
             self.finish_brush_stroke(&sample);
@@ -1414,6 +1506,7 @@ impl Session {
                 map: map.clone(),
                 scale: 1.0,
                 strength: 0.60,
+                dry_cutoff: 0.0,
             });
         }
         let (grain_id, scale, strength) = preset_grain_spec(preset_id)?;
@@ -1427,6 +1520,7 @@ impl Session {
             map,
             scale,
             strength,
+            dry_cutoff: 0.0,
         })
     }
 
@@ -1483,9 +1577,11 @@ impl Session {
             self.stroke.surface.end_atomic();
             self.flush_surface();
         }
+        self.stroke.surface.set_wet_edge(0.0);
         self.stroke.surface.clear();
         self.stroke.brush_state.reset();
         self.stroke.feel.reset();
+        self.stroke.medium.reset();
         self.stroke.painted_any = false;
         self.stroke.style = None;
     }
