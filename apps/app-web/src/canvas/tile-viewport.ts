@@ -540,11 +540,13 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     ctx.restore();
   }
 
+  /** Draws a subtle 1-device-pixel neutral gray pixel grid at ≥400% zoom. */
   function drawPixelGrid(
     ctx: CanvasRenderingContext2D,
     docW: number,
     docH: number,
     scale: number,
+    dpr: number,
     x0: number,
     y0: number,
     x1: number,
@@ -558,8 +560,8 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     if (right <= left || bottom <= top) return;
     ctx.save();
     ctx.beginPath();
-    ctx.strokeStyle = "rgba(176, 176, 176, 0.9)";
-    ctx.lineWidth = 1 / scale;
+    ctx.strokeStyle = "rgba(128, 128, 128, 0.25)";
+    ctx.lineWidth = 1 / (scale * Math.max(1, dpr));
     ctx.lineCap = "butt";
     for (let x = left; x <= right; x += 1) {
       ctx.moveTo(x, top);
@@ -697,7 +699,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
         tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
       }
 
-      drawPixelGrid(tileCtx!, docW, docH, view.scale, visX0, visY0, visX1, visY1);
+      drawPixelGrid(tileCtx!, docW, docH, view.scale, dpr, visX0, visY0, visX1, visY1);
 
       tileCtx!.restore();
     }
