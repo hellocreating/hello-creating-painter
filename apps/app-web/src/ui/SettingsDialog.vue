@@ -41,6 +41,7 @@ import ThemeToggle from "./ThemeToggle.vue";
 import UiSwitch from "./UiSwitch.vue";
 import AccentSettings from "./AccentSettings.vue";
 import { rotationSnapSettings } from "../canvas/rotation-snap";
+import { loadCanvasSampling, saveCanvasSampling, type CanvasSampling } from "../canvas/display-quality";
 import { promptPwaInstall, pwaInstall } from "../pwa-install";
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
 import type { BoardBridge } from "../board/board-ui";
@@ -87,6 +88,21 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
 const open = ref(false);
 const active = ref("");
 const dialogEl = ref<HTMLElement | null>(null);
+
+/** Canvas display sampling choices shown in 外观. */
+const CANVAS_SAMPLING_OPTIONS: { value: CanvasSampling; label: string }[] = [
+  { value: "auto", label: "自动（推荐）" },
+  { value: "smooth", label: "平滑" },
+  { value: "sharp", label: "锐利" },
+];
+const canvasSampling = ref<CanvasSampling>(loadCanvasSampling());
+
+/** Saves the canvas sampling choice; open boards repaint on the broadcast event. */
+function onCanvasSamplingChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value as CanvasSampling;
+  canvasSampling.value = value;
+  saveCanvasSampling(value);
+}
 let shell: DialogShell | null = null;
 
 /** Keeps the active tab valid for the current surface (board vs gallery). */
@@ -291,6 +307,23 @@ onBeforeUnmount(() => {
               </p>
               <ThemeToggle />
               <AccentSettings :bridge="bridge" />
+              <h3 :class="SETTINGS_SECTION_TITLE_CLASS">画布显示采样</h3>
+              <p :class="SETTINGS_SECTION_TEXT_CLASS">
+                放大查看时画布像素如何显示。自动：200% 以下平滑，200% 及以上锐利（可见像素）。只影响显示，不影响作品和导出。
+              </p>
+              <label :class="SETTINGS_FIELD_CLASS">
+                <span :class="SETTINGS_FIELD_LABEL_CLASS">采样方式</span>
+                <select
+                  class="color-mode-select min-w-[8em]"
+                  aria-label="画布显示采样"
+                  :value="canvasSampling"
+                  @change="onCanvasSamplingChange"
+                >
+                  <option v-for="opt in CANVAS_SAMPLING_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </option>
+                </select>
+              </label>
               <GalleryBackgroundSettings
                 v-if="library"
                 :library="library"
