@@ -184,10 +184,10 @@ export function createBoardBridge() {
     layerCaps: { groups: false, blend: false, masks: false } as LayerPanelCapabilities,
     /** Fg/bg pair + the slot the pickers edit; the controller pushes snapshots. */
     colorPair: {
-      foreground: "#111827",
+      foreground: "#000000",
       background: "#ffffff",
       activeSlot: "fg",
-      activeColor: "#111827",
+      activeColor: "#000000",
     } as ColorPairSnapshot,
     /** Picker mode shared by dock picker and mobile sheet (not the popup center). */
     pickerMode: loadMode("hsv") as ColorPickerMode,

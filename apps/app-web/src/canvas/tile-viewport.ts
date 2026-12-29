@@ -242,7 +242,7 @@ export function computeTilePlan(params: {
 /** Creates the high-zoom tiled viewport renderer for one board session. */
 export function createTileViewport(options: TileViewportOptions): TileViewportHandle {
   const { stage, sourceCanvas, tileCanvas, source } = options;
-  const tileCtx = tileCanvas.getContext("2d");
+  const tileCtx = tileCanvas.getContext("2d", { colorSpace: "srgb" });
   if (!tileCtx) {
     throw new Error("tile viewport requires a 2d canvas context");
   }
@@ -308,7 +308,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     const canvas = freePool.pop() ?? document.createElement("canvas");
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { colorSpace: "srgb" });
     if (!ctx) throw new Error("tile cache requires 2d context");
     return { canvas, ctx };
   }
@@ -337,7 +337,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     if (!overviewCanvas) overviewCanvas = document.createElement("canvas");
     if (overviewCanvas.width !== ovW) overviewCanvas.width = ovW;
     if (overviewCanvas.height !== ovH) overviewCanvas.height = ovH;
-    overviewCtx = overviewCanvas.getContext("2d");
+    overviewCtx = overviewCanvas.getContext("2d", { colorSpace: "srgb" });
     if (!overviewCtx) return;
     overviewCtx.clearRect(0, 0, ovW, ovH);
     overviewCtx.drawImage(sourceCanvas, 0, 0, ovW, ovH);

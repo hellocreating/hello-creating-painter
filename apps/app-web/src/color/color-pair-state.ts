@@ -36,7 +36,7 @@ export class ColorPairState {
 
   constructor(options: ColorPairOptions = {}) {
     this.onChange = options.onChange || (() => {});
-    this.foreground = options.foreground || "#111827";
+    this.foreground = options.foreground || "#000000";
     this.background = options.background || "#ffffff";
     this.activeSlot = "fg";
     this._load();
