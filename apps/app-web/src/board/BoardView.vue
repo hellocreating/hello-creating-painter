@@ -632,6 +632,12 @@ defineExpose({ rootEl });
                 <button type="button" id="timelapseExportBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
                   <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('movie')"></span><span>延时摄影</span>
                 </button>
+                <button type="button" id="safeAreaBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="显示动作安全区 (90%) 与字幕安全区 (80%)，仅预览不导出" aria-label="安全框" aria-pressed="false">
+                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('crop_free')"></span><span>安全框</span>
+                </button>
+                <button type="button" id="thirdsGridBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="显示构图三分线，仅预览不导出" aria-label="三分线" aria-pressed="false">
+                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('grid_on')"></span><span>三分线</span>
+                </button>
                 <div :class="BOARD_MENU_DIVIDER_CLASS" role="separator"></div>
                 <SettingsDialog :bridge="bridge" menu-item />
                 <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">

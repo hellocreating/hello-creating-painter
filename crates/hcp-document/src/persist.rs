@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::blend::BlendMode;
-use crate::document::{Document, Layer, LayerKind, PixelRect, UndoStep, MAX_UNDO};
+use crate::document::{Document, Layer, LayerKind, PixelRect, ReferenceAudioMeta, UndoStep, MAX_UNDO};
 use crate::undo_tiles::{
     encode_rle_a8, encode_rle_rgba, A8TileBefore, RgbaTileBefore, SparseA8Patch, SparseRgbaPatch,
     UNDO_TILE,
@@ -41,8 +41,11 @@ const MAGIC: &[u8; 4] = b"HCPD";
 ///   the reader tells those apart by trying the main layout first.
 /// - 10: main's sparse animation cels, plus plugin document data after the
 ///   animation block and the same data on each structure undo step.
-/// All earlier versions (1..=9) still decode cleanly.
-const VERSION: u8 = 10;
+/// - 11: optional reference audio metadata appended to the animation block.
+/// - 12: timeline markers, frame tags, and active segment tag id appended to the animation block.
+/// - 13: linked cel buffer deduplication (pool tag 3), cel link group ids, `exclude_from_export` layer flag, and MAX_FRAMES=1800.
+/// All earlier versions (1..=12) still decode cleanly.
+const VERSION: u8 = 13;
 
 /// Cel encoding and plugin-field presence for one snapshot.
 #[derive(Clone, Copy)]
@@ -95,10 +98,10 @@ pub fn encode_draft(doc: &Document) -> Vec<u8> {
     encode_parts(doc, true)
 }
 
-/// Magic bytes for an immutable cold undo spill chunk (`HCPU` v1).
+/// Magic bytes for an immutable cold undo spill chunk (`HCPU` v4).
 const SPILL_MAGIC: &[u8; 4] = b"HCPU";
-/// Version byte of the cold undo spill chunk format.
-const SPILL_VERSION: u8 = 1;
+/// Version byte of the cold undo spill chunk format (v1=v9, v2=v10, v3=v11, v4=v12).
+const SPILL_VERSION: u8 = 4;
 
 /// Encodes a slice of evicted undo steps into an immutable `HCPU` v1 cold chunk.
 pub(crate) fn encode_spill_chunk(
@@ -117,7 +120,7 @@ pub(crate) fn encode_spill_chunk(
     write_u32(&mut out, steps.len() as u32);
     let layout = snapshot_layout(VERSION, false);
     for step in steps {
-        write_step(&mut out, step, width, height, layout, &mut pool);
+        write_step(&mut out, step, width, height, VERSION, layout, &mut pool);
     }
     out
 }
@@ -133,9 +136,13 @@ pub(crate) fn decode_spill_chunk(
         return Err("bad spill magic");
     }
     let version = cur.read_u8()?;
-    if version != SPILL_VERSION {
-        return Err("bad spill version");
-    }
+    let doc_version = match version {
+        1 => 9,
+        2 => 10,
+        3 => 11,
+        4 => VERSION,
+        _ => return Err("bad spill version"),
+    };
     let width = cur.read_u32()?;
     let height = cur.read_u32()?;
     if width == 0 || height == 0 || width > 8192 || height > 8192 {
@@ -148,9 +155,9 @@ pub(crate) fn decode_spill_chunk(
     }
     let mut pool = ReadPool::default();
     let mut steps = Vec::with_capacity(count.min(1024));
-    let layout = snapshot_layout(VERSION, false);
+    let layout = snapshot_layout(doc_version, false);
     for _ in 0..count {
-        steps.push(read_step(&mut cur, width, height, VERSION, layout, &mut pool)?);
+        steps.push(read_step(&mut cur, width, height, doc_version, layout, &mut pool)?);
     }
     if cur.remaining() != 0 {
         return Err("spill trailing bytes");
@@ -183,13 +190,13 @@ fn encode_layout(doc: &Document, with_undo: bool, version: u8, layout: SnapshotL
     }
     write_optional_mask_arc(&mut out, doc.selection.as_ref(), doc.width, doc.height, &mut pool);
     if with_undo {
-        write_steps(&mut out, &doc.undo, doc.width, doc.height, layout, &mut pool);
-        write_steps(&mut out, &doc.redo, doc.width, doc.height, layout, &mut pool);
+        write_steps(&mut out, &doc.undo, doc.width, doc.height, version, layout, &mut pool);
+        write_steps(&mut out, &doc.redo, doc.width, doc.height, version, layout, &mut pool);
     } else {
         write_u32(&mut out, 0);
         write_u32(&mut out, 0);
     }
-    write_animation(&mut out, doc, layout);
+    write_animation(&mut out, doc, version, layout, &mut pool);
     if layout.plugin_fields {
         write_bytes(&mut out, doc.plugin_data.as_bytes());
     }
@@ -236,7 +243,7 @@ fn decode_snapshot(doc: &mut Document, bytes: &[u8], layout: SnapshotLayout) -> 
         return Err("bad magic");
     }
     let version = cur.read_u8()?;
-    if !(1..=10).contains(&version) {
+    if !(1..=13).contains(&version) {
         return Err("bad version");
     }
     let width = cur.read_u32()?;
@@ -276,7 +283,7 @@ fn decode_snapshot(doc: &mut Document, bytes: &[u8], layout: SnapshotLayout) -> 
     let undo = read_steps(&mut cur, width, height, version, layout, &mut pool)?;
     let redo = read_steps(&mut cur, width, height, version, layout, &mut pool)?;
     let animation = if version >= 7 {
-        read_animation(&mut cur, &mut layers, width, height, version, layout)?
+        read_animation(&mut cur, &mut layers, width, height, version, layout, &mut pool)?
     } else {
         None
     };
@@ -322,11 +329,13 @@ fn decode_snapshot(doc: &mut Document, bytes: &[u8], layout: SnapshotLayout) -> 
 }
 
 /// Writes an undo or redo stack (up to `PERSIST_UNDO_CAP` newest steps).
+#[allow(clippy::too_many_arguments)]
 fn write_steps(
     out: &mut Vec<u8>,
     steps: &[UndoStep],
     width: u32,
     height: u32,
+    version: u8,
     layout: SnapshotLayout,
     pool: &mut WritePool,
 ) {
@@ -334,16 +343,18 @@ fn write_steps(
     let slice = &steps[start..];
     write_u32(out, slice.len() as u32);
     for step in slice {
-        write_step(out, step, width, height, layout, pool);
+        write_step(out, step, width, height, version, layout, pool);
     }
 }
 
 /// Encodes one undo step in v6 format.
+#[allow(clippy::too_many_arguments)]
 fn write_step(
     out: &mut Vec<u8>,
     step: &UndoStep,
     width: u32,
     height: u32,
+    version: u8,
     layout: SnapshotLayout,
     pool: &mut WritePool,
 ) {
@@ -467,7 +478,7 @@ fn write_step(
             for layer in layers {
                 write_layer(out, layer, width, height, pool);
             }
-            write_animation_parts(out, animation.as_ref(), layers, width, height, layout.sparse_cels);
+            write_animation_parts(out, animation.as_ref(), layers, width, height, version, layout.sparse_cels, pool);
             if layout.plugin_fields {
                 write_bytes(out, plugin_data.as_bytes());
             }
@@ -708,7 +719,7 @@ fn read_step(
                 return Err("bad structure active");
             }
             let animation = if version >= 7 {
-                read_animation(cur, &mut layers, width, height, version, layout)?
+                read_animation(cur, &mut layers, width, height, version, layout, pool)?
             } else {
                 None
             };
@@ -993,6 +1004,9 @@ fn write_layer(
     if layer.tag_color > 0 {
         flags |= 64;
     }
+    if layer.exclude_from_export {
+        flags |= 128;
+    }
     out.push(flags);
     out.extend_from_slice(&layer.opacity.to_le_bytes());
     out.push(blend_to_u8(layer.blend));
@@ -1166,8 +1180,10 @@ fn read_layer(
         clipping: flags & 16 != 0,
         reference: flags & 32 != 0,
         tag_color,
+        exclude_from_export: flags & 128 != 0,
         animated: false,
         cels: std::collections::BTreeMap::new(),
+        cel_buffer_ids: std::collections::BTreeMap::new(),
         owns_current: false,
     })
 }
@@ -1187,26 +1203,36 @@ fn read_cel_undo(cur: &mut Cursor<'_>, version: u8) -> Result<(u32, bool), &'sta
 }
 
 /// Appends the animation block. Still documents write a zero flag.
-fn write_animation(out: &mut Vec<u8>, doc: &crate::document::Document, layout: SnapshotLayout) {
+fn write_animation(
+    out: &mut Vec<u8>,
+    doc: &crate::document::Document,
+    version: u8,
+    layout: SnapshotLayout,
+    pool: &mut WritePool,
+) {
     write_animation_parts(
         out,
         doc.animation.as_ref(),
         &doc.layers,
         doc.width,
         doc.height,
+        version,
         layout.sparse_cels,
+        pool,
     );
 }
 
-/// Writes one animation header plus each layer's cels.
-/// Sparse paint cels match main v9 and v10. Raw frames are the older layout.
+/// Writes one animation header plus each layer's cels (v13 deduplicates shared linked cel `Arc`s via `pool`).
+#[allow(clippy::too_many_arguments)]
 fn write_animation_parts(
     out: &mut Vec<u8>,
     animation: Option<&crate::document::AnimationState>,
     layers: &[Layer],
     width: u32,
     height: u32,
+    version: u8,
     sparse_cels: bool,
+    pool: &mut WritePool,
 ) {
     let Some(anim) = animation else {
         out.push(0);
@@ -1234,15 +1260,15 @@ fn write_animation_parts(
     for layer in layers {
         out.push(u8::from(layer.animated));
         out.push(u8::from(layer.owns_current));
-        let mut cels: Vec<(u32, &Vec<u8>)> = layer
+        let mut cels: Vec<(u32, &Arc<Vec<u8>>)> = layer
             .cels
             .iter()
-            .map(|(frame, pixels)| (*frame, pixels.as_ref()))
+            .map(|(frame, pixels)| (*frame, pixels))
             .collect();
         if layer.animated && layer.owns_current {
             if let Some(anim_current) = animation.map(|item| item.current) {
                 if !layer.cels.contains_key(&anim_current) {
-                    cels.push((anim_current, layer.pixels.as_ref()));
+                    cels.push((anim_current, &layer.pixels));
                     cels.sort_by_key(|(frame, _)| *frame);
                 }
             }
@@ -1251,21 +1277,84 @@ fn write_animation_parts(
         for (frame, pixels) in cels {
             write_u32(out, frame);
             if sparse_cels && layer.kind == crate::document::LayerKind::Paint && pixels.len() == px {
-                // Sparse tiles keep blank and lightly painted cels far smaller than a raw frame.
-                let _ = write_paint_pixels(out, pixels, width, height);
+                if version >= 13 {
+                    let ptr = Arc::as_ptr(pixels) as usize;
+                    if let Some(&pool_id) = pool.rgba.get(&ptr) {
+                        out.push(3);
+                        write_u32(out, pool_id);
+                    } else if write_paint_pixels(out, pixels, width, height) {
+                        let pool_id = pool.next_rgba;
+                        pool.next_rgba += 1;
+                        pool.rgba.insert(ptr, pool_id);
+                    }
+                } else {
+                    let _ = write_paint_pixels(out, pixels, width, height);
+                }
             } else {
                 write_bytes(out, pixels.as_slice());
             }
         }
+        if version >= 13 {
+            write_u32(out, layer.cel_buffer_ids.len() as u32);
+            for (&frame, &buf_id) in &layer.cel_buffer_ids {
+                write_u32(out, frame);
+                write_u64(out, buf_id);
+            }
+        }
+    }
+    if version >= 11 {
+        match &anim.audio {
+            None => out.push(0),
+            Some(audio) => {
+                out.push(1);
+                write_string(out, &audio.asset_id);
+                write_string(out, &audio.file_name);
+                write_string(out, &audio.mime_type);
+                write_u64(out, audio.duration_ms);
+                write_i64(out, audio.offset_ms);
+                write_f32(out, audio.volume);
+                out.push(u8::from(audio.muted));
+            }
+        }
+    }
+    if version >= 12 {
+        write_u32(out, anim.markers.len() as u32);
+        for marker in &anim.markers {
+            write_string(out, &marker.id);
+            write_u32(out, marker.frame);
+            write_string(out, &marker.label);
+            write_string(out, marker.color.as_deref().unwrap_or(""));
+        }
+        write_u32(out, anim.tags.len() as u32);
+        for tag in &anim.tags {
+            write_string(out, &tag.id);
+            write_string(out, &tag.name);
+            write_u32(out, tag.start_frame);
+            write_u32(out, tag.end_frame);
+            write_string(out, tag.color.as_deref().unwrap_or(""));
+        }
+        write_string(out, anim.active_tag_id.as_deref().unwrap_or(""));
     }
 }
 
-/// Reads one v9 paint cel written by [`write_paint_pixels`] and expands it to a full RGBA buffer.
-fn read_sparse_cel(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Vec<u8>, &'static str> {
+/// Reads one v9+ paint cel (supporting v13 pool back-reference tag `3`) and returns an `Arc<Vec<u8>>`.
+fn read_sparse_cel(
+    cur: &mut Cursor<'_>,
+    width: u32,
+    height: u32,
+    version: u8,
+    pool: &mut ReadPool,
+) -> Result<Arc<Vec<u8>>, &'static str> {
     let px_len = (width as usize) * (height as usize) * 4;
-    match cur.read_u8()? {
-        0 => Ok(vec![0; px_len]),
-        1 => cur.read_vec(px_len),
+    let tag = cur.read_u8()?;
+    if tag == 3 && version >= 13 {
+        let id = cur.read_u32()? as usize;
+        let shared = pool.rgba.get(id).ok_or("bad cel pool id")?;
+        return Ok(Arc::clone(shared));
+    }
+    let buf = match tag {
+        0 => vec![0; px_len],
+        1 => cur.read_vec(px_len)?,
         2 => {
             let tiles_x = width.div_ceil(SPARSE_TILE) as usize;
             let tiles_y = height.div_ceil(SPARSE_TILE) as usize;
@@ -1295,14 +1384,19 @@ fn read_sparse_cel(cur: &mut Cursor<'_>, width: u32, height: u32) -> Result<Vec<
                     }
                 }
             }
-            Ok(buf)
+            buf
         }
-        _ => Err("bad cel pixels"),
+        _ => return Err("bad cel pixels"),
+    };
+    let arc = Arc::new(buf);
+    if version >= 13 && tag != 0 {
+        pool.rgba.push(Arc::clone(&arc));
     }
+    Ok(arc)
 }
 
 /// Reads the animation block and installs cels on `layers`.
-/// Sparse paint cels are used for main v9 and for v10. Plugin-branch v9 and earlier versions store raw frames.
+/// Sparse paint cels are used for main v9 and v10+. Plugin-branch v9 and earlier versions store raw frames.
 fn read_animation(
     cur: &mut Cursor<'_>,
     layers: &mut [Layer],
@@ -1310,6 +1404,7 @@ fn read_animation(
     height: u32,
     version: u8,
     layout: SnapshotLayout,
+    pool: &mut ReadPool,
 ) -> Result<Option<crate::document::AnimationState>, &'static str> {
     if cur.read_u8()? == 0 {
         return Ok(None);
@@ -1339,7 +1434,7 @@ fn read_animation(
     };
     let looping = play_mode != 0;
     let layer_count = cur.read_u32()? as usize;
-    if layer_count != layers.len() || frame_count == 0 || frame_count > 240 || current >= frame_count {
+    if layer_count != layers.len() || frame_count == 0 || frame_count > hcp_animation::MAX_FRAMES || current >= frame_count {
         return Err("bad animation");
     }
     let px_len = (width as usize) * (height as usize) * 4;
@@ -1347,31 +1442,118 @@ fn read_animation(
         layer.animated = cur.read_u8()? != 0;
         layer.owns_current = cur.read_u8()? != 0;
         let cel_count = cur.read_u32()? as usize;
-        if cel_count > 240 {
+        if cel_count > hcp_animation::MAX_FRAMES as usize {
             return Err("bad cels");
         }
         layer.cels.clear();
+        layer.cel_buffer_ids.clear();
         for _ in 0..cel_count {
             let frame = cur.read_u32()?;
-            let bytes = if layout.sparse_cels && layer.kind == LayerKind::Paint {
-                read_sparse_cel(cur, width, height)?
+            let arc = if layout.sparse_cels && layer.kind == LayerKind::Paint {
+                read_sparse_cel(cur, width, height, version, pool)?
             } else {
                 let raw = read_bytes(cur)?;
                 if raw.len() != px_len && !(layer.kind == LayerKind::Group && raw.is_empty()) {
                     return Err("bad cel pixels");
                 }
-                raw
+                Arc::new(raw)
             };
             if frame >= frame_count {
                 return Err("bad cel frame");
             }
-            layer.cels.insert(frame, Arc::new(bytes));
+            layer.cels.insert(frame, arc);
+        }
+        if version >= 13 {
+            let link_count = cur.read_u32()? as usize;
+            if link_count > hcp_animation::MAX_FRAMES as usize {
+                return Err("bad cel links");
+            }
+            for _ in 0..link_count {
+                let frame = cur.read_u32()?;
+                let buf_id = cur.read_u64()?;
+                if frame < frame_count && buf_id != 0 {
+                    layer.cel_buffer_ids.insert(frame, buf_id);
+                }
+            }
         }
         if !layer.animated {
             layer.cels.clear();
+            layer.cel_buffer_ids.clear();
             layer.owns_current = false;
         }
     }
+    let audio = if version >= 11 {
+        match cur.read_u8()? {
+            0 => None,
+            1 => {
+                let asset_id = read_string(cur)?;
+                let file_name = read_string(cur)?;
+                let mime_type = read_string(cur)?;
+                let duration_ms = cur.read_u64()?;
+                let offset_ms = cur.read_i64()?;
+                let raw_volume = cur.read_f32()?;
+                let volume = if raw_volume.is_finite() {
+                    raw_volume.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let muted = cur.read_u8()? != 0;
+                Some(ReferenceAudioMeta {
+                    asset_id,
+                    file_name,
+                    mime_type,
+                    duration_ms,
+                    offset_ms,
+                    volume,
+                    muted,
+                })
+            }
+            _ => return Err("bad animation audio"),
+        }
+    } else {
+        None
+    };
+    let (markers, tags, active_tag_id) = if version >= 12 {
+        let marker_count = cur.read_u32()? as usize;
+        if marker_count > 4096 {
+            return Err("bad animation markers");
+        }
+        let mut markers = Vec::with_capacity(marker_count.min(256));
+        for _ in 0..marker_count {
+            let id = read_string(cur)?;
+            let frame = cur.read_u32()?.min(frame_count.saturating_sub(1));
+            let label = read_string(cur)?;
+            let color_raw = read_string(cur)?;
+            let color = if color_raw.is_empty() { None } else { Some(color_raw) };
+            markers.push(hcp_animation::TimelineMarker { id, frame, label, color });
+        }
+        let tag_count = cur.read_u32()? as usize;
+        if tag_count > 1024 {
+            return Err("bad animation tags");
+        }
+        let mut tags = Vec::with_capacity(tag_count.min(64));
+        for _ in 0..tag_count {
+            let id = read_string(cur)?;
+            let name = read_string(cur)?;
+            let start_raw = cur.read_u32()?;
+            let end_raw = cur.read_u32()?;
+            let (start_frame, end_frame) = hcp_animation::clamp_range(start_raw, end_raw, frame_count);
+            let color_raw = read_string(cur)?;
+            let color = if color_raw.is_empty() { None } else { Some(color_raw) };
+            tags.push(hcp_animation::FrameTag {
+                id,
+                name,
+                start_frame,
+                end_frame,
+                color,
+            });
+        }
+        let active_raw = read_string(cur)?;
+        let active_tag_id = if active_raw.is_empty() { None } else { Some(active_raw) };
+        (markers, tags, active_tag_id)
+    } else {
+        (Vec::new(), Vec::new(), None)
+    };
     Ok(Some(crate::document::AnimationState {
         frame_count,
         current,
@@ -1386,6 +1568,10 @@ fn read_animation(
         onion_next,
         onion_opacity,
         onion_blend,
+        audio,
+        markers,
+        tags,
+        active_tag_id,
     }))
 }
 
@@ -1446,6 +1632,14 @@ fn write_u32(out: &mut Vec<u8>, value: u32) {
 }
 
 fn write_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn write_i64(out: &mut Vec<u8>, value: i64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn write_f32(out: &mut Vec<u8>, value: f32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
@@ -1510,6 +1704,18 @@ impl<'a> Cursor<'a> {
         let mut buf = [0u8; 8];
         self.read_exact(&mut buf)?;
         Ok(u64::from_le_bytes(buf))
+    }
+
+    fn read_i64(&mut self) -> Result<i64, &'static str> {
+        let mut buf = [0u8; 8];
+        self.read_exact(&mut buf)?;
+        Ok(i64::from_le_bytes(buf))
+    }
+
+    fn read_f32(&mut self) -> Result<f32, &'static str> {
+        let mut buf = [0u8; 4];
+        self.read_exact(&mut buf)?;
+        Ok(f32::from_le_bytes(buf))
     }
 
     fn read_slice(&mut self, len: usize) -> Result<&'a [u8], &'static str> {
@@ -1735,7 +1941,7 @@ mod tests {
         let mut doc = Document::new(4, 4, [255, 255, 255, 255]).unwrap();
         assert!(doc.set_plugin_data_json(r#"{"org.example.hello":{"note":"kept"}}"#));
         let blob = doc.export_state();
-        assert_eq!(blob[4], 10);
+        assert_eq!(blob[4], VERSION);
         let mut restored = Document::new(4, 4, [0, 0, 0, 255]).unwrap();
         restored.import_state(&blob).unwrap();
         assert!(restored.plugin_data_json().contains("kept"));

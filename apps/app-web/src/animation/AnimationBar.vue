@@ -28,12 +28,20 @@ import {
   animationPlaying,
   animationSnapshot,
   animationThumbUrl,
+  animationWaveformPeaks,
+  animationWaveformVersion,
+  linkAnimationCel,
   onAnimationChange,
+  previewAudioScrub,
   runAnimation,
   selectAnimationCell,
+  tapBeatMarker,
   toggleAnimationPlayback,
+  toggleTagLoop,
+  unlinkAnimationCel,
   type AnimationSnapshot,
 } from "./animation-state";
+import { audioMsForFrame, WAVEFORM_BUCKET_MS } from "./audio-clock";
 
 const snap = ref<AnimationSnapshot | null>(animationSnapshot());
 const playing = ref(animationPlaying());
@@ -43,6 +51,8 @@ const menu = ref(false);
 const thumbs = ref<string[]>([]);
 const strip = ref<HTMLElement | null>(null);
 const scrubRail = ref<HTMLElement | null>(null);
+const scrubWave = ref<HTMLCanvasElement | null>(null);
+const waveformVer = ref(animationWaveformVersion());
 const edgeLeft = ref(0);
 const edgeRight = ref(0);
 const EDGE_FADE_PX = 64;
@@ -97,8 +107,11 @@ onMounted(() => {
     snap.value = animationSnapshot();
     playing.value = animationPlaying();
     stripVisible.value = animationFrameStripVisible();
+    waveformVer.value = animationWaveformVersion();
+    void nextTick(drawScrubWave);
   });
   void reloadThumbs();
+  void nextTick(drawScrubWave);
 });
 
 onUnmounted(() => {
@@ -112,6 +125,51 @@ watch(
     void reloadThumbs();
   },
 );
+
+watch(
+  () => [waveformVer.value, snap.value?.frameCount, snap.value?.fps, snap.value?.audio?.offsetMs, snap.value?.audio?.muted, stripVisible.value],
+  () => {
+    void nextTick(drawScrubWave);
+  },
+);
+
+/** Renders a subtle waveform silhouette behind the mobile scrub rail without adding row height. */
+function drawScrubWave(): void {
+  const canvas = scrubWave.value;
+  const s = snap.value;
+  const audio = s?.audio;
+  if (!canvas || !s?.animation || !audio) return;
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.round(rect.width);
+  const height = Math.round(rect.height);
+  if (width <= 0 || height <= 0) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const peaks = animationWaveformPeaks();
+  if (!peaks || peaks.length === 0) return;
+  const fps = Math.max(1, s.fps);
+  const style = getComputedStyle(canvas);
+  ctx.fillStyle = style.getPropertyValue("--ui-accent").trim() || "#4b8bf5";
+  ctx.globalAlpha = audio.muted ? 0.14 : 0.28;
+  const midY = height / 2;
+  for (let x = 0; x < width; x += 2) {
+    const framePos = (x / Math.max(1, width)) * s.frameCount;
+    const audioMs = audioMsForFrame(framePos, audio.offsetMs, fps);
+    const bucket = Math.floor(audioMs / WAVEFORM_BUCKET_MS);
+    if (bucket < 0 || bucket >= peaks.length) continue;
+    const barH = Math.max(2, (peaks[bucket] ?? 0) * (height - 2));
+    ctx.fillRect(x, midY - barH / 2, 1.5, barH);
+  }
+  ctx.globalAlpha = 1;
+}
 
 /** Closes the settings sheet and the frame menu when the frame strip is hidden. */
 watch(stripVisible, (visible) => {
@@ -218,6 +276,7 @@ function requestScrubFrame(target: number): void {
   }
   if (target === snap.value?.current) return;
   scrubBusy = true;
+  previewAudioScrub(target);
   void selectAnimationCell(target).finally(() => {
     scrubBusy = false;
     const next = scrubQueuedFrame;
@@ -283,9 +342,69 @@ function adjustHold(delta: number): void {
   void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: next });
 }
 
+/** Sets an exact hold duration (e.g. 2 for 一拍二, 3 for 一拍三) on the current cel. */
+function setQuickHold(framesHold: number): void {
+  const layer = activeAnimLayer.value;
+  const s = snap.value;
+  if (!layer || !s) return;
+  const cel = layer.cels[s.current] ?? s.current;
+  void runAnimation({ op: "hold", id: layer.id, frame: cel, frames: framesHold });
+}
+
 /** Moves the selected frame one slot earlier or later and leaves the menu open. */
 function moveSelectedFrame(delta: number): void {
   void runAnimation({ op: "move", delta });
+}
+
+/** Finds the tag covering the currently selected frame, if any. */
+const currentFrameTag = computed(() => {
+  const s = snap.value;
+  if (!s?.animation) return null;
+  return s.tags.find((t) => s.current >= t.startFrame && s.current <= t.endFrame) ?? null;
+});
+
+/** Toggles looping playback for the tag containing the current frame. */
+function toggleCurrentTagLoop(): void {
+  const tag = currentFrameTag.value;
+  if (!tag) return;
+  menu.value = false;
+  void toggleTagLoop(tag.id);
+}
+
+/** Adds or updates a quick marker on the current frame from mobile menu. */
+function markCurrentFrame(): void {
+  menu.value = false;
+  void tapBeatMarker();
+}
+
+/** True when `frame` on the active animated layer belongs to a Linked Cel group. */
+function isFrameLinked(frame: number): boolean {
+  const layer = activeAnimLayer.value;
+  if (!layer?.linked) return false;
+  const idx = layer.cels.indexOf(frame);
+  return idx >= 0 && (layer.linked[idx] ?? 0) > 0;
+}
+
+/** Inserts a frame after current and links the active layer cel to current. */
+async function linkCopyCurrentFrame(): Promise<void> {
+  const s = snap.value;
+  if (!s?.animation) return;
+  menu.value = false;
+  const srcFrame = s.current;
+  const layerId = s.active;
+  await runAnimation({ op: "blank" });
+  const after = animationSnapshot();
+  if (after?.animation && after.current !== srcFrame) {
+    await linkAnimationCel(layerId, srcFrame, after.current);
+  }
+}
+
+/** Unlinks the active layer's current frame from its Linked Cel group. */
+function unlinkCurrentFrame(): void {
+  const s = snap.value;
+  if (!s?.animation) return;
+  menu.value = false;
+  void unlinkAnimationCel(s.active, s.current);
 }
 </script>
 
@@ -317,8 +436,16 @@ function moveSelectedFrame(delta: number): void {
       :aria-valuenow="(snap?.current ?? 0) + 1"
       @pointerdown="onScrubDown"
     >
+      <canvas v-if="snap?.audio" ref="scrubWave" class="anim-scrub-wave" aria-hidden="true" />
       <div class="anim-scrub-track relative h-1 w-full rounded-[var(--ui-radius-pill)] bg-[var(--ui-panel-3)]">
         <div class="anim-scrub-fill absolute bottom-0 left-0 top-0 rounded-[var(--ui-radius-pill)] bg-[var(--ui-accent)]" :style="{ width: `${scrubPercent}%` }"></div>
+        <span
+          v-for="marker in snap?.markers ?? []"
+          :key="marker.id"
+          class="anim-scrub-marker"
+          :style="{ left: `${((marker.frame) / Math.max(1, (snap?.frameCount ?? 2) - 1)) * 100}%` }"
+          :title="marker.label || `第 ${marker.frame + 1} 帧`"
+        />
         <div class="anim-scrub-thumb absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-[var(--ui-accent)] bg-[var(--ui-paper)] shadow-[var(--ui-shadow-1)]" :style="{ left: `${scrubPercent}%` }"></div>
       </div>
     </div>
@@ -350,6 +477,7 @@ function moveSelectedFrame(delta: number): void {
         >
           <img v-if="thumb" :src="thumb" alt="" class="block h-full w-full rounded-[10px] object-contain" />
           <span v-else>{{ frame + 1 }}</span>
+          <span v-if="isFrameLinked(frame)" class="anim-thumb-link-badge" title="引用赛璐璐">∞</span>
         </button>
       </div>
     </div>
@@ -366,10 +494,24 @@ function moveSelectedFrame(delta: number): void {
           <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="currentHold <= 1" @click="adjustHold(-1)">−</button>
           <span class="anim-frame-hold-val text-[length:var(--ui-font-xs)] tabular-nums">{{ currentHold }}</span>
           <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="adjustHold(1)">+</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" title="一拍二 (Hold=2)" @click="setQuickHold(2)">×2</button>
+          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" title="一拍三 (Hold=3)" @click="setQuickHold(3)">×3</button>
         </div>
         <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
         <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="markCurrentFrame">标记当前帧</button>
+        <button
+          v-if="currentFrameTag"
+          type="button"
+          role="menuitem"
+          :class="ANIM_MENU_BTN_CLASS"
+          @click="toggleCurrentTagLoop"
+        >
+          {{ snap?.activeTagId === currentFrameTag.id ? "取消段落循环" : "仅播放当前段落" }}
+        </button>
         <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="void linkCopyCurrentFrame()">引用复制</button>
+        <button v-if="isFrameLinked(snap?.current ?? 0)" type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="unlinkCurrentFrame">解除引用</button>
         <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
         <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
       </div>
