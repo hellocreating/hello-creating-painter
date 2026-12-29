@@ -235,15 +235,10 @@ jobs:
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
           "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
 
-      - name: Set up Rust for Android arm64
+      - name: Install Rust for Android arm64
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
 
       - name: Cache Rust Android target
         uses: Swatinem/rust-cache@v2
@@ -298,33 +293,28 @@ jobs:
             fi
           fi
 
-      - name: Materialize Tauri Android Gradle bridges and build signed Release APK
+      - name: Build signed Android arm64 Release APK via Tauri CLI
         working-directory: apps/app-mobile
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: |
           set -euo pipefail
-          # Populate gitignored tauri.settings.gradle & tauri.build.gradle.kts pointing at Runner's cargo registry
-          npx tauri android init --ci --skip-targets-install
-
-          cd src-tauri
-          rm -rf gen/android/app/src/main/jniLibs
-          cargo ndk -t arm64-v8a -o gen/android/app/src/main/jniLibs build --release
-
-          # Populate embedded frontend assets in gen/android/app/src/main/assets if needed
-          mkdir -p gen/android/app/src/main/assets
-          cp -f tauri.conf.json gen/android/app/src/main/assets/tauri.conf.json 2>/dev/null || true
-
-          cd gen/android
-          chmod +x ./gradlew
-          ./gradlew assembleArm64Release --no-configuration-cache -x rustBuildArm64Release
+          # `tauri android build` regenerates gitignored bridges (`tauri.settings.gradle`,
+          # `tauri.build.gradle.kts`, `generated/*.kt`, `tauri.properties`) for the runner's
+          # cargo registry path, builds the Rust cdylib, and assembles the arm64 Release APK.
+          npx tauri android build \
+            --ci \
+            --apk \
+            --target aarch64 \
+            --split-per-abi \
+            --config '{"build":{"beforeBuildCommand":""}}'
 
       - name: Stage Android APK deliverable
         run: |
           set -euo pipefail
           mkdir -p dist-out
-          APK_FILE="$(find apps/app-mobile/src-tauri/gen/android/app/build/outputs/apk/arm64/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          APK_FILE="$(find apps/app-mobile/src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk' | head -n 1)"
           test -n "${APK_FILE}"
           cp "${APK_FILE}" dist-out/HCP-android-arm64.apk
 
