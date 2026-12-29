@@ -75,6 +75,11 @@ import {
   type TileFetchResult,
   type TileViewportHandle,
 } from "./canvas/tile-viewport";
+import {
+  CANVAS_SAMPLING_EVENT,
+  loadCanvasSampling,
+  type CanvasSampling,
+} from "./canvas/display-quality";
 import { createCanvasViewport } from "./canvas/viewport";
 import type { LayerAction, LayerFilterPayload, LayerView } from "./layers/layer-types";
 import {
@@ -302,9 +307,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         fetchTiles: (rects) => tiledCore.fetchTiles!(rects),
         syncFullCanvas: () => tiledCore.syncFullCanvas!(),
       },
+      sampling: loadCanvasSampling(),
     });
     tiledCore.attachTileViewport(tileViewport);
   }
+  /** Applies the 外观 → 画布显示采样 choice to the open board. */
+  const onCanvasSampling = (event: Event): void => {
+    const mode = (event as CustomEvent<CanvasSampling>).detail;
+    tileViewport?.setSampling(mode);
+  };
+  window.addEventListener(CANVAS_SAMPLING_EVENT, onCanvasSampling);
 
   /** True when canvas pixels changed and the layer strip thumbnail needs rebuilding. */
   let layerPixelsDirty = true;
@@ -3554,6 +3566,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     stage.removeEventListener("pointercancel", onShortcutPointerUp, true);
     stage.removeEventListener("contextmenu", onStageContextMenu, true);
     window.removeEventListener("resize", onResize);
+    window.removeEventListener(CANVAS_SAMPLING_EVENT, onCanvasSampling);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("pagehide", onPageHide);
     stopBrowserFullscreen();
