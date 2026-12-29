@@ -1260,4 +1260,93 @@ mod bind {
         };
         session.has_selection_clipboard()
     }
+
+    /// Sets the local collab peer ID (`0` exits collab / offline mode).
+    #[wasm_bindgen]
+    pub fn core_collab_set_local_peer(peer_id: u32) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.collab_set_local_peer(peer_id);
+        true
+    }
+
+    /// Assigns or clears (`0`) runtime collab ownership of `layer_id`.
+    #[wasm_bindgen]
+    pub fn core_collab_set_layer_owner(layer_id: &str, owner_peer_id: u32) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.collab_set_layer_owner(layer_id, owner_peer_id)
+    }
+
+    /// Returns the runtime collab owner of `layer_id` (`0` = unowned).
+    #[wasm_bindgen]
+    pub fn core_collab_layer_owner(layer_id: &str) -> u32 {
+        let Ok(guard) = CORE.lock() else {
+            return 0;
+        };
+        let Some(session) = guard.as_ref() else {
+            return 0;
+        };
+        session.collab_layer_owner(layer_id)
+    }
+
+    /// Returns true when the local peer is allowed to edit the active layer.
+    #[wasm_bindgen]
+    pub fn core_collab_can_edit_active() -> bool {
+        let Ok(guard) = CORE.lock() else {
+            return true;
+        };
+        let Some(session) = guard.as_ref() else {
+            return true;
+        };
+        session.collab_can_edit_active()
+    }
+
+    /// Extracts dirty 64×64 tiles on the active layer into a binary `TilePatch`.
+    #[wasm_bindgen]
+    pub fn core_collab_extract_active_patch(
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        op_seq: f64,
+    ) -> Vec<u8> {
+        let Ok(guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let seq = if op_seq.is_finite() && op_seq >= 0.0 {
+            op_seq as u64
+        } else {
+            0
+        };
+        session
+            .collab_extract_active_patch((x, y, w, h), seq)
+            .unwrap_or_default()
+    }
+
+    /// Applies a remote binary `TilePatch` without polluting local undo; returns `[x, y, w, h]`.
+    #[wasm_bindgen]
+    pub fn core_collab_apply_remote_patch(bytes: &[u8]) -> Vec<u32> {
+        let Ok(mut guard) = CORE.lock() else {
+            return Vec::new();
+        };
+        let Some(session) = guard.as_mut() else {
+            return Vec::new();
+        };
+        match session.collab_apply_remote_patch(bytes) {
+            Ok((x, y, w, h)) if w > 0 && h > 0 => vec![x, y, w, h],
+            _ => Vec::new(),
+        }
+    }
 }

@@ -11,6 +11,7 @@ authors.workspace = true
 description = "Brush session that stamps hokusai .myb dabs into an hcp-document layer"
 
 [dependencies]
+hcp-collab-api = { path = "../hcp-collab-api" }
 hcp-document = { path = "../hcp-document" }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde_json = "1"

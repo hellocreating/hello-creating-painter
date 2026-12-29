@@ -184,6 +184,7 @@ name = "hcp-brush"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "hcp-collab-api",
  "hcp-document",
  "hokusai",
  "serde_json",
@@ -205,6 +206,7 @@ name = "hcp-document"
 version = "0.1.0"
 dependencies = [
  "hcp-animation",
+ "hcp-collab-api",
 ]
 
 [[package]]

@@ -49,6 +49,13 @@ import type { GalleryLibrary } from "@hcp/gallery";
 import GalleryBackgroundSettings from "../gallery/GalleryBackgroundSettings.vue";
 import PluginSettings from "../gallery/PluginSettings.vue";
 import {
+  DEFAULT_RELAY_URL,
+  getCollabRelayUrl,
+  isCollabPluginEnabled,
+  setCollabPluginEnabled,
+  setCollabRelayUrl,
+} from "@hcp/collab/settings";
+import {
   POPUP_PICKER_SHAPES,
   popupShapeLabel,
   type PopupPickerShape,
@@ -80,6 +87,7 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
   }
   list.push({ id: "appearance", label: "外观", icon: "contrast" });
   list.push({ id: "storage", label: "存储管理", icon: "folder" });
+  list.push({ id: "official-plugins", label: "官方插件", icon: "extension" });
   if (!props.bridge) list.push({ id: "app", label: "应用", icon: "download" });
   if (!props.bridge) list.push({ id: "plugins", label: "插件", icon: "apps" });
   return list;
@@ -96,6 +104,21 @@ const CANVAS_SAMPLING_OPTIONS: { value: CanvasSampling; label: string }[] = [
   { value: "sharp", label: "锐利" },
 ];
 const canvasSampling = ref<CanvasSampling>(loadCanvasSampling());
+const collabEnabled = ref<boolean>(isCollabPluginEnabled());
+const collabRelayUrl = ref<string>(getCollabRelayUrl());
+
+/** Toggles the official Tea-Drawing (collab) plugin and notifies mounted boards. */
+function onCollabToggle(value: boolean): void {
+  collabEnabled.value = value;
+  setCollabPluginEnabled(value);
+}
+
+/** Saves the configured pb-WS-Relay endpoint URL. */
+function onCollabRelayChange(event: Event): void {
+  const value = (event.target as HTMLInputElement).value;
+  collabRelayUrl.value = value;
+  setCollabRelayUrl(value);
+}
 
 /** Saves the canvas sampling choice; open boards repaint on the broadcast event. */
 function onCanvasSamplingChange(event: Event): void {
@@ -284,6 +307,30 @@ onBeforeUnmount(() => {
                 管理从服务器按需下载到本地的字体缓存。删除全部已下载字体不会影响你自行导入的本地字体。
               </p>
               <StorageSettings />
+            </section>
+            <section v-else-if="active === 'official-plugins'" class="settings-section">
+              <h3 :class="SETTINGS_SECTION_TITLE_CLASS">联机合作绘画（茶绘）</h3>
+              <p :class="SETTINGS_SECTION_TEXT_CLASS">
+                官方可选插件。默认关闭；关闭时不加载网络模块、隐藏全部联机入口。开启后可通过房主分享的私密链接或房间号加入合作绘画。
+              </p>
+              <div :class="PRESSURE_ROW_CLASS">
+                <span :class="PRESSURE_LABEL_CLASS">启用茶绘联机</span>
+                <UiSwitch
+                  :model-value="collabEnabled"
+                  label="启用联机合作绘画插件"
+                  @update:model-value="onCollabToggle"
+                />
+              </div>
+              <label v-if="collabEnabled" :class="SETTINGS_FIELD_CLASS">
+                <span :class="SETTINGS_FIELD_LABEL_CLASS">中转服务地址（pb-WS-Relay）</span>
+                <input
+                  type="url"
+                  :value="collabRelayUrl"
+                  :placeholder="DEFAULT_RELAY_URL"
+                  class="w-full rounded-lg border border-[var(--ui-line-strong)] bg-[var(--ui-panel-2)] px-2.5 py-1.5 font-mono text-xs text-[var(--ui-text)]"
+                  @change="onCollabRelayChange"
+                />
+              </label>
             </section>
             <section v-else-if="active === 'app'" class="settings-section">
               <h3 :class="SETTINGS_SECTION_TITLE_CLASS">安装到设备</h3>

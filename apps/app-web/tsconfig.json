@@ -11,7 +11,11 @@
     "skipLibCheck": true,
     "noEmit": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": {
+      "@hcp/collab": ["../../packages/collab/src/index.ts"],
+      "@hcp/collab/settings": ["../../packages/collab/src/settings.ts"]
+    }
   },
   "include": ["src", "env.d.ts"]
 }

@@ -1044,3 +1044,85 @@ pub unsafe extern "C" fn hcp_core_blit(
         None => HCP_BAD_INPUT,
     }
 }
+
+/// Sets the local collab peer ID (`0` disables collab ownership checks).
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_collab_set_local_peer(peer_id: u32) -> i32 {
+    match with_session(|session| {
+        session.collab_set_local_peer(peer_id);
+        true
+    }) {
+        Some(true) => HCP_OK,
+        _ => HCP_BAD_INPUT,
+    }
+}
+
+/// Assigns or clears (`0`) the runtime collab owner of `layer_id`.
+///
+/// # Safety
+/// `layer_id_ptr` must be valid UTF-8 for `layer_id_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_collab_set_layer_owner(
+    layer_id_ptr: *const u8,
+    layer_id_len: usize,
+    owner_peer_id: u32,
+) -> i32 {
+    if layer_id_ptr.is_null() || layer_id_len == 0 {
+        return HCP_BAD_INPUT;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(layer_id_ptr, layer_id_len) };
+    let Ok(layer_id) = std::str::from_utf8(slice) else {
+        return HCP_BAD_INPUT;
+    };
+    match with_session(|session| session.collab_set_layer_owner(layer_id, owner_peer_id)) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Returns `HCP_OK` when the local peer may edit the active layer, `HCP_REJECTED` otherwise.
+///
+/// # Safety
+/// No pointers. Requires an open session.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_collab_can_edit_active() -> i32 {
+    match with_session(|session| session.collab_can_edit_active()) {
+        Some(true) => HCP_OK,
+        Some(false) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
+
+/// Applies a remote binary `TilePatch` and writes `[x, y, w, h]` into `out_rect_ptr` when non-null.
+///
+/// # Safety
+/// `bytes_ptr` must be readable for `bytes_len`; if non-null, `out_rect_ptr` must hold 4 `u32`s.
+#[no_mangle]
+pub unsafe extern "C" fn hcp_core_collab_apply_remote_patch(
+    bytes_ptr: *const u8,
+    bytes_len: usize,
+    out_rect_ptr: *mut u32,
+) -> i32 {
+    if bytes_ptr.is_null() || bytes_len == 0 {
+        return HCP_BAD_INPUT;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(bytes_ptr, bytes_len) };
+    match with_session(|session| session.collab_apply_remote_patch(slice)) {
+        Some(Ok((x, y, w, h))) => {
+            if !out_rect_ptr.is_null() {
+                let out = unsafe { std::slice::from_raw_parts_mut(out_rect_ptr, 4) };
+                out[0] = x;
+                out[1] = y;
+                out[2] = w;
+                out[3] = h;
+            }
+            HCP_OK
+        }
+        Some(Err(_)) => HCP_REJECTED,
+        None => HCP_BAD_INPUT,
+    }
+}
