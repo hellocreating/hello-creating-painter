@@ -316,6 +316,11 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     floatRoot?.querySelectorAll<HTMLButtonElement>(".so-virtual").forEach((el) => {
       el.disabled = !on;
     });
+    railRoot?.querySelectorAll<HTMLElement>("[data-so-rail]").forEach((el) => {
+      el.setAttribute("aria-disabled", on ? "false" : "true");
+      el.tabIndex = on ? 0 : -1;
+    });
+    if (!on) hideMarkPop();
   }
 
   /** Rebuilds the dock rows from the saved slot list. */
