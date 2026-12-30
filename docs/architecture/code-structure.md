@@ -71,7 +71,7 @@ hello_create_painter/
 | `deploy/` | 站点拉 Release 包的服务端脚本 |
 | `.github/workflows/` | `quality.yml`、`deploy.yml` |
 
-**不在本仓：** 桌面 / iOS / Android / 鸿蒙壳；私有规划正文（在 `hello-creating-painter-docx`）。
+**不在本仓：** 桌面 / 鸿蒙壳；私有规划正文（在 `hello-creating-painter-docx`）。
 
 ---
 
@@ -219,7 +219,7 @@ WASM 构建输出：`packages/gallery/src/wasm/`（`build:wasm` 生成，通常�
 
 对照树，**当前仓库没有：**
 
-- `apps/app-mobile`：当前为早期 Tauri v2 验证壳（已暴露 WebView 画布延迟与键前缀路径冲突）；目标态按方针 v0.19 改为「原生画布禁 Web + Rust `hcp-platform-api` 依赖倒置单点适配」（非画布 UI 可选复用 Web 或原生）
+- `apps/app-mobile`：当前为早期 Tauri v2 验证壳（已暴露 WebView 画布延迟与键前缀路径冲突）；目标态按方针 v0.19 改为「原生画布禁 Web + Rust `hcp-platform-api` 依赖倒置单点适配」（UI 尽可能用 WebView）
 - 插件像素、帧、色板、剪贴板、图库写入
 - 动图导出 GIF / 视频（第一期只做时间轴、播放、洋葱皮和保存）
 - 云账号 / 联机业务实现（`hcp-collab-api` 仅为占位）
