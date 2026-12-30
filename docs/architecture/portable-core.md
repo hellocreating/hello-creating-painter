@@ -4,7 +4,7 @@
 > **上位文档：** [`docs/开发方针.md`](../开发方针.md) D6、D12。插件边界仍以 [`plugin-api.md`](plugin-api.md) 为准。
 > **读者：** 主开发对话（改代码）、以后接各端壳的人。
 > **复用的成品：** 同一份 Rust 库能编进并被链接到 **Web、Windows、macOS、Linux、iOS、Android、鸿蒙**。不是把现有 TypeScript 抽成共享包，也不是把 `apps/app-web` 拷到别的平台。
-> **不复用的部分：** 平台单点适配器与壳容器（D6）。**原生端整个画布禁止依赖 Web**（输入、贴屏、笔刷全走原生 Surface + 原生 Rust 核心；仅 Web 站点走 Canvas + WASM）。非画布 UI（图库/设置/面板）可选复用 Web 或原生。**一切平台相关能力（文件系统、导入导出、贴屏、输入、生命周期）在 Rust 核心通过依赖倒置（DIP）单点适配**，鸿蒙独立出 `.hap`（不装 Android APK）。
+> **不复用的部分：** 平台单点适配器与壳容器（D6）。**原生端整个画布禁止依赖 Web**（输入、贴屏、笔刷全走原生 Surface + 原生 Rust 核心；仅 Web 站点走 Canvas + WASM）。非画布 UI（图库/设置/面板）尽可能用 WebView。**一切平台相关能力（文件系统、导入导出、贴屏、输入、生命周期）在 Rust 核心通过依赖倒置（DIP）单点适配**，鸿蒙独立出 `.hap`（不装 Android APK）。
 
 ---
 
@@ -16,7 +16,7 @@
    - `hcp-wasm`：只给网页用的 wasm-bindgen。它调用领域 crate，不把 `#[wasm_bindgen]` 写进领域类型。
 3. **完全复用的完成线：** 图库、文件字节、图层树、撤销、笔刷落笔和图层合成都在领域 crate 里。同一串指针在七个 target 上得到同一块 RGBA。壳只把这块缓冲贴上屏幕，并把系统指针送进核心。
 4. **Inkmesh 已退出。** `packages/brush-engine-ink` 与 `vendor/` 已从仓库删除，`?engine=ink` 不再存在；笔刷只走纯 Rust（`hcp-brush` + hokusai `.myb`）。现有网页上的 ink 笔画格式不承诺能被新核心重放；旧包仍可按合成图打开。
-5. **画布禁 Web + 平台能力依赖倒置（单点适配）。** 业务规则、图层、笔刷、格式、图库与**平台抽象端口（Trait）**全在 Rust 核心；非 Web 端画布禁止走 WebView/WASM，非画布 UI 可选复用 Web 或原生；新增平台只需在单一入口实现平台适配器，禁止到处散落 `if (isAndroid)` 式分散适配。
+5. **画布禁 Web + 平台能力依赖倒置（单点适配）。** 业务规则、图层、笔刷、格式、图库与**平台抽象端口（Trait）**全在 Rust 核心；非 Web 端画布禁止走 WebView/WASM，UI 尽可能用 WebView；新增平台只需在单一入口实现平台适配器，禁止到处散落 `if (isAndroid)` 式分散适配。
 
 ---
 
@@ -100,7 +100,7 @@
 ### 禁止
 
 1. 在 `hcp-gallery` / `hcp-file` / `hcp-document` 上写 `#[wasm_bindgen]` 或 NAPI / JNI 宏。
-2. 在原生端（桌面/iOS/Android/鸿蒙）让**画布**依赖 WebView Canvas 或 WASM（仅非画布 UI 允许按需复用 Web）。
+2. 在原生端（桌面/iOS/Android/鸿蒙）让**画布**依赖 WebView Canvas 或 WASM（非画布 UI 尽可能用 WebView）。
 3. 把平台相关适配（文件系统、导出、返回键、安全区、手写笔）散落到前端业务组件或各端多处代码里——必须收敛到 Rust 核心依赖倒置的单点适配器中。
 4. 用 Android 目标或 APK 代替鸿蒙目标。
 5. 把 vendor JS 翻译进 Rust。许可未清，而且新笔刷不必像素级复刻旧实现。
@@ -144,7 +144,7 @@
 | **2（已完成）** | `hcp-document` 的图层 RGBA、撤销；`hcp-brush` 的圆头笔与橡皮；视图数学。网页默认改画核心帧缓冲 | 填充、形状、组、蒙版、删 ink 包、新壳 | §8 |
 | **3（已完成）** | 填充、渐变、直线、矩形、椭圆、吸管、组、蒙版、混合模式。仍是同一份 CPU 合成 | 新壳 | 这些工具的结果测试不依赖 Canvas；七个 target 仍 check 通过 |
 | **4（进行中）** | 不再写 `.abccan`。默认保存/导出是 `.hcpcan`（含 `document.hcpd` + ops）。`.psd` 仅导入/导出：8 位 RGB，通道压缩 raw / RLE / ZIP，图层分开还原。不读 PSB、16 位、CMYK。见文档仓 `docs/formats/psd-hcpcan-abcbru.md`。内部若仍有 abccan → 迁成 hcpcan 后删除（`RELEASE: remove abccan auto-purge`） | 六个壳；完整 PS 兼容 | 渐变/FFI 对齐/PSD 编解码/hcpcan 默认存取已落地；发布前删 purge |
-| **5** | 先建 Rust 平台依赖倒置端口（`hcp-platform-api`），再接各端原生画布壳（Android 优先 → iOS / 鸿蒙 / 桌面；非画布 UI 可选复用 Web 或原生） | 原生端画布走 WebView/WASM；业务层散落平台特判 | 同一夹具在七端的图层与像素一致；新增平台仅实现单点适配器 |
+| **5** | 先建 Rust 平台依赖倒置端口（`hcp-platform-api`），再接各端原生画布壳（Android 优先 → iOS / 鸿蒙 / 桌面；UI 尽可能用 WebView） | 原生端画布走 WebView/WASM；业务层散落平台特判 | 同一夹具在七端的图层与像素一致；新增平台仅实现单点适配器 |
 | **P5** | Lua 宿主 | — | 宿主在领域层，七个 target 都能 check |
 
 完全复用指切片 4 做完：七端能链接的库里已经包含笔刷和图层，不依赖任何 JS 笔刷实现。切片 5 只是把这同一份库接到各系统的窗口上。
