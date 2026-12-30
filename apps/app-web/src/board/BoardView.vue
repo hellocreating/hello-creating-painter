@@ -11,7 +11,12 @@ SPDX-License-Identifier: MPL-2.0
  * mobile floaters. Behaviour stays in the board controller (board-host.ts),
  * which queries the same ids this markup has always emitted.
  */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  isCollabPluginEnabled,
+  onCollabPluginToggle,
+  parseCollabInviteHash,
+} from "@hcp/collab/settings";
 import type { BrushEngineId } from "@hcp/brush-api";
 import ToolRail from "./ToolRail.vue";
 import BrushLibrary from "../tools/BrushLibrary.vue";
@@ -303,11 +308,27 @@ const chrome = detectChrome();
 const animationOn = ref(Boolean(animationSnapshot()?.animation));
 const wrenchOpen = ref(false);
 const frameStripOn = ref(animationFrameStripVisible());
+/** Triggers the existing board export dialog when saving a local copy from collab. */
+function onCollabSaveCopy(): void {
+  document.getElementById("exportBtn")?.click();
+}
+
 let stopAnimationListen: (() => void) | null = null;
+let stopCollabToggleListen: (() => void) | null = null;
+/** Lazily loaded only when the official collab plugin switch is enabled. */
+const CollabBoardHost = defineAsyncComponent(() =>
+  import("@hcp/collab").then((mod) => mod.CollabBoardHost),
+);
+const collabPluginActive = ref(
+  isCollabPluginEnabled() || parseCollabInviteHash(window.location.hash) !== null,
+);
 onMounted(() => {
   stopAnimationListen = onAnimationChange(() => {
     animationOn.value = Boolean(animationSnapshot()?.animation);
     frameStripOn.value = animationFrameStripVisible();
+  });
+  stopCollabToggleListen = onCollabPluginToggle((enabled) => {
+    collabPluginActive.value = enabled;
   });
   void refreshPluginEntries().then(() => {
     setSamplePlugins([...pluginSampleIds.value]);
@@ -428,6 +449,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   stopAnimationListen?.();
+  stopCollabToggleListen?.();
   document.removeEventListener("pointerdown", onWrenchPointerDown);
   document.removeEventListener("keydown", onWrenchKeyDown);
   window.removeEventListener(BOARD_POPOVER_OPEN_EVENT, onPeerPopoverOpen);
@@ -871,5 +893,6 @@ defineExpose({ rootEl });
     <BrushLibrary :bridge="bridge" />
     <BrushParamsPanel :bridge="bridge" />
     <PopupPalette :bridge="bridge" />
+    <CollabBoardHost v-if="collabPluginActive" @save-copy="onCollabSaveCopy" />
   </div>
 </template>

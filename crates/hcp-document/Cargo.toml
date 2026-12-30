@@ -12,3 +12,4 @@ description = "Layer document, RGBA8 pixels, undo, and optional animation cels"
 
 [dependencies]
 hcp-animation = { path = "../hcp-animation" }
+hcp-collab-api = { path = "../hcp-collab-api" }

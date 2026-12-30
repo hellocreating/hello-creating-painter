@@ -431,6 +431,10 @@ pub struct Document {
     pub(crate) plugin_txn_suppress: bool,
     /// Last selection copy or cut. Cleared when a saved document is restored.
     selection_clipboard: Option<SelectionClipboard>,
+    /// Runtime collab local peer ID (`0` = offline; never serialized into `.hcpcan`).
+    pub(crate) collab_local_peer: u32,
+    /// Runtime per-layer collab owner map (`layer_id -> peer_id`; never serialized).
+    pub(crate) collab_layer_owners: HashMap<String, u32>,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -473,6 +477,8 @@ impl Document {
             plugin_txn_before: None,
             plugin_txn_suppress: false,
             selection_clipboard: None,
+            collab_local_peer: 0,
+            collab_layer_owners: HashMap::new(),
         };
         let id = doc.alloc_id();
         doc.layers.push(doc.blank_layer(id, "图层 1"));

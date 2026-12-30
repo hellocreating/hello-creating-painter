@@ -8,7 +8,8 @@
  * The UI thread only posts samples and blits dirty RGBA — dab work stays off-main.
  */
 
-import init, {
+import init, * as wasmExports from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
+import {
   core_dirty_rects,
   core_document_export,
   core_document_export_draft,
@@ -112,6 +113,12 @@ export type WorkerRequest =
   | { id: number; op: "frame" }
   | { id: number; op: "frameRect"; x: number; y: number; width: number; height: number }
   | { id: number; op: "frameThumb"; maxSize: number }
+  | { id: number; op: "collabSetLocalPeer"; peerId: number }
+  | { id: number; op: "collabSetLayerOwner"; layerId: string; ownerPeerId: number }
+  | { id: number; op: "collabLayerOwner"; layerId: string }
+  | { id: number; op: "collabCanEditActive" }
+  | { id: number; op: "collabExtractActivePatch"; x: number; y: number; width: number; height: number; opSeq: number }
+  | { id: number; op: "collabApplyRemotePatch"; bytes: Uint8Array }
   | { id: number; op: "frameTiles"; rects: number[] }
   | { id: number; op: "layer"; command: string }
   | { id: number; op: "pluginDoc"; command: string }
@@ -541,6 +548,45 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_set_selection_mode(msg.mode) };
       case "view":
         return { id: msg.id, ok: true, result: view_command(msg.state, msg.command) };
+      case "collabSetLocalPeer": {
+        const fn = (wasmExports as Record<string, unknown>).core_collab_set_local_peer as
+          | ((peerId: number) => boolean)
+          | undefined;
+        return { id: msg.id, ok: true, result: fn ? fn(msg.peerId) : false };
+      }
+      case "collabSetLayerOwner": {
+        const fn = (wasmExports as Record<string, unknown>).core_collab_set_layer_owner as
+          | ((layerId: string, ownerPeerId: number) => boolean)
+          | undefined;
+        return { id: msg.id, ok: true, result: fn ? fn(msg.layerId, msg.ownerPeerId) : false };
+      }
+      case "collabLayerOwner": {
+        const fn = (wasmExports as Record<string, unknown>).core_collab_layer_owner as
+          | ((layerId: string) => number)
+          | undefined;
+        return { id: msg.id, ok: true, result: fn ? fn(msg.layerId) : 0 };
+      }
+      case "collabCanEditActive": {
+        const fn = (wasmExports as Record<string, unknown>).core_collab_can_edit_active as
+          | (() => boolean)
+          | undefined;
+        return { id: msg.id, ok: true, result: fn ? fn() : true };
+      }
+      case "collabExtractActivePatch": {
+        const fn = (wasmExports as Record<string, unknown>).core_collab_extract_active_patch as
+          | ((x: number, y: number, w: number, h: number, opSeq: number) => Uint8Array)
+          | undefined;
+        const bytes = fn ? fn(msg.x, msg.y, msg.width, msg.height, msg.opSeq) : new Uint8Array(0);
+        const copy = new Uint8Array(bytes);
+        return { id: msg.id, ok: true, result: copy, transfer: [copy.buffer] };
+      }
+      case "collabApplyRemotePatch": {
+        const fn = (wasmExports as Record<string, unknown>).core_collab_apply_remote_patch as
+          | ((bytes: Uint8Array) => Uint32Array)
+          | undefined;
+        const dirty = fn ? fn(msg.bytes) : new Uint32Array(0);
+        return { id: msg.id, ok: true, result: Array.from(dirty) };
+      }
       default:
         return { id: (msg as WorkerRequest).id, ok: false, error: "unknown op" };
     }

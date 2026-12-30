@@ -1057,6 +1057,13 @@ impl Session {
         self.quick_extent = None;
         self.willow_path.clear();
         self.willow_sample = None;
+        let is_read_only_tool = matches!(
+            sample.tool,
+            Tool::Eyedropper | Tool::SelectWand | Tool::SelectRect | Tool::SelectLasso
+        );
+        if !is_read_only_tool && !self.document.can_local_peer_edit_active() {
+            return false;
+        }
         match sample.tool {
             Tool::Eyedropper => {
                 self.picked = self.sample_color(sample.x, sample.y);
@@ -1905,6 +1912,40 @@ impl Session {
     /// Restores a durably stored cold undo chunk back to the bottom of the hot undo stack.
     pub fn restore_spill_chunk(&mut self, chunk_id: u32, bytes: &[u8]) -> Result<(), &'static str> {
         self.document.restore_spill_chunk(chunk_id, bytes)
+    }
+
+    /// Sets the local collab peer ID (`0` returns to offline mode).
+    pub fn collab_set_local_peer(&mut self, peer_id: u32) {
+        self.document.set_collab_local_peer(peer_id);
+    }
+
+    /// Assigns or clears (`0`) runtime collab ownership of `layer_id`.
+    pub fn collab_set_layer_owner(&mut self, layer_id: &str, owner_peer_id: u32) -> bool {
+        self.document.set_layer_owner(layer_id, owner_peer_id)
+    }
+
+    /// Returns the runtime collab owner of `layer_id` (`0` = unowned).
+    pub fn collab_layer_owner(&self, layer_id: &str) -> u32 {
+        self.document.layer_owner(layer_id)
+    }
+
+    /// Returns true when the local peer is allowed to paint on the active layer.
+    pub fn collab_can_edit_active(&self) -> bool {
+        self.document.can_local_peer_edit_active()
+    }
+
+    /// Encodes changed 64×64 tiles on the active layer within `rect` into binary `TilePatch` bytes.
+    pub fn collab_extract_active_patch(&self, rect: (u32, u32, u32, u32), op_seq: u64) -> Option<Vec<u8>> {
+        let active_id = self.document.active_id();
+        self.document
+            .extract_layer_tile_patch(active_id, rect, op_seq)
+            .map(|patch| patch.encode())
+    }
+
+    /// Decodes and applies a remote binary `TilePatch`, returning the union dirty rect `(x, y, w, h)`.
+    pub fn collab_apply_remote_patch(&mut self, bytes: &[u8]) -> Result<(u32, u32, u32, u32), &'static str> {
+        let patch = hcp_collab_api::TilePatch::decode(bytes)?;
+        self.document.apply_remote_tile_patch(&patch)
     }
 
     /// Undoes the last stroke or layer edit.

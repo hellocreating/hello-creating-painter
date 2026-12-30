@@ -12,6 +12,7 @@
 
 mod animation;
 mod blend;
+mod collab;
 mod document;
 mod filters;
 mod outline;

@@ -7,7 +7,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # HCP 代码结构说明
 
-> **更新时间：** 2026-12-27 12:20 +0800  
+> **更新时间：** 2026-12-29 19:45 +0800  
 > **依据：** 仓库当前树与 `Cargo.toml` / `package.json`（非规划愿望）。结构有实质变动时**必须先改本文件顶部时间**，再改正文。  
 > **Agent 用法：** 先看本页目录，只读需要的小节；不要整份灌进上下文。落后于顶部时间的副本视为无效。
 
@@ -136,6 +136,7 @@ hcp-wasm ──► hcp-plugin-host
 |----|-----|------|
 | `apps/app-web` | `@hcp/app-web` | Web 产品壳 |
 | `packages/gallery` | `@hcp/gallery` | 图库 TS：IndexedDB 存储、迁移、调用 wasm 产物 |
+| `packages/collab` | `@hcp/collab` | 官方可选茶绘联机插件包（默认关闭、动态懒加载；对接独立仓 `potatoblock-dev/pb-WS-Relay` `wire-protocol v1`） |
 | `packages/brush-api` | `@hcp/brush-api` | TS 笔刷类型 / 契约说明（非运行时权威） |
 | `packages/brush-engine-stub` | `@hcp/brush-engine-stub` | 调试用空引擎 |
 

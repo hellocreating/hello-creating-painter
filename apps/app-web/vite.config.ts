@@ -73,6 +73,8 @@ export default defineConfig({
         __dirname,
         "../../packages/brush-engine-stub/src/index.ts"
       ),
+      "@hcp/collab/settings": path.resolve(__dirname, "../../packages/collab/src/settings.ts"),
+      "@hcp/collab": path.resolve(__dirname, "../../packages/collab/src/index.ts"),
       "@hcp/gallery": path.resolve(__dirname, "../../packages/gallery/src/index.ts"),
     },
   },
