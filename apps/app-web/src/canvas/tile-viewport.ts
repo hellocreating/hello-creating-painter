@@ -100,6 +100,8 @@ type TileEntry = {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   lastUsed: number;
+  /** True after `invalidateAll`: keeps displaying sharp pixels while refreshing in background. */
+  stale: boolean;
 };
 
 /**
@@ -388,6 +390,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
       canvas,
       ctx,
       lastUsed: ++useTick,
+      stale: false,
     };
     cache.set(key, entry);
     return entry;
@@ -412,10 +415,12 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
         canvas: alloc.canvas,
         ctx: alloc.ctx,
         lastUsed: ++useTick,
+        stale: false,
       };
       cache.set(key, entry);
     } else {
       entry.lastUsed = ++useTick;
+      entry.stale = false;
     }
     ensurePatchBuffer(w, h);
     const stride = patchCapW * 4;
@@ -428,15 +433,16 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     syncOverviewTile(entry);
   }
 
-  /** Evicts least-recently-used off-screen tiles once cache exceeds `MAX_CACHED_TILES`. */
+  /** Evicts least-recently-used off-screen tiles once cache exceeds the active budget. */
   function evictExcess(protectedKeys: Set<string>): void {
-    if (cache.size <= MAX_CACHED_TILES) return;
+    const limit = Math.max(MAX_CACHED_TILES, protectedKeys.size + 12);
+    if (cache.size <= limit) return;
     const candidates: TileEntry[] = [];
     for (const entry of cache.values()) {
       if (!protectedKeys.has(entry.key)) candidates.push(entry);
     }
     candidates.sort((a, b) => a.lastUsed - b.lastUsed);
-    let over = cache.size - MAX_CACHED_TILES;
+    let over = cache.size - limit;
     for (const victim of candidates) {
       if (over <= 0) break;
       cache.delete(victim.key);
@@ -455,7 +461,8 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     while (pendingFetchCoords.length > 0 && batchKeys.length < MAX_BATCH_TILES) {
       const coord = pendingFetchCoords.shift()!;
       const key = tileKey(coord.tx, coord.ty);
-      if (cache.has(key) || inFlightKeys.has(key)) continue;
+      const existing = cache.get(key);
+      if ((existing && !existing.stale) || inFlightKeys.has(key)) continue;
       const x = coord.tx * TILE_PX;
       const y = coord.ty * TILE_PX;
       const w = Math.min(TILE_PX, docW - x);
@@ -616,8 +623,12 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
       if (!entry && !fullCanvasStale) {
         entry = sliceFromSourceCanvas(coord.tx, coord.ty) ?? undefined;
       }
-      if (entry) entry.lastUsed = ++useTick;
-      else missingVisible.push(coord);
+      if (entry) {
+        entry.lastUsed = ++useTick;
+        if (entry.stale) missingVisible.push(coord);
+      } else {
+        missingVisible.push(coord);
+      }
     }
 
     for (const coord of prefetch) {
@@ -626,6 +637,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
       const entry = cache.get(key);
       if (entry) {
         entry.lastUsed = ++useTick;
+        if (entry.stale) missingPrefetch.push(coord);
       } else if (!fullCanvasStale) {
         // Slice at most 4 prefetch tiles synchronously per frame when sourceCanvas is clean.
         if (missingPrefetch.length < 4) {
@@ -853,11 +865,19 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
 
     invalidateAll(): boolean {
       generation += 1;
-      clearCache();
+      inFlightKeys.clear();
+      pendingFetchCoords = [];
       if (!active) {
+        clearCache();
         overviewReady = false;
         fullCanvasStale = false;
         return false;
+      }
+      // Stale-while-revalidate: keep crisp cached tiles on screen while
+      // re-fetching updated pixels in place so the canvas never flashes the
+      // 512px overview fallback during undo, layer edits, or frame switches.
+      for (const entry of cache.values()) {
+        entry.stale = true;
       }
       fullCanvasStale = true;
       renderNow();
