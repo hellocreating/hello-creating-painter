@@ -10,9 +10,9 @@ export const SELECTION_TOOL_BAR_CLASS =
   `selection-tool-bar absolute top-[calc(36px_+_8px)] right-2 z-[var(--ui-z-sheet)] m-0 flex h-9 items-center gap-1 rounded-[8px] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-glass)] px-1.5 py-0 text-[12px] text-[var(--ui-text)] shadow-[var(--ui-shadow-2)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%] select-none max-[640px]:!top-[calc(36px_+_8px_+_36px_+_8px)] max-[640px]:right-2 [html[data-chrome=float]_&]:right-[calc(8px_+_var(--float-puck-w)_+_8px)] [html[data-chrome=float]_&]:h-[46px] [html[data-chrome=float]_&]:max-[640px]:!top-[calc(36px_+_8px_+_46px_+_8px)] [html[data-chrome=float]_&]:max-[640px]:!right-2 [html[data-chrome=float]_&]:max-[640px]:h-[46px] ${SHELL_HIDE_FADE_CLASS}`;
 export const SELECTION_MODE_GROUP_CLASS = "selection-mode-group flex items-center gap-0.5";
 export const SELECTION_MODE_BTN_CLASS =
-  "selection-mode-btn inline-flex h-[26px] w-[26px] cursor-pointer items-center justify-center whitespace-nowrap border-0 !rounded-[var(--ui-radius-card)] bg-transparent p-0 text-[12px] text-inherit hover:bg-[var(--ui-wash)] [&_svg]:!h-4 [&_svg]:!w-4 [&.is-active]:!bg-[var(--ui-accent)] [&.is-active]:!text-[var(--ui-on-accent)]";
+  "selection-mode-btn inline-flex h-[28px] w-[28px] cursor-pointer items-center justify-center whitespace-nowrap border-0 !rounded-[8px] bg-transparent p-0 text-[12px] text-[var(--ui-muted)] [transition:background_120ms_ease,color_120ms_ease] hover:bg-[var(--ui-hover)] hover:text-[var(--ui-text)] [&_svg]:!h-4 [&_svg]:!w-4 [&.is-active]:!bg-[color-mix(in_srgb,var(--ui-accent)_16%,transparent)] [&.is-active]:!text-[var(--ui-accent)]";
 export const SELECTION_TOOL_CMD_CLASS =
-  "selection-tool-cmd h-[26px] cursor-pointer whitespace-nowrap border-0 !rounded-[var(--ui-radius-card)] bg-transparent px-2 py-0 text-[12px] text-inherit hover:bg-[var(--ui-wash)]";
+  "selection-tool-cmd inline-flex h-[28px] cursor-pointer items-center justify-center whitespace-nowrap border-0 !rounded-[8px] bg-transparent px-2.5 py-0 text-[12px] font-medium text-inherit [transition:background_120ms_ease,color_120ms_ease] hover:bg-[var(--ui-hover)] active:bg-[var(--ui-panel-3)]";
 export const SELECTION_TOOL_SEP_CLASS = "selection-tool-sep h-[18px] w-px bg-[var(--ui-line)]";
 
 export const FILLED_BAR_CLASS =

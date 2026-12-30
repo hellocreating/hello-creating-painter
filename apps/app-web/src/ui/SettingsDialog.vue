@@ -14,6 +14,7 @@ SPDX-License-Identifier: MPL-2.0
  * `dialog-shell` (same as `ui/dialog.ts`).
  */
 import { UI_BTN_CLASS, WS_BTN_ICON_CLASS } from "./ui-tw";
+import { MENU_ITEM_ICON_CLASS } from "./button-tw";
 import { STUDIO_MORE_ITEM_CLASS } from "../board/dock-shell-tw";
 import { PRESSURE_LABEL_CLASS, PRESSURE_ROW_CLASS } from "../canvas/pressure-tw";
 import {
@@ -188,13 +189,12 @@ onBeforeUnmount(() => {
   <button
     type="button"
     id="settingsBtn"
-    class="ws-btn"
-    :class="[menuItem ? STUDIO_MORE_ITEM_CLASS : '', { 'studio-more-item': menuItem, '!rounded-lg': rounded }]"
+    :class="menuItem ? ['studio-more-item', STUDIO_MORE_ITEM_CLASS] : ['ws-btn', UI_BTN_CLASS, { '!rounded-[10px]': rounded }]"
     data-tooltip="压感等应用设置"
     aria-label="设置"
     @click="show"
   >
-    <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('settings_applications')"></span><span>设置</span>
+    <span :class="menuItem ? MENU_ITEM_ICON_CLASS : WS_BTN_ICON_CLASS" v-html="iconHtml('settings_applications')"></span><span>设置</span>
   </button>
   <Teleport to="body">
     <Transition v-bind="EXPAND_SCRIM_TRANSITION">

@@ -11,6 +11,7 @@
  */
 
 import { CANVAS_SIZE_CATEGORIES, type CanvasPreset } from "../gallery/canvas-presets";
+import { iconHtml } from "../icons";
 import { openDialog } from "./dialog";
 import {
   CANVAS_SIZE_ASPECT_CLASS,
@@ -24,10 +25,14 @@ import {
   CANVAS_SIZE_GRID_CLASS,
   CANVAS_SIZE_LATER_CLASS,
   CANVAS_SIZE_LOCK_CLASS,
+  CANVAS_SIZE_LOCK_ON_CLASS,
   CANVAS_SIZE_NAME_CLASS,
   CANVAS_SIZE_NAV_BTN_CLASS,
   CANVAS_SIZE_NAV_CLASS,
+  CANVAS_SIZE_NAV_DIVIDER_CLASS,
   CANVAS_SIZE_ON_CLASS,
+  CANVAS_SIZE_OPEN_FILE_CLASS,
+  CANVAS_SIZE_OPEN_FILE_ICON_CLASS,
   CANVAS_SIZE_RESERVED_CLASS,
   CANVAS_SIZE_SCALES_CLASS,
   CANVAS_SIZE_SCALE_CLASS,
@@ -214,9 +219,14 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
 
     const lock = document.createElement("button");
     lock.type = "button";
-    lock.className = memory.lock ? `${CANVAS_SIZE_LOCK_CLASS} ${CANVAS_SIZE_ON_CLASS} is-on` : CANVAS_SIZE_LOCK_CLASS;
+    lock.className = memory.lock ? `${CANVAS_SIZE_LOCK_CLASS} ${CANVAS_SIZE_LOCK_ON_CLASS} is-on` : CANVAS_SIZE_LOCK_CLASS;
     lock.setAttribute("aria-pressed", memory.lock ? "true" : "false");
-    lock.textContent = memory.lock ? "已锁定比例" : "锁定比例";
+    const lockIcon = document.createElement("span");
+    lockIcon.className = "inline-flex h-4 w-4 items-center justify-center [&_svg]:block [&_svg]:h-3.5 [&_svg]:w-3.5";
+    lockIcon.innerHTML = iconHtml(memory.lock ? "lock" : "lock_open");
+    const lockText = document.createElement("span");
+    lockText.textContent = memory.lock ? "已锁定比例" : "锁定比例";
+    lock.append(lockIcon, lockText);
     lock.addEventListener("click", () => {
       memory = { ...memory, lock: !memory.lock };
       rememberCustom();
@@ -353,21 +363,11 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
   }
 
   let reservedMarked = false;
+  let openFileCategory: { id: string; label: string } | null = null;
   for (const category of CANVAS_SIZE_CATEGORIES) {
-    // 打开文件是动作行：点击即出文件选择，不切换分类。
+    // 打开文件是独立动作项，放到导航底部并用分隔线区分，不伪装成 Tab。
     if (category.id === CANVAS_CHOICE_OPEN_FILE) {
-      const actionBtn = document.createElement("button");
-      actionBtn.type = "button";
-      actionBtn.className = CANVAS_SIZE_NAV_BTN_CLASS;
-      actionBtn.setAttribute("role", "tab");
-      actionBtn.setAttribute("aria-selected", "false");
-      actionBtn.textContent = category.label;
-      const presetId = category.id;
-      actionBtn.addEventListener("click", () => {
-        chosen = { presetId, width: 0, height: 0, animation: false };
-        confirmDialog("accept");
-      });
-      nav.append(actionBtn);
+      openFileCategory = { id: category.id, label: category.label };
       continue;
     }
     const button = document.createElement("button");
@@ -410,6 +410,27 @@ export function pickCanvasSize(): Promise<CanvasSizeChoice | null> {
       renderPanel();
     });
     nav.append(button);
+  }
+
+  if (openFileCategory) {
+    const divider = document.createElement("div");
+    divider.className = CANVAS_SIZE_NAV_DIVIDER_CLASS;
+    divider.setAttribute("aria-hidden", "true");
+    const actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.className = CANVAS_SIZE_OPEN_FILE_CLASS;
+    const icon = document.createElement("span");
+    icon.className = CANVAS_SIZE_OPEN_FILE_ICON_CLASS;
+    icon.innerHTML = iconHtml("folder");
+    const text = document.createElement("span");
+    text.textContent = openFileCategory.label;
+    actionBtn.append(icon, text);
+    const presetId = openFileCategory.id;
+    actionBtn.addEventListener("click", () => {
+      chosen = { presetId, width: 0, height: 0, animation: false };
+      confirmDialog("accept");
+    });
+    nav.append(divider, actionBtn);
   }
 
   renderPanel();

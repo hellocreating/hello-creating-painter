@@ -13,6 +13,13 @@ import {
 } from "../fonts/font-store";
 import { rasterizeTextLayer } from "./text-rasterizer";
 import { createDefaultTextMeta, type TextLayerMeta } from "./text-state";
+import {
+  BTN_PRIMARY_CLASS,
+  BTN_SECONDARY_CLASS,
+  BTN_SM_CLASS,
+  BTN_TOGGLE_ACTIVE_CLASS,
+  BTN_TOGGLE_CLASS,
+} from "../ui/button-tw";
 
 const props = defineProps<{
   docWidth: number;
@@ -127,7 +134,7 @@ onMounted(() => {
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          class="cursor-pointer rounded-md border border-white/16 bg-white/6 px-2.5 py-[5px] text-inherit"
+          :class="[BTN_TOGGLE_CLASS, BTN_SM_CLASS, meta.fontId === 'system' ? BTN_TOGGLE_ACTIVE_CLASS : '']"
           @click="selectFont('system', 'system-ui, sans-serif')"
         >
           系统默认
@@ -136,8 +143,7 @@ onMounted(() => {
           v-for="item in FONT_CATALOG"
           :key="item.id"
           type="button"
-          class="cursor-pointer rounded-md border px-2.5 py-[5px] text-inherit"
-          :class="meta.fontId === item.id ? 'border-[#2f7df6] bg-[#2f7df6]' : 'border-white/16 bg-white/6'"
+          :class="[BTN_TOGGLE_CLASS, BTN_SM_CLASS, meta.fontId === item.id ? BTN_TOGGLE_ACTIVE_CLASS : '']"
           @click="isDownloaded(item.id) ? selectFont(item.id, item.family) : downloadFont(item)"
         >
           {{ item.label }}
@@ -147,7 +153,7 @@ onMounted(() => {
         </button>
         <button
           type="button"
-          class="cursor-pointer rounded-md border border-white/16 bg-white/6 px-2.5 py-[5px] text-inherit"
+          :class="[BTN_SECONDARY_CLASS, BTN_SM_CLASS]"
           @click="fileInput?.click()"
         >
           导入字体
@@ -166,21 +172,21 @@ onMounted(() => {
       <div class="flex flex-wrap items-center justify-end gap-2">
         <button
           type="button"
-          class="cursor-pointer rounded-md border border-white/16 bg-white/6 px-2.5 py-[5px] text-inherit"
+          :class="[BTN_SECONDARY_CLASS, BTN_SM_CLASS]"
           @click="emit('cancel')"
         >
           取消
         </button>
         <button
           type="button"
-          class="cursor-pointer rounded-md border border-white/16 bg-white/6 px-2.5 py-[5px] text-inherit"
+          :class="[BTN_SECONDARY_CLASS, BTN_SM_CLASS]"
           @click="finish(true)"
         >
           栅格化
         </button>
         <button
           type="button"
-          class="cursor-pointer rounded-md border border-[#2f7df6] bg-[#2f7df6] px-2.5 py-[5px] text-inherit"
+          :class="[BTN_PRIMARY_CLASS, BTN_SM_CLASS]"
           @click="finish(false)"
         >
           完成

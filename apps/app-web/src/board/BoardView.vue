@@ -118,6 +118,7 @@ import {
   notifyBoardPopoverOpen,
   type BoardPopoverId,
 } from "../ui/popover-surface-tw";
+import { MENU_ITEM_ICON_CLASS } from "../ui/button-tw";
 import {
   LAYOUT_EDIT_BAR_CLASS,
   LAYOUT_EDIT_BAR_TEXT_CLASS,
@@ -581,22 +582,22 @@ defineExpose({ rootEl });
                   v-if="!animationOn"
                   type="button"
                   role="menuitem"
-                  class="ws-btn studio-more-item"
+                  class="studio-more-item"
                   :class="STUDIO_MORE_ITEM_CLASS"
                   @click="onEnableAnimation"
                 >
-                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('movie')"></span><span>转为动画</span>
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('movie')"></span><span>转为动画</span>
                 </button>
                 <button
                   v-else
                   type="button"
                   role="menuitem"
-                  class="ws-btn studio-more-item"
+                  class="studio-more-item"
                   :class="[STUDIO_MORE_ITEM_CLASS, frameStripOn ? BOARD_MENU_ITEM_ACTIVE_CLASS : '']"
                   :aria-pressed="frameStripOn"
                   @click="onToggleFrameStrip"
                 >
-                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('timeline')"></span><span>{{ frameStripOn ? "隐藏帧序列" : "显示帧序列" }}</span>
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('timeline')"></span><span>{{ frameStripOn ? "隐藏帧序列" : "显示帧序列" }}</span>
                 </button>
               </div>
             </div>
@@ -620,40 +621,41 @@ defineExpose({ rootEl });
                 aria-hidden="true"
                 inert
               >
-                <button type="button" id="saveBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="保存" aria-label="保存">
-                  <span v-html="iconHtml('save')"></span><span>保存</span>
+                <button type="button" id="saveBtn" class="studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="保存" aria-label="保存">
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('save')"></span><span>保存</span>
                 </button>
-                <button type="button" id="enableAnimationBtn" class="ws-btn studio-more-item [&[hidden]]:!hidden" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="把当前静图转成动画" aria-label="转为动画" hidden>
-                  <span v-html="iconHtml('wrench')"></span><span>转为动画</span>
+                <button type="button" id="enableAnimationBtn" class="studio-more-item [&[hidden]]:!hidden" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="把当前静图转成动画" aria-label="转为动画" hidden>
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('wrench')"></span><span>转为动画</span>
                 </button>
-                <button type="button" id="exportBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="选择格式并下载当前作品" aria-label="导出">
-                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('download')"></span><span>导出</span>
+                <button type="button" id="exportBtn" class="studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="选择格式并下载当前作品" aria-label="导出">
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('download')"></span><span>导出</span>
                 </button>
-                <button type="button" id="timelapseExportBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
-                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('movie')"></span><span>延时摄影</span>
+                <button type="button" id="timelapseExportBtn" class="studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="从绘画历史导出延时摄影视频" aria-label="延时摄影">
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('movie')"></span><span>延时摄影</span>
                 </button>
-                <button type="button" id="safeAreaBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="显示动作安全区 (90%) 与字幕安全区 (80%)，仅预览不导出" aria-label="安全框" aria-pressed="false">
-                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('crop_free')"></span><span>安全框</span>
+                <button type="button" id="safeAreaBtn" class="studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="显示动作安全区 (90%) 与字幕安全区 (80%)，仅预览不导出" aria-label="安全框" aria-pressed="false">
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('crop_free')"></span><span>安全框</span>
                 </button>
-                <button type="button" id="thirdsGridBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="显示构图三分线，仅预览不导出" aria-label="三分线" aria-pressed="false">
-                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('grid_on')"></span><span>三分线</span>
+                <button type="button" id="thirdsGridBtn" class="studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="显示构图三分线，仅预览不导出" aria-label="三分线" aria-pressed="false">
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('grid_on')"></span><span>三分线</span>
                 </button>
                 <div :class="BOARD_MENU_DIVIDER_CLASS" role="separator"></div>
                 <SettingsDialog :bridge="bridge" menu-item />
-                <button type="button" id="uiToggleBtn" class="ws-btn studio-more-item ui-toggle-btn" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
-                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
+                <button type="button" id="uiToggleBtn" class="studio-more-item ui-toggle-btn" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="全屏" aria-label="全屏" aria-pressed="false">
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('fullscreen')"></span><span data-ui-toggle-label>全屏</span>
                 </button>
                 <button
                   v-if="pluginActiveIds.length"
                   type="button"
                   id="pluginMoreBtn"
-                  class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS"
+                  class="studio-more-item"
+                  :class="STUDIO_MORE_ITEM_CLASS"
                   data-tooltip="已安装的插件"
                   aria-label="插件"
                   :aria-expanded="pluginMenuOpen"
                   @click="togglePluginMenu"
                 >
-                  <span v-html="iconHtml('apps')"></span><span>插件</span>
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('apps')"></span><span>插件</span>
                 </button>
                 <div v-if="pluginMenuOpen && pluginActiveIds.length" :class="STUDIO_PLUGIN_MENU_CLASS">
                   <template v-for="pluginId in pluginActiveIds" :key="pluginId">
@@ -661,7 +663,8 @@ defineExpose({ rootEl });
                       v-for="command in commandsFor(pluginId)"
                       :key="command.id"
                       type="button"
-                      class="ws-btn studio-more-item plugin-command disabled:opacity-[0.45]" :class="STUDIO_MORE_ITEM_CLASS"
+                      class="studio-more-item plugin-command disabled:opacity-[0.45]"
+                      :class="STUDIO_MORE_ITEM_CLASS"
                       :disabled="!command.enabled"
                       :data-tooltip="command.title"
                       :aria-label="command.title"
@@ -672,7 +675,8 @@ defineExpose({ rootEl });
                     <button
                       v-if="!commandsFor(pluginId).length"
                       type="button"
-                      class="ws-btn studio-more-item plugin-command disabled:opacity-[0.45]" :class="STUDIO_MORE_ITEM_CLASS"
+                      class="studio-more-item plugin-command disabled:opacity-[0.45]"
+                      :class="STUDIO_MORE_ITEM_CLASS"
                       disabled
                       :aria-label="pluginNames[pluginId] || pluginId"
                     >
@@ -681,8 +685,8 @@ defineExpose({ rootEl });
                   </template>
                 </div>
                 <div :class="BOARD_MENU_DIVIDER_CLASS" role="separator"></div>
-                <button type="button" id="backGalleryBtn" class="ws-btn studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="返回图库" aria-label="返回图库">
-                  <span :class="WS_BTN_ICON_CLASS" v-html="iconHtml('arrow_back')"></span><span>返回图库</span>
+                <button type="button" id="backGalleryBtn" class="studio-more-item" :class="STUDIO_MORE_ITEM_CLASS" data-tooltip="返回图库" aria-label="返回图库">
+                  <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('arrow_back')"></span><span>返回图库</span>
                 </button>
               </div>
             </div>
