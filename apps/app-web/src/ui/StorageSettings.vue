@@ -57,16 +57,16 @@ onMounted(() => {
 
 <template>
   <section class="flex flex-col gap-2.5">
-    <div class="flex items-center justify-between gap-3 rounded-lg bg-[var(--ui-surface-2,rgba(255,255,255,0.06))] px-3 py-2.5">
-      <div>
-        <div class="text-[13px] font-semibold">已下载字体存储</div>
-        <div class="text-xs opacity-72">
+    <div class="flex flex-col items-start gap-2.5 rounded-lg bg-[var(--ui-surface-2,rgba(255,255,255,0.06))] px-3 py-2.5">
+      <div class="min-w-0">
+        <div class="whitespace-nowrap text-[13px] font-semibold">已下载字体存储</div>
+        <div class="whitespace-nowrap text-xs opacity-72">
           共 {{ downloadedFonts.length }} 个 · 占用 {{ formatFontBytes(downloadedBytes) }}
         </div>
       </div>
       <button
         type="button"
-        :class="[BTN_DANGER_SOFT_CLASS, BTN_SM_CLASS]"
+        :class="[BTN_DANGER_SOFT_CLASS, BTN_SM_CLASS, 'shrink-0']"
         :disabled="loading || downloadedFonts.length === 0"
         @click="clearAllDownloaded"
       >

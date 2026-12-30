@@ -2672,16 +2672,24 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Runs one animation command and returns the timeline JSON. */
   async animationCommand(body: object): Promise<string> {
     const command = JSON.stringify(body);
+    const isQuery = (body as { op?: string }).op === "query";
+    const prevOnion = this.onionPreview;
     if (this.remote) {
-      const raw = await this.post({ op: "animation", command });
-      this.noteOnion(String(raw ?? ""));
-      await this.refreshLayerCache();
-      this.present();
-      return String(raw ?? "");
+      const raw = String((await this.post({ op: "animation", command })) ?? "");
+      this.noteOnion(raw);
+      // Read-only timeline queries (e.g. post-stroke refreshAnimation) do not alter
+      // canvas pixels; skipping `present()` prevents wiping tiled-viewport caches.
+      if (!isQuery || this.onionPreview !== prevOnion) {
+        await this.refreshLayerCache();
+        this.present();
+      }
+      return raw;
     }
     const raw = core_animation(command);
     this.noteOnion(raw);
-    this.present();
+    if (!isQuery || this.onionPreview !== prevOnion) {
+      this.present();
+    }
     return raw;
   }
 
