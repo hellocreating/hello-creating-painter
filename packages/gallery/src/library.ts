@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -9,21 +9,21 @@
 
 import { base64ToBytes, blobFromBase64, bytesToBase64 } from "./bytes";
 import {
-  applyGallery,
-  createHcpcanDraft,
-  decodePackageV0,
-  decodePackageV1,
-  encodePackageV0,
-  encodePackageV1,
-  hcpcan,
+  applyGalleryAsync,
+  createHcpcanDraftAsync,
+  decodePackageV0Async,
+  decodePackageV1Async,
+  getGalleryNativeBackend,
+  hcpcanAsync,
   initGalleryCore,
-  loadGallery,
-  psdToHcpd,
-  putHcpcanDocumentBytes,
+  loadGalleryAsync,
+  psdToHcpdAsync,
+  putHcpcanDocumentBytesAsync,
   queryGallery,
-  readHcpcanDocumentBytes,
-  readHcpcanManifest,
-  readHcpcanOpsBytes,
+  readHcpcanDocumentBytesAsync,
+  readHcpcanManifestAsync,
+  readHcpcanOpsBytesAsync,
+  type NativeOpenMetaResult,
 } from "./core";
 import { ALLOW_CROSS_FOLDER_COVER } from "./features";
 import type { AbccanDocumentV1, AbccanManifestV1, AbccanPackageV0, AbccanPackageV1 } from "./format";
@@ -90,6 +90,14 @@ export type DocumentOpenState =
       draftHead: number | null;
       /** Highest oplog rev known for this document, including ops stored only inside the zip. */
       maxOplogRev: number;
+      /** True when metadata came directly from Rust without loading project/draft zips into JS. */
+      nativeDirect?: boolean;
+      /** True when a saved project archive exists on disk (used when `nativeDirect` is true). */
+      hasProject?: boolean;
+      /** True when an autosave draft exists on disk (used when `nativeDirect` is true). */
+      hasDraft?: boolean;
+      /** True when an embedded reference audio asset exists in the project/draft archive. */
+      hasAudio?: boolean;
     }
   | { kind: "v1"; pack: AbccanPackageV1 }
   | { kind: "v0"; pack: AbccanPackageV0; flat: true };
@@ -225,12 +233,12 @@ export class GalleryLibrary {
       // Old OPFS libraries are optional. A browser that blocks OPFS still boots.
       const migrated = await migrateOpfsOnce(store).catch(() => null);
       if (migrated) {
-        const json = loadGallery(migrated, now);
+        const json = await loadGalleryAsync(migrated, now);
         const rev = await store.writeIndex(json, 0);
         saved = { json, rev };
       }
     }
-    const index = JSON.parse(loadGallery(saved?.json ?? "", now)) as LibraryIndex;
+    const index = JSON.parse(await loadGalleryAsync(saved?.json ?? "", now)) as LibraryIndex;
     const lib = new GalleryLibrary(store, index, saved?.rev ?? 0, options.makeThumb ?? null);
     if (!saved) await lib.persist();
     return lib;
@@ -476,6 +484,170 @@ export class GalleryLibrary {
     return result.document;
   }
 
+  /** True when zero-byte native direct draft autosave is wired by the host shell. */
+  canSaveNativeDraftDirect(): boolean {
+    return typeof getGalleryNativeBackend()?.autosaveNativeDraft === "function";
+  }
+
+  /**
+   * Zero-byte native direct autosave: Rust exports HCPD, packs the draft zip,
+   * and persists it in the native store without crossing WebView.
+   */
+  async saveNativeDraftDirect(
+    docId: string,
+    options: {
+      background: string;
+      savedAt?: string;
+      view?: AbccanDocumentV1["view"];
+      expectedDocEpoch?: number | null;
+    },
+  ): Promise<void> {
+    const backend = getGalleryNativeBackend();
+    if (typeof backend?.autosaveNativeDraft !== "function") {
+      throw new Error("原生自动保存通道不可用");
+    }
+    const savedAt = options.savedAt || new Date().toISOString();
+    const viewBytes = encodeViewBytes(options.view);
+    const viewJson = viewBytes ? new TextDecoder().decode(viewBytes) : null;
+    const dKey = draftKey(docId);
+    const dvKey = draftViewKey(docId);
+    const res = await backend.autosaveNativeDraft({
+      docId,
+      background: options.background,
+      savedAt,
+      draftBlobRev: this.blobRevCache.get(dKey) ?? null,
+      viewJson,
+      viewBlobRev: this.blobRevCache.get(dvKey) ?? null,
+      expectedDocEpoch: options.expectedDocEpoch ?? null,
+    });
+    if (!res.skipped) {
+      this.blobRevCache.set(dKey, res.draftBlobRev);
+      if (res.viewBlobRev != null) {
+        this.blobRevCache.set(dvKey, res.viewBlobRev);
+      } else {
+        this.blobRevCache.delete(dvKey);
+      }
+    }
+  }
+
+  /** True when zero-byte native direct manual project save is wired by the host shell. */
+  canSaveNativeProjectDirect(): boolean {
+    return typeof getGalleryNativeBackend()?.saveNativeProject === "function";
+  }
+
+  /**
+   * Zero-byte native direct manual save: Rust exports HCPD & thumb PNG, packs
+   * `doc/{id}/hcpcan`, writes view/thumb, deletes stale drafts, and updates the index.
+   */
+  async saveNativeProjectDirect(options: {
+    docId: string;
+    title?: string;
+    background: string;
+    savedAt?: string;
+    view?: AbccanDocumentV1["view"];
+    audioMode?: "none" | "set" | "clear";
+    audioAssetPath?: string | null;
+    audioBytes?: Uint8Array | null;
+  }): Promise<GalleryDocument> {
+    const doc = this.getDocument(options.docId);
+    if (!doc || doc.folderId === TRASH_FOLDER_ID) {
+      throw new Error(`document not found: ${options.docId}`);
+    }
+    const backend = getGalleryNativeBackend();
+    if (typeof backend?.saveNativeProject !== "function") {
+      throw new Error("原生工程保存通道不可用");
+    }
+    const savedAt = options.savedAt || new Date().toISOString();
+    const viewBytes = encodeViewBytes(options.view);
+    const viewJson = viewBytes ? new TextDecoder().decode(viewBytes) : null;
+    const pKey = projectKey(doc.id);
+    const pvKey = projectViewKey(doc.id);
+    const tKey = thumbKey(doc.id);
+    const res = await backend.saveNativeProject({
+      docId: doc.id,
+      background: options.background,
+      savedAt,
+      projectBlobRev: this.blobRevCache.get(pKey) ?? null,
+      viewJson,
+      viewBlobRev: this.blobRevCache.get(pvKey) ?? null,
+      thumbBlobRev: this.blobRevCache.get(tKey) ?? null,
+      audioMode: options.audioMode ?? "none",
+      audioAssetPath: options.audioAssetPath ?? null,
+      audioBytes: options.audioBytes ?? null,
+    });
+    this.blobRevCache.set(pKey, res.projectBlobRev);
+    if (res.viewBlobRev != null) {
+      this.blobRevCache.set(pvKey, res.viewBlobRev);
+    } else {
+      this.blobRevCache.delete(pvKey);
+    }
+    if (res.thumbBlobRev != null) {
+      this.blobRevCache.set(tKey, res.thumbBlobRev);
+    }
+    this.blobRevCache.delete(draftKey(doc.id));
+    this.blobRevCache.delete(draftViewKey(doc.id));
+    this.blobRevCache.delete(legacyAbccanKey(doc.id));
+    await this.appendCheckpoint(doc.id, res.docSha256);
+    const title = options.title?.trim() || doc.title;
+    const result = await this.transition({
+      op: "updateDocument",
+      docId: doc.id,
+      title,
+      width: res.width || doc.width,
+      height: res.height || doc.height,
+      now: savedAt,
+      touchRecent: true,
+    });
+    if (!result.document) throw new Error(`document not found: ${options.docId}`);
+    return result.document;
+  }
+
+  /**
+   * Native open metadata loader: fetches project/draft manifest & view metadata
+   * directly from Rust without loading multi-MB zip bytes into WebView.
+   */
+  async loadOpenMetaNative(docId: string): Promise<DocumentOpenState | null> {
+    const doc = this.getDocument(docId);
+    if (!doc) return null;
+    const backend = getGalleryNativeBackend();
+    if (typeof backend?.loadNativeOpenMeta !== "function") return null;
+    const meta = await backend.loadNativeOpenMeta(doc.id);
+    if (!meta.projectMeta && !meta.draftMeta && meta.hasLegacyAbccan) {
+      return null;
+    }
+    return this.buildNativeOpenState(doc, meta);
+  }
+
+  private buildNativeOpenState(doc: GalleryDocument, meta: NativeOpenMetaResult): DocumentOpenState | null {
+    if (meta.oplogBlobRev != null) {
+      this.blobRevCache.set(oplogKey(doc.id), meta.oplogBlobRev);
+    }
+    if (!meta.projectMeta && !meta.draftMeta) return null;
+    const hasProject = Boolean(meta.projectMeta);
+    const hasDraft = Boolean(meta.draftMeta);
+    const primary = meta.projectMeta ?? meta.draftMeta!;
+    return {
+      kind: "hcpcan",
+      nativeDirect: true,
+      hasProject,
+      hasDraft,
+      hasAudio: meta.hasAudio,
+      title: doc.title,
+      width: primary.width || doc.width,
+      height: primary.height || doc.height,
+      background: primary.background || "#ffffff",
+      projectZip: new Uint8Array(),
+      projectSavedAt: meta.projectMeta?.savedAt || (hasProject ? doc.updatedAt || "" : ""),
+      projectView: decodeViewStr(meta.projectViewJson),
+      projectHead: meta.projectMeta?.head ?? null,
+      draftZip: hasDraft ? new Uint8Array() : null,
+      draftSavedAt: meta.draftMeta?.savedAt || "",
+      draftView: decodeViewStr(meta.draftViewJson),
+      draftHead: meta.draftMeta?.head ?? null,
+      maxOplogRev: meta.maxOplogRev || 0,
+    };
+  }
+
   /**
    * Fast binary open: reads project zip, view, draft zip, and draft view in ONE
    * IDB transaction and parses ONLY `manifest.json` (~200 bytes) on the main thread.
@@ -485,6 +657,13 @@ export class GalleryLibrary {
   async loadOpenState(docId: string): Promise<DocumentOpenState | null> {
     const doc = this.getDocument(docId);
     if (!doc) return null;
+    const backend = getGalleryNativeBackend();
+    if (typeof backend?.loadNativeOpenMeta === "function") {
+      const meta = await backend.loadNativeOpenMeta(doc.id);
+      if (meta.projectMeta || meta.draftMeta || !meta.hasLegacyAbccan) {
+        return this.buildNativeOpenState(doc, meta);
+      }
+    }
     const pKey = projectKey(doc.id);
     const pvKey = projectViewKey(doc.id);
     const dKey = draftKey(doc.id);
@@ -497,8 +676,9 @@ export class GalleryLibrary {
 
     let draftZip: Uint8Array | null = null;
     let draftSavedAt = "";
+    let draftMeta: Awaited<ReturnType<typeof parseManifestMetaAsync>> = null;
     if (draftStored && isZipBytes(draftStored.bytes)) {
-      const draftMeta = parseManifestMeta(draftStored.bytes);
+      draftMeta = await parseManifestMetaAsync(draftStored.bytes);
       if (draftMeta) {
         draftZip = draftStored.bytes;
         draftSavedAt = draftMeta.savedAt || "";
@@ -506,7 +686,7 @@ export class GalleryLibrary {
     }
 
     if (projStored && isZipBytes(projStored.bytes)) {
-      const projMeta = parseManifestMeta(projStored.bytes);
+      const projMeta = await parseManifestMetaAsync(projStored.bytes);
       if (projMeta) {
         return {
           kind: "hcpcan",
@@ -520,7 +700,7 @@ export class GalleryLibrary {
           draftZip,
           draftSavedAt,
           draftView,
-          ...(await this.historyCursor(doc.id, projStored.bytes, draftZip, projMeta.head, draftZip ? parseManifestMeta(draftZip)?.head ?? null : null)),
+          ...(await this.historyCursor(doc.id, projStored.bytes, draftZip, projMeta.head, draftMeta?.head ?? null)),
         };
       }
     }
@@ -531,7 +711,7 @@ export class GalleryLibrary {
       await this.migrateLegacyAbccan(doc.id, legacy);
       const migrated = await this.readBlob(pKey);
       if (migrated && isZipBytes(migrated.bytes)) {
-        const meta = parseManifestMeta(migrated.bytes);
+        const meta = await parseManifestMetaAsync(migrated.bytes);
         if (meta) {
           return {
             kind: "hcpcan",
@@ -545,7 +725,7 @@ export class GalleryLibrary {
             draftZip,
             draftSavedAt,
             draftView,
-            ...(await this.historyCursor(doc.id, migrated.bytes, draftZip, meta.head, draftZip ? parseManifestMeta(draftZip)?.head ?? null : null)),
+            ...(await this.historyCursor(doc.id, migrated.bytes, draftZip, meta.head, draftMeta?.head ?? null)),
           };
         }
       }
@@ -553,21 +733,20 @@ export class GalleryLibrary {
     }
 
     // Never manually saved yet, but an autosave draft exists from an interrupted session.
-    if (draftZip) {
-      const draftMeta = parseManifestMeta(draftZip);
+    if (draftZip && draftMeta) {
       return {
         kind: "hcpcan",
         title: doc.title,
-        width: draftMeta?.width || doc.width,
-        height: draftMeta?.height || doc.height,
-        background: draftMeta?.background || "#ffffff",
+        width: draftMeta.width || doc.width,
+        height: draftMeta.height || doc.height,
+        background: draftMeta.background || "#ffffff",
         projectZip: new Uint8Array(),
         projectSavedAt: "",
         projectView,
         draftZip,
         draftSavedAt,
         draftView,
-        ...(await this.historyCursor(doc.id, null, draftZip, null, draftMeta?.head ?? null)),
+        ...(await this.historyCursor(doc.id, null, draftZip, null, draftMeta.head ?? null)),
       };
     }
 
@@ -588,7 +767,7 @@ export class GalleryLibrary {
     let log = await this.store.read(oplogKey(docId));
     if ((!log || log.bytes.length === 0) && (projectZip || draftZip)) {
       const source = draftZip && draftZip.length > 0 ? draftZip : projectZip;
-      const ops = source ? readHcpcanOpsBytes(source) : new Uint8Array();
+      const ops = source ? await readHcpcanOpsBytesAsync(source) : new Uint8Array();
       if (ops.length > 0) {
         await this.putBytes(oplogKey(docId), ops);
         log = { bytes: ops, rev: 0 };
@@ -618,10 +797,23 @@ export class GalleryLibrary {
       throw new Error(`document not found: ${options.docId}`);
     }
     const hcpdB64 = hcpdBase64FromDocument(options.document);
-    if (!hcpdB64) throw new Error("snapshot missing core-history-v1");
+    const nativeBackend = getGalleryNativeBackend();
     const savedAt = new Date().toISOString();
     const ctx = await this.readProjectSaveContext(doc.id);
-    const packed = putHcpcanDocumentBytes({
+    let hcpdBytes: Uint8Array;
+    if (hcpdB64) {
+      hcpdBytes = base64ToBytes(hcpdB64);
+    } else if (nativeBackend) {
+      const exported =
+        typeof nativeBackend.exportNativeState === "function"
+          ? await nativeBackend.exportNativeState()
+          : await nativeBackend.exportNativeDraft();
+      if (!exported.length) throw new Error("原生画布导出为空");
+      hcpdBytes = exported;
+    } else {
+      throw new Error("snapshot missing core-history-v1");
+    }
+    const packed = await putHcpcanDocumentBytesAsync({
       existingZip: ctx.existingZip,
       docId: doc.id,
       width: options.width,
@@ -630,7 +822,7 @@ export class GalleryLibrary {
       savedAt,
       head: ctx.head,
       opsBytes: ctx.opsBytes,
-      hcpdBytes: base64ToBytes(hcpdB64),
+      hcpdBytes,
     });
     const thumbBytes = options.composite
       ? new Uint8Array(await (await this.thumbOf(options.composite)).arrayBuffer())
@@ -683,13 +875,22 @@ export class GalleryLibrary {
     options: { title: string; document: AbccanDocumentV1; savedAt: string; engineHint?: string },
   ): Promise<void> {
     const hcpd = hcpdBase64FromDocument(options.document);
-    if (!hcpd) throw new Error("draft missing core-history-v1");
-    const zipBytes = createHcpcanDraft(
+    const nativeBackend = getGalleryNativeBackend();
+    let hcpdBytes: Uint8Array;
+    if (hcpd) {
+      hcpdBytes = base64ToBytes(hcpd);
+    } else if (nativeBackend) {
+      hcpdBytes = await nativeBackend.exportNativeDraft();
+      if (!hcpdBytes.length) return;
+    } else {
+      throw new Error("draft missing core-history-v1");
+    }
+    const zipBytes = await createHcpcanDraftAsync(
       docId,
       options.document.width,
       options.document.height,
       options.document.background,
-      base64ToBytes(hcpd),
+      hcpdBytes,
       options.savedAt,
       0,
     );
@@ -705,7 +906,7 @@ export class GalleryLibrary {
 
   /**
    * Stores a pre-packed (or raw `HCPD`) draft directly without base64/JSON overhead.
-   * Callers that zipped on a dedicated worker pass `zipBytes`; otherwise falls back to binary wasm.
+   * Callers that zipped on a dedicated worker pass `zipBytes`; otherwise falls back to binary port/wasm.
    */
   async saveDraftRaw(
     docId: string,
@@ -725,7 +926,7 @@ export class GalleryLibrary {
       options.zipBytes && options.zipBytes.length > 0
         ? options.zipBytes
         : options.hcpdBytes && options.hcpdBytes.length > 0
-          ? createHcpcanDraft(
+          ? await createHcpcanDraftAsync(
               docId,
               options.width,
               options.height,
@@ -839,14 +1040,19 @@ export class GalleryLibrary {
     const key = historyKey(docId);
     const current = await this.store.read(key);
     if (!current) return [];
-    const response = JSON.parse(
-      hcpcan(JSON.stringify({ op: "read", zipBase64: bytesToBase64(current.bytes) })),
-    ) as { ok?: boolean; error?: string; ops?: string; head?: number };
-    if (!response.ok || typeof response.ops !== "string") {
-      throw new Error(response.error || "操作记录读取失败");
+    const [opsBytes, meta] = await Promise.all([
+      readHcpcanOpsBytesAsync(current.bytes),
+      parseManifestMetaAsync(current.bytes),
+    ]);
+    if (!meta) {
+      throw new Error("操作记录读取失败");
     }
-    const parsedLines = parseOplog(new TextEncoder().encode(response.ops));
-    return chainFromHead(parsedLines, typeof response.head === "number" ? response.head : null);
+    if (opsBytes.length > 0) {
+      await this.putBytes(oplogKey(docId), opsBytes);
+    }
+    const parsedLines = parseOplog(opsBytes);
+    const head = (await this.readOplogHead(docId)) ?? meta.head;
+    return chainFromHead(parsedLines, head);
   }
 
   /** Runs one history write after the previous one has finished. */
@@ -934,26 +1140,28 @@ export class GalleryLibrary {
 
   /** Moves `head` without changing lines already stored. */
   private async moveHistoryHead(docId: string, direction: -1 | 1): Promise<void> {
-    const log = await this.store.read(oplogKey(docId));
-    if (log && log.bytes.length > 0) {
-      const lines = parseOplog(log.bytes);
-      if (lines.length === 0) return;
-      const current = (await this.readOplogHead(docId)) ?? lines[lines.length - 1]!.rev;
-      const next = direction < 0 ? parentOf(lines, current) : latestChild(lines, current);
-      await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(next)));
-      const lastRev = lines.reduce((max, line) => Math.max(max, line.rev), 0);
-      this.oplogCache.set(docId, { lastRev, headRev: next });
-      return;
+    let log = await this.store.read(oplogKey(docId));
+    if (!log || log.bytes.length === 0) {
+      const current = await this.store.read(historyKey(docId));
+      if (!current) return;
+      const [opsBytes, meta] = await Promise.all([
+        readHcpcanOpsBytesAsync(current.bytes),
+        parseManifestMetaAsync(current.bytes),
+      ]);
+      if (opsBytes.length === 0) return;
+      await this.putBytes(oplogKey(docId), opsBytes);
+      log = { bytes: opsBytes, rev: this.blobRevCache.get(oplogKey(docId)) ?? 0 };
+      if ((await this.readOplogHead(docId)) == null && meta?.head != null) {
+        await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(meta.head)));
+      }
     }
-    const key = historyKey(docId);
-    const current = await this.store.read(key);
-    if (!current) return;
-    const stepped = parseHcpcan(hcpcan(JSON.stringify({
-      op: "step",
-      zipBase64: bytesToBase64(current.bytes),
-      direction,
-    })));
-    await this.putBytes(key, base64ToBytes(stepped.zipBase64));
+    const lines = parseOplog(log.bytes);
+    if (lines.length === 0) return;
+    const current = (await this.readOplogHead(docId)) ?? lines[lines.length - 1]!.rev;
+    const next = direction < 0 ? parentOf(lines, current) : latestChild(lines, current);
+    await this.putBytes(oplogHeadKey(docId), new TextEncoder().encode(String(next)));
+    const lastRev = lines.reduce((max, line) => Math.max(max, line.rev), 0);
+    this.oplogCache.set(docId, { lastRev, headRev: next });
   }
 
   /** Puts a stored view onto a loaded package when the sidecar is valid. */
@@ -1113,9 +1321,9 @@ export class GalleryLibrary {
     if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
       throw new Error("这个文件不是 .hcpcan 工程");
     }
-    const manifestText = readHcpcanManifest(bytes);
+    const manifestText = await readHcpcanManifestAsync(bytes);
     if (!manifestText) throw new Error("打不开这个 .hcpcan");
-    const hcpdBytes = readHcpcanDocumentBytes(bytes);
+    const hcpdBytes = await readHcpcanDocumentBytesAsync(bytes);
     if (!hcpdBytes.length) throw new Error("这个工程里没有图层数据");
     let manifest: { canvas?: { width?: number; height?: number } };
     try {
@@ -1134,9 +1342,9 @@ export class GalleryLibrary {
       height,
     });
     await this.putBytes(projectKey(doc.id), bytes);
-    const ops = readHcpcanOpsBytes(bytes);
+    const ops = await readHcpcanOpsBytesAsync(bytes);
     if (ops.length > 0) await this.putBytes(oplogKey(doc.id), ops);
-    const importedHead = parseManifestMeta(bytes)?.head;
+    const importedHead = (await parseManifestMetaAsync(bytes))?.head;
     if (importedHead != null) {
       await this.putBytes(oplogHeadKey(doc.id), new TextEncoder().encode(String(importedHead)));
     }
@@ -1159,7 +1367,7 @@ export class GalleryLibrary {
     }
     let hcpd: Uint8Array;
     try {
-      hcpd = psdToHcpd(bytes);
+      hcpd = await psdToHcpdAsync(bytes);
     } catch (error) {
       throw new Error(psdOpenError(error));
     }
@@ -1171,7 +1379,7 @@ export class GalleryLibrary {
       width: size.width,
       height: size.height,
     });
-    const packed = putHcpcanDocumentBytes({
+    const packed = await putHcpcanDocumentBytesAsync({
       docId: doc.id,
       width: size.width,
       height: size.height,
@@ -1197,7 +1405,7 @@ export class GalleryLibrary {
    * so a failed delete does not drop the row while the bytes remain.
    */
   private async transition(command: object): Promise<Transition> {
-    const raw = applyGallery(JSON.stringify(this.index), JSON.stringify(command), ALLOW_CROSS_FOLDER_COVER);
+    const raw = await applyGalleryAsync(JSON.stringify(this.index), JSON.stringify(command), ALLOW_CROSS_FOLDER_COVER);
     const result = JSON.parse(raw) as Transition;
     if (result.error === "duplicate_folder_name") throw new Error("已有同名文件夹");
     if (result.error === "document_not_found") {
@@ -1360,7 +1568,7 @@ export class GalleryLibrary {
     }
     if (!files.length) return null;
     const request = JSON.stringify({ files });
-    const v1 = JSON.parse(decodePackageV1(request)) as {
+    const v1 = JSON.parse(await decodePackageV1Async(request)) as {
       ok: boolean;
       manifest?: string;
       documentBase64?: string;
@@ -1380,7 +1588,7 @@ export class GalleryLibrary {
         },
       };
     }
-    const v0 = JSON.parse(decodePackageV0(request)) as {
+    const v0 = JSON.parse(await decodePackageV0Async(request)) as {
       ok: boolean;
       manifest?: string;
       compositeBase64?: string;
@@ -1487,7 +1695,7 @@ export class GalleryLibrary {
     const current = await this.store.read(key);
     if (current) return bytesToBase64(current.bytes);
     const created = parseHcpcan(
-      hcpcan(
+      await hcpcanAsync(
         JSON.stringify({
           op: "create",
           documentId: docId,
@@ -1511,7 +1719,7 @@ export class GalleryLibrary {
   ): Promise<string> {
     const zipBase64 = await this.ensureProjectArchive(docId, width, height, background);
     const saved = parseHcpcan(
-      hcpcan(
+      await hcpcanAsync(
         JSON.stringify({
           op: "putDocument",
           zipBase64,
@@ -1534,9 +1742,9 @@ export class GalleryLibrary {
     if (stored.bytes.length >= 2 && stored.bytes[0] === 0x7b) {
       return null;
     }
-    const meta = parseManifestMeta(stored.bytes);
+    const meta = await parseManifestMetaAsync(stored.bytes);
     if (!meta) return null;
-    const hcpdBytes = readHcpcanDocumentBytes(stored.bytes);
+    const hcpdBytes = await readHcpcanDocumentBytesAsync(stored.bytes);
     if (!hcpdBytes.length) return null;
     const doc = this.getDocument(docId);
     const width = meta.width || doc?.width || 0;
@@ -1633,10 +1841,15 @@ function isZipBytes(bytes: Uint8Array): boolean {
 }
 
 /** Reads ONLY `manifest.json` from a `.hcpcan` archive (sub-millisecond, no `document.hcpd` inflate). */
-function parseManifestMeta(
+async function parseManifestMetaAsync(
   zipBytes: Uint8Array,
-): { width: number; height: number; background: string; savedAt: string; head: number | null } | null {
-  const raw = readHcpcanManifest(zipBytes);
+): Promise<{ width: number; height: number; background: string; savedAt: string; head: number | null } | null> {
+  let raw: string;
+  try {
+    raw = await readHcpcanManifestAsync(zipBytes);
+  } catch {
+    return null;
+  }
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as {
@@ -1673,8 +1886,14 @@ function encodeViewBytes(view: AbccanDocumentV1["view"]): Uint8Array | null {
 /** Decodes a stored viewport sidecar, returning undefined when absent or malformed. */
 function decodeViewBytes(bytes: Uint8Array | undefined): AbccanDocumentV1["view"] | undefined {
   if (!bytes || !bytes.length) return undefined;
+  return decodeViewStr(new TextDecoder().decode(bytes));
+}
+
+/** Decodes a viewport sidecar JSON string, returning undefined when absent or malformed. */
+function decodeViewStr(raw: string | null | undefined): AbccanDocumentV1["view"] | undefined {
+  if (!raw) return undefined;
   try {
-    const view = JSON.parse(new TextDecoder().decode(bytes)) as AbccanDocumentV1["view"];
+    const view = JSON.parse(raw) as AbccanDocumentV1["view"];
     if (view && Number.isFinite(view.scale)) return view;
   } catch {
     // Ignore malformed sidecars and fall back to fitted view.
