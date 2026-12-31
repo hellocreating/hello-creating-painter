@@ -422,7 +422,7 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         } catch {
           selectionActive = false;
         }
-        const transfer: Transferable[] = [ownedBuffer(presented.pixels)];
+        const transfer: ArrayBuffer[] = [ownedBuffer(presented.pixels)];
         let fullFrame: Uint8Array | undefined;
         // Fallback for older WASM binaries that do not record dirty rects on undo/redo.
         if (presented.rects.length === 0 && selection === prevSelection) {
