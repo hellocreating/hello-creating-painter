@@ -34,7 +34,10 @@ pub use presets::{
 };
 pub use session::{layer_command, Phase, Sample, Session, Tool};
 pub use symmetry::{SymmetryMode, SymmetrySettings};
-pub use shape::{paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
+pub use shape::{
+    paint_ellipse, paint_line, paint_linear_gradient, paint_polygon, paint_rect,
+    paint_rotated_ellipse,
+};
 pub use surface::DirtyRect;
 
 /// Rasterizes one willow preset along `path` into a transparent RGBA buffer.

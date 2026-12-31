@@ -1741,6 +1741,26 @@ impl Document {
         self.write_color(None, false, paint)
     }
 
+    /// Restores pre-clipped pixels directly into the open layer without re-running full-layer alpha-lock checks.
+    pub fn restore_color_rect_unchecked<F>(&mut self, restore: F) -> bool
+    where
+        F: FnOnce(&mut [u8], u32),
+    {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        let index = live.index;
+        if self.layers[index].locked || self.layers[index].kind != LayerKind::Paint {
+            return false;
+        }
+        let width = self.width;
+        restore(
+            Arc::make_mut(&mut self.layers[index].pixels).as_mut_slice(),
+            width,
+        );
+        true
+    }
+
     /// Returns true when the active stroke needs selection clipping or alpha-lock enforcement.
     pub fn needs_open_clip(&self) -> bool {
         self.selection.is_some()
