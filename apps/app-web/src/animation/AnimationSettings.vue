@@ -21,14 +21,23 @@ import {
 } from "./animation-state";
 import { formatAudioDuration } from "./audio-clock";
 import UiSwitch from "../ui/UiSwitch.vue";
+import { BOARD_POPOVER_HEAD_CLASS, BOARD_POPOVER_SURFACE_CLASS, BOARD_POPOVER_TITLE_CLASS } from "../ui/popover-surface-tw";
+import {
+  BTN_DANGER_SOFT_CLASS,
+  BTN_SECONDARY_CLASS,
+  BTN_SEGMENT_ACTIVE_CLASS,
+  BTN_SEGMENT_GROUP_CLASS,
+  BTN_SEGMENT_ITEM_CLASS,
+  BTN_SM_CLASS,
+} from "../ui/button-tw";
 
 const SETTINGS_ROOT_CLASS =
-  "anim-settings absolute bottom-[calc(100%+8px)] right-0 z-[4] flex w-[min(280px,78vw)] flex-col gap-1.5 rounded-2xl border border-[var(--ui-line)] bg-[var(--ui-panel-glass-dense)] p-3 shadow-[var(--ui-shadow-2)] backdrop-blur-[var(--ui-glass-blur)] backdrop-saturate-[140%]";
-const SETTINGS_ROW_CLASS = "anim-settings-row flex items-center justify-between gap-2 text-[13px]";
-const SETTINGS_MODE_CLASS =
-  "anim-settings-mode flex min-h-8 flex-1 items-center justify-center rounded-md border-0 px-1.5 text-center";
+  `anim-settings absolute bottom-[calc(100%+10px)] right-0 z-[6] flex w-[min(300px,84vw)] max-h-[min(70dvh,480px)] flex-col gap-2 overflow-y-auto p-3.5 ${BOARD_POPOVER_SURFACE_CLASS}`;
+const SETTINGS_ROW_CLASS = "anim-settings-row flex items-center justify-between gap-2.5 text-[13px]";
 const SETTINGS_NUM_CLASS =
-  "anim-settings-val anim-settings-num w-[42px] min-w-[34px] rounded-[var(--ui-radius-card)] border border-[var(--ui-line)] bg-[var(--ui-panel-2)] px-1 py-0.5 text-right text-[length:var(--ui-font-xs)] tabular-nums text-[var(--ui-text)] focus:border-[var(--ui-accent)] focus:outline-none";
+  "anim-settings-val anim-settings-num w-[44px] min-w-[38px] rounded-[8px] border border-[var(--ui-line)] bg-[var(--ui-panel-2)] px-1.5 py-0.5 text-right text-[12px] tabular-nums text-[var(--ui-text)] focus:border-[var(--ui-accent)] focus:outline-none";
+const SETTINGS_COLOR_CLASS =
+  "h-6 w-6 cursor-pointer appearance-none rounded-full border border-[var(--ui-line-strong)] bg-transparent p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-0 [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-0";
 const SETTINGS_RANGE_CLASS =
   "anim-range h-4 flex-1 cursor-pointer appearance-none bg-transparent [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[1.5px] [&::-moz-range-thumb]:border-solid [&::-moz-range-thumb]:border-[var(--ui-paper)] [&::-moz-range-thumb]:bg-[var(--ui-accent)] [&::-moz-range-thumb]:shadow-[var(--ui-shadow-1)] [&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-[var(--ui-panel-3)] [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[var(--ui-panel-3)] [&::-webkit-slider-thumb]:mt-[-5px] [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[1.5px] [&::-webkit-slider-thumb]:border-solid [&::-webkit-slider-thumb]:border-[var(--ui-paper)] [&::-webkit-slider-thumb]:bg-[var(--ui-accent)] [&::-webkit-slider-thumb]:shadow-[var(--ui-shadow-1)]";
 
@@ -173,12 +182,14 @@ async function removeAudio(): Promise<void> {
 
 <template>
   <div v-if="snap?.animation" :class="SETTINGS_ROOT_CLASS" role="dialog" aria-label="动画设置">
-    <h2 class="mb-1 mt-0 text-base font-bold">设置</h2>
-    <div class="anim-settings-modes flex gap-0.5 rounded-lg bg-[var(--ui-panel-2)] p-0.5" role="radiogroup" aria-label="播放方式">
+    <div :class="[BOARD_POPOVER_HEAD_CLASS, '!mb-0.5']">
+      <h2 :class="[BOARD_POPOVER_TITLE_CLASS, 'm-0']">动画设置</h2>
+    </div>
+    <div :class="[BTN_SEGMENT_GROUP_CLASS, 'grid w-full grid-cols-3']" role="radiogroup" aria-label="播放方式">
       <button
         type="button"
         role="radio"
-        :class="[SETTINGS_MODE_CLASS, (snap.playMode ?? 1) === 1 ? 'bg-[#2f6fed] text-white' : 'bg-transparent text-inherit']"
+        :class="[BTN_SEGMENT_ITEM_CLASS, (snap.playMode ?? 1) === 1 ? BTN_SEGMENT_ACTIVE_CLASS : '']"
         :aria-checked="(snap.playMode ?? 1) === 1"
         @click="setPlayMode(1)"
       >
@@ -187,16 +198,16 @@ async function removeAudio(): Promise<void> {
       <button
         type="button"
         role="radio"
-        :class="[SETTINGS_MODE_CLASS, snap.playMode === 2 ? 'bg-[#2f6fed] text-white' : 'bg-transparent text-inherit']"
+        :class="[BTN_SEGMENT_ITEM_CLASS, snap.playMode === 2 ? BTN_SEGMENT_ACTIVE_CLASS : '']"
         :aria-checked="snap.playMode === 2"
         @click="setPlayMode(2)"
       >
-        来回
+        往复
       </button>
       <button
         type="button"
         role="radio"
-        :class="[SETTINGS_MODE_CLASS, snap.playMode === 0 ? 'bg-[#2f6fed] text-white' : 'bg-transparent text-inherit']"
+        :class="[BTN_SEGMENT_ITEM_CLASS, snap.playMode === 0 ? BTN_SEGMENT_ACTIVE_CLASS : '']"
         :aria-checked="snap.playMode === 0"
         @click="setPlayMode(0)"
       >
@@ -296,17 +307,22 @@ async function removeAudio(): Promise<void> {
         @update:model-value="setOnionPreview"
       />
     </label>
-    <label :class="SETTINGS_ROW_CLASS">
-      <span>前一帧颜色</span>
-      <input type="color" :value="tintCss(snap.onionPrev, '#dc4040')" @input="setOnionColor('prev', ($event.target as HTMLInputElement).value)" />
-    </label>
-    <label :class="SETTINGS_ROW_CLASS">
-      <span>后一帧颜色</span>
-      <input type="color" :value="tintCss(snap.onionNext, '#40b460')" @input="setOnionColor('next', ($event.target as HTMLInputElement).value)" />
-    </label>
+    <div class="flex items-center justify-between gap-2 text-[13px]">
+      <span>洋葱皮颜色</span>
+      <div class="flex items-center gap-3">
+        <label class="inline-flex items-center gap-1.5 text-[12px] text-[var(--ui-muted)]">
+          <span>前</span>
+          <input type="color" :class="SETTINGS_COLOR_CLASS" aria-label="前一帧颜色" :value="tintCss(snap.onionPrev, '#dc4040')" @input="setOnionColor('prev', ($event.target as HTMLInputElement).value)" />
+        </label>
+        <label class="inline-flex items-center gap-1.5 text-[12px] text-[var(--ui-muted)]">
+          <span>后</span>
+          <input type="color" :class="SETTINGS_COLOR_CLASS" aria-label="后一帧颜色" :value="tintCss(snap.onionNext, '#40b460')" @input="setOnionColor('next', ($event.target as HTMLInputElement).value)" />
+        </label>
+      </div>
+    </div>
     <div class="anim-audio-section">
       <div class="anim-audio-head">
-        <span>参考音频</span>
+        <span class="text-[13px] font-medium">参考音频</span>
         <input
           ref="audioInput"
           type="file"
@@ -315,10 +331,10 @@ async function removeAudio(): Promise<void> {
           @change="onAudioFileChange"
         />
         <div class="anim-audio-actions">
-          <button type="button" class="anim-audio-btn" :disabled="audioBusy" @click="pickAudioFile">
+          <button type="button" :class="[BTN_SECONDARY_CLASS, BTN_SM_CLASS]" :disabled="audioBusy" @click="pickAudioFile">
             {{ audioBusy ? "解码中…" : snap.audio ? "替换" : "导入音频" }}
           </button>
-          <button v-if="snap.audio" type="button" class="anim-audio-btn" @click="removeAudio">移除</button>
+          <button v-if="snap.audio" type="button" :class="[BTN_DANGER_SOFT_CLASS, BTN_SM_CLASS]" @click="removeAudio">移除</button>
         </div>
       </div>
       <p v-if="audioError" class="anim-audio-msg is-error">{{ audioError }}</p>
@@ -328,36 +344,40 @@ async function removeAudio(): Promise<void> {
           <span class="anim-audio-name" :title="snap.audio.fileName">{{ snap.audio.fileName }}</span>
           <span class="anim-audio-dur">{{ formatAudioDuration(snap.audio.durationMs) }}</span>
         </div>
-        <label class="anim-settings-row">
+        <label :class="SETTINGS_ROW_CLASS">
           <span>静音</span>
-          <input type="checkbox" :checked="snap.audio.muted" @change="setAudioMuted(($event.target as HTMLInputElement).checked)" />
+          <UiSwitch
+            :model-value="snap.audio.muted"
+            label="静音"
+            @update:model-value="setAudioMuted"
+          />
         </label>
-        <label class="anim-settings-row">
+        <label :class="SETTINGS_ROW_CLASS">
           <span>音量</span>
           <input
             type="range"
-            class="anim-range"
+            :class="SETTINGS_RANGE_CLASS"
             min="0"
             max="100"
             :value="Math.round((snap.audio.volume ?? 1) * 100)"
             @input="setAudioVolume(Number(($event.target as HTMLInputElement).value))"
           />
-          <span class="anim-settings-val">{{ Math.round((snap.audio.volume ?? 1) * 100) }}%</span>
+          <span class="min-w-[36px] text-right text-[12px] tabular-nums text-[var(--ui-muted)]">{{ Math.round((snap.audio.volume ?? 1) * 100) }}%</span>
         </label>
-        <div class="anim-settings-row anim-audio-offset-row">
+        <div :class="SETTINGS_ROW_CLASS">
           <span title="音频 0ms 对齐到动画的毫秒偏移，负值跳过音频前奏">偏移 (ms)</span>
-          <div class="anim-audio-offset-controls">
-            <button type="button" class="anim-audio-nudge" @click="nudgeAudioOffset(-100)">-100</button>
+          <div class="flex items-center gap-1">
+            <button type="button" :class="[BTN_SECONDARY_CLASS, 'min-h-[26px] rounded-[7px] px-2 text-[11px]']" @click="nudgeAudioOffset(-100)">-100</button>
             <input
               type="number"
               inputmode="numeric"
-              class="anim-settings-val anim-settings-num anim-audio-offset-num"
+              :class="[SETTINGS_NUM_CLASS, '!w-[56px]']"
               step="50"
               :value="snap.audio.offsetMs"
               aria-label="音频偏移毫秒"
               @change="setAudioOffset(($event.target as HTMLInputElement).value)"
             />
-            <button type="button" class="anim-audio-nudge" @click="nudgeAudioOffset(100)">+100</button>
+            <button type="button" :class="[BTN_SECONDARY_CLASS, 'min-h-[26px] rounded-[7px] px-2 text-[11px]']" @click="nudgeAudioOffset(100)">+100</button>
           </div>
         </div>
       </template>

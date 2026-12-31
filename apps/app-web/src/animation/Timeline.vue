@@ -18,10 +18,11 @@ import {
   ANIM_FRAME_POP_ENTER_ACTIVE_CLASS,
   ANIM_FRAME_POP_FROM_CLASS,
   ANIM_FRAME_POP_LEAVE_ACTIVE_CLASS,
-  ANIM_MENU_BTN_CLASS,
-  ANIM_MENU_CLASS,
+  ANIM_PRIMARY_BTN_CLASS,
   ANIM_TIMELINE_CLASS,
+  ANIM_TIMELINE_MENU_CLASS,
 } from "./animation-tw";
+import { BTN_DANGER_GHOST_CLASS, BTN_GHOST_CLASS, BTN_SM_CLASS } from "../ui/button-tw";
 import {
   animationPlaying,
   animationSnapshot,
@@ -509,7 +510,7 @@ const activeAnimated = computed(() => {
           <button type="button" :class="ANIM_ACTION_BTN_CLASS" title="新建分段标签 (Tag)" @click="createTagDialog">段落</button>
           <button type="button" :class="ANIM_ACTION_BTN_CLASS" :aria-expanded="menu" aria-haspopup="menu" @click="toggleFrameMenu">帧</button>
           <button type="button" :class="ANIM_ACTION_BTN_CLASS" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
-          <button type="button" :class="ANIM_ACTION_BTN_CLASS" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
+          <button type="button" :class="ANIM_PRIMARY_BTN_CLASS" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
         </div>
       </div>
       <Transition
@@ -519,20 +520,20 @@ const activeAnimated = computed(() => {
         :enter-from-class="ANIM_FRAME_POP_FROM_CLASS"
         :leave-to-class="ANIM_FRAME_POP_FROM_CLASS"
       >
-        <div v-if="menu" :class="[ANIM_MENU_CLASS, 'max-w-[calc(100%-12px)] flex-wrap justify-center whitespace-normal']" role="menu" aria-label="帧操作">
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="selectAnimationCell(Math.max(0, (snap?.current ?? 0) - 1))">上一帧</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="selectAnimationCell(Math.min((snap?.frameCount ?? 1) - 1, (snap?.current ?? 0) + 1))">下一帧</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; void onLinkCopyToNext()">引用复制</button>
-          <button v-if="activeCelLinked" type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; onUnlinkCurrentCel()">解除引用</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" title="快捷一拍二 (Alt+2)" @click="menu = false; applyQuickHold(2)">一拍二</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" title="快捷一拍三 (Alt+3)" @click="menu = false; applyQuickHold(3)">一拍三</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; onHold()">停留</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; onStatic()">{{ activeAnimated ? "静态层" : "动画层" }}</button>
+        <div v-if="menu" :class="ANIM_TIMELINE_MENU_CLASS" role="menu" aria-label="帧操作">
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" @click="selectAnimationCell(Math.max(0, (snap?.current ?? 0) - 1))">上一帧</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" @click="selectAnimationCell(Math.min((snap?.frameCount ?? 1) - 1, (snap?.current ?? 0) + 1))">下一帧</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" @click="menu = false; void onLinkCopyToNext()">引用复制</button>
+          <button v-if="activeCelLinked" type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" @click="menu = false; onUnlinkCurrentCel()">解除引用</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" title="快捷一拍二 (Alt+2)" @click="menu = false; applyQuickHold(2)">一拍二</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" title="快捷一拍三 (Alt+3)" @click="menu = false; applyQuickHold(3)">一拍三</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" @click="menu = false; onHold()">停留</button>
+          <button type="button" role="menuitem" :class="[BTN_GHOST_CLASS, BTN_SM_CLASS]" @click="menu = false; onStatic()">{{ activeAnimated ? "静态层" : "动画层" }}</button>
+          <button type="button" role="menuitem" :class="[BTN_DANGER_GHOST_CLASS, BTN_SM_CLASS]" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
         </div>
       </Transition>
       <AnimationSettings v-if="settingsOpen" />
