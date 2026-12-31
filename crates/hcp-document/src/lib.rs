@@ -24,7 +24,7 @@ pub use blend::BlendMode;
 pub use hcp_animation::{FrameTag, TimelineMarker};
 pub use document::{
     AnimationState, Composite, Document, ImportedLayer, LayerKind, LayerView, ReferenceAudioMeta,
-    SpillChunkMeta, UndoKind,
+    SpillChunkMeta, UndoKind, UndoOutcome,
 };
 pub use filters::{EdgeMode, FilterOp};
 pub use outline::mask_outline;

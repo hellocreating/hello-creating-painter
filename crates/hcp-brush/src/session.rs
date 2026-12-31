@@ -1907,16 +1907,37 @@ impl Session {
         self.document.restore_spill_chunk(chunk_id, bytes)
     }
 
-    /// Undoes the last stroke or layer edit.
-    pub fn undo(&mut self) -> bool {
-        self.reset_gesture();
-        self.document.undo().is_some()
+    /// Records one undo/redo dirty rectangle into `self.reports` for incremental present.
+    fn record_history_dirty(&mut self, dirty: Option<(u32, u32, u32, u32)>) {
+        if let Some((x, y, width, height)) = dirty {
+            if width > 0 && height > 0 {
+                self.reports.push(DirtyRect { x, y, width, height });
+            }
+        }
     }
 
-    /// Redoes the last undone step.
-    pub fn redo(&mut self) -> bool {
+    /// Undoes the last stroke or layer edit and accumulates its dirty rectangle for incremental present.
+    pub fn undo(&mut self) -> bool {
+        let prior = std::mem::take(&mut self.reports);
         self.reset_gesture();
-        self.document.redo().is_some()
+        self.reports = prior;
+        let Some(outcome) = self.document.undo_with_dirty() else {
+            return false;
+        };
+        self.record_history_dirty(outcome.dirty);
+        true
+    }
+
+    /// Redoes the last undone step and accumulates its dirty rectangle for incremental present.
+    pub fn redo(&mut self) -> bool {
+        let prior = std::mem::take(&mut self.reports);
+        self.reset_gesture();
+        self.reports = prior;
+        let Some(outcome) = self.document.redo_with_dirty() else {
+            return false;
+        };
+        self.record_history_dirty(outcome.dirty);
+        true
     }
 
     /// Returns the source-over frame, paper included. Onion skin is preview only.
@@ -3255,5 +3276,49 @@ mod quick_shape_session_tests {
         assert_eq!(session.undo_depth(), 1);
         assert!(session.undo());
         assert_eq!(session.frame(), before);
+    }
+
+    #[test]
+    fn undo_and_redo_report_local_dirty_rects_and_accumulate_bursts() {
+        let mut session = Session::open(512, 512, [255, 255, 255]).unwrap();
+        // Stroke 1 in top-left quadrant.
+        assert!(session.stroke(dab(Phase::Begin, 0.1, 0.1)));
+        assert!(session.stroke(dab(Phase::End, 0.12, 0.12)));
+        let _ = session.take_dirty_rects();
+
+        // Stroke 2 in bottom-right quadrant.
+        assert!(session.stroke(dab(Phase::Begin, 0.85, 0.85)));
+        assert!(session.stroke(dab(Phase::End, 0.88, 0.88)));
+        let _ = session.take_dirty_rects();
+
+        // Single undo should report only a local dirty rect, not full 512x512.
+        assert!(session.undo());
+        let rect = session.take_dirty_rect().expect("undo should report dirty rect");
+        assert!(rect.width < 512 && rect.height < 512, "expected local dirty rect, got {rect:?}");
+        assert!(rect.x > 256 && rect.y > 256, "expected bottom-right rect, got {rect:?}");
+
+        // Single redo should also report a local dirty rect.
+        assert!(session.redo());
+        let redo_rect = session.take_dirty_rect().expect("redo should report dirty rect");
+        assert!(redo_rect.width < 512 && redo_rect.height < 512);
+
+        // Two consecutive undos accumulate both rects in `take_dirty_rects()`.
+        assert!(session.undo());
+        assert!(session.undo());
+        let rects = session.take_dirty_rects();
+        assert_eq!(rects.len(), 2, "expected 2 accumulated dirty rects, got {rects:?}");
+
+        // Structure edit undo reports full document rect.
+        let _ = session.layer("{\"op\":\"add\",\"name\":\"L2\"}");
+        let _ = session.take_dirty_rects();
+        assert!(session.undo());
+        let full = session.take_dirty_rect().expect("structure undo should report full doc");
+        assert_eq!((full.x, full.y, full.width, full.height), (0, 0, 512, 512));
+
+        // Selection-only undo reports no pixel dirty rect.
+        assert!(session.select_all());
+        let _ = session.take_dirty_rects();
+        assert!(session.undo());
+        assert!(session.take_dirty_rects().is_empty(), "selection undo should not dirty pixels");
     }
 }

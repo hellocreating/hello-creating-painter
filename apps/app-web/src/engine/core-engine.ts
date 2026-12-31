@@ -216,10 +216,16 @@ type LayerAnswer = { ok: boolean; active: string; layers: LayerRow[] };
 type Presented = {
   rects?: number[];
   pixels?: Uint8Array;
+  fullFrame?: Uint8Array;
   selection?: string;
+  selectionMask?: Uint8Array;
+  selectionOutline?: string;
+  layers?: string;
   undoLabel?: string;
   historyState?: string;
 };
+
+type HistoryResult = Presented & { moved: number };
 
 class CoreBrushEngine implements WebBrushEngine {
   readonly id = "core";
@@ -1526,18 +1532,59 @@ class CoreBrushEngine implements WebBrushEngine {
   }
 
   /**
-   * Applies a net undo/redo count with a single canvas present.
+   * Applies a net undo/redo count with a single worker RPC and incremental dirty-rect present.
    * Negative `delta` undoes; positive redoes. Returns how many steps moved.
    */
   runHistory(delta: number): number | Promise<number> {
     if (!delta) return 0;
     if (this.remote) {
       return this.enqueue(async () => {
-        const moved = Number(await this.post({ op: "history", delta }));
-        if (moved) await this.pullFrame();
-        await this.refreshLayerCache();
-        await this.refreshUndoLabel();
-        await this.refreshSelection();
+        const res = (await this.post({ op: "history", delta })) as HistoryResult | number;
+        const payload: HistoryResult = typeof res === "number" ? { moved: res } : res;
+        const moved = Number(payload.moved) || 0;
+        if (!moved) return 0;
+        if (payload.fullFrame?.length) {
+          if (!this.tileViewport?.invalidateAll()) {
+            this.blitFull(payload.fullFrame);
+          }
+        } else {
+          this.queueBlit(payload);
+        }
+        if (typeof payload.layers === "string") {
+          try {
+            const parsed = JSON.parse(payload.layers) as {
+              ok?: boolean;
+              active?: string;
+              layers?: LayerRow[];
+            };
+            this.layerCache = {
+              ok: Boolean(parsed.ok),
+              active: parsed.active ?? "",
+              layers: parsed.layers ?? [],
+            };
+          } catch {
+            await this.refreshLayerCache();
+          }
+        }
+        if (typeof payload.undoLabel === "string") {
+          this.undoLabel = payload.undoLabel;
+        }
+        if (typeof payload.historyState === "string") {
+          this.cachedHistoryRaw = payload.historyState;
+        }
+        if (typeof payload.selection === "string") {
+          this.rememberSelection(payload.selection);
+          if (!this.selectionCache.active) {
+            this.maskCache = null;
+            this.outlineCache = null;
+          } else {
+            this.maskCache = payload.selectionMask?.length ? new Uint8Array(payload.selectionMask) : null;
+            this.outlineCache =
+              typeof payload.selectionOutline === "string"
+                ? parseSelectionOutline(payload.selectionOutline)
+                : null;
+          }
+        }
         return moved;
       });
     }
