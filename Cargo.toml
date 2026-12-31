@@ -15,6 +15,7 @@ members = [
   "crates/hcp-file",
   "crates/hcp-plugin-host",
   "crates/hcp-ffi",
+  "crates/hcp-native-canvas",
   "crates/hcp-platform-api",
   "crates/hcp-wasm",
 ]

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -146,6 +146,10 @@ pub trait ByteStore: Send + Sync {
     fn read_blob(&self, key: &str) -> Result<Option<StoredBytes>, PlatformError>;
     fn write_blob(&self, key: &str, bytes: &[u8], rev: u64) -> Result<u64, PlatformError>;
     fn delete_blob(&self, key: &str) -> Result<(), PlatformError>;
+    /// Reads only the stored revision for `key` (`None` if absent) without loading the blob payload.
+    fn blob_rev(&self, key: &str) -> Result<Option<u64>, PlatformError> {
+        Ok(self.read_blob(key)?.map(|b| b.rev))
+    }
 }
 
 /// Port 2: System file export / share sheet dialog.

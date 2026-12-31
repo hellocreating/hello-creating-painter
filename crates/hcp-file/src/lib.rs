@@ -42,6 +42,7 @@ pub use hcpcan::{
 pub use clip::{clip_to_hcpd, extract_embedded_png};
 pub use kra::kra_to_hcpd;
 pub use ora::{hcpd_to_ora, ora_to_hcpd};
+pub use png_mem::encode_png_rgba;
 pub use psd::{decode_psd, encode_psd, psd_json, PsdDoc, PsdLayer, PsdLayerKind};
 pub use psd_bridge::{hcpd_to_psd, psd_to_hcpd};
 pub use xdts::{decode_xdts, encode_xdts, XdtsSheet, XdtsTable, NULL_CELL, XDTS_HEADER};
@@ -136,5 +137,21 @@ mod tests {
         assert_eq!(parsed["presets"][0]["presetId"], "classic/pen");
         // Legacy shaping knobs are not part of the format any more.
         assert!(parsed["presets"][0].get("dynamics").is_none());
+    }
+
+    #[test]
+    fn encode_png_rgba_produces_valid_png_bytes() {
+        let rgba = vec![
+            255, 0, 0, 255, // red
+            0, 255, 0, 255, // green
+            0, 0, 255, 255, // blue
+            255, 255, 255, 255, // white
+        ];
+        let png = encode_png_rgba(2, 2, &rgba).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        let decoded = png_mem::decode_png_rgba(&png).unwrap();
+        assert_eq!(decoded.width, 2);
+        assert_eq!(decoded.height, 2);
+        assert_eq!(decoded.rgba, rgba);
     }
 }

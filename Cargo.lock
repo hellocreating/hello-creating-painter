@@ -239,6 +239,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hcp-native-canvas"
+version = "0.1.0"
+dependencies = [
+ "hcp-brush",
+ "hcp-platform-api",
+ "serde",
+]
+
+[[package]]
 name = "hcp-platform-api"
 version = "0.1.0"
 dependencies = [
