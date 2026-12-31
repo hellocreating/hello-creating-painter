@@ -404,13 +404,54 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
           result: core_restore_spill_chunk(msg.chunkId, msg.bytes),
         };
       case "history": {
+        const prevSelection = core_selection_info();
         let moved = 0;
         if (msg.delta < 0) {
           while (moved > msg.delta && core_undo()) moved -= 1;
         } else if (msg.delta > 0) {
           while (moved < msg.delta && core_redo()) moved += 1;
         }
-        return { id: msg.id, ok: true, result: moved };
+        if (!moved) {
+          return { id: msg.id, ok: true, result: { moved: 0 } };
+        }
+        const presented = presentDirty(false);
+        const selection = core_selection_info();
+        let selectionActive = false;
+        try {
+          selectionActive = Boolean((JSON.parse(selection) as { active?: boolean }).active);
+        } catch {
+          selectionActive = false;
+        }
+        const transfer: Transferable[] = [ownedBuffer(presented.pixels)];
+        let fullFrame: Uint8Array | undefined;
+        // Fallback for older WASM binaries that do not record dirty rects on undo/redo.
+        if (presented.rects.length === 0 && selection === prevSelection) {
+          fullFrame = Uint8Array.from(core_frame());
+          transfer.push(ownedBuffer(fullFrame));
+        }
+        let selectionMask: Uint8Array | undefined;
+        let selectionOutline: string | undefined;
+        if (selectionActive) {
+          selectionMask = Uint8Array.from(core_selection_mask());
+          transfer.push(ownedBuffer(selectionMask));
+          selectionOutline = core_selection_outline();
+        }
+        return {
+          id: msg.id,
+          ok: true,
+          result: {
+            moved,
+            ...presented,
+            fullFrame,
+            layers: core_layer('{"op":"list"}'),
+            undoLabel: core_undo_label(),
+            historyState: core_history_state(),
+            selection,
+            selectionMask,
+            selectionOutline,
+          },
+          transfer,
+        };
       }
       case "exportPsd": {
         const copy = Uint8Array.from(core_export_psd());

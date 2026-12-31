@@ -184,6 +184,7 @@ export function cancelPluginTask(): void {
  * The caller must wait. Later document events must not use this path.
  */
 export async function pluginCommandBefore(commandId: string, pluginIds: string[]): Promise<boolean> {
+  if (pluginIds.length === 0) return false;
   for (const pluginId of pluginIds) {
     const json = await pluginCall({
       op: "event",

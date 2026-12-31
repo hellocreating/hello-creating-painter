@@ -602,10 +602,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Strokes waiting for one zip write instead of a rewrite per pen-up. */
   const pendingHistory: PendingHistoryLine[] = [];
   let historyFlushTimer = 0;
+  let historyHeadTimer = 0;
+  let historyHeadPending = false;
+  let historyHeadSync: Promise<void> = Promise.resolve();
   /** Last noteEdit still reading the document revision. */
   let historyNote: Promise<void> = Promise.resolve();
 
-  /** Writes every queued history line in one zip pass. */
+  /** Writes every queued history line in one zip pass and flushes any pending head move. */
   async function flushPendingHistory(): Promise<void> {
     if (historyFlushTimer) {
       window.clearTimeout(historyFlushTimer);
@@ -613,8 +616,12 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     await historyNote;
     const lines = pendingHistory.splice(0);
-    if (!lines.length) return;
-    await library.appendHistoryCommitted(documentId, lines);
+    if (lines.length) {
+      await library.appendHistoryCommitted(documentId, lines);
+    }
+    if (historyHeadPending) {
+      await flushHistoryHeadNow();
+    }
   }
 
   /**
@@ -1875,87 +1882,145 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   }
 
   /**
-   * Net undo/redo queued for the current turn.
-   * Negative undoes; positive redoes. One canvas present covers a sync burst.
+   * Net undo/redo queued for the current or next single-flight batch.
+   * Negative undoes; positive redoes. Presses arriving while a batch is in flight
+   * accumulate here so rapid taps never drop a step and never stack overlapping RPCs.
    */
   let historyBurst = 0;
   let historyBurstQueued = false;
+  let historyInFlight = false;
   /** Command ids waiting for the undo/redo burst to finish. */
   const pendingCommandAfter: string[] = [];
   /** Accumulated `.hcpcan` head moves to apply after the canvas catches up. */
   let historyLogDelta = 0;
   let historyChromeRaf = 0;
 
+  /** Persists the current history head revision to the library once a rapid burst settles. */
+  function flushHistoryHeadNow(): Promise<void> {
+    if (historyHeadTimer) {
+      window.clearTimeout(historyHeadTimer);
+      historyHeadTimer = 0;
+    }
+    if (!historyHeadPending) return historyHeadSync;
+    historyHeadPending = false;
+    historyHeadSync = historyHeadSync
+      .then(async () => {
+        if (historyFlushTimer) {
+          window.clearTimeout(historyFlushTimer);
+          historyFlushTimer = 0;
+        }
+        await historyNote;
+        const lines = pendingHistory.splice(0);
+        if (lines.length) {
+          await library.appendHistoryCommitted(documentId, lines);
+        }
+        const history = engine as typeof engine & {
+          historyState?: () => Promise<{ rev: number }>;
+        };
+        const rev = history.historyState ? (await history.historyState()).rev : 0;
+        await library.setHistoryHead(documentId, rev);
+      })
+      .catch((err) => {
+        notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      });
+    return historyHeadSync;
+  }
+
   /**
-   * Queues one undo/redo. Microtask coalesces same-turn repeats so a burst
-   * presents the canvas once; pointerdown (not click) feeds this path so a
-   * layout shift mid-press cannot drop the step.
+   * Queues one undo/redo step. Microtask coalesces same-turn repeats, and
+   * single-flight accumulation coalesces cross-frame rapid presses while an
+   * earlier worker batch is still in flight.
    */
   function queueHistoryStep(delta: -1 | 1): void {
     historyBurst += delta;
-    if (historyBurstQueued) return;
+    if (historyBurstQueued || historyInFlight) return;
     historyBurstQueued = true;
-    queueMicrotask(flushHistoryBurst);
+    queueMicrotask(() => {
+      void drainHistoryBurst();
+    });
   }
 
-  /** Applies the queued undo/redo burst, then schedules non-visual chrome work. */
-  async function flushHistoryBurst(): Promise<void> {
+  /** Drains queued undo/redo steps in single-flight batches, then schedules chrome work. */
+  async function drainHistoryBurst(): Promise<void> {
     historyBurstQueued = false;
-    const delta = historyBurst;
-    historyBurst = 0;
-    const afterIds = pendingCommandAfter.splice(0);
-    if (!delta) {
-      for (const commandId of afterIds) pluginCommandAfter(commandId);
-      return;
-    }
+    if (historyInFlight) return;
+    historyInFlight = true;
+    try {
+      while (historyBurst !== 0 || pendingCommandAfter.length > 0) {
+        const delta = historyBurst;
+        historyBurst = 0;
+        const afterIds = pendingCommandAfter.splice(0);
+        if (!delta) {
+          for (const commandId of afterIds) pluginCommandAfter(commandId);
+          continue;
+        }
 
-    const runner = engine as { runHistory?: (steps: number) => number | Promise<number> };
-    let moved = 0;
-    if (typeof runner.runHistory === "function") {
-      const result = runner.runHistory(delta);
-      moved = typeof result === "number" ? result : await result;
-    } else if (delta < 0) {
-      while (moved > delta && engine.undo()) moved -= 1;
-    } else {
-      while (moved < delta && engine.redo()) moved += 1;
-    }
-    // Filter sessions block undo, so a burst should not reach an open preview.
-    if (!moved) {
-      for (const commandId of afterIds) pluginCommandAfter(commandId);
-      return;
-    }
+        const runner = engine as { runHistory?: (steps: number) => number | Promise<number> };
+        let moved = 0;
+        if (typeof runner.runHistory === "function") {
+          const result = runner.runHistory(delta);
+          moved = typeof result === "number" ? result : await result;
+        } else if (delta < 0) {
+          while (moved > delta && engine.undo()) moved -= 1;
+        } else {
+          while (moved < delta && engine.redo()) moved += 1;
+        }
+        // Filter sessions block undo, so a burst should not reach an open preview.
+        if (!moved) {
+          for (const commandId of afterIds) pluginCommandAfter(commandId);
+          continue;
+        }
 
-    void refreshAnimation();
-    syncHistoryButtons();
-    historyLogDelta += moved;
-    // Undo and redo change the saved picture. Plugins hear that without waiting.
-    pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo: moved < 0 });
-    notePluginSite();
-    if (!historyChromeRaf) {
-      historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
+        if (animationSnapshot()?.animation) void refreshAnimation();
+        syncHistoryButtons();
+        historyLogDelta += moved;
+        // Undo and redo change the saved picture. Plugins hear that without waiting.
+        pluginEventSoon(pluginActiveIds.value, "document.changed", { id: documentId, undo: moved < 0 });
+        notePluginSite();
+        if (!historyChromeRaf) {
+          historyChromeRaf = requestAnimationFrame(flushHistoryChrome);
+        }
+        for (const commandId of afterIds) pluginCommandAfter(commandId);
+      }
+    } finally {
+      historyInFlight = false;
+      if (historyBurst !== 0 && !historyBurstQueued) {
+        historyBurstQueued = true;
+        queueMicrotask(() => {
+          void drainHistoryBurst();
+        });
+      }
     }
-    for (const commandId of afterIds) pluginCommandAfter(commandId);
   }
 
   /**
    * Fires history on pointerdown so each press counts even when the canvas
-   * present shifts layout before mouseup (click would be lost).
+   * present shifts layout before mouseup, while still honoring programmatic
+   * `.click()` (e.g. ChromeShelf) and keyboard Enter/Space with deduplication.
    */
   function bindHistoryPress(selector: string, action: () => void): void {
     const button = root.querySelector<HTMLElement>(selector);
     if (!button) return;
+    let lastPointerDownAt = -1;
     button.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || !event.isPrimary) return;
       event.preventDefault();
+      lastPointerDownAt = performance.now();
+      action();
+    });
+    button.addEventListener("click", () => {
+      if (lastPointerDownAt >= 0 && performance.now() - lastPointerDownAt < 500) {
+        lastPointerDownAt = -1;
+        return;
+      }
       action();
     });
   }
 
   /**
-   * After the canvas has painted: mark the package dirty, move the history
-   * file head, autosave, and refresh layer chrome without rebuilding
-   * thumbnails on the hot path. Undo and redo change the saved picture, so
-   * leaving the board must ask whether to keep them.
+   * After the canvas has painted: mark the package dirty, schedule debounced
+   * history head persistence, autosave, and refresh layer/selection chrome
+   * without rebuilding thumbnails on the hot path.
    */
   function flushHistoryChrome(): void {
     historyChromeRaf = 0;
@@ -1963,18 +2028,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     historyLogDelta = 0;
     if (logDelta) {
       packageDirty = true;
-      const dir: -1 | 1 = logDelta < 0 ? -1 : 1;
-      const count = Math.abs(logDelta);
-      void (async () => {
-        await flushPendingHistory();
-        const history = engine as typeof engine & {
-          historyState?: () => Promise<{ rev: number }>;
-        };
-        const rev = history.historyState ? (await history.historyState()).rev : 0;
-        await library.setHistoryHead(documentId, rev);
-      })().catch((err) => {
-        notify(`操作记录失败：${err instanceof Error ? err.message : String(err)}`, "error");
-      });
+      historyHeadPending = true;
+      if (historyHeadTimer) window.clearTimeout(historyHeadTimer);
+      historyHeadTimer = window.setTimeout(() => {
+        void flushHistoryHeadNow();
+      }, 120);
     }
     autosave.schedule();
     layerPixelsDirty = true;
@@ -1983,24 +2041,35 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     safeAreaOverlay?.sync();
   }
 
-  /** Undo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
+  /** Enqueues one history step immediately after any required plugin gate has cleared. */
+  function enqueueHistoryAction(delta: -1 | 1, commandId: "document.undo" | "document.redo", alsoAfter?: string): void {
+    if (delta < 0) quickShapeEdit?.commit();
+    if (alsoAfter) pendingCommandAfter.push(alsoAfter);
+    pendingCommandAfter.push(commandId);
+    queueHistoryStep(delta);
+  }
+
+  /** Undo one step (0ms sync fast-path when no plugins are enabled). `alsoAfter` is the shortcut id, if any. */
   function performUndo(alsoAfter?: string): void {
+    if (pluginActiveIds.value.length === 0) {
+      enqueueHistoryAction(-1, "document.undo", alsoAfter);
+      return;
+    }
     void pluginCommandBefore("document.undo", pluginActiveIds.value).then((cancelled) => {
       if (cancelled) return;
-      quickShapeEdit?.commit();
-      if (alsoAfter) pendingCommandAfter.push(alsoAfter);
-      pendingCommandAfter.push("document.undo");
-      queueHistoryStep(-1);
+      enqueueHistoryAction(-1, "document.undo", alsoAfter);
     });
   }
 
-  /** Redo one step (coalesced with same-frame repeats). `alsoAfter` is the shortcut id, if any. */
+  /** Redo one step (0ms sync fast-path when no plugins are enabled). `alsoAfter` is the shortcut id, if any. */
   function performRedo(alsoAfter?: string): void {
+    if (pluginActiveIds.value.length === 0) {
+      enqueueHistoryAction(1, "document.redo", alsoAfter);
+      return;
+    }
     void pluginCommandBefore("document.redo", pluginActiveIds.value).then((cancelled) => {
       if (cancelled) return;
-      if (alsoAfter) pendingCommandAfter.push(alsoAfter);
-      pendingCommandAfter.push("document.redo");
-      queueHistoryStep(1);
+      enqueueHistoryAction(1, "document.redo", alsoAfter);
     });
   }
 
@@ -3363,6 +3432,19 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Tool ids come from `TOOL_BY_SHORTCUT`.
    */
   function runShortcut(id: string, clientX: number, clientY: number): void {
+    // Undo/redo handle their own deduplicated plugin gate and 0ms fast-path.
+    if (id === "edit.undo") {
+      performUndo(id);
+      return;
+    }
+    if (id === "edit.redo") {
+      performRedo(id);
+      return;
+    }
+    if (pluginActiveIds.value.length === 0) {
+      runShortcutNow(id, clientX, clientY);
+      return;
+    }
     void pluginCommandBefore(id, pluginActiveIds.value).then((cancelled) => {
       if (!cancelled) runShortcutNow(id, clientX, clientY);
     });

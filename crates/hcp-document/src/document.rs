@@ -153,6 +153,14 @@ pub enum UndoKind {
     Structure,
 }
 
+/// Result of one undo or redo step, including the affected pixel rectangle when known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UndoOutcome {
+    pub kind: UndoKind,
+    /// Document-pixel rectangle `(x, y, width, height)` needing re-composite, or `None` for selection-only edits.
+    pub dirty: Option<(u32, u32, u32, u32)>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Layer {
     pub(crate) id: String,
@@ -2052,6 +2060,11 @@ impl Document {
 
     /// Undoes one stroke or one structure edit.
     pub fn undo(&mut self) -> Option<UndoKind> {
+        self.undo_with_dirty().map(|outcome| outcome.kind)
+    }
+
+    /// Undoes one step and returns both its kind and the dirty pixel rectangle to re-composite.
+    pub fn undo_with_dirty(&mut self) -> Option<UndoOutcome> {
         self.cancel_filter_preview();
         self.opacity_preview = None;
         if self.live.is_some() {
@@ -2063,6 +2076,11 @@ impl Document {
 
     /// Replays the step undone most recently.
     pub fn redo(&mut self) -> Option<UndoKind> {
+        self.redo_with_dirty().map(|outcome| outcome.kind)
+    }
+
+    /// Replays one undone step and returns both its kind and the dirty pixel rectangle to re-composite.
+    pub fn redo_with_dirty(&mut self) -> Option<UndoOutcome> {
         self.cancel_filter_preview();
         self.opacity_preview = None;
         if self.live.is_some() {
@@ -3406,14 +3424,16 @@ impl Document {
         self.layers[index].mask = Some(mask_arc);
     }
 
-    fn apply_inverse(&mut self, step: UndoStep, into_redo: bool) -> UndoKind {
+    fn apply_inverse(&mut self, step: UndoStep, into_redo: bool) -> UndoOutcome {
         let kind = match &step {
             UndoStep::Tiles { .. } | UndoStep::Pixels { .. } => UndoKind::Pixels,
             UndoStep::Structure { .. } => UndoKind::Structure,
             UndoStep::Selection { .. } => UndoKind::Structure,
         };
+        let full_doc = Some((0, 0, self.width, self.height));
         let prev_current_rev = self.current_rev;
         let target_rev = step.before_rev();
+        let dirty: Option<(u32, u32, u32, u32)>;
         let inverse = match step {
             UndoStep::Tiles {
                 index,
@@ -3431,6 +3451,17 @@ impl Document {
                 let owned_now = self.layers.get(index).is_some_and(|layer| {
                     !layer.animated || layer.cels.contains_key(&frame) || (layer.owns_current && self.animation.as_ref().is_some_and(|anim| anim.current == frame))
                 });
+                let cross_frame_or_ownership = self
+                    .animation
+                    .as_ref()
+                    .is_some_and(|anim| anim.current != frame || owned_before != owned_now);
+                dirty = if cross_frame_or_ownership {
+                    full_doc
+                } else if rect.width > 0 && rect.height > 0 {
+                    Some((rect.x, rect.y, rect.width, rect.height))
+                } else {
+                    None
+                };
                 if self.animation.is_some() {
                     if let Some(layer) = self.layers.get_mut(index) {
                         if layer.animated {
@@ -3484,6 +3515,17 @@ impl Document {
                     .layers
                     .get(index)
                     .is_some_and(|layer| !layer.animated || layer.owns_current);
+                let cross_frame_or_ownership = self
+                    .animation
+                    .as_ref()
+                    .is_some_and(|anim| anim.current != frame || owned_before != owned_now);
+                dirty = if cross_frame_or_ownership {
+                    full_doc
+                } else if rect.width > 0 && rect.height > 0 {
+                    Some((rect.x, rect.y, rect.width, rect.height))
+                } else {
+                    None
+                };
                 let layer = &mut self.layers[index];
                 let mut saved_pixels = before;
                 swap_rect(
@@ -3515,6 +3557,7 @@ impl Document {
                 let old_animation = std::mem::replace(&mut self.animation, animation);
                 let old_plugin_data = std::mem::replace(&mut self.plugin_data, plugin_data);
                 self.load_frame_display();
+                dirty = full_doc;
                 UndoStep::Structure {
                     layers: old_layers,
                     active: old_active,
@@ -3526,6 +3569,7 @@ impl Document {
             }
             UndoStep::Selection { before, label, .. } => {
                 let current = std::mem::replace(&mut self.selection, before);
+                dirty = None;
                 UndoStep::Selection {
                     before: current,
                     before_rev: prev_current_rev,
@@ -3539,7 +3583,7 @@ impl Document {
         } else {
             self.push_undo(inverse);
         }
-        kind
+        UndoOutcome { kind, dirty }
     }
 }
 
