@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -6,15 +6,16 @@
 
 /**
  * Encodes bytes as standard base64.
- * Each spread stays at 1024 arguments so Safari does not overflow its call stack.
+ * Uses 8 KiB chunks with `chunks.push` + `join("")` to avoid quadratic string
+ * concatenation and JS argument-stack overflow on mobile WebViews.
  */
 export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const size = 0x400;
+  const chunks: string[] = [];
+  const size = 0x2000;
   for (let offset = 0; offset < bytes.length; offset += size) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + size));
+    chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + size)));
   }
-  return btoa(binary);
+  return btoa(chunks.join(""));
 }
 
 /** Decodes standard base64 into bytes. */

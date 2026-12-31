@@ -23,6 +23,64 @@ function resolveBuildCommit(): string {
 }
 
 const BUILD_COMMIT = resolveBuildCommit();
+const MOBILE_NO_WASM = process.env.HCP_MOBILE_NO_WASM === "1";
+
+/**
+ * Virtual stub plugin used when building the mobile native shell (`HCP_MOBILE_NO_WASM=1`).
+ * Native Android/iOS shells route gallery/file/canvas directly to Rust and never load WASM.
+ */
+function mobileNoWasmPlugin() {
+  const STUB_JS_ID = "\0hcp-wasm-stub";
+  const STUB_URL_ID = "\0hcp-wasm-url-stub";
+  return {
+    name: "hcp-mobile-no-wasm",
+    enforce: "pre" as const,
+    resolveId(id: string) {
+      if (!MOBILE_NO_WASM) return null;
+      if (id.includes("hcp_wasm_bg.wasm")) return STUB_URL_ID;
+      if (id.includes("hcp_wasm.js")) return STUB_JS_ID;
+      return null;
+    },
+    load(id: string) {
+      if (id === STUB_URL_ID) return 'export default "";';
+      if (id === STUB_JS_ID) {
+        const noopNames = [
+          "core_animation", "core_bump_next_rev", "core_cel_thumb_at", "core_confirm_spill_chunk",
+          "core_dirty_rects", "core_document_export", "core_document_export_draft", "core_document_import",
+          "core_export_composite", "core_export_frame_at", "core_export_frame_at_transparent", "core_export_psd",
+          "core_frame", "core_frame_rect", "core_frame_thumb", "core_frame_thumb_at",
+          "core_history_state", "core_last_dirty", "core_layer", "core_layer_rgba",
+          "core_layer_thumb", "core_load_rgba", "core_open", "core_open_animation",
+          "core_open_painting", "core_paper_alpha", "core_paper_hex", "core_peek_spill_chunk",
+          "core_picked", "core_plugin_doc", "core_quick_shape_apply", "core_quick_shape_cancel",
+          "core_quick_shape_drag", "core_quick_shape_hold", "core_quick_shape_perfect", "core_quick_shape_snapshot",
+          "core_redo", "core_restore_spill_chunk", "core_selection_all", "core_selection_clear",
+          "core_selection_clipboard", "core_selection_copy", "core_selection_cut", "core_selection_info",
+          "core_selection_invert", "core_selection_mask", "core_selection_outline", "core_selection_paste",
+          "core_selection_polygon", "core_set_brush", "core_set_feel", "core_set_ink_wetness",
+          "core_set_sample_all_layers", "core_set_selection_mode", "core_set_tolerance", "core_stroke",
+          "core_stroke_batch", "core_undo", "core_undo_label", "core_willow_preview",
+          "file_decode_abcbru", "file_decode_v0", "file_decode_v1", "file_encode_abcbru",
+          "file_encode_v0", "file_encode_v1", "file_hcpcan", "file_hcpcan_create_draft",
+          "file_hcpcan_last_sha256", "file_hcpcan_put_audio_asset_bytes", "file_hcpcan_put_document_bytes",
+          "file_hcpcan_read_audio_asset_bytes", "file_hcpcan_read_document_bytes", "file_hcpcan_read_manifest",
+          "file_hcpcan_read_ops_bytes", "file_hcpcan_remove_audio_asset_bytes", "file_psd",
+          "file_psd_last_error", "file_psd_to_hcpd", "gallery_apply", "gallery_load", "gallery_query",
+          "plugin_activate", "plugin_brushes", "plugin_command_enabled", "plugin_commands",
+          "plugin_deactivate", "plugin_event", "plugin_export", "plugin_formats",
+          "plugin_import", "plugin_inspect", "plugin_panel_event", "plugin_panels",
+          "plugin_pointer", "plugin_probe", "plugin_rails", "plugin_run",
+          "plugin_samples", "plugin_task_item", "plugin_tools", "view_command",
+        ];
+        const exports = noopNames
+          .map((n) => `export function ${n}() { throw new Error("WASM disabled in native mobile build: ${n}"); }`)
+          .join("\n");
+        return `export default async function init() {}\n${exports}\n`;
+      }
+      return null;
+    },
+  };
+}
 
 /**
  * Vite config for the still-image Web shell; aliases workspace packages.
@@ -34,7 +92,11 @@ export default defineConfig({
   define: {
     __HCP_BUILD_COMMIT__: JSON.stringify(BUILD_COMMIT),
   },
+  worker: {
+    plugins: () => [mobileNoWasmPlugin()],
+  },
   plugins: [
+    mobileNoWasmPlugin(),
     tailwindcss(),
     vue(),
     VitePWA({

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -8,6 +8,7 @@
  * IndexedDB completely inside Tauri Mobile builds.
  */
 
+import { bytesToBase64 } from "./bytes";
 import type { BatchBlobOp, GalleryByteStore, StoredBytes, StoredIndex } from "./store";
 
 type TauriInvoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -43,9 +44,27 @@ export function openTauriStore(): Promise<GalleryByteStore> {
       return invokeTauri<number>("hcp_store_write_index", { json, rev });
     },
     async read(key: string): Promise<StoredBytes | null> {
-      const row = await invokeTauri<{ bytes: number[]; rev: number } | null>("hcp_store_read", { key });
-      if (!row) return null;
-      return { bytes: new Uint8Array(row.bytes), rev: row.rev };
+      const buf = await invokeTauri<ArrayBuffer | ArrayBufferView | null>("hcp_store_read", { key });
+      if (!buf) return null;
+      if (buf instanceof ArrayBuffer) {
+        if (buf.byteLength === 0) return null;
+        if (buf.byteLength < 8) {
+          throw new Error(`Invalid hcp_store_read response length: ${buf.byteLength}`);
+        }
+        const view = new DataView(buf);
+        const rev = view.getUint32(0, true) + view.getUint32(4, true) * 0x100000000;
+        return { bytes: new Uint8Array(buf, 8), rev };
+      }
+      if (buf.byteLength === 0) return null;
+      if (buf.byteLength < 8) {
+        throw new Error(`Invalid hcp_store_read response length: ${buf.byteLength}`);
+      }
+      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      const rev = view.getUint32(0, true) + view.getUint32(4, true) * 0x100000000;
+      return {
+        bytes: new Uint8Array(buf.buffer, buf.byteOffset + 8, buf.byteLength - 8),
+        rev,
+      };
     },
     async readMany(keys: string[]): Promise<Record<string, StoredBytes | null>> {
       const unique = [...new Set(keys)];
@@ -60,7 +79,7 @@ export function openTauriStore(): Promise<GalleryByteStore> {
     write(key: string, bytes: Uint8Array, rev: number): Promise<number> {
       return invokeTauri<number>("hcp_store_write", {
         key,
-        bytes: Array.from(bytes),
+        bytes: bytesToBase64(bytes),
         rev,
       });
     },
