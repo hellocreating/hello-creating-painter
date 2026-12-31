@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 baitang_bt
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
 
@@ -12,14 +12,17 @@
  */
 
 import type { BrushEngine, DocumentView } from "@hcp/brush-api";
-import type { GalleryLibrary } from "@hcp/gallery";
+import { isNativeGalleryShell, type GalleryLibrary } from "@hcp/gallery";
 import { PersistBridge } from "../engine/persist-bridge";
 
 /** Autosave state surfaced to the board chrome. */
 export type AutosaveState = "idle" | "saving" | "saved" | "error";
 
-/** Optional fast binary draft export exposed by `CoreBrushEngine`. */
+/** Optional fast binary draft export exposed by `CoreBrushEngine` / `NativeBrushEngine`. */
 export type DraftBytesEngine = BrushEngine & {
+  nativeDirectPersist?: boolean;
+  background?: string;
+  docEpoch?: () => number | null;
   exportDraftBytes?(): Promise<{
     width: number;
     height: number;
@@ -54,6 +57,8 @@ export type AutosaveHandle = {
   schedule(): void;
   /** Writes now (no-op while drawing, so the stroke is never cut in half). */
   flush(): Promise<void>;
+  /** Cancels pending work and awaits any in-flight write before manual save deletes drafts. */
+  cancelPendingAndWait(): Promise<void>;
   /** Drops pending work and deletes the draft (after a manual save). */
   discard(opts?: { alreadyCleared?: boolean }): Promise<void>;
   /** Removes listeners, worker, and the pending timer. */
@@ -97,6 +102,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
 
   /** Lazily spawns the off-main draft zipper on first binary autosave. */
   function getPersistBridge(): PersistBridge | null {
+    if (isNativeGalleryShell()) return null;
     if (options.getPersistBridge) return options.getPersistBridge();
     if (!persistInitAttempted) {
       persistInitAttempted = true;
@@ -110,6 +116,20 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
    * Keeps `dirty` for a follow-up edit during the write.
    */
   async function writeOnce(token: number): Promise<boolean> {
+    if (options.engine.nativeDirectPersist && options.library.canSaveNativeDraftDirect()) {
+      const view = options.getView?.();
+      if (token !== epoch) return false;
+      const savedAt = new Date().toISOString();
+      const expectedDocEpoch = options.engine.docEpoch ? options.engine.docEpoch() : null;
+      await options.library.saveNativeDraftDirect(options.docId, {
+        background: options.engine.background ?? "#ffffff",
+        savedAt,
+        view,
+        expectedDocEpoch,
+      });
+      return token === epoch;
+    }
+
     if (typeof options.engine.exportDraftBytes === "function") {
       const draft = await options.engine.exportDraftBytes();
       if (token !== epoch) return false;
@@ -196,6 +216,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
         failing = false;
         if (wrote) emit("saved");
       } catch (err) {
+        if (token !== epoch) return;
         dirty = true;
         const detail = err instanceof Error ? err.message : String(err);
         // One toast per failure episode; the next successful write resets it.
@@ -234,13 +255,17 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
     }, delayMs);
   }
 
-  async function discard(opts?: { alreadyCleared?: boolean }): Promise<void> {
+  async function cancelPendingAndWait(): Promise<void> {
     epoch += 1;
     clearTimer();
     dirty = false;
     failing = false;
-    const hadRunning = running !== null;
     if (running) await running;
+  }
+
+  async function discard(opts?: { alreadyCleared?: boolean }): Promise<void> {
+    const hadRunning = running !== null;
+    await cancelPendingAndWait();
     if (!opts?.alreadyCleared || hadRunning) {
       await options.library.clearDraft(options.docId);
     }
@@ -263,6 +288,7 @@ export function createAutosave(options: AutosaveOptions): AutosaveHandle {
   return {
     schedule,
     flush,
+    cancelPendingAndWait,
     discard,
     destroy: () => {
       clearTimer();

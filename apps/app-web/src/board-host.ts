@@ -1,4 +1,3 @@
-// SPDX-FileCopyrightText: 2026 baitang_bt
 // SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
 //
 // SPDX-License-Identifier: MPL-2.0
@@ -7,6 +6,7 @@
  * Still-image board host using inkmesh workspace chrome (Material icons + docks).
  */
 
+import { platformHost } from "./platform-host";
 import type {
   BrushEngineId,
   DocumentSnapshot,
@@ -14,18 +14,19 @@ import type {
   LayerTagColor,
   SelectionMode,
 } from "@hcp/brush-api";
-import type { GalleryLibrary } from "@hcp/gallery";
 import {
-  abcbruBlob,
-  base64ToBytes,
-  createAbcbruPackage,
-  hcpcan,
-  putHcpcanAudioAssetBytes,
-  putHcpcanDocumentBytes,
-  readAbcbruFile,
-  readHcpcanAudioAssetBytes,
-  removeHcpcanAudioAssetBytes,
+  abcbruBlobAsync,
+  createAbcbruPackageAsync,
+  getGalleryNativeBackend,
+  isNativeGalleryShell,
+  putHcpcanAudioAssetBytesAsync,
+  putHcpcanDocumentBytesAsync,
+  readAbcbruFileAsync,
+  readHcpcanAudioAssetBytesAsync,
+  removeHcpcanAudioAssetBytesAsync,
+  type GalleryLibrary,
 } from "@hcp/gallery";
+import { draftKey, projectKey } from "../../../packages/gallery/src/store";
 import {
   ColorPairState,
   RecentColors,
@@ -41,6 +42,7 @@ import { PersistBridge } from "./engine/persist-bridge";
 import { createAutosave, type AutosaveState } from "./canvas/autosave";
 import { watch } from "vue";
 import { feelSettings, watchEngineFeel, type EngineFeelConfig } from "./canvas/feel-settings";
+import { rotationSnapSettings } from "./canvas/rotation-snap";
 import { createCanvasPointer, type CanvasPointerHandle } from "./canvas/pointer-session";
 import { createWetOverlay } from "./canvas/wet-overlay";
 import {
@@ -83,6 +85,7 @@ import {
   hasSwipeBinding,
   touchGestureBindings,
   type TouchGestureActionId,
+  type TouchGestureId,
 } from "./input/touch-gesture-map";
 import {
   createTileViewport,
@@ -202,6 +205,8 @@ export type BoardHostOptions = {
   /** New animation canvas. Existing documents restore animation from the saved blob. */
   animation?: boolean;
   onCloseToGallery: () => void;
+  /** Registers the board's dirty-aware leave handler for native back navigation. */
+  registerLeaveHandler?: (handler: (() => Promise<void>) | null) => void;
 };
 
 /**
@@ -225,6 +230,13 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let pluginNotedTool = "";
 
   const statusDebug = isStatusDebugEnabled();
+  const nativeCanvas = platformHost.hasNativeCanvas();
+  if (nativeCanvas) {
+    void platformHost.setNativeCanvasActive(true);
+    if (!options.openExisting) {
+      await platformHost.syncNativeCanvasDocument(width, height, [255, 255, 255]);
+    }
+  }
 
   // Debug-only status toast; the markup is absent unless the opt-in is on.
   const statusEl = statusDebug ? root.querySelector<HTMLElement>("#statusText") : null;
@@ -259,6 +271,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   ]);
 
   type TiledCoreEngine = typeof engine & {
+    readonly nativeDirectPersist?: boolean;
+    readonly background?: string;
+    docEpoch?(): number | null;
+    importStoredKey?(key: string): Promise<void>;
     attachTileViewport?(vp: TileViewportHandle | null): void;
     fetchTiles?(rects: number[]): Promise<TileFetchResult>;
     syncFullCanvas?(): Promise<void>;
@@ -297,6 +313,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let persistBridge: PersistBridge | null = null;
   let persistInitAttempted = false;
   function getPersistBridge(): PersistBridge | null {
+    if (isNativeGalleryShell()) return null;
     if (!persistInitAttempted) {
       persistInitAttempted = true;
       persistBridge = PersistBridge.create();
@@ -357,6 +374,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   /** Dashed axis and edit handles. Declared before the viewport so scale changes can redraw them. */
   let symmetryOverlay: SymmetryOverlayHandle | null = null;
   let stopSymmetryListen: (() => void) | null = null;
+  /** Edit bar and handles for a shape that stayed open after pen-up. */
+  let quickShapeEdit: QuickShapeEditHandle | null = null;
 
   // View math is in Rust. This shell only writes the CSS transform. The engine stays 1:1.
   const viewport = createCanvasViewport({
@@ -365,15 +384,28 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     canvas,
     onTransform: (state) => {
       tileViewport?.syncView(state);
+      if (nativeCanvas) {
+        const dpr = window.devicePixelRatio || 1;
+        void platformHost.syncNativeCanvasViewport({
+          scale: state.scale * dpr,
+          panX: state.panX * dpr,
+          panY: state.panY * dpr,
+          rotationRad: state.rotation,
+        });
+      }
     },
     onChange: (state) => {
       if (zoomBadge) {
-        const percent = Math.round(state.scale * 100);
-        const degrees = Math.round((state.rotation * 180) / Math.PI);
-        zoomBadge.textContent = degrees === 0 ? `${percent}%` : `${percent}% · ${degrees}°`;
+        const percent = Math.max(1, Math.round(state.scale * 100));
+        let deg = Math.round(((state.rotation * 180) / Math.PI) % 360);
+        if (deg > 180) deg -= 360;
+        if (deg <= -180) deg += 360;
+        if (Object.is(deg, -0)) deg = 0;
+        zoomBadge.textContent = deg === 0 ? `${percent}%` : `${percent}% · ${deg}°`;
       }
       brushCursor.setScale(state.scale);
       selectionOverlay?.followView();
+      quickShapeEdit?.followView();
       safeAreaOverlay?.sync();
       symmetryOverlay?.sync();
     },
@@ -388,8 +420,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let edgeSliders: EdgeSliderHandle | null = null;
   /** Stroke routing; assigned once the chrome exists (callbacks above may read it). */
   let canvasPointer: CanvasPointerHandle | null = null;
-  /** Edit bar for a quick shape that stayed open after pen-up. */
-  let quickShapeEdit: QuickShapeEditHandle | null = null;
   /** Chrome hidden for canvas-first painting (also toggled by a four-finger tap). */
   let uiHidden = false;
   /** True while this board is showing the browser fullscreen surface. */
@@ -445,16 +475,24 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (openState?.kind === "hcpcan") {
       docTitle = openState.title || docTitle;
       if (titleEl) titleEl.textContent = docTitle;
+      const canImportStored = Boolean(
+        openState.nativeDirect && typeof tiledCore.importStoredKey === "function",
+      );
       const canImportBinary = typeof tiledCore.importHcpcanBytes === "function";
+      const hasProject = openState.nativeDirect
+        ? Boolean(openState.hasProject)
+        : openState.projectZip.length > 0;
+      const hasDraft = openState.nativeDirect
+        ? Boolean(openState.hasDraft)
+        : Boolean(openState.draftZip && openState.draftZip.length > 0);
       const hasNewerDraft = Boolean(
-        openState.draftZip &&
-          openState.draftZip.length > 0 &&
-          (canImportBinary || engine.importSnapshot) &&
-          (!openState.projectZip.length ||
+        hasDraft &&
+          (canImportStored || canImportBinary || engine.importSnapshot) &&
+          (!hasProject ||
             (openState.draftSavedAt && openState.draftSavedAt > openState.projectSavedAt)),
       );
       let restoredFromDraft = false;
-      if (hasNewerDraft && openState.draftZip) {
+      if (hasNewerDraft) {
         const restore = await confirmAction({
           title: "发现未保存的修改",
           message: "上次离开时还有比已保存版本更新的自动保存内容。恢复它，还是丢弃？",
@@ -463,7 +501,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         });
         if (restore) {
           rememberView(openState.draftView ? { view: openState.draftView } : null);
-          if (canImportBinary) {
+          if (canImportStored) {
+            await tiledCore.importStoredKey!(draftKey(documentId));
+          } else if (canImportBinary && openState.draftZip) {
             await tiledCore.importHcpcanBytes!(openState.draftZip);
           } else {
             const draft = await library.readDraft(documentId);
@@ -480,8 +520,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       }
       if (!restoredFromDraft) {
         rememberView(openState.projectView ? { view: openState.projectView } : null);
-        if (openState.projectZip.length > 0) {
-          if (canImportBinary) {
+        if (hasProject) {
+          if (canImportStored) {
+            await tiledCore.importStoredKey!(projectKey(documentId));
+          } else if (canImportBinary && openState.projectZip.length > 0) {
             await tiledCore.importHcpcanBytes!(openState.projectZip);
           } else {
             const bundle = await library.loadDocumentBundle(documentId);
@@ -493,6 +535,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           }
         } else {
           // Brand-new doc with no saved project yet: present blank paper once.
+          if (nativeCanvas) {
+            await platformHost.syncNativeCanvasDocument(width, height, [255, 255, 255]);
+          }
           await tiledCore.syncFullCanvas?.();
         }
       }
@@ -508,12 +553,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       if (engine.importSnapshot) {
         await engine.importSnapshot(openState.pack.document as DocumentSnapshot);
       } else if (openState.pack.composite) {
+        if (nativeCanvas) {
+          await platformHost.syncNativeCanvasDocument(width, height, [255, 255, 255]);
+        }
         await engine.importComposite(openState.pack.composite);
       }
       void library.touchRecent(documentId).catch(() => {});
     } else if (openState?.kind === "v0") {
       docTitle = openState.pack.manifest.title || docTitle;
       if (titleEl) titleEl.textContent = docTitle;
+      if (nativeCanvas) {
+        await platformHost.syncNativeCanvasDocument(width, height, [255, 255, 255]);
+      }
       await engine.importComposite(openState.pack.composite);
       void library.touchRecent(documentId).catch(() => {});
       // v0 only ever stored a flattened PNG; say so instead of pretending
@@ -522,6 +573,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     } else {
       if (titleEl) titleEl.textContent = docTitle;
       // Document exists in index without stored bytes yet: show blank paper.
+      if (nativeCanvas) {
+        await platformHost.syncNativeCanvasDocument(width, height, [255, 255, 255]);
+      }
       await tiledCore.syncFullCanvas?.();
     }
   }
@@ -533,15 +587,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
 
   /** Applies pending reference audio attachment/removal to a packed `.hcpcan` archive. */
-  function syncAudioIntoZip(zip: Uint8Array): Uint8Array {
+  async function syncAudioIntoZip(zip: Uint8Array): Promise<Uint8Array> {
     if (pendingAudioSync === "set") {
       const stored = animationStoredAudioAsset();
       if (stored && stored.bytes.length > 0) {
-        const updated = putHcpcanAudioAssetBytes(zip, stored.assetPath, stored.bytes);
+        const updated = await putHcpcanAudioAssetBytesAsync(zip, stored.assetPath, stored.bytes);
         if (updated.length > 0) return updated;
       }
     } else if (pendingAudioSync === "clear") {
-      const stripped = removeHcpcanAudioAssetBytes(zip);
+      const stripped = await removeHcpcanAudioAssetBytesAsync(zip);
       if (stripped.length > 0) return stripped;
     }
     return zip;
@@ -552,14 +606,30 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     await bindAnimationEngine(animationEngine as AnimationEngine);
     const openedAnimAudio = animationSnapshot()?.audio;
     if (openedAnimAudio && openState?.kind === "hcpcan") {
-      const sourceZip =
-        openState.draftZip && openState.draftZip.length > 0 && packageDirty
-          ? openState.draftZip
-          : openState.projectZip;
-      if (sourceZip && sourceZip.length > 0) {
-        const audioBytes = readHcpcanAudioAssetBytes(sourceZip, audioAssetPath(openedAnimAudio));
-        if (audioBytes.length > 0) {
-          void restoreReferenceAudioBytes(openedAnimAudio, audioBytes);
+      if (openState.nativeDirect) {
+        const sourceKey =
+          openState.hasDraft && packageDirty ? draftKey(documentId) : projectKey(documentId);
+        const readStoredAudio = getGalleryNativeBackend()?.readNativeStoredAudio;
+        if (readStoredAudio && openState.hasAudio !== false) {
+          void (async () => {
+            const audioBytes = await readStoredAudio(sourceKey, audioAssetPath(openedAnimAudio));
+            if (audioBytes.length > 0) {
+              await restoreReferenceAudioBytes(openedAnimAudio, audioBytes);
+            }
+          })();
+        }
+      } else {
+        const sourceZip =
+          openState.draftZip && openState.draftZip.length > 0 && packageDirty
+            ? openState.draftZip
+            : openState.projectZip;
+        if (sourceZip && sourceZip.length > 0) {
+          void (async () => {
+            const audioBytes = await readHcpcanAudioAssetBytesAsync(sourceZip, audioAssetPath(openedAnimAudio));
+            if (audioBytes.length > 0) {
+              await restoreReferenceAudioBytes(openedAnimAudio, audioBytes);
+            }
+          })();
         }
       }
     }
@@ -700,6 +770,101 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   onAnimationEdit(() => {
     noteEdit();
   });
+  let lastNativeViewport: {
+    scale: number;
+    panX: number;
+    panY: number;
+    rotationRad: number;
+  } | null = null;
+
+  /** Mirrors Android/iOS physical-pixel native GL viewport (`scale`, top-left `panX`/`panY`, `rotationRad`)
+   *  onto the WebView CSS `surface` transform so marching ants, selection action bar, safe-area guides,
+   *  symmetry axes, and shape-edit handles align 1:1 with the rotated/zoomed native canvas. */
+  function syncViewportFromNative(vp: {
+    scale: number;
+    panX: number;
+    panY: number;
+    rotationRad: number;
+  }): void {
+    lastNativeViewport = vp;
+    const dpr = window.devicePixelRatio || 1;
+    const cssScale = vp.scale / dpr;
+    const docW = Math.max(1, canvas.width);
+    const docH = Math.max(1, canvas.height);
+    const cos = Math.cos(vp.rotationRad);
+    const sin = Math.sin(vp.rotationRad);
+    const halfW = 0.5 * docW * cssScale;
+    const halfH = 0.5 * docH * cssScale;
+    const docCenterCssX = vp.panX / dpr + halfW * cos - halfH * sin;
+    const docCenterCssY = vp.panY / dpr + halfW * sin + halfH * cos;
+    const rect = stage.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const stageCenterCssX = rect.left + rect.width / 2;
+      const stageCenterCssY = rect.top + rect.height / 2;
+      const inv = 1 / shellScale();
+      viewport.restore({
+        scale: cssScale,
+        panX: (docCenterCssX - stageCenterCssX) * inv,
+        panY: (docCenterCssY - stageCenterCssY) * inv,
+        rotation: vp.rotationRad,
+      });
+      return;
+    }
+    if (zoomBadge) {
+      const percent = Math.max(1, Math.round(cssScale * 100));
+      let deg = Math.round(((vp.rotationRad * 180) / Math.PI) % 360);
+      if (deg > 180) deg -= 360;
+      if (deg <= -180) deg += 360;
+      if (Object.is(deg, -0)) deg = 0;
+      zoomBadge.textContent = deg === 0 ? `${percent}%` : `${percent}% · ${deg}°`;
+    }
+    brushCursor.setScale(cssScale);
+    selectionOverlay?.followView();
+    quickShapeEdit?.followView();
+    safeAreaOverlay?.sync();
+    symmetryOverlay?.sync();
+  }
+
+  const stopNativeStrokeBegan = nativeCanvas
+    ? platformHost.onNativeCanvasStrokeBegan(() => {
+        // Native `Session::begin` already auto-committed any open editable shape synchronously in Rust;
+        // hide the WebView shape handles immediately without sending a late async commit.
+        quickShapeEdit?.dismiss();
+      })
+    : null;
+  const stopNativeEdit = nativeCanvas
+    ? platformHost.onNativeCanvasEdit(() => {
+        noteEdit();
+        void historyNote.then(() => syncHistoryButtons());
+        void (engine as typeof engine & { syncFullCanvas?: () => Promise<void> })
+          .syncFullCanvas?.()
+          .then(() => selectionOverlay?.sync());
+        const tool = engine.getParams().tool;
+        if (tool === "line" || tool === "rect" || tool === "ellipse") {
+          void Promise.resolve(engine.quickShapeSnapshot?.()).then((snap) => {
+            if (snap) {
+              quickShapeEdit?.showPending();
+            }
+          });
+        }
+      })
+    : null;
+  const stopNativeViewport = nativeCanvas
+    ? platformHost.onNativeCanvasViewport((vp) => {
+        syncViewportFromNative(vp);
+      })
+    : null;
+  if (nativeCanvas) {
+    platformHost.setNativeRotationSnap(rotationSnapSettings.enabled);
+  }
+  const unwatchRotationSnap = nativeCanvas
+    ? watch(
+        () => rotationSnapSettings.enabled,
+        (enabled) => {
+          platformHost.setNativeRotationSnap(enabled);
+        },
+      )
+    : null;
   if (!options.openExisting && animationSnapshot()?.animation) autosave.schedule();
 
   /**
@@ -1369,6 +1534,16 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
   });
 
+  const stopNativeColorPicked = nativeCanvas
+    ? platformHost.onNativeCanvasColorPicked((hex, commit) => {
+        colorPair.setActiveColor(hex);
+        if (commit) {
+          recentColors.push(hex);
+          colorPair.persistNow();
+        }
+      })
+    : null;
+
   // Diameter rings sit inside the size rows; `syncSizePreview` keeps them sized.
   const sizePreviews = sizePreviewStrips.map((strip) => createBrushSizePreview(strip));
 
@@ -1783,7 +1958,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     modifyBtn.setAttribute("aria-label", label);
   };
   syncModifyBtn();
-  mountUiProximityHide(stage);
+  const stopProximityHide = mountUiProximityHide(stage);
   modifyBtn?.addEventListener("click", () => {
     if (modifyAction === "eyedropper" || modifyAction === "eraser" || modifyAction === "brush") {
       bridge.actions.selectEntry?.(modifyAction);
@@ -1799,7 +1974,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     modifyAction = MODIFY_ORDER[(idx + 1) % MODIFY_ORDER.length] ?? "eyedropper";
     writeSoModifyAction(modifyAction);
     syncModifyBtn();
-  mountUiProximityHide(stage);
   });
 
   // Restore the remembered brush preset onto the engine.
@@ -2235,6 +2409,58 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     },
   });
 
+  let nativePendingTapTimer = 0;
+  let nativePendingTapFingers: 2 | 3 | null = null;
+  function clearNativePendingTap(): void {
+    if (nativePendingTapTimer) {
+      window.clearTimeout(nativePendingTapTimer);
+      nativePendingTapTimer = 0;
+    }
+    nativePendingTapFingers = null;
+  }
+
+  const stopNativeTouchGesture = nativeCanvas
+    ? platformHost.onNativeCanvasTouchGesture((gesture) => {
+        closeLayerDetails();
+        bridge.apis.popup?.close();
+        if (gesture === "tap-4") {
+          clearNativePendingTap();
+          setUiHidden(!uiHidden);
+          return;
+        }
+        if (gesture === "tap-2" || gesture === "tap-3") {
+          const fingers: 2 | 3 = gesture === "tap-2" ? 2 : 3;
+          if (nativePendingTapFingers === fingers && nativePendingTapTimer) {
+            clearNativePendingTap();
+            const dblId: TouchGestureId = fingers === 2 ? "two-double-tap" : "three-double-tap";
+            runTouchGestureAction(touchGestureBindings[dblId]);
+            return;
+          }
+          if (hasDoubleTapBinding(fingers)) {
+            clearNativePendingTap();
+            nativePendingTapFingers = fingers;
+            nativePendingTapTimer = window.setTimeout(() => {
+              const queued = nativePendingTapFingers;
+              clearNativePendingTap();
+              if (queued) {
+                const singleId: TouchGestureId = queued === 2 ? "two-tap" : "three-tap";
+                runTouchGestureAction(touchGestureBindings[singleId]);
+              }
+            }, 280);
+            return;
+          }
+          clearNativePendingTap();
+          const singleId: TouchGestureId = fingers === 2 ? "two-tap" : "three-tap";
+          runTouchGestureAction(touchGestureBindings[singleId]);
+          return;
+        }
+        if (gesture in touchGestureBindings) {
+          clearNativePendingTap();
+          runTouchGestureAction(touchGestureBindings[gesture as TouchGestureId]);
+        }
+      })
+    : null;
+
   /** Dispatches a user-bound multi-finger gesture shortcut. */
   function runTouchGestureAction(action: TouchGestureActionId): void {
     switch (action) {
@@ -2370,7 +2596,18 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     stage,
     surface,
     engine,
-    commitStroke: () => canvasPointer?.commitQuickShape(),
+    screenToCanvas: (clientX, clientY) => viewport.screenToCanvas(clientX, clientY),
+    getDocumentSize: () => ({ width: canvas.width, height: canvas.height }),
+    commitStroke: () => {
+      if (nativeCanvas) {
+        void Promise.resolve(engine.endStroke()).then(() => {
+          noteEdit();
+          syncHistoryButtons();
+        });
+        return;
+      }
+      canvasPointer?.commitQuickShape();
+    },
   });
 
   selectionOverlay = createSelectionOverlay({
@@ -2522,6 +2759,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   tileCanvas?.addEventListener("pointerleave", onCursorLeave);
   stage.addEventListener("wheel", onWheel, { passive: false });
   zoomBadge?.addEventListener("dblclick", () => {
+    if (nativeCanvas) {
+      platformHost.fitNativeCanvas();
+      return;
+    }
     fit();
     noteView();
   });
@@ -2705,10 +2946,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       ];
     });
     if (!presets.length) return;
-    const pkg = createAbcbruPackage(presets, "HCP 笔刷");
+    const pkg = await createAbcbruPackageAsync(presets, "HCP 笔刷");
     const stamp = new Date().toISOString().slice(0, 10);
     try {
-      const saved = await saveBlobAs(abcbruBlob(pkg), `hcp-brushes-${stamp}.abcbru`);
+      const saved = await saveBlobAs(await abcbruBlobAsync(pkg), `hcp-brushes-${stamp}.abcbru`);
       if (saved) notify(`已导出 ${presets.length} 个笔刷`, "success");
     } catch (err) {
       notify(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
@@ -2718,7 +2959,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Registers a picked package and repaints the rail so new faces show up. */
   async function importBrushFile(file: File): Promise<void> {
-    const pkg = await readAbcbruFile(file);
+    const pkg = await readAbcbruFileAsync(file);
     const added = importBrushPresets(pkg.presets);
     // The Vue rail and library re-derive their lists from this tick.
     bridge.ui.presetsVersion += 1;
@@ -2776,7 +3017,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     }
     const exported = await tiledCore.exportProjectBytes();
     const saveCtx = await library.readProjectSaveContext(documentId);
-    const packed = putHcpcanDocumentBytes({
+    const packed = await putHcpcanDocumentBytesAsync({
       existingZip: saveCtx.existingZip,
       docId: documentId,
       width: exported.width,
@@ -2787,7 +3028,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       opsBytes: saveCtx.opsBytes,
       hcpdBytes: exported.bytes,
     });
-    const finalZip = syncAudioIntoZip(packed.zip);
+    const finalZip = await syncAudioIntoZip(packed.zip);
     return new Blob([finalZip as BlobPart], { type: "application/octet-stream" });
   }
 
@@ -2912,6 +3153,32 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    */
   async function saveDocument(): Promise<void> {
     await flushPendingHistory();
+    await autosave.cancelPendingAndWait();
+    if (tiledCore.nativeDirectPersist && library.canSaveNativeProjectDirect()) {
+      const savedAt = new Date().toISOString();
+      const view = viewport.state();
+      const storedAudio = pendingAudioSync === "set" ? animationStoredAudioAsset() : null;
+      const audioMode =
+        pendingAudioSync === "set" ? (storedAudio ? "set" : "none") : pendingAudioSync;
+      const saved = await library.saveNativeProjectDirect({
+        docId: documentId,
+        title: docTitle,
+        background: tiledCore.background || "#ffffff",
+        savedAt,
+        view,
+        audioMode,
+        audioAssetPath: storedAudio?.assetPath ?? null,
+        audioBytes: storedAudio?.bytes ?? null,
+      });
+      pendingAudioSync = "none";
+      docTitle = saved.title;
+      const titleEl = root.querySelector<HTMLElement>("[data-doc-title]");
+      if (titleEl) titleEl.textContent = docTitle;
+      if (statusEl) setStatus(`已保存 ${docTitle} · ${new Date(saved.updatedAt).toLocaleString("zh-CN")}`);
+      await autosave.discard({ alreadyCleared: true });
+      packageDirty = false;
+      return;
+    }
     if (
       typeof tiledCore.exportProjectBytes === "function" &&
       typeof tiledCore.exportThumbBlob === "function"
@@ -2946,7 +3213,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           // Re-export once only if worker failed mid-transfer.
           const retry = await tiledCore.exportProjectBytes();
           const retryCtx = await library.readProjectSaveContext(documentId);
-          packed = putHcpcanDocumentBytes({
+          packed = await putHcpcanDocumentBytesAsync({
             existingZip: retryCtx.existingZip,
             docId: documentId,
             width: retry.width,
@@ -2959,7 +3226,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           });
         }
       } else {
-        packed = putHcpcanDocumentBytes({
+        packed = await putHcpcanDocumentBytesAsync({
           existingZip: saveCtx.existingZip,
           docId: documentId,
           width: exported.width,
@@ -2972,7 +3239,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         });
       }
 
-      const finalZip = syncAudioIntoZip(packed.zip);
+      const finalZip = await syncAudioIntoZip(packed.zip);
       const thumbBytes = new Uint8Array(await thumbBlob.arrayBuffer());
       const saved = await library.saveDocumentFast({
         docId: documentId,
@@ -3113,6 +3380,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       leaveOrSaveBusy = false;
     }
   }
+  options.registerLeaveHandler?.(leaveBoardToGallery);
 
   root.querySelector("#uiToggleBtn")?.addEventListener("click", () => {
     if (browserFullscreenElement()) leaveBoardFullscreen();
@@ -3362,7 +3630,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
    * Closes the hamburger menu and the phone tool menu when the pointer lands
    * outside them. Flyout items sit on document.body, so they count as inside.
    */
-  document.addEventListener("pointerdown", (event) => {
+  const onDocDismissMenus = (event: PointerEvent): void => {
     const target = event.target;
     if (!(target instanceof Node)) return;
     if (
@@ -3383,7 +3651,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     const dockLeft = document.getElementById("dockLeft");
     if (dockLeft?.contains(target) || mobileToolBtn?.contains(target)) return;
     setToolMenu(false);
-  });
+  };
+  document.addEventListener("pointerdown", onDocDismissMenus);
   root.querySelector("#saveBtn")?.addEventListener("click", () => {
     if (leaveOrSaveBusy) return;
     leaveOrSaveBusy = true;
@@ -3504,6 +3773,10 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       return;
     }
     if (id === "view.fit") {
+      if (nativeCanvas) {
+        platformHost.fitNativeCanvas();
+        return;
+      }
       fit();
       noteView();
       return;
@@ -3739,7 +4012,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (key === lastResizeKey) return;
     lastResizeKey = key;
     engine.resizeToStage(stage);
-    viewport.refreshBase();
+    if (nativeCanvas && lastNativeViewport) {
+      syncViewportFromNative(lastNativeViewport);
+    } else {
+      viewport.refreshBase();
+    }
     tileViewport?.invalidateLayout();
     edgeSliders?.place();
     selectionOverlay?.sync();
@@ -3786,12 +4063,33 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     onResize();
   });
 
+  await (engine as { whenIdle?: () => Promise<void> }).whenIdle?.();
   syncToolbarFromEngine();
-  fit();
-  if (savedView) viewport.restore(savedView);
+  if (nativeCanvas) {
+    engine.resizeToStage(stage);
+    if (lastNativeViewport) {
+      syncViewportFromNative(lastNativeViewport);
+    } else {
+      platformHost.fitNativeCanvas();
+    }
+  } else {
+    fit();
+    if (savedView) viewport.restore(savedView);
+  }
   lastResizeKey = `${stage.clientWidth}x${stage.clientHeight}|${document.documentElement.dataset.chrome ?? ""}`;
 
   return () => {
+    options.registerLeaveHandler?.(null);
+    stopNativeStrokeBegan?.();
+    stopNativeEdit?.();
+    stopNativeViewport?.();
+    stopNativeColorPicked?.();
+    stopNativeTouchGesture?.();
+    clearNativePendingTap();
+    unwatchRotationSnap?.();
+    if (nativeCanvas) {
+      void platformHost.setNativeCanvasActive(false);
+    }
     stopAnimationPlayback();
     onAnimationAudioAssetChange(null);
     void bindAnimationEngine(null);
@@ -3810,6 +4108,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     safeAreaOverlay = null;
     resetSymmetry();
     unmountDocks();
+    stopProximityHide();
+    document.removeEventListener("pointerdown", onDocDismissMenus);
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("blur", onBlur);

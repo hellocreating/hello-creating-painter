@@ -17,6 +17,7 @@
  */
 
 import { view_command } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
+import { platformHost } from "../platform-host";
 import { shellScale } from "../shell-scale";
 import {
   applyRotationSnap,
@@ -185,6 +186,80 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
    */
   function ask(command: Record<string, number | string>): RustView {
     const measured = gestureMetrics ?? metrics();
+    if (platformHost.isNativeShell()) {
+      // Match Rust `CanvasView::fit_scale`: `fitScale = surfaceW / docW` so `ratio = scale / fitScale`
+      // makes `surfaceW * ratio === docW * scale` (exact alignment with native GL quad).
+      const fitScale =
+        measured.surfaceW > 0
+          ? measured.surfaceW / measured.docW
+          : measured.surfaceH > 0
+            ? measured.surfaceH / measured.docH
+            : Math.max(
+                measured.minScale,
+                Math.min(
+                  measured.maxScale,
+                  Math.min(measured.stageW / measured.docW, measured.stageH / measured.docH) * 0.92,
+                ),
+              );
+      const makeView = (scale: number, panX: number, panY: number, rotation: number): RustView => ({
+        ok: true,
+        scale,
+        panX,
+        panY,
+        rotation,
+        fitScale,
+        ratio: fitScale > 0 ? scale / fitScale : 1,
+      });
+      const op = command.op;
+      if (op === "fit") {
+        const initialScale = Math.max(
+          measured.minScale,
+          Math.min(
+            measured.maxScale,
+            Math.min(measured.stageW / measured.docW, measured.stageH / measured.docH) * 0.92,
+          ),
+        );
+        return makeView(initialScale, 0, 0, 0);
+      }
+      if (op === "set" || op === "restore") {
+        const nextScale = Math.max(
+          measured.minScale,
+          Math.min(measured.maxScale, Number(command.scale ?? view.scale)),
+        );
+        return makeView(
+          nextScale,
+          Number(command.panX ?? view.panX),
+          Number(command.panY ?? view.panY),
+          Number(command.rotation ?? view.rotation),
+        );
+      }
+      if (op === "setScale") {
+        const nextScale = Math.max(
+          measured.minScale,
+          Math.min(measured.maxScale, Number(command.scale ?? view.scale)),
+        );
+        return makeView(nextScale, view.panX, view.panY, view.rotation);
+      }
+      if (op === "zoomBy") {
+        const nextScale = Math.max(
+          measured.minScale,
+          Math.min(measured.maxScale, view.scale * Number(command.factor ?? 1)),
+        );
+        return makeView(nextScale, view.panX, view.panY, view.rotation);
+      }
+      if (op === "rotate") {
+        return makeView(view.scale, view.panX, view.panY, Number(command.radians ?? view.rotation));
+      }
+      if (op === "pan" || op === "panBy") {
+        return makeView(
+          view.scale,
+          view.panX + Number(command.dx ?? 0),
+          view.panY + Number(command.dy ?? 0),
+          view.rotation,
+        );
+      }
+      return makeView(view.scale, view.panX, view.panY, view.rotation);
+    }
     const parsed = JSON.parse(view_command(JSON.stringify(view), JSON.stringify({ ...measured, ...command }))) as RustView;
     if (!parsed.ok) throw new Error("视图计算失败");
     return parsed;
