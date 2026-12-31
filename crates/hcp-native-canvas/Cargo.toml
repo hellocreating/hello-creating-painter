@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "hcp-native-canvas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors = ["hyhpdyr <x@124.hk>"]
+description = "Zero-WebView native canvas controller, C-ABI, and Android JNI bridge backed by hcp-brush::Session"
+
+[dependencies]
+hcp-brush = { path = "../hcp-brush" }
+hcp-platform-api = { path = "../hcp-platform-api" }
+serde = { version = "1", features = ["derive"] }
