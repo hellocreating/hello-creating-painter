@@ -78,6 +78,21 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Build zero-WASM mobile frontend dist
+        env:
+          HCP_MOBILE_NO_WASM: "1"
+        run: |
+          npm run build -w @hcp/app-web
+          test -f apps/app-web/dist/index.html
+
+      - name: Upload mobile-web-dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-web-dist
+          path: apps/app-web/dist
+          if-no-files-found: error
+          retention-days: 3
+
   build-desktop:
     name: Desktop (${{ matrix.label }})
     needs: build-web
@@ -255,10 +270,10 @@ jobs:
       - name: Install npm workspace CLI dependencies
         run: npm ci
 
-      - name: Download prebuilt web-dist
+      - name: Download prebuilt mobile-web-dist
         uses: actions/download-artifact@v4
         with:
-          name: web-dist
+          name: mobile-web-dist
           path: apps/app-web/dist
 
       - name: Prepare Android signing keystore
@@ -355,10 +370,10 @@ jobs:
       - name: Install npm workspace CLI dependencies
         run: npm ci
 
-      - name: Download prebuilt web-dist
+      - name: Download prebuilt mobile-web-dist
         uses: actions/download-artifact@v4
         with:
-          name: web-dist
+          name: mobile-web-dist
           path: apps/app-web/dist
 
       - name: Sync embedded web-dist into iOS bundle assets

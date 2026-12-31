@@ -17,6 +17,15 @@ val tauriProperties = Properties().apply {
 val sdkRootDir = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
 val keystorePathEnv = System.getenv("ANDROID_KEYSTORE_PATH")
 val customKeystoreFile = if (!keystorePathEnv.isNullOrBlank()) file(keystorePathEnv) else null
+val gitShortSha: String = providers.exec {
+    workingDir = rootProject.projectDir
+    commandLine("git", "rev-parse", "--short", "HEAD")
+    isIgnoreExitValue = true
+}.standardOutput.asText.map { it.trim().ifBlank { "nogit" } }.getOrElse("nogit")
+
+base {
+    archivesName.set("hcp-mobile-$gitShortSha")
+}
 
 android {
     compileSdk = 36
