@@ -195,28 +195,32 @@ function toggleCardMenu(id: string): void {
 /** Moves one document directly from its card menu into a chosen folder. */
 async function moveSingleDoc(doc: GalleryDocument): Promise<void> {
   openCardMenuId.value = null;
-  const target = await pickFolder({
+  const choice = await pickFolder({
     title: `移动「${doc.title}」到`,
+    message: "选择目标文件夹，或先新建一个再移动。",
     folders: props.library.listFolders().map((folder) => ({ id: folder.id, name: folder.name })),
-    currentId: doc.folderId,
-    onCreate: createFolderFlow,
+    selectedId: doc.folderId,
+    confirmLabel: "移动",
+    createLabel: "新建文件夹…",
   });
-  if (!target) return;
-  await props.library.moveDocuments([doc.id], target);
+  if (!choice) return;
+  const targetId = choice.kind === "pick" ? choice.folderId : await createFolderFlow();
+  if (!targetId) return;
+  await props.library.moveDocuments([doc.id], targetId);
   await refresh();
 }
 
 /** Moves one document directly to Trash from its card menu. */
 async function trashSingleDoc(doc: GalleryDocument): Promise<void> {
   openCardMenuId.value = null;
-  await props.library.trashDocuments([doc.id]);
+  await props.library.moveToTrash([doc.id]);
   await refresh();
 }
 
 /** Restores one trashed document directly from its card menu. */
 async function restoreSingleDoc(doc: GalleryDocument): Promise<void> {
   openCardMenuId.value = null;
-  await props.library.restoreDocuments([doc.id]);
+  await props.library.restoreFromTrash([doc.id], DEFAULT_FOLDER_ID);
   await refresh();
 }
 
@@ -1074,7 +1078,7 @@ defineExpose({ refresh });
           @click.stop
         >
           <template v-if="!inTrash">
-            <button type="button" role="menuitem" :class="BOARD_MENU_ITEM_CLASS" @click="openCardMenuId = null; void renameDocFlow(doc)">
+            <button type="button" role="menuitem" :class="BOARD_MENU_ITEM_CLASS" @click="openCardMenuId = null; void renameDocumentFlow(doc)">
               <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('edit')"></span><span>重命名</span>
             </button>
             <button type="button" role="menuitem" :class="BOARD_MENU_ITEM_CLASS" @click="void moveSingleDoc(doc)">
