@@ -4,14 +4,12 @@
 
 /**
  * Web shell entry: Vue app with gallery first, then the still board.
- * Element Plus is registered globally; its dark CSS variables follow the
- * `dark` class that platform.ts keeps in sync with `data-theme`.
+ * Kicks off WASM/gallery initialization before Vue mounts so download and
+ * compilation overlap with initial rendering.
  */
 
 import { createApp } from "vue";
-import ElementPlus from "element-plus";
-import "element-plus/dist/index.css";
-import "element-plus/theme-chalk/dark/css-vars.css";
+import { initGalleryCore } from "@hcp/gallery";
 import "./styles.css";
 import App from "./App.vue";
 import { installBrowserGuards } from "./browser-guards";
@@ -24,10 +22,12 @@ initShellPlatform();
 installBrowserGuards();
 installPwaPromptListener();
 registerProductionServiceWorker();
+// Start loading the gallery/WASM core in parallel with Vue app creation and mount.
+void initGalleryCore().catch(() => undefined);
 
 const appRoot = document.querySelector<HTMLElement>("#app");
 if (!appRoot) {
   throw new Error("#app root missing");
 }
 
-createApp(App).use(ElementPlus).mount(appRoot);
+createApp(App).mount(appRoot);

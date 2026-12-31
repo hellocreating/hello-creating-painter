@@ -2250,6 +2250,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   }
 
+  let cachedUndoButtons: HTMLButtonElement[] | null = null;
+  let lastUndoText = "";
+
   /**
    * Writes the next undo/redo name onto the toolbar buttons.
    * Empty stacks keep the plain words.
@@ -2257,9 +2260,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   function syncHistoryButtons(): void {
     const undoLabel = engine.peekUndoLabel?.() ?? "";
     const undoText = undoLabel ? `撤销 ${undoLabel}` : "撤销";
-    for (const id of ["#undoBtn", "#mobileUndoBtn"]) {
-      const button = root.querySelector<HTMLButtonElement>(id);
-      if (!button) continue;
+    if (undoText === lastUndoText && cachedUndoButtons) return;
+    lastUndoText = undoText;
+    if (!cachedUndoButtons) {
+      cachedUndoButtons = ["#undoBtn", "#mobileUndoBtn"]
+        .map((id) => root.querySelector<HTMLButtonElement>(id))
+        .filter((button): button is HTMLButtonElement => button !== null);
+    }
+    for (const button of cachedUndoButtons) {
       button.dataset.tooltip = undoText;
       button.setAttribute("aria-label", undoText);
     }
@@ -2550,7 +2558,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         scheduleDeferredPostStrokeUi();
         return;
       }
-      void refreshAnimation();
+      if (animationSnapshot()?.animation) void refreshAnimation();
       selectionOverlay?.sync();
     }, 280);
   }
@@ -2579,9 +2587,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     commitEdit: () => {
       afterEngine(() => {
         noteEdit();
-        syncHistoryButtons();
         scheduleDeferredPostStrokeUi();
-        safeAreaOverlay?.sync();
       });
     },
     hideCursor: () => brushCursor.setVisible(false),
@@ -2884,6 +2890,21 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     });
   }
 
+  let pendingOpacityUi: number | null = null;
+  let opacityUiRaf = 0;
+
+  /** Flushes coalesced brush opacity UI updates once per animation frame. */
+  function flushOpacityUi(): void {
+    opacityUiRaf = 0;
+    if (pendingOpacityUi == null) return;
+    const opacity = pendingOpacityUi;
+    pendingOpacityUi = null;
+    if (Math.round(bridge.ui.brushOpacity * 100) !== Math.round(opacity * 100)) {
+      bridge.ui.brushOpacity = opacity;
+    }
+    if (!edgeSliders?.isDragging()) edgeSliders?.sync();
+  }
+
   /** Applies brush stroke opacity (0.01–1) from the O slider or brush params panel. */
   function applyOpacity(raw: number): void {
     const parsed = Number(raw);
@@ -2894,10 +2915,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     if (Math.round(current * 100) !== Math.round(opacity * 100)) {
       engine.setParams({ opacity });
     }
-    if (Math.round(bridge.ui.brushOpacity * 100) !== Math.round(opacity * 100)) {
-      bridge.ui.brushOpacity = opacity;
-    }
-    if (!edgeSliders?.isDragging()) edgeSliders?.sync();
+    pendingOpacityUi = opacity;
+    if (!opacityUiRaf) opacityUiRaf = requestAnimationFrame(flushOpacityUi);
   }
 
   /** Applies brush size from any size control (dock Vue field, mobile, keys, S). */
@@ -4140,6 +4159,8 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     resizeRaf = 0;
     if (sizeUiRaf) cancelAnimationFrame(sizeUiRaf);
     pendingSizeUi = null;
+    if (opacityUiRaf) cancelAnimationFrame(opacityUiRaf);
+    pendingOpacityUi = null;
     if (colorUiRaf) cancelAnimationFrame(colorUiRaf);
     pendingColorSnap = null;
     if (toolbarSyncRaf) cancelAnimationFrame(toolbarSyncRaf);
