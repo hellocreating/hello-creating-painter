@@ -1709,6 +1709,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     openLayers: () => openLayersSurface(),
     // Function declaration below; hoisting keeps this reference valid.
     setLayoutEdit: (on) => setLayoutEdit(on),
+    resetToolbarLayout: () => {
+      bridge.apis.shelf?.resetLayout();
+    },
     setToolbarPlacement: (placement: ToolbarPlacement) => {
       bridge.ui.toolbarPlacement = placement;
       saveToolbarLayout({
@@ -3177,7 +3180,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     } else {
       delete document.documentElement.dataset.layoutEdit;
     }
-    // The shelf rows, fold buttons, and edit bar all render from this flag.
+    // The shelf rows, floating tool tray, and canvas corners all render from this flag.
     bridge.ui.layoutEdit = on;
     setStudioMoreOpen(false);
   }
@@ -3279,7 +3282,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       notify(`延时摄影失败：${err instanceof Error ? err.message : String(err)}`, "error");
     });
   });
-  root.querySelector("#layoutEditDone")?.addEventListener("click", () => setLayoutEdit(false));
 
   /** Opens or closes the popup under the three-bar button. */
   studioMoreBtn?.addEventListener("click", (event) => {

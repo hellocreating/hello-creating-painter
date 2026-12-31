@@ -118,6 +118,12 @@ export type LayerDrawerApi = {
   notifySelection(): void;
 };
 
+/** Imperative surface of the Vue chrome shelf (toolbar order and shelved items). */
+export type ShelfApi = {
+  /** Restores built-in rail order and default shelved items while keeping live plugin rails. */
+  resetLayout(): void;
+};
+
 /** Widget intents on the chrome rail that only the controller can resolve. */
 export type ChromeOps = {
   /** Opens the colour surface for the current chrome: floater or right dock. */
@@ -126,6 +132,8 @@ export type ChromeOps = {
   openLayers(): void;
   /** Enters or leaves layout-edit mode (reorder/shelve chrome buttons). */
   setLayoutEdit(on: boolean): void;
+  /** Resets chrome rail order and shelved tools to their defaults. */
+  resetToolbarLayout(): void;
   /** Switches float chrome between the left rail and Procreate-style top bar. */
   setToolbarPlacement(placement: ToolbarPlacement): void;
   /** Switches tool flow direction inside the top toolbar (`ltr` or `rtl`). */
@@ -252,6 +260,8 @@ export function createBoardBridge() {
     mobilePalette: undefined as MobilePaletteApi | undefined,
     /** Mobile layer drawer; registered by MobileLayers.vue. */
     layerDrawer: undefined as LayerDrawerApi | undefined,
+    /** Chrome shelf; registered by ChromeShelf.vue. */
+    shelf: undefined as ShelfApi | undefined,
   });
 
   /**

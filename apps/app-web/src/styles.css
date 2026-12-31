@@ -95,9 +95,11 @@
   cursor: pointer;
 }
 
-.anim-audio-btn:hover,
-.anim-audio-nudge:hover {
-  border-color: var(--ui-accent);
+@media (hover: hover) {
+  .anim-audio-btn:hover,
+  .anim-audio-nudge:hover {
+    border-color: var(--ui-accent);
+  }
 }
 
 .anim-audio-meta {

@@ -11,6 +11,9 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import AnimationSettings from "./AnimationSettings.vue";
+import { iconHtml } from "../icons";
+import { BOARD_MENU_DIVIDER_CLASS } from "../ui/popover-surface-tw";
+import { MENU_ITEM_ICON_CLASS } from "../ui/button-tw";
 import {
   ANIM_ACTION_BTN_CLASS,
   ANIM_BAR_CLASS,
@@ -20,8 +23,11 @@ import {
   ANIM_FRAME_POP_ENTER_ACTIVE_CLASS,
   ANIM_FRAME_POP_FROM_CLASS,
   ANIM_FRAME_POP_LEAVE_ACTIVE_CLASS,
+  ANIM_HOLD_CHIP_CLASS,
   ANIM_MENU_BTN_CLASS,
   ANIM_MENU_CLASS,
+  ANIM_MENU_DANGER_BTN_CLASS,
+  ANIM_PRIMARY_BTN_CLASS,
 } from "./animation-tw";
 import {
   animationFrameStripVisible,
@@ -417,18 +423,11 @@ function unlinkCurrentFrame(): void {
     :leave-to-class="ANIM_BAR_POP_FROM_CLASS"
   >
   <section v-if="snap?.animation && stripVisible" :class="ANIM_BAR_CLASS" aria-label="动画条">
-    <div class="flex items-center justify-between gap-2">
-      <button type="button" :class="ANIM_ACTION_BTN_CLASS" @click="toggleAnimationPlayback()">{{ playing ? "暂停" : "播放" }}</button>
-      <div class="flex gap-2">
-        <button type="button" :class="ANIM_ACTION_BTN_CLASS" :aria-expanded="settingsOpen" @click="toggleSettings">设置</button>
-        <button type="button" :class="ANIM_ACTION_BTN_CLASS" @click="runAnimation({ op: 'duplicate' })">添加帧</button>
-      </div>
-    </div>
-    <!-- Thin flipbook scrub rail above the thumbnail strip. -->
+    <!-- Thin flipbook scrub / audio waveform rail, shown on demand when audio is attached or frame count > 8. -->
     <div
-      v-if="(snap?.frameCount ?? 0) > 1"
+      v-if="snap?.audio || (snap?.frameCount ?? 0) > 8"
       ref="scrubRail"
-      class="anim-scrub-rail flex h-[18px] cursor-pointer items-center px-1.5 [touch-action:none]"
+      class="anim-scrub-rail flex h-[14px] cursor-pointer items-center px-1 [touch-action:none]"
       role="slider"
       aria-label="帧进度预览"
       :aria-valuemin="1"
@@ -446,41 +445,83 @@ function unlinkCurrentFrame(): void {
           :style="{ left: `${((marker.frame) / Math.max(1, (snap?.frameCount ?? 2) - 1)) * 100}%` }"
           :title="marker.label || `第 ${marker.frame + 1} 帧`"
         />
-        <div class="anim-scrub-thumb absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-[var(--ui-accent)] bg-[var(--ui-paper)] shadow-[var(--ui-shadow-1)]" :style="{ left: `${scrubPercent}%` }"></div>
+        <div class="anim-scrub-thumb absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-[var(--ui-accent)] bg-[var(--ui-paper)] shadow-[var(--ui-shadow-1)]" :style="{ left: `${scrubPercent}%` }"></div>
       </div>
     </div>
-    <div
-      class="anim-bar-strip-wrap relative max-w-full overflow-hidden rounded-[10px] before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-[2] before:w-7 before:content-[''] before:bg-[linear-gradient(to_right,rgb(0_0_0/0.42),transparent)] before:opacity-[var(--edge-left,0)] after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:z-[2] after:w-7 after:content-[''] after:bg-[linear-gradient(to_left,rgb(0_0_0/0.42),transparent)] after:opacity-[var(--edge-right,0)]"
-      :style="{ '--edge-left': edgeLeft.toFixed(3), '--edge-right': edgeRight.toFixed(3) }"
-    >
-      <div ref="strip" class="anim-bar-strip flex max-w-full gap-2.5 overflow-x-auto overflow-y-hidden [justify-content:safe_center] px-2 pb-2 pt-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" @wheel="onStripWheel" @scroll="syncStripEdges">
+
+    <!-- Procreate-style single-row Animation Assist bar: Play | Thumbnails | Settings + Add Frame. -->
+    <div class="flex min-w-0 items-center gap-2">
+      <button
+        type="button"
+        :class="[ANIM_ACTION_BTN_CLASS, 'h-9 px-2.5 max-[520px]:w-9 max-[520px]:px-0']"
+        :aria-label="playing ? '暂停' : '播放'"
+        :title="playing ? '暂停' : '播放'"
+        @click="toggleAnimationPlayback()"
+      >
+        <svg v-if="!playing" class="h-3.5 w-3.5 shrink-0 fill-current" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.8v10.4L13 8 4 2.8z" /></svg>
+        <svg v-else class="h-3.5 w-3.5 shrink-0 fill-current" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="2.5" width="3.2" height="11" rx="1" /><rect x="9.3" y="2.5" width="3.2" height="11" rx="1" /></svg>
+        <span class="max-[520px]:hidden">{{ playing ? "暂停" : "播放" }}</span>
+      </button>
+
+      <div
+        class="anim-bar-strip-wrap relative min-w-0 flex-1 overflow-hidden rounded-[10px] before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-[2] before:w-6 before:content-[''] before:bg-[linear-gradient(to_right,rgb(0_0_0/0.38),transparent)] before:opacity-[var(--edge-left,0)] after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:z-[2] after:w-6 after:content-[''] after:bg-[linear-gradient(to_left,rgb(0_0_0/0.38),transparent)] after:opacity-[var(--edge-right,0)]"
+        :style="{ '--edge-left': edgeLeft.toFixed(3), '--edge-right': edgeRight.toFixed(3) }"
+      >
+        <div ref="strip" class="anim-bar-strip flex max-w-full gap-2 overflow-x-auto overflow-y-hidden [justify-content:safe_center] px-1.5 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" @wheel="onStripWheel" @scroll="syncStripEdges">
+          <button
+            v-for="(thumb, frame) in thumbs"
+            :key="frame"
+            type="button"
+            class="anim-thumb relative h-[46px] w-[46px] min-h-[46px] shrink-0 cursor-pointer rounded-[9px] border border-[var(--ui-line)] bg-white p-0 [transition:transform_120ms_ease,box-shadow_120ms_ease,opacity_120ms_ease]"
+            :class="{
+              'is-current': frame === snap?.current,
+              'is-dragging': frame === draggingFrame,
+              'is-drop-before': dropFrame?.index === frame && !dropFrame.after,
+              'is-drop-after': dropFrame?.index === frame && dropFrame.after,
+              '!border-transparent !shadow-[0_0_0_2.5px_var(--ui-accent)]': frame === snap?.current,
+              'opacity-55 scale-[0.95]': frame === draggingFrame,
+              'shadow-[-3px_0_0_0_var(--ui-accent)]': dropFrame?.index === frame && !dropFrame.after,
+              'shadow-[3px_0_0_0_var(--ui-accent)]': dropFrame?.index === frame && dropFrame.after,
+            }"
+            @click="onThumb(frame)"
+            @pointerdown="onPressStart(frame, $event)"
+            @pointermove="onPressMove"
+            @pointerup="onPressEnd"
+            @pointercancel="onPressEnd"
+          >
+            <img v-if="thumb" :src="thumb" alt="" class="block h-full w-full rounded-[8px] object-contain" />
+            <span v-else class="text-[11px] font-semibold text-neutral-500">{{ frame + 1 }}</span>
+            <span v-if="isFrameLinked(frame)" class="anim-thumb-link-badge" title="引用赛璐璐">∞</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex shrink-0 items-center gap-1.5">
         <button
-          v-for="(thumb, frame) in thumbs"
-          :key="frame"
           type="button"
-          class="anim-thumb h-[52px] w-[52px] min-h-[52px] shrink-0 rounded-[10px] border-0 bg-white p-0"
-          :class="{
-            'is-current': frame === snap?.current,
-            'is-dragging': frame === draggingFrame,
-            'is-drop-before': dropFrame?.index === frame && !dropFrame.after,
-            'is-drop-after': dropFrame?.index === frame && dropFrame.after,
-            '!shadow-[0_0_0_6px_#3b82f6]': frame === snap?.current,
-            'opacity-55 scale-[0.95]': frame === draggingFrame,
-            'shadow-[-3px_0_0_0_var(--ui-accent)]': dropFrame?.index === frame && !dropFrame.after,
-            'shadow-[3px_0_0_0_var(--ui-accent)]': dropFrame?.index === frame && dropFrame.after,
-          }"
-          @click="onThumb(frame)"
-          @pointerdown="onPressStart(frame, $event)"
-          @pointermove="onPressMove"
-          @pointerup="onPressEnd"
-          @pointercancel="onPressEnd"
+          :class="[ANIM_ACTION_BTN_CLASS, 'h-9 px-2.5 max-[520px]:w-9 max-[520px]:px-0']"
+          :aria-expanded="settingsOpen"
+          aria-label="动画设置"
+          title="动画设置"
+          @click="toggleSettings"
         >
-          <img v-if="thumb" :src="thumb" alt="" class="block h-full w-full rounded-[10px] object-contain" />
-          <span v-else>{{ frame + 1 }}</span>
-          <span v-if="isFrameLinked(frame)" class="anim-thumb-link-badge" title="引用赛璐璐">∞</span>
+          <span class="inline-flex h-4 w-4 items-center justify-center [&_svg]:block [&_svg]:h-4 [&_svg]:w-4" v-html="iconHtml('settings')"></span>
+          <span class="max-[520px]:hidden">设置</span>
+        </button>
+        <button
+          type="button"
+          :class="[ANIM_PRIMARY_BTN_CLASS, 'h-9 px-2.5 max-[520px]:w-9 max-[520px]:px-0']"
+          aria-label="添加帧"
+          title="添加帧"
+          @click="runAnimation({ op: 'duplicate' })"
+        >
+          <span class="inline-flex h-4 w-4 items-center justify-center [&_svg]:block [&_svg]:h-4 [&_svg]:w-4" v-html="iconHtml('add')"></span>
+          <span class="max-[520px]:hidden">添加帧</span>
         </button>
       </div>
     </div>
+
+    <!-- Procreate-style vertical Frame Options popover card. -->
     <Transition
       name="anim-frame-pop"
       :enter-active-class="ANIM_FRAME_POP_ENTER_ACTIVE_CLASS"
@@ -488,18 +529,39 @@ function unlinkCurrentFrame(): void {
       :enter-from-class="ANIM_FRAME_POP_FROM_CLASS"
       :leave-to-class="ANIM_FRAME_POP_FROM_CLASS"
     >
-      <div v-if="menu" :class="ANIM_MENU_CLASS" role="menu" aria-label="帧操作">
-        <div v-if="activeAnimLayer" class="anim-frame-hold inline-flex items-center gap-1 border-r border-[var(--ui-line)] px-1">
-          <span class="anim-frame-hold-label text-[length:var(--ui-font-xs)] tabular-nums">停留</span>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="currentHold <= 1" @click="adjustHold(-1)">−</button>
-          <span class="anim-frame-hold-val text-[length:var(--ui-font-xs)] tabular-nums">{{ currentHold }}</span>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="adjustHold(1)">+</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" title="一拍二 (Hold=2)" @click="setQuickHold(2)">×2</button>
-          <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" title="一拍三 (Hold=3)" @click="setQuickHold(3)">×3</button>
+      <div v-if="menu" :class="ANIM_MENU_CLASS" role="menu" aria-label="帧选项">
+        <div v-if="activeAnimLayer" class="anim-frame-hold flex items-center justify-between gap-1.5 border-b border-[var(--ui-line)] px-2 pb-2 pt-1">
+          <span class="anim-frame-hold-label text-[12px] font-medium text-[var(--ui-muted)]">停留</span>
+          <div class="flex items-center gap-1">
+            <button type="button" role="menuitem" :class="ANIM_HOLD_CHIP_CLASS" :disabled="currentHold <= 1" aria-label="减少停留帧" @click="adjustHold(-1)">−</button>
+            <span class="anim-frame-hold-val min-w-[20px] text-center text-[12px] font-semibold tabular-nums">{{ currentHold }}</span>
+            <button type="button" role="menuitem" :class="ANIM_HOLD_CHIP_CLASS" aria-label="增加停留帧" @click="adjustHold(1)">+</button>
+            <button type="button" role="menuitem" :class="ANIM_HOLD_CHIP_CLASS" title="一拍二 (Hold=2)" @click="setQuickHold(2)">×2</button>
+            <button type="button" role="menuitem" :class="ANIM_HOLD_CHIP_CLASS" title="一拍三 (Hold=3)" @click="setQuickHold(3)">×3</button>
+          </div>
         </div>
-        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">前移</button>
-        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">后移</button>
-        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="markCurrentFrame">标记当前帧</button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'duplicate' })">
+          <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('content_copy')"></span><span>复制帧</span>
+        </button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'blank' })">
+          <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('add')"></span><span>新建空白帧</span>
+        </button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="void linkCopyCurrentFrame()">
+          <span :class="MENU_ITEM_ICON_CLASS">∞</span><span>引用复制</span>
+        </button>
+        <button v-if="isFrameLinked(snap?.current ?? 0)" type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="unlinkCurrentFrame">
+          <span :class="MENU_ITEM_ICON_CLASS">×</span><span>解除引用</span>
+        </button>
+        <div :class="BOARD_MENU_DIVIDER_CLASS" role="separator"></div>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) <= 0" @click="moveSelectedFrame(-1)">
+          <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('chevron_left')"></span><span>前移一帧</span>
+        </button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.current ?? 0) + 1 >= (snap?.frameCount ?? 0)" @click="moveSelectedFrame(1)">
+          <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('chevron_right')"></span><span>后移一帧</span>
+        </button>
+        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="markCurrentFrame">
+          <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('bookmarks')"></span><span>标记当前帧</span>
+        </button>
         <button
           v-if="currentFrameTag"
           type="button"
@@ -507,13 +569,12 @@ function unlinkCurrentFrame(): void {
           :class="ANIM_MENU_BTN_CLASS"
           @click="toggleCurrentTagLoop"
         >
-          {{ snap?.activeTagId === currentFrameTag.id ? "取消段落循环" : "仅播放当前段落" }}
+          <span :class="MENU_ITEM_ICON_CLASS" v-html="iconHtml('timeline')"></span><span>{{ snap?.activeTagId === currentFrameTag.id ? "取消段落循环" : "仅播放当前段落" }}</span>
         </button>
-        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'duplicate' })">复制</button>
-        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="void linkCopyCurrentFrame()">引用复制</button>
-        <button v-if="isFrameLinked(snap?.current ?? 0)" type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="unlinkCurrentFrame">解除引用</button>
-        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" @click="menu = false; runAnimation({ op: 'blank' })">新建</button>
-        <button type="button" role="menuitem" :class="ANIM_MENU_BTN_CLASS" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">删除</button>
+        <div :class="BOARD_MENU_DIVIDER_CLASS" role="separator"></div>
+        <button type="button" role="menuitem" :class="ANIM_MENU_DANGER_BTN_CLASS" :disabled="(snap?.frameCount ?? 0) <= 1" @click="menu = false; runAnimation({ op: 'delete' })">
+          <span class="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center [&_svg]:block [&_svg]:h-[17px] [&_svg]:w-[17px]" v-html="iconHtml('delete')"></span><span>删除帧</span>
+        </button>
       </div>
     </Transition>
     <AnimationSettings v-if="settingsOpen" />
