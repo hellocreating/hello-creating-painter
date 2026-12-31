@@ -1,6 +1,11 @@
+// SPDX-FileCopyrightText: 2026 hyhpdyr <x@124.hk>
+//
+// SPDX-License-Identifier: MPL-2.0
+
 package top.potatoblock.hcp.mobile
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.util.Base64
@@ -17,6 +22,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * Android native host for HCP Mobile (Tauri v2).
@@ -25,7 +32,9 @@ import java.io.File
  */
 class MainActivity : TauriActivity() {
   private var webViewRef: WebView? = null
+  private var nativeCanvasView: NativeCanvasView? = null
   private var pendingSaveBytes: ByteArray? = null
+  private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
   private val saveDocumentLauncher = registerForActivityResult(
     ActivityResultContracts.CreateDocument("*/*")
@@ -33,10 +42,12 @@ class MainActivity : TauriActivity() {
     val bytes = pendingSaveBytes
     pendingSaveBytes = null
     if (uri != null && bytes != null) {
-      runCatching {
-        contentResolver.openOutputStream(uri)?.use { stream ->
-          stream.write(bytes)
-          stream.flush()
+      ioExecutor.execute {
+        runCatching {
+          contentResolver.openOutputStream(uri)?.use { stream ->
+            stream.write(bytes)
+            stream.flush()
+          }
         }
       }
     }
@@ -116,21 +127,97 @@ class MainActivity : TauriActivity() {
     super.onPause()
   }
 
+  override fun onDestroy() {
+    ioExecutor.shutdown()
+    super.onDestroy()
+  }
+
+  override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+    val canvasView = nativeCanvasView
+    if (canvasView != null && canvasView.canvasActive) {
+      if (canvasView.handleNativeGenericMotionEvent(ev)) {
+        return true
+      }
+    }
+    return super.dispatchGenericMotionEvent(ev)
+  }
+
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-    if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-      val toolType = ev.getToolType(0)
+    if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+      val toolType = ev.getToolType(ev.actionIndex)
       if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
         window.decorView.requestUnbufferedDispatch(ev)
+      }
+    }
+    val canvasView = nativeCanvasView
+    if (canvasView != null && canvasView.canvasActive) {
+      if (canvasView.handleNativeMotionEvent(ev)) {
+        return true
       }
     }
     return super.dispatchTouchEvent(ev)
   }
 
-  /** Finds the Tauri-managed `WebView` once mounted and attaches the `HcpNative` JS bridge. */
+  /** Finds the Tauri-managed `WebView` once mounted, mounts `NativeCanvasView` underneath it, and attaches `HcpNative`. */
   private fun attachWebViewIfReady(): WebView? {
     val existing = webViewRef
     if (existing != null) return existing
     val found = findWebView(window.decorView) ?: return null
+    window.setBackgroundDrawableResource(android.R.color.transparent)
+    window.decorView.setBackgroundColor(Color.TRANSPARENT)
+    found.setBackgroundColor(Color.TRANSPARENT)
+    val parent = found.parent
+    if (parent is ViewGroup && nativeCanvasView == null) {
+      parent.setBackgroundColor(Color.TRANSPARENT)
+      val canvasView = NativeCanvasView(this).apply {
+        onStrokeBegan = {
+          runOnUiThread {
+            webViewRef?.evaluateJavascript(
+              "window.__hcpNativeStrokeBegan && window.__hcpNativeStrokeBegan();",
+              null,
+            )
+          }
+        }
+        onStrokeCommitted = {
+          runOnUiThread {
+            webViewRef?.evaluateJavascript(
+              "window.__hcpNativeEdit && window.__hcpNativeEdit();",
+              null,
+            )
+          }
+        }
+        onViewportChanged = { scale, panX, panY, rotationRad ->
+          runOnUiThread {
+            webViewRef?.evaluateJavascript(
+              "window.__hcpNativeViewport && window.__hcpNativeViewport($scale,$panX,$panY,$rotationRad);",
+              null,
+            )
+          }
+        }
+        onColorPicked = { hex, commit ->
+          runOnUiThread {
+            webViewRef?.evaluateJavascript(
+              "window.__hcpNativeColorPicked && window.__hcpNativeColorPicked('$hex',$commit);",
+              null,
+            )
+          }
+        }
+        onMultiFingerGesture = { gesture ->
+          runOnUiThread {
+            webViewRef?.evaluateJavascript(
+              "window.__hcpNativeTouchGesture && window.__hcpNativeTouchGesture('$gesture');",
+              null,
+            )
+          }
+        }
+      }
+      val lp = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+      )
+      parent.addView(canvasView, 0, lp)
+      nativeCanvasView = canvasView
+    }
     found.addJavascriptInterface(HcpNativeBridge(), "HcpNative")
     webViewRef = found
     return found
@@ -147,33 +234,79 @@ class MainActivity : TauriActivity() {
     return null
   }
 
-  /** Native file save (SAF) and system share (`FileProvider`) exposed to `window.HcpNative`. */
+  /** Native file save (SAF), system share (`FileProvider`), and native canvas control exposed to `window.HcpNative`. */
   inner class HcpNativeBridge {
     @JavascriptInterface
-    fun saveFile(fileName: String, mimeType: String, base64Data: String) {
-      val bytes = runCatching { Base64.decode(base64Data, Base64.DEFAULT) }.getOrNull() ?: return
-      val safeName = fileName.ifBlank { "hcp-export" }
+    fun hasNativeCanvas(): Boolean = nativeCanvasView != null
+
+    @JavascriptInterface
+    fun setNativeCanvasActive(active: Boolean) {
       runOnUiThread {
-        pendingSaveBytes = bytes
-        saveDocumentLauncher.launch(safeName)
+        nativeCanvasView?.canvasActive = active
+      }
+    }
+
+    @JavascriptInterface
+    fun requestNativeCanvasRedraw() {
+      runOnUiThread {
+        nativeCanvasView?.redrawFromNative()
+      }
+    }
+
+    @JavascriptInterface
+    fun fitNativeCanvas() {
+      runOnUiThread {
+        nativeCanvasView?.let {
+          it.fitDocumentToSurface()
+          it.redrawFromNative()
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun setRotationSnapEnabled(enabled: Boolean) {
+      nativeCanvasView?.rotationSnapEnabled = enabled
+    }
+
+    @JavascriptInterface
+    fun setUiOverlayState(blocking: Boolean, rectsJson: String) {
+      nativeCanvasView?.updateUiOverlayState(blocking, rectsJson)
+    }
+
+    @JavascriptInterface
+    fun saveFile(fileName: String, mimeType: String, base64Data: String) {
+      val safeName = fileName.ifBlank { "hcp-export" }
+      ioExecutor.execute {
+        val bytes = runCatching { Base64.decode(base64Data, Base64.DEFAULT) }.getOrNull() ?: return@execute
+        runOnUiThread {
+          if (isFinishing || isDestroyed) return@runOnUiThread
+          pendingSaveBytes = bytes
+          saveDocumentLauncher.launch(safeName)
+        }
       }
     }
 
     @JavascriptInterface
     fun shareFile(fileName: String, mimeType: String, base64Data: String) {
-      val bytes = runCatching { Base64.decode(base64Data, Base64.DEFAULT) }.getOrNull() ?: return
       val safeName = fileName.replace('/', '_').replace('\\', '_').ifBlank { "hcp-export" }
-      val exportDir = File(cacheDir, "exports").apply { mkdirs() }
-      val outFile = File(exportDir, safeName)
-      runCatching { outFile.writeBytes(bytes) }.onFailure { return }
-      val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", outFile)
-      runOnUiThread {
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-          type = mimeType.ifBlank { "application/octet-stream" }
-          putExtra(Intent.EXTRA_STREAM, uri)
-          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      val resolvedMime = mimeType.ifBlank { "application/octet-stream" }
+      ioExecutor.execute {
+        val bytes = runCatching { Base64.decode(base64Data, Base64.DEFAULT) }.getOrNull() ?: return@execute
+        val exportDir = File(cacheDir, "exports").apply { mkdirs() }
+        val outFile = File(exportDir, safeName)
+        runCatching { outFile.writeBytes(bytes) }.onFailure { return@execute }
+        val uri = runCatching {
+          FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", outFile)
+        }.getOrNull() ?: return@execute
+        runOnUiThread {
+          if (isFinishing || isDestroyed) return@runOnUiThread
+          val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = resolvedMime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          startActivity(Intent.createChooser(shareIntent, safeName))
         }
-        startActivity(Intent.createChooser(shareIntent, safeName))
       }
     }
   }
