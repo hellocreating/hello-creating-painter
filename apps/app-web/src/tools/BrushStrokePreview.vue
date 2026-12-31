@@ -16,6 +16,7 @@ SPDX-License-Identifier: MPL-2.0
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { core_willow_preview } from "../../../../packages/gallery/src/wasm/hcp_wasm.js";
+import { platformHost } from "../platform-host";
 import type { ToolEntry } from "./tool-set";
 import { BRUSH_LIBRARY_STROKE_CLASS } from "./brush-chrome-tw";
 
@@ -138,6 +139,7 @@ function paintWillowPreview(
     path.push((16 + t * (PREVIEW_W - 32)) * dpr);
     path.push((LEAF_PREVIEW_H / 2 + Math.sin(t * Math.PI * 2) * WILLOW_PREVIEW_AMP) * dpr);
   }
+  if (platformHost.isNativeShell()) return;
   const [red, green, blue, alpha] = inkRgba(ink);
   const pixels = core_willow_preview(presetKey, width, height, path, red, green, blue, alpha);
   if (pixels.length !== width * height * 4) return;

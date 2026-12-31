@@ -23,6 +23,7 @@ import {
 } from "./selection-tw";
 import type { SelectionLoop, SelectionMode, WebBrushEngine } from "@hcp/brush-api";
 import { iconHtml } from "../icons";
+import { platformHost } from "../platform-host";
 import { shellScale } from "../shell-scale";
 
 export type SelectionOverlayHandle = {
@@ -178,6 +179,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     closeModePop();
     root.hidden = true;
     bar.hidden = true;
+    platformHost.scheduleUiOverlayRefresh();
   }
 
   /** Paints the style button and popup from the selection tool the host currently holds. */
@@ -449,6 +451,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     bar.style.transform = `translate(-50%, ${shift})`;
     clampBar();
     fitOpenPopups();
+    platformHost.scheduleUiOverlayRefresh();
   }
 
   /** Shows paste only while the session clipboard can land on this canvas. */

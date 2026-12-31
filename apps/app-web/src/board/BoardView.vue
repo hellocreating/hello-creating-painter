@@ -382,7 +382,7 @@ defineExpose({ rootEl });
 </script>
 
 <template>
-  <div ref="rootEl" class="hcp-shell room-screen flex h-full min-h-0 flex-col overscroll-none select-none !bg-[var(--ui-bg)]">
+  <div ref="rootEl" class="hcp-shell room-screen flex h-full min-h-0 flex-col overscroll-none select-none !bg-[var(--ui-bg)] [html[data-native-canvas='1']_&]:!bg-transparent">
     <div class="collab-shell">
       <!-- Desktop only: brush size replaces the old title bar. Float chrome hides this strip. -->
       <div :class="BOARD_TOOLSTRIP_CLASS">

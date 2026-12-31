@@ -9,6 +9,8 @@
 import type { BrushEngineId, WebBrushEngine, WebBrushEngineOptions } from "@hcp/brush-api";
 import { createStubBrushEngine } from "@hcp/brush-engine-stub";
 import { createCoreBrushEngine } from "./engine/core-engine";
+import { createNativeBrushEngine } from "./engine/native-engine";
+import { platformHost } from "./platform-host";
 
 /**
  * Creates a brush engine by id. `core` is the only product path; `stub` stays
@@ -19,6 +21,7 @@ export async function createEngineById(
   options: WebBrushEngineOptions,
 ): Promise<WebBrushEngine> {
   if (id === "stub") return createStubBrushEngine(options);
+  if (platformHost.hasNativeCanvas()) return createNativeBrushEngine(options);
   return createCoreBrushEngine(options);
 }
 

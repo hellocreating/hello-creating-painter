@@ -298,3 +298,46 @@
   stroke: var(--ui-ink);
   opacity: 0.28;
 }
+
+/* ── Native mobile SurfaceView canvas pass-through (Android / iOS) ── */
+html[data-native-canvas="1"],
+html[data-native-canvas="1"] body,
+html[data-native-canvas="1"] #app,
+html[data-native-canvas="1"] .hcp-shell,
+html[data-native-canvas="1"] .room-screen,
+html[data-native-canvas="1"] #collabWorkspace,
+html[data-native-canvas="1"] #dockCenter,
+html[data-native-canvas="1"] .dock-center,
+html[data-native-canvas="1"] .canvas-column,
+html[data-native-canvas="1"] .canvas-stage-wrap,
+html[data-native-canvas="1"] #canvasStage,
+html[data-native-canvas="1"] .canvas-stage,
+html[data-native-canvas="1"] #canvasStageSurface {
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-native-canvas="1"] #drawCanvas,
+html[data-native-canvas="1"] #tileViewportCanvas {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+/* Disable expensive cross-layer backdrop-filter blur on transparent WebView over native TextureView */
+html[data-native-canvas="1"] {
+  --ui-glass-blur: 0px;
+  --ui-panel-glass: var(--ui-panel);
+}
+
+html[data-native-canvas="1"] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Open/close floating sheets & top-right menus in 1 frame on transparent Android WebView
+   to avoid 240ms full-screen alpha-compositor recomposites over native TextureView. */
+html[data-native-canvas="1"] .ui-expand {
+  transition: none !important;
+  transform: none !important;
+}

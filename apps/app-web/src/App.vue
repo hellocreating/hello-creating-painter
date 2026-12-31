@@ -37,6 +37,7 @@ const bridge = shallowRef<BoardBridge | null>(null);
 const library = shallowRef<GalleryLibrary | null>(null);
 
 let disposeBoard: (() => void) | null = null;
+let leaveBoardHandler: (() => Promise<void>) | null = null;
 let disposeAndroidHandlers: (() => void) | null = null;
 /** Bumped on every open; a stale async open disposes itself instead of leaking. */
 let openSeq = 0;
@@ -48,6 +49,7 @@ let openSeq = 0;
  */
 function returnToGallery(): void {
   openSeq += 1;
+  leaveBoardHandler = null;
   if (disposeBoard) {
     disposeBoard();
     disposeBoard = null;
@@ -57,6 +59,9 @@ function returnToGallery(): void {
   url.searchParams.delete("doc");
   window.history.replaceState({}, "", url);
   mode.value = "gallery";
+  if (platformHost.hasNativeCanvas()) {
+    void platformHost.setNativeCanvasActive(false);
+  }
   void galleryView.value?.refresh();
 }
 
@@ -65,80 +70,95 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
   const lib = library.value;
   if (!lib) return;
   const seq = ++openSeq;
+  leaveBoardHandler = null;
   if (disposeBoard) {
     disposeBoard();
     disposeBoard = null;
   }
 
-  let documentId: string;
-  let folderId: string;
-  let title: string | undefined;
-  let openExisting = false;
-  let width = 1920;
-  let height = 1080;
-  let animation = false;
+  try {
+    let documentId: string;
+    let folderId: string;
+    let title: string | undefined;
+    let openExisting = false;
+    let width = 1920;
+    let height = 1080;
+    let animation = false;
 
-  if (req.kind === "new") {
-    width = req.width;
-    height = req.height;
-    animation = Boolean(req.animation);
-    const doc = await lib.createDocument({
-      folderId: req.folderId,
-      title: req.title,
+    if (req.kind === "new") {
+      width = req.width;
+      height = req.height;
+      animation = Boolean(req.animation);
+      const doc = await lib.createDocument({
+        folderId: req.folderId,
+        title: req.title,
+        width,
+        height,
+      });
+      documentId = doc.id;
+      folderId = doc.folderId;
+      title = doc.title;
+    } else {
+      const doc = lib.getDocument(req.docId);
+      if (!doc) {
+        notify("找不到该作品，已返回图库", "warn");
+        return;
+      }
+      documentId = doc.id;
+      folderId = doc.folderId;
+      title = doc.title;
+      width = doc.width || width;
+      height = doc.height || height;
+      openExisting = true;
+      const url = new URL(window.location.href);
+      url.searchParams.set("doc", documentId);
+      window.history.replaceState({}, "", url);
+    }
+
+    boardTitle.value = title || "未命名";
+    // A fresh bridge per session: selection memory and size start from storage.
+    bridge.value = createBoardBridge();
+    mode.value = "board";
+    // BoardView renders the markup the controller expects; wait for the mount.
+    await nextTick();
+    if (seq !== openSeq) return;
+    const root = boardView.value?.rootEl;
+    if (!root || !bridge.value) {
+      throw new Error("画板视图挂载失败");
+    }
+    const dispose = await mountBoardHost({
+      root,
+      bridge: bridge.value,
+      engineId,
+      library: lib,
+      documentId,
+      folderId,
+      title,
       width,
       height,
+      openExisting,
+      animation,
+      onCloseToGallery: () => {
+        returnToGallery();
+      },
+      registerLeaveHandler: (handler) => {
+        if (seq === openSeq) leaveBoardHandler = handler;
+      },
     });
-    documentId = doc.id;
-    folderId = doc.folderId;
-    title = doc.title;
-  } else {
-    const doc = lib.getDocument(req.docId);
-    if (!doc) {
-      notify("找不到该作品，已返回图库", "warn");
+    // A newer open started while this one was mounting: tear down immediately
+    // instead of overwriting disposeBoard and leaking this session's widgets.
+    if (seq !== openSeq) {
+      dispose();
       return;
     }
-    documentId = doc.id;
-    folderId = doc.folderId;
-    title = doc.title;
-    width = doc.width || width;
-    height = doc.height || height;
-    openExisting = true;
-    const url = new URL(window.location.href);
-    url.searchParams.set("doc", documentId);
-    window.history.replaceState({}, "", url);
-  }
-
-  boardTitle.value = title || "未命名";
-  // A fresh bridge per session: selection memory and size start from storage.
-  bridge.value = createBoardBridge();
-  mode.value = "board";
-  // BoardView renders the markup the controller expects; wait for the mount.
-  await nextTick();
-  const root = boardView.value?.rootEl;
-  if (!root || !bridge.value) return;
-  const dispose = await mountBoardHost({
-    root,
-    bridge: bridge.value,
-    engineId,
-    library: lib,
-    documentId,
-    folderId,
-    title,
-    width,
-    height,
-    openExisting,
-    animation,
-    onCloseToGallery: () => {
+    disposeBoard = dispose;
+  } catch (error) {
+    console.error(error);
+    if (seq === openSeq) {
+      notify(`打开作品失败：${error instanceof Error ? error.message : String(error)}`, "error");
       returnToGallery();
-    },
-  });
-  // A newer open started while this one was mounting: tear down immediately
-  // instead of overwriting disposeBoard and leaking this session's widgets.
-  if (seq !== openSeq) {
-    dispose();
-    return;
+    }
   }
-  disposeBoard = dispose;
 }
 
 /** Boots gallery, or deep-links ?doc= into the board. */
@@ -163,6 +183,9 @@ watch(
   mode,
   (next) => {
     document.documentElement.dataset.appMode = next;
+    if (platformHost.hasNativeCanvas()) {
+      void platformHost.setNativeCanvasActive(next === "board");
+    }
   },
   { immediate: true },
 );
@@ -172,17 +195,44 @@ function reloadApp(): void {
   window.location.reload();
 }
 
-/** Handles Android system back button: dismisses open dialogs first, then returns to gallery. */
+/** Returns true only when a matched dialog/overlay element is genuinely visible and interactive. */
+function isVisibleDialogElement(el: Element): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.hidden || el.getAttribute("aria-hidden") === "true" || el.closest("[hidden]")) {
+    return false;
+  }
+  const style = window.getComputedStyle(el);
+  if (
+    style.display === "none" ||
+    style.visibility === "hidden" ||
+    style.pointerEvents === "none" ||
+    Number.parseFloat(style.opacity || "1") <= 0.02
+  ) {
+    return false;
+  }
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+/** Handles Android system back button: dismisses open dialogs first, then leaves board cleanly. */
 function handleAndroidBack(): boolean {
-  const hasModal = document.querySelector(
-    ".settings-backdrop, .ui-dialog-backdrop, .layer-props-popover, [role='dialog'], [role='alertdialog']",
-  );
+  const hasModal = Array.from(
+    document.querySelectorAll(
+      ".settings-backdrop, .ui-dialog-backdrop, .layer-props-popover, [role='dialog'], [role='alertdialog']",
+    ),
+  ).some(isVisibleDialogElement);
   if (hasModal) {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     return true;
   }
   if (mode.value === "board") {
-    returnToGallery();
+    if (leaveBoardHandler) {
+      void leaveBoardHandler().catch((err) => {
+        notify(`返回图库失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      });
+    } else {
+      returnToGallery();
+    }
     return true;
   }
   return false;
@@ -205,6 +255,9 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (platformHost.hasNativeCanvas()) {
+    void platformHost.setNativeCanvasActive(false);
+  }
   disposeAndroidHandlers?.();
   disposeAndroidHandlers = null;
 });

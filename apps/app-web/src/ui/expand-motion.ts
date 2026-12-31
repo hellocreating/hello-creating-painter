@@ -160,6 +160,17 @@ function waitForLeave(el: HTMLElement): LeaveWaiter {
     finish();
   }
 
+  const durations = window
+    .getComputedStyle(el)
+    .transitionDuration.split(",")
+    .map((part) => Number.parseFloat(part) || 0);
+  if (durations.every((d) => d <= 0)) {
+    return {
+      done: Promise.resolve(),
+      cancel: () => undefined,
+    };
+  }
+
   el.addEventListener("transitionend", onEnd);
   timer = window.setTimeout(finish, LEAVE_FALLBACK_MS);
 
