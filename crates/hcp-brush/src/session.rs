@@ -29,7 +29,10 @@ use crate::presets::{
 use crate::willow::{self, LeafPoint};
 use crate::selection::{mask_from_lasso, mask_from_rect, mask_from_wand, WAND_TOLERANCE};
 use crate::surface::{DirtyRect, LayerTileSurface};
-use crate::{flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_rect};
+use crate::{
+    flood_fill, paint_ellipse, paint_line, paint_linear_gradient, paint_polygon, paint_rect,
+    paint_rotated_ellipse,
+};
 
 /// Which edge of a pointer gesture this sample is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -358,6 +361,10 @@ struct ShapeDrag {
     color2: [u8; 4],
     erase: bool,
     filled: bool,
+    /// View rotation (radians) captured at shape drag start so rectangles/ellipses align to screen axes.
+    view_rotation: f32,
+    /// Current geometric shape for live node editing after pen-up.
+    geometry: Option<crate::quick_shape::QuickShape>,
     /// Previous preview rectangle plus the pixels it covered, so a move can
     /// undo exactly that rectangle instead of the whole layer.
     previous: Option<ShapeBase>,
@@ -425,6 +432,12 @@ pub struct Session {
     willow_sample: Option<Sample>,
     /// True while `stroke_many` is collecting willow samples for one redraw.
     willow_batch: bool,
+    /// View rotation in radians (clockwise), so shape tools align with screen axes when canvas is rotated.
+    view_rotation: f32,
+    /// True when a geometric shape tool (`Line`, `Rect`, `Ellipse`) awaits post-lift node editing before committing.
+    shape_edit_mode: bool,
+    /// True while a finished shape-tool drag is held open awaiting node edits or commit.
+    shape_editing: bool,
     /// True while a plugin tool has an open host stroke.
     plugin_stroke_open: bool,
     /// Diameter used by the open plugin stroke.
@@ -556,6 +569,9 @@ impl Session {
             willow_path: Vec::new(),
             willow_sample: None,
             willow_batch: false,
+            view_rotation: 0.0,
+            shape_edit_mode: false,
+            shape_editing: false,
             plugin_stroke_open: false,
             plugin_diameter: 4.0,
             plugin_color: [20, 20, 20, 255],
@@ -578,6 +594,68 @@ impl Session {
     /// Chooses how the next selection gesture combines with the current selection.
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.selection_mode = mode;
+    }
+
+    /// Updates the active view rotation (clockwise radians) so geometric shape tools
+    /// (`Rect`, `Ellipse`) draw aligned with the screen viewport instead of rotated paper axes.
+    pub fn set_view_rotation(&mut self, rotation_rad: f32) {
+        self.view_rotation = if rotation_rad.is_finite() {
+            rotation_rad
+        } else {
+            0.0
+        };
+    }
+
+    /// Enables or disables post-draw node editing for geometric shape tools (`Line`, `Rect`, `Ellipse`).
+    pub fn set_shape_edit_mode(&mut self, enabled: bool) {
+        self.shape_edit_mode = enabled;
+    }
+
+    /// True while a finished shape-tool drag is held open awaiting node edits or commit.
+    pub fn is_shape_editing(&self) -> bool {
+        self.shape_editing && self.shape.is_some()
+    }
+
+    /// Restyle an open post-lift editable geometric shape when the user adjusts brush diameter, color, or fill toggle.
+    pub fn update_open_shape_style(
+        &mut self,
+        diameter: f32,
+        color: [u8; 4],
+        filled: bool,
+    ) -> bool {
+        if !self.shape_editing {
+            return false;
+        }
+        let geom = {
+            let Some(shape) = self.shape.as_mut() else {
+                return false;
+            };
+            let next_d = diameter.max(1.0);
+            if (shape.diameter - next_d).abs() < 1.0e-3
+                && shape.color == color
+                && shape.filled == filled
+            {
+                return false;
+            }
+            shape.diameter = next_d;
+            shape.color = color;
+            shape.filled = filled;
+            let Some(g) = shape.geometry.clone() else {
+                return false;
+            };
+            g
+        };
+        self.redraw_shape_geometry(geom)
+    }
+
+    /// Commits a held geometric shape stroke into undo history.
+    pub fn commit_open_shape(&mut self) -> bool {
+        if !self.shape_editing || self.shape.is_none() {
+            return false;
+        }
+        self.shape_editing = false;
+        self.shape = None;
+        self.document.end_stroke()
     }
 
     /// Pixels fill and magic wand compare. Current-layer sampling ignores visibility and the reference flag.
@@ -757,9 +835,15 @@ impl Session {
 
     /// JSON snapshot of the locked shape, with nodes in normalized 0..1 coordinates.
     pub fn quick_shape_snapshot(&self) -> Option<String> {
-        let live = self.quick_live.as_ref()?;
+        let current = if let Some(live) = self.quick_live.as_ref() {
+            &live.current
+        } else if self.shape_editing {
+            self.shape.as_ref()?.geometry.as_ref()?
+        } else {
+            return None;
+        };
         let (width, height) = self.size();
-        let nodes: Vec<serde_json::Value> = crate::quick_shape::shape_nodes(&live.current)
+        let nodes: Vec<serde_json::Value> = crate::quick_shape::shape_nodes(current)
             .into_iter()
             .map(|point| {
                 serde_json::json!([
@@ -770,7 +854,7 @@ impl Session {
             .collect();
         Some(
             serde_json::json!({
-                "kind": crate::quick_shape::shape_kind(&live.current),
+                "kind": crate::quick_shape::shape_kind(current),
                 "nodes": nodes,
             })
             .to_string(),
@@ -782,15 +866,21 @@ impl Session {
     /// The command is JSON: move a node, scale around the center, convert kind,
     /// or replace the shape from a snapshot. Coordinates are normalized.
     pub fn quick_shape_apply(&mut self, command: &str) -> bool {
-        let Some(live) = self.quick_live.as_ref() else {
+        let is_tool_shape = self.quick_live.is_none() && self.shape_editing && self.shape.is_some();
+        let (current, snap) = if let Some(live) = self.quick_live.as_ref() {
+            (live.current.clone(), live.snap_angle)
+        } else if is_tool_shape {
+            let Some(geom) = self.shape.as_ref().and_then(|s| s.geometry.clone()) else {
+                return false;
+            };
+            (geom, false)
+        } else {
             return false;
         };
         let Ok(value) = serde_json::from_str::<serde_json::Value>(command) else {
             return false;
         };
         let (width, height) = self.size();
-        let current = live.current.clone();
-        let snap = live.snap_angle;
         let next = match value.get("op").and_then(|op| op.as_str()) {
             Some("node") => {
                 let index = value.get("index").and_then(|item| item.as_u64()).unwrap_or(0) as usize;
@@ -806,6 +896,33 @@ impl Session {
                 let factor = value.get("factor").and_then(|item| item.as_f64()).unwrap_or(1.0) as f32;
                 crate::quick_shape::scale_shape(&current, factor)
             }
+            Some("rotate") => {
+                let delta = value.get("delta").and_then(|item| item.as_f64()).unwrap_or(0.0) as f32;
+                if let Some(base_val) = value.get("base") {
+                    if let Some(base_shape) = shape_from_normalized(base_val, width, height) {
+                        crate::quick_shape::rotate_shape(&base_shape, delta)
+                    } else {
+                        crate::quick_shape::rotate_shape(&current, delta)
+                    }
+                } else {
+                    crate::quick_shape::rotate_shape(&current, delta)
+                }
+            }
+            Some("translate") => {
+                let dx = value.get("dx").and_then(|item| item.as_f64()).unwrap_or(0.0) as f32
+                    * width as f32;
+                let dy = value.get("dy").and_then(|item| item.as_f64()).unwrap_or(0.0) as f32
+                    * height as f32;
+                if let Some(base_val) = value.get("base") {
+                    if let Some(base_shape) = shape_from_normalized(base_val, width, height) {
+                        crate::quick_shape::translate_shape(&base_shape, dx, dy)
+                    } else {
+                        crate::quick_shape::translate_shape(&current, dx, dy)
+                    }
+                } else {
+                    crate::quick_shape::translate_shape(&current, dx, dy)
+                }
+            }
             Some("convert") => {
                 let kind = value.get("kind").and_then(|item| item.as_str()).unwrap_or("");
                 let Some(converted) = crate::quick_shape::convert_shape(&current, kind) else {
@@ -820,6 +937,9 @@ impl Session {
                 parsed
             }
         };
+        if is_tool_shape {
+            return self.redraw_shape_geometry(next);
+        }
         if let Some(live) = self.quick_live.as_mut() {
             live.origin = next.clone();
             live.current = next;
@@ -831,7 +951,7 @@ impl Session {
 
     /// Drops a locked shape and the open stroke, restoring the pen-down pixels.
     pub fn quick_shape_cancel(&mut self) -> bool {
-        if self.quick_live.is_none() && self.quick_samples.is_empty() {
+        if self.quick_live.is_none() && self.quick_samples.is_empty() && !self.shape_editing {
             return false;
         }
         self.reset_gesture();
@@ -1022,9 +1142,12 @@ impl Session {
 
     /// Drops every in-progress gesture and restores the document.
     fn reset_gesture(&mut self) {
-        if self.shape.is_some() {
+        if self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        } else if self.shape.is_some() {
             self.restore_shape_base();
         }
+        self.shape_editing = false;
         self.last = None;
         self.shape = None;
         self.select = None;
@@ -1048,6 +1171,10 @@ impl Session {
     }
 
     fn begin(&mut self, sample: Sample) -> bool {
+        if self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        }
+        self.shape_editing = false;
         self.document.cancel_stroke();
         self.last = None;
         self.shape = None;
@@ -1099,7 +1226,12 @@ impl Session {
                 true
             }
             tool if tool.is_shape() => {
-                if !self.document.begin_stroke() {
+                let ok = if matches!(tool, Tool::Gradient) {
+                    self.document.begin_stroke()
+                } else {
+                    self.document.begin_stroke_sparse()
+                };
+                if !ok {
                     return false;
                 }
                 self.shape = Some(ShapeDrag {
@@ -1111,6 +1243,8 @@ impl Session {
                     color2: sample.color2,
                     erase: sample.erase,
                     filled: sample.filled,
+                    view_rotation: self.view_rotation,
+                    geometry: None,
                     previous: None,
                     bounds: None,
                 });
@@ -1267,8 +1401,19 @@ impl Session {
     }
 
     fn finish(&mut self, sample: Sample) -> bool {
+        if self.shape_editing && self.shape.is_some() {
+            return self.commit_open_shape();
+        }
         if self.shape.is_some() {
-            self.finish_shape(sample);
+            let hold_for_edit = self.shape_edit_mode
+                && self
+                    .shape
+                    .as_ref()
+                    .is_some_and(|s| matches!(s.tool, Tool::Line | Tool::Rect | Tool::Ellipse));
+            self.finish_shape(sample, hold_for_edit);
+            if self.shape_editing {
+                return true;
+            }
             return self.document.end_stroke();
         }
         if let Some(mut select) = self.select.take() {
@@ -1277,7 +1422,18 @@ impl Session {
             self.last = None;
             return match select.tool {
                 Tool::SelectRect => {
-                    let mask = mask_from_rect(width, height, select.start_x, select.start_y, px, py);
+                    let mask = if self.view_rotation.abs() > 1.0e-4 {
+                        let quad = screen_aligned_doc_quad(
+                            select.start_x,
+                            select.start_y,
+                            px,
+                            py,
+                            self.view_rotation,
+                        );
+                        mask_from_lasso(width, height, &quad)
+                    } else {
+                        mask_from_rect(width, height, select.start_x, select.start_y, px, py)
+                    };
                     self.document.apply_selection(mask, self.selection_mode)
                 }
                 Tool::SelectLasso => {
@@ -1718,46 +1874,73 @@ impl Session {
         };
         let (x1, y1) = self.to_px(shape.start_x, shape.start_y);
         let (x2, y2) = self.to_px(x, y);
-        let (doc_w, doc_h) = self.size();
         let tool = shape.tool;
+        let rot = shape.view_rotation;
+
+        if matches!(tool, Tool::Gradient) {
+            let (doc_w, doc_h) = self.size();
+            let color = shape.color;
+            self.restore_shape_base();
+            let bounds = shape_dirty_rect(x1, y1, x2, y2, 2.0, doc_w, doc_h);
+            if bounds.is_empty() {
+                return;
+            }
+            let saved = self.save_shape_base(bounds);
+            self.document.paint_bounded(
+                Some((bounds.x, bounds.y, bounds.width, bounds.height)),
+                |pixels, width, height| {
+                    paint_line(pixels, width, height, x1, y1, x2, y2, 2.0, color, false)
+                },
+            );
+            if let Some(shape) = self.shape.as_mut() {
+                shape.previous = Some(saved);
+                shape.bounds = Some(match shape.bounds {
+                    Some(existing) => existing.union(bounds),
+                    None => bounds,
+                });
+            }
+            self.push_report(bounds);
+            return;
+        }
+
+        let geom = build_tool_quick_shape(tool, x1, y1, x2, y2, rot);
+        let _ = self.redraw_shape_geometry(geom);
+    }
+
+    /// Repaints the active geometric shape (`Line`, `Rect`, `Ellipse`, `Quad`, `Triangle`, `Arc`, `Polyline`)
+    /// from its `QuickShape` representation using O(bounding-box) sparse tile backup and bounded rasterization.
+    fn redraw_shape_geometry(&mut self, geom: crate::quick_shape::QuickShape) -> bool {
+        let Some(shape) = self.shape.as_ref() else {
+            return false;
+        };
         let diameter = shape.diameter;
         let color = shape.color;
         let erase = shape.erase;
         let filled = shape.filled;
+        let (doc_w, doc_h) = self.size();
 
         self.restore_shape_base();
 
-        // Gradient fills the whole document by definition; preview only the axis
-        // line while dragging and paint the full ramp on pen-up.
-        let bounds = if matches!(tool, Tool::Gradient) {
-            shape_dirty_rect(x1, y1, x2, y2, 2.0, doc_w, doc_h)
-        } else {
-            shape_dirty_rect(x1, y1, x2, y2, diameter, doc_w, doc_h)
-        };
+        let bounds = quick_shape_dirty_rect(&geom, diameter, doc_w, doc_h);
         if bounds.is_empty() {
-            return;
+            if let Some(s) = self.shape.as_mut() {
+                s.geometry = Some(geom);
+            }
+            return true;
         }
+        self.document
+            .backup_color_rect(bounds.x, bounds.y, bounds.width, bounds.height);
         let saved = self.save_shape_base(bounds);
         self.document.paint_bounded(
             Some((bounds.x, bounds.y, bounds.width, bounds.height)),
-            |pixels, width, height| match tool {
-                // Gradient preview is the axis line; the ramp lands on pen-up.
-                Tool::Gradient => {
-                    paint_line(pixels, width, height, x1, y1, x2, y2, 2.0, color, false)
-                }
-                Tool::Line => {
-                    paint_line(pixels, width, height, x1, y1, x2, y2, diameter, color, erase)
-                }
-                Tool::Rect => paint_rect(
-                    pixels, width, height, x1, y1, x2, y2, diameter, color, filled, erase,
-                ),
-                Tool::Ellipse => paint_ellipse(
-                    pixels, width, height, x1, y1, x2, y2, diameter, color, filled, erase,
-                ),
-                _ => {}
+            |pixels, width, height| {
+                paint_quick_shape_geometry(
+                    pixels, width, height, &geom, diameter, color, filled, erase,
+                );
             },
         );
         if let Some(shape) = self.shape.as_mut() {
+            shape.geometry = Some(geom);
             shape.previous = Some(saved);
             shape.bounds = Some(match shape.bounds {
                 Some(existing) => existing.union(bounds),
@@ -1765,16 +1948,27 @@ impl Session {
             });
         }
         self.push_report(bounds);
+        true
     }
 
-    /// Commits the final shape at `sample`. Always repaints the final endpoint
-    /// so coalesced fast drags (line/rect/ellipse) land exactly on pen-up.
-    fn finish_shape(&mut self, sample: Sample) {
+    /// Commits the final shape at `sample` (or holds it open for post-lift node editing when `hold_for_edit` is true).
+    fn finish_shape(&mut self, sample: Sample, hold_for_edit: bool) {
         let Some(shape) = self.shape.as_ref() else {
             return;
         };
         if !matches!(shape.tool, Tool::Gradient) {
             self.draw_shape(sample.x, sample.y);
+            if hold_for_edit
+                && self
+                    .shape
+                    .as_ref()
+                    .and_then(|s| s.geometry.as_ref())
+                    .is_some_and(shape_has_editable_span)
+            {
+                self.shape_editing = true;
+                return;
+            }
+            self.shape_editing = false;
             self.shape = None;
             return;
         }
@@ -1791,15 +1985,18 @@ impl Session {
             },
         );
         self.push_report(bounds);
+        self.shape_editing = false;
         self.shape = None;
     }
 
-    /// Copies the pixels a shape preview is about to overwrite.
+    /// Copies the pixels a shape preview is about to overwrite (read-only borrow, zero CoW clone).
     fn save_shape_base(&mut self, rect: DirtyRect) -> ShapeBase {
-        let mut pixels = Vec::new();
-        self.document.paint_unclipped(|layer, width, _height| {
-            pixels = copy_rect_out(layer, width, rect);
-        });
+        let doc_w = self.document.width();
+        let pixels = self
+            .document
+            .active_layer_pixels()
+            .map(|layer| copy_rect_out(layer, doc_w, rect))
+            .unwrap_or_default();
         ShapeBase { rect, pixels }
     }
 
@@ -1809,7 +2006,7 @@ impl Session {
         let Some(base) = base else {
             return;
         };
-        self.document.paint_unclipped(|layer, width, _height| {
+        self.document.restore_color_rect_unchecked(|layer, width| {
             copy_rect_in(layer, width, base.rect, &base.pixels);
         });
         self.push_report(base.rect);
@@ -2237,6 +2434,9 @@ impl Session {
             Err(_) => return fail("bad_command"),
         };
         let op = command.get("op").and_then(Value::as_str).unwrap_or("");
+        if op != "list" && self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        }
         let id = command.get("id").and_then(Value::as_str).unwrap_or("");
         let ok = match op {
             "list" => true,
@@ -2604,9 +2804,11 @@ impl Session {
 
     /// Replaces the picture with a flattened RGBA buffer and drops the undo log.
     pub fn load_rgba(&mut self, bytes: &[u8]) -> bool {
+        self.shape_editing = false;
         self.last = None;
         self.shape = None;
         self.select = None;
+        self.document.cancel_stroke();
         self.document.load_rgba(bytes)
     }
 
@@ -2623,6 +2825,9 @@ impl Session {
     /// Selects the screen rectangle whose corners are already in document pixels.
     /// A later view rotation keeps this quad on the same pixels.
     pub fn select_view_rect(&mut self, quad: [(f32, f32); 4]) -> bool {
+        if self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        }
         let (width, height) = self.size();
         let mask = mask_from_lasso(width, height, &quad);
         self.select = None;
@@ -2631,6 +2836,9 @@ impl Session {
 
     /// Selects the whole canvas. Keeps the active selection mode out of the decision.
     pub fn select_all(&mut self) -> bool {
+        if self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        }
         self.select = None;
         self.document.select_all()
     }
@@ -2666,30 +2874,45 @@ impl Session {
 
     /// Inverts the document selection.
     pub fn invert_selection(&mut self) -> bool {
+        if self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        }
         self.select = None;
         self.document.invert_selection()
     }
 
     /// Clears the document selection.
     pub fn clear_selection(&mut self) -> bool {
+        if self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        }
         self.select = None;
         self.document.clear_selection()
     }
 
     /// Copies the active layer's selected pixels into the session clipboard.
     pub fn copy_selection(&mut self) -> bool {
+        if self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        }
         self.select = None;
         self.document.copy_selection()
     }
 
     /// Copies the selection, then clears those pixels. The selection stays.
     pub fn cut_selection(&mut self) -> bool {
+        if self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        }
         self.select = None;
         self.document.cut_selection()
     }
 
     /// Pastes the session clipboard onto the active layer at the copied position.
     pub fn paste_selection(&mut self) -> bool {
+        if self.shape_editing && self.shape.is_some() {
+            let _ = self.commit_open_shape();
+        }
         self.select = None;
         self.document.paste_selection()
     }
@@ -2711,9 +2934,11 @@ impl Session {
 
     /// Restores a prior [`export_state`](Self::export_state) blob into this session.
     pub fn import_state(&mut self, bytes: &[u8]) -> bool {
+        self.shape_editing = false;
         self.last = None;
         self.shape = None;
         self.select = None;
+        self.document.cancel_stroke();
         self.document.import_state(bytes).is_ok()
     }
 
@@ -2853,6 +3078,270 @@ impl Session {
         let mut copied = None;
         let ok = self.document.paint(|pixels, _, _| copied = Some(pixels.to_vec()));
         if ok { copied } else { None }
+    }
+}
+
+/// Computes the 4 document-pixel corners of a rectangle aligned with the screen axes
+/// when the canvas is rotated clockwise by `view_rotation` radians.
+fn screen_aligned_doc_quad(
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    view_rotation: f32,
+) -> [(f32, f32); 4] {
+    let cos_r = view_rotation.cos();
+    let sin_r = view_rotation.sin();
+    // Screen-horizontal unit vector in document space: R(-rot) * (1, 0) = (cos_r, -sin_r)
+    let ux = cos_r;
+    let uy = -sin_r;
+    // Screen-vertical unit vector in document space: R(-rot) * (0, 1) = (sin_r, cos_r)
+    let vx = sin_r;
+    let vy = cos_r;
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+    let du = dx * ux + dy * uy;
+    let dv = dx * vx + dy * vy;
+    [
+        (x1, y1),
+        (x1 + du * ux, y1 + du * uy),
+        (x2, y2),
+        (x1 + dv * vx, y1 + dv * vy),
+    ]
+}
+
+/// Builds the geometric `QuickShape` corresponding to a shape-tool drag from `(x1, y1)` to `(x2, y2)`.
+fn build_tool_quick_shape(
+    tool: Tool,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    view_rotation: f32,
+) -> crate::quick_shape::QuickShape {
+    use crate::quick_shape::{QPoint, QuickShape};
+    match tool {
+        Tool::Line => QuickShape::Line {
+            a: QPoint::new(x1, y1),
+            b: QPoint::new(x2, y2),
+        },
+        Tool::Rect => {
+            let quad = screen_aligned_doc_quad(x1, y1, x2, y2, view_rotation);
+            QuickShape::Rect {
+                corners: [
+                    QPoint::new(quad[0].0, quad[0].1),
+                    QPoint::new(quad[1].0, quad[1].1),
+                    QPoint::new(quad[2].0, quad[2].1),
+                    QPoint::new(quad[3].0, quad[3].1),
+                ],
+            }
+        }
+        Tool::Ellipse => {
+            let cx = (x1 + x2) * 0.5;
+            let cy = (y1 + y2) * 0.5;
+            let cos_r = view_rotation.cos();
+            let sin_r = view_rotation.sin();
+            let dx = x2 - x1;
+            let dy = y2 - y1;
+            let du = (dx * cos_r - dy * sin_r).abs();
+            let dv = (dx * sin_r + dy * cos_r).abs();
+            QuickShape::Ellipse {
+                cx,
+                cy,
+                rx: (du * 0.5).max(0.5),
+                ry: (dv * 0.5).max(0.5),
+                rot: -view_rotation,
+            }
+        }
+        _ => QuickShape::Line {
+            a: QPoint::new(x1, y1),
+            b: QPoint::new(x2, y2),
+        },
+    }
+}
+
+/// True when a finished geometric shape is large enough to offer post-lift handle editing.
+fn shape_has_editable_span(shape: &crate::quick_shape::QuickShape) -> bool {
+    use crate::quick_shape::QuickShape;
+    match shape {
+        QuickShape::Line { a, b } => a.dist(*b) >= 4.0,
+        QuickShape::Ellipse { rx, ry, .. } => *rx >= 2.0 && *ry >= 2.0,
+        QuickShape::Rect { corners } | QuickShape::Quad { corners } => {
+            corners[0].dist(corners[2]) >= 4.0
+        }
+        QuickShape::Triangle { corners } => {
+            corners[0].dist(corners[1]) >= 4.0 || corners[1].dist(corners[2]) >= 4.0
+        }
+        QuickShape::Arc { a, b, .. } => a.dist(*b) >= 4.0,
+        QuickShape::Polyline { points } => points.len() >= 2,
+    }
+}
+
+/// Document bounding box covered by `geom` with stroke width `diameter`.
+fn quick_shape_dirty_rect(
+    geom: &crate::quick_shape::QuickShape,
+    diameter: f32,
+    width: u32,
+    height: u32,
+) -> DirtyRect {
+    use crate::quick_shape::QuickShape;
+    let pad = (diameter.max(1.0) * 0.5).ceil() + 2.0;
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = match geom {
+        QuickShape::Ellipse {
+            cx,
+            cy,
+            rx,
+            ry,
+            rot,
+        } => {
+            let c = rot.cos();
+            let s = rot.sin();
+            let ex = (rx * c).hypot(ry * s);
+            let ey = (rx * s).hypot(ry * c);
+            (cx - ex, cy - ey, cx + ex, cy + ey)
+        }
+        QuickShape::Arc { .. } => {
+            let pts = crate::quick_shape::sample_shape(geom, 4.0);
+            let mut x0 = f32::MAX;
+            let mut y0 = f32::MAX;
+            let mut x1 = f32::MIN;
+            let mut y1 = f32::MIN;
+            for p in pts {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x);
+                y1 = y1.max(p.y);
+            }
+            (x0, y0, x1, y1)
+        }
+        _ => {
+            let nodes = crate::quick_shape::shape_nodes(geom);
+            let mut x0 = f32::MAX;
+            let mut y0 = f32::MAX;
+            let mut x1 = f32::MIN;
+            let mut y1 = f32::MIN;
+            for p in nodes {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x);
+                y1 = y1.max(p.y);
+            }
+            (x0, y0, x1, y1)
+        }
+    };
+    if min_x > max_x || min_y > max_y {
+        return DirtyRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+    }
+    min_x = (min_x - pad).floor().max(0.0);
+    min_y = (min_y - pad).floor().max(0.0);
+    max_x = (max_x + pad).ceil().max(0.0);
+    max_y = (max_y + pad).ceil().max(0.0);
+    let x0 = (min_x as u32).min(width);
+    let y0 = (min_y as u32).min(height);
+    let x1 = (max_x as u32).saturating_add(1).min(width);
+    let y1 = (max_y as u32).saturating_add(1).min(height);
+    DirtyRect {
+        x: x0.min(x1),
+        y: y0.min(y1),
+        width: x1.saturating_sub(x0),
+        height: y1.saturating_sub(y0),
+    }
+}
+
+/// Rasterizes a geometric `QuickShape` (filled or outlined) into `pixels`.
+#[allow(clippy::too_many_arguments)]
+fn paint_quick_shape_geometry(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    geom: &crate::quick_shape::QuickShape,
+    diameter: f32,
+    color: [u8; 4],
+    filled: bool,
+    erase: bool,
+) {
+    use crate::quick_shape::QuickShape;
+    match geom {
+        QuickShape::Line { a, b } => {
+            paint_line(pixels, width, height, a.x, a.y, b.x, b.y, diameter, color, erase);
+        }
+        QuickShape::Arc { .. } => {
+            let pts = crate::quick_shape::sample_shape(geom, (diameter * 0.35).clamp(1.0, 6.0));
+            for pair in pts.windows(2) {
+                paint_line(
+                    pixels, width, height, pair[0].x, pair[0].y, pair[1].x, pair[1].y, diameter,
+                    color, erase,
+                );
+            }
+        }
+        QuickShape::Polyline { points } => {
+            for pair in points.windows(2) {
+                paint_line(
+                    pixels, width, height, pair[0].x, pair[0].y, pair[1].x, pair[1].y, diameter,
+                    color, erase,
+                );
+            }
+        }
+        QuickShape::Rect { corners } | QuickShape::Quad { corners } => {
+            let axis_aligned = (corners[0].y - corners[1].y).abs() < 1.0e-3
+                && (corners[1].x - corners[2].x).abs() < 1.0e-3
+                && (corners[2].y - corners[3].y).abs() < 1.0e-3
+                && (corners[3].x - corners[0].x).abs() < 1.0e-3;
+            if axis_aligned {
+                paint_rect(
+                    pixels, width, height, corners[0].x, corners[0].y, corners[2].x, corners[2].y,
+                    diameter, color, filled, erase,
+                );
+            } else {
+                let pts = [
+                    (corners[0].x, corners[0].y),
+                    (corners[1].x, corners[1].y),
+                    (corners[2].x, corners[2].y),
+                    (corners[3].x, corners[3].y),
+                ];
+                paint_polygon(pixels, width, height, &pts, diameter, color, filled, erase);
+            }
+        }
+        QuickShape::Triangle { corners } => {
+            let pts = [
+                (corners[0].x, corners[0].y),
+                (corners[1].x, corners[1].y),
+                (corners[2].x, corners[2].y),
+            ];
+            paint_polygon(pixels, width, height, &pts, diameter, color, filled, erase);
+        }
+        QuickShape::Ellipse {
+            cx,
+            cy,
+            rx,
+            ry,
+            rot,
+        } => {
+            if rot.abs() < 1.0e-4 {
+                paint_ellipse(
+                    pixels,
+                    width,
+                    height,
+                    cx - rx,
+                    cy - ry,
+                    cx + rx,
+                    cy + ry,
+                    diameter,
+                    color,
+                    filled,
+                    erase,
+                );
+            } else {
+                paint_rotated_ellipse(
+                    pixels, width, height, *cx, *cy, *rx, *ry, *rot, diameter, color, filled, erase,
+                );
+            }
+        }
     }
 }
 
@@ -3272,6 +3761,52 @@ mod quick_shape_session_tests {
             "{\"op\":\"node\",\"index\":1,\"x\":0.80,\"y\":0.62}"
         ));
         assert!(session.stroke(dab(Phase::End, 0.80, 0.62)));
+        assert_ne!(session.frame(), before);
+        assert_eq!(session.undo_depth(), 1);
+        assert!(session.undo());
+        assert_eq!(session.frame(), before);
+    }
+
+    #[test]
+    fn post_lift_tool_shape_rotates_and_translates_cleanly() {
+        let mut session = Session::open(200, 120, [255, 255, 255]).unwrap();
+        session.set_shape_edit_mode(true);
+        let before = session.frame();
+        let rect_sample = |phase: Phase, x: f32, y: f32| Sample {
+            phase,
+            x,
+            y,
+            pressure: 1.0,
+            diameter: 4.0,
+            color: [220, 40, 40, 255],
+            color2: [255, 255, 255, 255],
+            erase: false,
+            tool: Tool::Rect,
+            filled: true,
+            dtime: 0.016,
+            xtilt: 0.0,
+            ytilt: 0.0,
+        };
+        assert!(session.stroke(rect_sample(Phase::Begin, 0.25, 0.25)));
+        assert!(session.stroke(rect_sample(Phase::Move, 0.75, 0.75)));
+        assert!(session.stroke(rect_sample(Phase::End, 0.75, 0.75)));
+        let base_snap = session.quick_shape_snapshot().expect("rect snapshot");
+        assert!(session.quick_shape_apply(&format!(
+            r#"{{"op":"rotate","delta":0.7853982,"base":{base_snap}}}"#
+        )));
+        let rot_snap: serde_json::Value =
+            serde_json::from_str(&session.quick_shape_snapshot().expect("rotated snap")).unwrap();
+        let n0 = rot_snap["nodes"][0].as_array().unwrap();
+        let n1 = rot_snap["nodes"][1].as_array().unwrap();
+        let heading = ((n1[1].as_f64().unwrap() - n0[1].as_f64().unwrap()) * 120.0)
+            .atan2((n1[0].as_f64().unwrap() - n0[0].as_f64().unwrap()) * 200.0);
+        assert!((heading - std::f64::consts::FRAC_PI_4).abs() < 1e-2, "{heading}");
+
+        assert!(session.quick_shape_apply(&format!(
+            r#"{{"op":"translate","dx":0.1,"dy":-0.05,"base":{rot_snap}}}"#
+        )));
+        assert!(session.commit_open_shape());
+        assert!(session.quick_shape_snapshot().is_none());
         assert_ne!(session.frame(), before);
         assert_eq!(session.undo_depth(), 1);
         assert!(session.undo());

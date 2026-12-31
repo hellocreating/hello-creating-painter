@@ -371,15 +371,14 @@ pub fn move_node(shape: &QuickShape, index: usize, point: QPoint) -> QuickShape 
             QuickShape::Quad { corners: next }
         }
         QuickShape::Rect { corners } => {
-            let mut next = *corners;
             if index < 4 {
-                next[index] = point;
+                // Keep the opposite corner `(index + 2) % 4` fixed and preserve the
+                // original edge orientation from `corners`, avoiding angle drift on drag.
+                return QuickShape::Rect {
+                    corners: rect_from_dragged_corner(*corners, index, point),
+                };
             }
-            // A dragged rectangle corner keeps the opposite corner fixed and
-            // restores right angles, so the outline stays a rectangle.
-            QuickShape::Rect {
-                corners: rect_from_dragged_corner(next, index),
-            }
+            shape.clone()
         }
     }
 }
@@ -394,6 +393,38 @@ pub fn scale_shape(shape: &QuickShape, factor: f32) -> QuickShape {
             center.y + (point.y - center.y) * scale,
         )
     })
+}
+
+/// Rotates `shape` around its center by `delta_rad` radians.
+pub fn rotate_shape(shape: &QuickShape, delta_rad: f32) -> QuickShape {
+    if !delta_rad.is_finite() || delta_rad.abs() < 1e-6 {
+        return shape.clone();
+    }
+    let center = shape_center(shape);
+    match shape {
+        QuickShape::Ellipse {
+            cx,
+            cy,
+            rx,
+            ry,
+            rot,
+        } => QuickShape::Ellipse {
+            cx: *cx,
+            cy: *cy,
+            rx: *rx,
+            ry: *ry,
+            rot: *rot + delta_rad,
+        },
+        _ => map_points(shape, |point| transform_point(point, center, 1.0, delta_rad)),
+    }
+}
+
+/// Translates `shape` by `(dx, dy)` in document pixels.
+pub fn translate_shape(shape: &QuickShape, dx: f32, dy: f32) -> QuickShape {
+    if !dx.is_finite() || !dy.is_finite() || (dx.abs() < 1e-6 && dy.abs() < 1e-6) {
+        return shape.clone();
+    }
+    map_points(shape, |point| QPoint::new(point.x + dx, point.y + dy))
 }
 
 /// Rebuilds `shape` as `kind` when that conversion is allowed.
@@ -1410,24 +1441,27 @@ fn equilateral_corners(corners: [QPoint; 3]) -> [QPoint; 3] {
 }
 
 /// Keeps a rectangle rectangular after one corner moves, opposite corner fixed.
-fn rect_from_dragged_corner(corners: [QPoint; 4], index: usize) -> [QPoint; 4] {
+fn rect_from_dragged_corner(
+    prev_corners: [QPoint; 4],
+    index: usize,
+    dragged: QPoint,
+) -> [QPoint; 4] {
     if index >= 4 {
-        return order_corners(corners);
+        return order_corners(prev_corners);
     }
-    let ordered = order_corners(corners);
-    // After ordering, the moved point may no longer sit at `index`. Rebuild from
-    // the dragged point and the farthest opposite corner of the previous box.
-    let dragged = corners[index];
-    let opposite = ordered
-        .iter()
-        .copied()
-        .max_by(|a, b| {
-            a.dist(dragged)
-                .partial_cmp(&b.dist(dragged))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .unwrap_or(ordered[(index + 2) % 4]);
-    let angle = (ordered[1].y - ordered[0].y).atan2(ordered[1].x - ordered[0].x);
+    let opposite = prev_corners[(index + 2) % 4];
+    let adj_a = prev_corners[(index + 1) % 4];
+    let adj_b = prev_corners[(index + 3) % 4];
+    let edge_vec = if opposite.dist(adj_a) >= opposite.dist(adj_b) {
+        QPoint::new(adj_a.x - opposite.x, adj_a.y - opposite.y)
+    } else {
+        QPoint::new(adj_b.x - opposite.x, adj_b.y - opposite.y)
+    };
+    let angle = if edge_vec.x.hypot(edge_vec.y) > 1.0e-3 {
+        edge_vec.y.atan2(edge_vec.x)
+    } else {
+        0.0
+    };
     let cos = angle.cos();
     let sin = angle.sin();
     let dx = dragged.x - opposite.x;
@@ -1913,5 +1947,49 @@ mod tests {
         let deg = (b.y - a.y).atan2(b.x - a.x).to_degrees();
         let nearest = (deg / 15.0).round() * 15.0;
         assert!((deg - nearest).abs() < 0.2, "{deg}");
+    }
+
+    #[test]
+    fn rotate_and_translate_preserve_shape_geometry() {
+        let rect = QuickShape::Rect {
+            corners: [
+                QPoint::new(20.0, 30.0),
+                QPoint::new(80.0, 30.0),
+                QPoint::new(80.0, 70.0),
+                QPoint::new(20.0, 70.0),
+            ],
+        };
+        let rotated = rotate_shape(&rect, std::f32::consts::FRAC_PI_4);
+        let QuickShape::Rect { corners } = rotated else {
+            panic!("expected rect");
+        };
+        assert!((corners[0].dist(corners[1]) - 60.0).abs() < 1e-3);
+        assert!((corners[1].dist(corners[2]) - 40.0).abs() < 1e-3);
+        let heading = (corners[1].y - corners[0].y).atan2(corners[1].x - corners[0].x);
+        assert!((heading - std::f32::consts::FRAC_PI_4).abs() < 1e-3);
+
+        let moved = translate_shape(&rotated, 12.5, -8.0);
+        let center = shape_center(&moved);
+        assert!((center.x - 62.5).abs() < 1e-3);
+        assert!((center.y - 42.0).abs() < 1e-3);
+
+        let ellipse = QuickShape::Ellipse {
+            cx: 50.0,
+            cy: 60.0,
+            rx: 30.0,
+            ry: 15.0,
+            rot: 0.2,
+        };
+        let rot_ellipse = rotate_shape(&ellipse, 0.5);
+        let QuickShape::Ellipse { rot, rx, ry, .. } = rot_ellipse else {
+            panic!("expected ellipse");
+        };
+        assert!((rot - 0.7).abs() < 1e-4);
+        assert!((rx - 30.0).abs() < 1e-4 && (ry - 15.0).abs() < 1e-4);
+        let rebuilt = shape_from_json(&shape_to_json(&rot_ellipse)).expect("rebuilt");
+        let QuickShape::Ellipse { rot: rebuilt_rot, .. } = rebuilt else {
+            panic!("expected rebuilt ellipse");
+        };
+        assert!((rebuilt_rot - 0.7).abs() < 1e-3);
     }
 }
