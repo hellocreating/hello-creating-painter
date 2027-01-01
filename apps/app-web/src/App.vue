@@ -20,7 +20,7 @@ import { mountBoardHost } from "./board-host";
 import { makeThumbBlob } from "./gallery/thumb";
 import { engineIdFromLocation } from "./engine-registry";
 import { hydrateBrushPresets } from "./tools/tool-set";
-import { notify } from "./ui/feedback";
+import { clearToasts, notify } from "./ui/feedback";
 import { isStatusDebugEnabled } from "./util/debug";
 import { platformHost } from "./platform-host";
 
@@ -58,6 +58,7 @@ function returnToGallery(): void {
   const url = new URL(window.location.href);
   url.searchParams.delete("doc");
   window.history.replaceState({}, "", url);
+  clearToasts();
   mode.value = "gallery";
   if (platformHost.hasNativeCanvas()) {
     void platformHost.setNativeCanvasActive(false);
@@ -118,6 +119,7 @@ async function openBoard(req: GalleryOpenRequest): Promise<void> {
     boardTitle.value = title || "未命名";
     // A fresh bridge per session: selection memory and size start from storage.
     bridge.value = createBoardBridge();
+    clearToasts();
     mode.value = "board";
     // BoardView renders the markup the controller expects; wait for the mount.
     await nextTick();

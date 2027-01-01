@@ -71,9 +71,14 @@ function contentBox(el: HTMLElement): Zone | null {
     bottom = Math.max(bottom, rect.bottom);
   };
   consider(el.getBoundingClientRect());
-  // Absolute children (the colour puck) do not enlarge a static parent.
+  // Absolute children (the colour puck) do not enlarge a static parent, but
+  // fixed-position descendants (e.g. left-rail undo/redo inside #studioCluster)
+  // and closed expandable menus must not inflate this group's dodge zone.
   for (const child of el.children) {
-    if (child instanceof HTMLElement) consider(child.getBoundingClientRect());
+    if (!(child instanceof HTMLElement)) continue;
+    if (child.hidden || child.hasAttribute("inert") || child.dataset.expand === "closed") continue;
+    if (getComputedStyle(child).position === "fixed") continue;
+    consider(child.getBoundingClientRect());
   }
   if (right <= left || bottom <= top) return null;
   return { left, top, right, bottom };

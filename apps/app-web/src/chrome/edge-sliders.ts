@@ -649,7 +649,13 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
     const kind = slider?.dataset.soRail;
     if (!slider || (kind !== "size" && kind !== "opacity")) return;
     const track = slider.querySelector<HTMLElement>(".so-rail-track") ?? slider;
-    const startedOnThumb = Boolean(rawTarget?.closest("[data-so-rail-thumb]"));
+    const thumb = slider.querySelector<HTMLElement>("[data-so-rail-thumb]");
+    const thumbRect = thumb?.getBoundingClientRect();
+    const nearThumb =
+      thumbRect != null &&
+      thumbRect.height > 0 &&
+      Math.abs(event.clientY - (thumbRect.top + thumbRect.height * 0.5)) <= 18;
+    const startedOnThumb = Boolean(rawTarget?.closest("[data-so-rail-thumb]")) || nearThumb;
     const startX = event.clientX;
     const startY = event.clientY;
     let moved = false;
@@ -728,7 +734,9 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
         } else {
           addMark(brushId, kind, curVal);
         }
-        hideMarkPop();
+        showMarkPop(kind, slider);
+      } else {
+        showMarkPop(kind, slider);
       }
       paintValues();
     };
