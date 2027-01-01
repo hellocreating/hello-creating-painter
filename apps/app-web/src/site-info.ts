@@ -10,4 +10,5 @@
 export const SITE_INFO = {
   icpNumber: "沪ICP备2026061322号-1",
   icpUrl: "https://beian.miit.gov.cn/",
+  appIcpNumber: "暂无",
 } as const;
