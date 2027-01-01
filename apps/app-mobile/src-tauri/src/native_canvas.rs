@@ -459,6 +459,28 @@ pub async fn hcp_native_canvas_quick_shape(
     .map_err(|e| format!("task join error: {e}"))
 }
 
+/// Toggles whether a Lua plugin tool currently owns canvas pointer input on the native session.
+#[tauri::command]
+pub fn hcp_native_canvas_set_plugin_tool_active(
+    canvas: State<'_, Arc<NativeCanvasController>>,
+    active: bool,
+) {
+    canvas.set_plugin_tool_active(active);
+}
+
+/// Executes a plugin document command (`begin`, `commit`, `rollback`, `snapshot`, `dataGet`,
+/// `dataSet`, `layer*`, `selectionRect`, `stroke*`, `styleSet`) on the native session.
+#[tauri::command]
+pub async fn hcp_native_canvas_plugin_doc(
+    canvas: State<'_, Arc<NativeCanvasController>>,
+    command_json: String,
+) -> Result<String, String> {
+    let canvas = canvas.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || canvas.plugin_doc_command(&command_json))
+        .await
+        .map_err(|e| format!("task join error: {e}"))
+}
+
 /// Updates fill/wand tolerance, sample-all-layers, ink wetness, and stroke feel parameters.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]

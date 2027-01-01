@@ -40,17 +40,17 @@ export type PluginWorkerRequest =
   | { id: number; op: "tools"; pluginId: string }
   | { id: number; op: "formats"; pluginId: string }
   | { id: number; op: "enabled"; pluginId: string; commandId: string; sab?: SharedArrayBuffer }
-  | { id: number; op: "run"; pluginId: string; commandId: string; sab: SharedArrayBuffer }
-  | { id: number; op: "pointer"; pluginId: string; toolId: string; sample: string; sab: SharedArrayBuffer }
-  | { id: number; op: "probe"; pluginId: string; importerId: string; header: string; sab: SharedArrayBuffer }
-  | { id: number; op: "import"; pluginId: string; importerId: string; data: string; sab: SharedArrayBuffer }
-  | { id: number; op: "export"; pluginId: string; exporterId: string; sab: SharedArrayBuffer }
-  | { id: number; op: "samples"; pluginId: string; batch: string; sab: SharedArrayBuffer }
+  | { id: number; op: "run"; pluginId: string; commandId: string; sab?: SharedArrayBuffer }
+  | { id: number; op: "pointer"; pluginId: string; toolId: string; sample: string; sab?: SharedArrayBuffer }
+  | { id: number; op: "probe"; pluginId: string; importerId: string; header: string; sab?: SharedArrayBuffer }
+  | { id: number; op: "import"; pluginId: string; importerId: string; data: string; sab?: SharedArrayBuffer }
+  | { id: number; op: "export"; pluginId: string; exporterId: string; sab?: SharedArrayBuffer }
+  | { id: number; op: "samples"; pluginId: string; batch: string; sab?: SharedArrayBuffer }
   | { id: number; op: "panels"; pluginId: string }
   | { id: number; op: "brushes"; pluginId: string }
-  | { id: number; op: "panelEvent"; pluginId: string; panelId: string; event: string; sab: SharedArrayBuffer }
-  | { id: number; op: "event"; pluginId: string; name: string; payload: string; sab: SharedArrayBuffer }
-  | { id: number; op: "taskItem"; pluginId: string; index: number; sab: SharedArrayBuffer };
+  | { id: number; op: "panelEvent"; pluginId: string; panelId: string; event: string; sab?: SharedArrayBuffer }
+  | { id: number; op: "event"; pluginId: string; name: string; payload: string; sab?: SharedArrayBuffer }
+  | { id: number; op: "taskItem"; pluginId: string; index: number; sab?: SharedArrayBuffer };
 
 export type PluginWorkerResponse = { id: number; ok: true; json: string } | { id: number; ok: false; error: string };
 

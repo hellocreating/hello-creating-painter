@@ -19,6 +19,7 @@ type HcpNativeInterface = {
   fitNativeCanvas?: () => void;
   setRotationSnapEnabled?: (enabled: boolean) => void;
   setUiOverlayState?: (blocking: boolean, rectsJson: string) => void;
+  setPluginPointerMode?: (toolActive: boolean, sampleActive: boolean) => void;
   saveFile?: (fileName: string, mimeType: string, base64Data: string) => void;
   shareFile?: (fileName: string, mimeType: string, base64Data: string) => void;
 };
@@ -40,6 +41,17 @@ export type NativeCanvasBrush = {
   filled: boolean;
 };
 
+export type NativePluginPointerSample = {
+  phaseCode: number;
+  kindCode: number;
+  normX: number;
+  normY: number;
+  pressure: number;
+  xtilt: number;
+  ytilt: number;
+  timeMs: number;
+};
+
 type HostWindow = {
   __TAURI_INTERNALS__?: {
     invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -52,6 +64,17 @@ type HostWindow = {
   __hcpNativeViewport?: (scale: number, panX: number, panY: number, rotationRad: number) => void;
   __hcpNativeColorPicked?: (hex: string, commit: boolean) => void;
   __hcpNativeTouchGesture?: (gesture: string) => void;
+  __hcpNativePluginSample?: (
+    phaseCode: number,
+    kindCode: number,
+    normX: number,
+    normY: number,
+    pressure: number,
+    xtilt: number,
+    ytilt: number,
+    timeMs: number,
+  ) => void;
+  __hcpNativePluginShell?: (id: number, rawRequest: string) => void;
 };
 
 function toUint8Array(bytes: ArrayBuffer | Uint8Array | number[]): Uint8Array {
@@ -67,6 +90,7 @@ const nativeEditListeners = new Set<() => void>();
 const nativeViewportListeners = new Set<(vp: NativeCanvasViewport) => void>();
 const nativeColorPickedListeners = new Set<(hex: string, commit: boolean) => void>();
 const nativeTouchGestureListeners = new Set<(gesture: string) => void>();
+const nativePluginSampleListeners = new Set<(sample: NativePluginPointerSample) => void>();
 
 function ensureNativeStrokeBeganHook(): void {
   if (typeof window === "undefined") return;
@@ -129,6 +153,37 @@ function ensureNativeTouchGestureHook(): void {
   }
 }
 
+function ensureNativePluginSampleHook(): void {
+  if (typeof window === "undefined") return;
+  const w = window as unknown as HostWindow;
+  if (!w.__hcpNativePluginSample) {
+    w.__hcpNativePluginSample = (
+      phaseCode: number,
+      kindCode: number,
+      normX: number,
+      normY: number,
+      pressure: number,
+      xtilt: number,
+      ytilt: number,
+      timeMs: number,
+    ) => {
+      const sample: NativePluginPointerSample = {
+        phaseCode,
+        kindCode,
+        normX,
+        normY,
+        pressure,
+        xtilt,
+        ytilt,
+        timeMs,
+      };
+      for (const cb of [...nativePluginSampleListeners]) {
+        cb(sample);
+      }
+    };
+  }
+}
+
 export type PlatformLifecycleHandlers = {
   onBack: () => boolean;
   onPause: () => void;
@@ -148,7 +203,7 @@ function isIosUserAgent(): boolean {
 
 /** Selector for full-screen blocking modals / pages where native canvas must yield 100% of touches. */
 const UI_BLOCKING_SELECTOR =
-  ".settings-backdrop, .ui-dialog-backdrop, .plugin-page, [aria-modal='true']";
+  ".settings-backdrop, .ui-dialog-backdrop, .plugin-page, .plugin-popup, [aria-modal='true']";
 
 /** Selector for floating UI controls, toolbars, sliders, sheets, popovers, and submenus over the canvas. */
 const UI_HIT_RECT_SELECTOR = [
@@ -189,7 +244,10 @@ const UI_HIT_RECT_SELECTOR = [
   ".layer-props-popover",
   ".animation-bar",
   ".anim-bar",
+  ".plugin-panel",
   ".plugin-window",
+  ".plugin-task-bar",
+  "#pluginTaskBar",
   ".ui-expand[data-expand='open']",
   "[role='dialog']",
   "[role='alertdialog']",
@@ -647,6 +705,106 @@ export const platformHost = {
       w.HcpNative?.requestNativeCanvasRedraw?.();
     }
     return res;
+  },
+
+  /** Executes a plugin document command on the native Rust session and schedules a redraw for mutating ops. */
+  async nativeCanvasPluginDoc(commandJson: string): Promise<string> {
+    const w = window as unknown as HostWindow;
+    const invoke = w.__TAURI_INTERNALS__?.invoke;
+    if (typeof invoke !== "function") {
+      return '{"ok":false,"error":"native_unavailable"}';
+    }
+    const res = await invoke<string>("hcp_native_canvas_plugin_doc", {
+      commandJson,
+    }).catch(() => '{"ok":false,"error":"ipc_failed"}');
+    try {
+      const parsed = JSON.parse(commandJson) as { op?: string };
+      if (
+        parsed.op &&
+        parsed.op !== "snapshot" &&
+        parsed.op !== "dataGet" &&
+        parsed.op !== "dataSet" &&
+        parsed.op !== "begin" &&
+        parsed.op !== "color" &&
+        parsed.op !== "brush"
+      ) {
+        w.HcpNative?.requestNativeCanvasRedraw?.();
+      }
+    } catch {
+      w.HcpNative?.requestNativeCanvasRedraw?.();
+    }
+    return res;
+  },
+
+  /** Requests an immediate redraw on the native OpenGL / Metal canvas surface. */
+  requestNativeCanvasRedraw(): void {
+    const w = window as unknown as HostWindow;
+    w.HcpNative?.requestNativeCanvasRedraw?.();
+  },
+
+  /** Dispatches a Lua plugin host call onto the dedicated native `"hcp-plugin-lua"` worker thread. */
+  async nativePluginCall(request: Record<string, unknown>): Promise<string> {
+    const w = window as unknown as HostWindow;
+    const invoke = w.__TAURI_INTERNALS__?.invoke;
+    if (typeof invoke !== "function") {
+      throw new Error("原生插件宿主不可用");
+    }
+    const payload: Record<string, unknown> = { ...request };
+    if (payload.bytes instanceof Uint8Array) {
+      payload.bytes = bytesToBase64(payload.bytes);
+    } else if (payload.bytes instanceof ArrayBuffer) {
+      payload.bytes = bytesToBase64(new Uint8Array(payload.bytes));
+    }
+    delete payload.sab;
+    delete payload.id;
+    return invoke<string>("hcp_plugin_call", { request: payload });
+  },
+
+  /** Installs the main-thread handler answering synchronous shell callbacks from the native Lua plugin thread. */
+  bindNativePluginShellHandler(handler: ((rawRequest: string) => Promise<string>) | null): void {
+    if (typeof window === "undefined") return;
+    const w = window as unknown as HostWindow;
+    if (!handler) {
+      delete w.__hcpNativePluginShell;
+      return;
+    }
+    w.__hcpNativePluginShell = (id: number, rawRequest: string) => {
+      void (async () => {
+        let response = '{"ok":false,"error":"宿主调用失败"}';
+        try {
+          response = await handler(rawRequest);
+        } catch (err) {
+          response = JSON.stringify({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        const invoke = w.__TAURI_INTERNALS__?.invoke;
+        if (typeof invoke === "function") {
+          await invoke<boolean>("hcp_plugin_shell_reply", { id, response }).catch(() => false);
+        }
+      })();
+    };
+  },
+
+  /** Syncs whether an interactive canvas plugin tool or `input.stroke` sample listener is active on the native canvas. */
+  setNativePluginPointerMode(toolActive: boolean, sampleActive: boolean): void {
+    if (typeof window === "undefined") return;
+    const w = window as unknown as HostWindow;
+    w.HcpNative?.setPluginPointerMode?.(toolActive, sampleActive);
+    const invoke = w.__TAURI_INTERNALS__?.invoke;
+    if (typeof invoke === "function") {
+      void invoke<void>("hcp_native_canvas_set_plugin_tool_active", { active: toolActive }).catch(() => {});
+    }
+  },
+
+  /** Subscribes to normalized pointer samples emitted by the native canvas while a plugin tool or `input.stroke` is active. */
+  onNativePluginPointerSample(cb: (sample: NativePluginPointerSample) => void): () => void {
+    ensureNativePluginSampleHook();
+    nativePluginSampleListeners.add(cb);
+    return () => {
+      nativePluginSampleListeners.delete(cb);
+    };
   },
 
   /** Fits the native canvas document back into the view bounds. */

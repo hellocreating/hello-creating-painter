@@ -5,9 +5,11 @@
 mod adapter;
 mod gallery_file;
 mod native_canvas;
+mod plugin_host;
 
 use adapter::MobileAdapterState;
 use native_canvas::NativeCanvasController;
+use plugin_host::NativePluginHostState;
 use tauri::Manager;
 
 /// Starts the Tauri v2 mobile application and wires the single-point `hcp-platform-api` host
@@ -22,7 +24,9 @@ pub fn run() {
                 .map_err(|e| format!("failed to resolve app_data_dir: {e}"))?
                 .join("hcp");
             let state = MobileAdapterState::open(root)?;
+            let plugin_state = NativePluginHostState::spawn(app.handle().clone())?;
             app.manage(state);
+            app.manage(plugin_state);
             app.manage(NativeCanvasController::global());
             adapter::apply_mobile_status_bar_hidden(app.handle(), true);
             Ok(())
@@ -54,6 +58,8 @@ pub fn run() {
             native_canvas::hcp_native_canvas_history_state,
             native_canvas::hcp_native_canvas_selection,
             native_canvas::hcp_native_canvas_quick_shape,
+            native_canvas::hcp_native_canvas_set_plugin_tool_active,
+            native_canvas::hcp_native_canvas_plugin_doc,
             native_canvas::hcp_native_canvas_set_tool_options,
             native_canvas::hcp_native_canvas_autosave_draft,
             native_canvas::hcp_native_canvas_save_project,
@@ -80,6 +86,8 @@ pub fn run() {
             gallery_file::hcp_file_hcpcan_read_audio_asset_bytes,
             gallery_file::hcp_file_psd,
             gallery_file::hcp_file_psd_to_hcpd,
+            plugin_host::hcp_plugin_call,
+            plugin_host::hcp_plugin_shell_reply,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HCP Mobile Tauri application");

@@ -65,7 +65,6 @@ export function sendPluginPointer(phase: PluginPointerPhase, sample: PointerSamp
         pluginId: tool.pluginId,
         toolId: tool.toolId,
         sample: payload,
-        sab: new SharedArrayBuffer(8),
       });
       window.dispatchEvent(new Event("hcp-plugin-document"));
     })
@@ -125,7 +124,6 @@ function flushSamples(batch: string): void {
       op: "samples",
       pluginId,
       batch,
-      sab: new SharedArrayBuffer(8),
     }).catch(() => undefined),
   );
   void Promise.all(jobs).finally(() => {

@@ -210,6 +210,14 @@ class MainActivity : TauriActivity() {
             )
           }
         }
+        onPluginPointerSample = { phaseCode, kindCode, normX, normY, pressure, xtilt, ytilt, timeMs ->
+          runOnUiThread {
+            webViewRef?.evaluateJavascript(
+              "window.__hcpNativePluginSample && window.__hcpNativePluginSample($phaseCode,$kindCode,$normX,$normY,$pressure,$xtilt,$ytilt,$timeMs);",
+              null,
+            )
+          }
+        }
       }
       val lp = ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -271,6 +279,14 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setUiOverlayState(blocking: Boolean, rectsJson: String) {
       nativeCanvasView?.updateUiOverlayState(blocking, rectsJson)
+    }
+
+    @JavascriptInterface
+    fun setPluginPointerMode(toolActive: Boolean, sampleActive: Boolean) {
+      nativeCanvasView?.let {
+        it.pluginToolActive = toolActive
+        it.pluginSampleActive = sampleActive
+      }
     }
 
     @JavascriptInterface

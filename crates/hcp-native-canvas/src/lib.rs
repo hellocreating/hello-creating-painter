@@ -80,6 +80,7 @@ pub struct NativeCanvasController {
     input_queue: Mutex<Vec<NormalizedPointerSample>>,
     pending_patches: Mutex<Vec<RgbaDirtyPatch>>,
     active: AtomicBool,
+    plugin_tool_active: AtomicBool,
     doc_width: AtomicU32,
     doc_height: AtomicU32,
     doc_epoch: AtomicU64,
@@ -103,6 +104,7 @@ impl NativeCanvasController {
                     input_queue: Mutex::new(Vec::new()),
                     pending_patches: Mutex::new(Vec::new()),
                     active: AtomicBool::new(false),
+                    plugin_tool_active: AtomicBool::new(false),
                     doc_width: AtomicU32::new(DEFAULT_DOC_WIDTH),
                     doc_height: AtomicU32::new(DEFAULT_DOC_HEIGHT),
                     doc_epoch: AtomicU64::new(0),
@@ -123,6 +125,7 @@ impl NativeCanvasController {
             input_queue: Mutex::new(Vec::new()),
             pending_patches: Mutex::new(Vec::new()),
             active: AtomicBool::new(true),
+            plugin_tool_active: AtomicBool::new(false),
             doc_width: AtomicU32::new(width),
             doc_height: AtomicU32::new(height),
             doc_epoch: AtomicU64::new(0),
@@ -138,6 +141,17 @@ impl NativeCanvasController {
     /// Returns `true` when the native canvas is active (board mode).
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::SeqCst)
+    }
+
+    /// Toggles whether a Lua plugin tool currently owns canvas pointer input.
+    /// While `true`, `push_pointer_sample` records coordinates without stamping built-in brush dabs.
+    pub fn set_plugin_tool_active(&self, active: bool) {
+        self.plugin_tool_active.store(active, Ordering::Release);
+    }
+
+    /// Returns `true` when a Lua plugin tool currently owns canvas pointer input.
+    pub fn is_plugin_tool_active(&self) -> bool {
+        self.plugin_tool_active.load(Ordering::Acquire)
     }
 
     /// Opens a fresh document in the native Rust `Session` and queues a full-frame dirty bounds entry.
@@ -243,6 +257,10 @@ impl NativeCanvasController {
                 q.drain(..drop_n);
             }
             q.push(sample);
+        }
+
+        if self.plugin_tool_active.load(Ordering::Acquire) {
+            return false;
         }
 
         let brush = self
@@ -552,6 +570,38 @@ impl NativeCanvasController {
             .lock()
             .map(|s| s.history_state_json())
             .unwrap_or_else(|_| r#"{"undoDepth":0,"redoDepth":0}"#.to_string())
+    }
+
+    /// Executes one plugin document command (`begin`, `commit`, `rollback`, `snapshot`,
+    /// `dataGet`, `dataSet`, `layer*`, `selectionRect`, `stroke*`, `styleSet`) on `Session`
+    /// and marks dirty bounds whenever visible pixels may have changed.
+    pub fn plugin_doc_command(&self, command_json: &str) -> String {
+        let op = parse_json_op(command_json);
+        let is_read_only = matches!(
+            op.as_deref(),
+            Some("snapshot" | "dataGet" | "dataSet" | "begin" | "color" | "brush" | "layerRename" | "layerLock")
+        );
+        let mut dirty_rects = Vec::new();
+        let mut full_dims: Option<(u32, u32)> = None;
+        let reply = match self.session.lock() {
+            Ok(mut guard) => {
+                let res = guard.plugin_doc(command_json);
+                if !is_read_only {
+                    dirty_rects = guard.take_dirty_rects();
+                    if dirty_rects.is_empty() {
+                        full_dims = Some(guard.size());
+                    }
+                }
+                res
+            }
+            Err(_) => return r#"{"ok":false,"error":"session_locked"}"#.to_string(),
+        };
+        if !dirty_rects.is_empty() {
+            self.mark_dirty_rects(&dirty_rects);
+        } else if let Some((w, h)) = full_dims {
+            self.mark_dirty_rect(0, 0, w, h);
+        }
+        reply
     }
 
     /// Executes a selection command (`state`, `mode`, `selectAll`, `clear`, `invert`, `copy`, `cut`, `paste`)
@@ -920,47 +970,36 @@ fn parse_json_str(bytes: &[u8], start: usize) -> Option<(&str, usize)> {
     None
 }
 
-fn is_layer_list_command(command_json: &str) -> bool {
+fn parse_json_op(command_json: &str) -> Option<&str> {
     let bytes = command_json.as_bytes();
     let mut i = skip_json_ws(bytes, 0);
     if bytes.get(i) != Some(&b'{') {
-        return false;
+        return None;
     }
     i = skip_json_ws(bytes, i + 1);
     while i < bytes.len() {
         if bytes[i] == b'}' {
-            return false;
+            return None;
         }
-        let (key, after_key) = match parse_json_str(bytes, i) {
-            Some(v) => v,
-            None => return false,
-        };
+        let (key, after_key) = parse_json_str(bytes, i)?;
         i = skip_json_ws(bytes, after_key);
         if bytes.get(i) != Some(&b':') {
-            return false;
+            return None;
         }
         i = skip_json_ws(bytes, i + 1);
         if key == "op" {
-            return parse_json_str(bytes, i)
-                .map(|(v, _)| v == "list")
-                .unwrap_or(false);
+            return parse_json_str(bytes, i).map(|(v, _)| v);
         }
         match bytes.get(i) {
             Some(&b'"') => {
-                i = match parse_json_str(bytes, i) {
-                    Some((_, next)) => next,
-                    None => return false,
-                };
+                i = parse_json_str(bytes, i)?.1;
             }
             Some(&b'{') | Some(&b'[') => {
                 let mut depth = 0usize;
                 while i < bytes.len() {
                     match bytes[i] {
                         b'"' => {
-                            i = match parse_json_str(bytes, i) {
-                                Some((_, next)) => next,
-                                None => return false,
-                            };
+                            i = parse_json_str(bytes, i)?.1;
                         }
                         b'{' | b'[' => {
                             depth += 1;
@@ -990,7 +1029,11 @@ fn is_layer_list_command(command_json: &str) -> bool {
             break;
         }
     }
-    false
+    None
+}
+
+fn is_layer_list_command(command_json: &str) -> bool {
+    parse_json_op(command_json) == Some("list")
 }
 
 fn phase_from_code(code: i32) -> PointerPhase {
@@ -1052,6 +1095,11 @@ pub extern "C" fn hcp_native_canvas_c_set_viewport(
         pan_y,
         rotation_rad,
     });
+}
+
+#[no_mangle]
+pub extern "C" fn hcp_native_canvas_c_set_plugin_tool_active(active: u8) {
+    NativeCanvasController::global().set_plugin_tool_active(active != 0);
 }
 
 #[no_mangle]
@@ -1238,6 +1286,15 @@ mod android_jni {
         _class: JClass,
     ) -> JInt {
         NativeCanvasController::global().take_picked_color()
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_top_potatoblock_hcp_mobile_NativeCanvasBridge_nativeSetPluginToolActive(
+        _env: JniEnvPtr,
+        _class: JClass,
+        active: JBoolean,
+    ) {
+        NativeCanvasController::global().set_plugin_tool_active(active != 0);
     }
 }
 
@@ -1492,5 +1549,51 @@ mod tests {
         assert!(ctrl.quick_shape_commit());
         assert!(ctrl.quick_shape_snapshot().is_empty());
         assert!(ctrl.undo());
+    }
+
+    #[test]
+    fn plugin_doc_command_handles_snapshot_data_and_plugin_strokes_with_dirty_rects() {
+        let ctrl = NativeCanvasController::new_for_test(120, 80, [255, 255, 255]);
+        ctrl.open_document(120, 80, [255, 255, 255]).unwrap();
+        let _ = ctrl.drain_dirty_patches();
+
+        // Read-only snapshot must not queue dirty rects
+        let snap = ctrl.plugin_doc_command(r#"{"op":"snapshot"}"#);
+        assert!(snap.contains(r#""ok":true"#));
+        assert!(snap.contains(r#""width":120"#));
+        assert!(ctrl.drain_dirty_patches().is_empty());
+
+        // Plugin data round-trip must not queue dirty rects
+        let set_res = ctrl.plugin_doc_command(r#"{"op":"dataSet","data":"{\"demo\":{\"count\":3}}"}"#);
+        assert!(set_res.contains(r#""ok":true"#));
+        let get_res = ctrl.plugin_doc_command(r#"{"op":"dataGet"}"#);
+        assert!(get_res.contains("count"));
+        assert!(ctrl.drain_dirty_patches().is_empty());
+
+        // Plugin stroke must paint pixels, mark dirty patches, and commit as one undo step
+        assert!(
+            ctrl.plugin_doc_command(r#"{"op":"strokeBegin","size":12,"color":[220,30,40,255],"color2":[255,255,255,255],"erase":false}"#)
+                .contains(r#""ok":true"#)
+        );
+        assert!(
+            ctrl.plugin_doc_command(r#"{"op":"strokeAdd","sample":{"x":30,"y":40,"pressure":0.8,"time":10}}"#)
+                .contains(r#""ok":true"#)
+        );
+        assert!(
+            ctrl.plugin_doc_command(r#"{"op":"strokeAdd","sample":{"x":80,"y":40,"pressure":0.8,"time":26}}"#)
+                .contains(r#""ok":true"#)
+        );
+        assert!(ctrl.plugin_doc_command(r#"{"op":"strokeEnd"}"#).contains(r#""ok":true"#));
+
+        let patches = ctrl.drain_dirty_patches();
+        assert!(!patches.is_empty(), "plugin stroke must produce dirty patches");
+        let frame = ctrl.snapshot_frame_rgba().unwrap().rgba;
+        let mid_idx = (40 * 120 + 55) * 4;
+        assert!(
+            frame[mid_idx] > 180 && frame[mid_idx + 1] < 100,
+            "expected red plugin stroke pixel near (55, 40), got {:?}",
+            &frame[mid_idx..mid_idx + 4]
+        );
+        assert!(ctrl.undo(), "plugin stroke must undo as a single transaction");
     }
 }

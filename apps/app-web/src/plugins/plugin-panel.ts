@@ -25,6 +25,7 @@ import { confirmAction } from "../ui/confirm";
 import { openDialog, type DialogHandle } from "../ui/dialog";
 import { attachDialogShell, type DialogShell } from "../ui/dialog-shell";
 import { mountExpandOpen, setExpandOpen } from "../ui/expand-motion";
+import { platformHost } from "../platform-host";
 import {
   extractPageTabs,
   patchPluginMeters,
@@ -219,7 +220,11 @@ function openFloatingPanel(request: PanelRequest): void {
     minWidth: request.minWidth,
     minHeight: request.minHeight,
     resizable: canResize,
+    onBoundsChange: () => {
+      platformHost.scheduleUiOverlayRefresh();
+    },
   });
+  platformHost.scheduleUiOverlayRefresh();
   const onKey = (event: KeyboardEvent): void => {
     if (event.key !== "Escape") return;
     if (!root.contains(document.activeElement)) return;
