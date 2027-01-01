@@ -46,8 +46,8 @@ export type EngineFeelConfig = {
 };
 
 const DEFAULT_FEEL: FeelSettingsState = {
-  posSmoothing: 0,
-  pressureSmoothing: 0,
+  posSmoothing: 20,
+  pressureSmoothing: 12,
   startTaper: 0,
   endTaper: 25,
   inkWetness: 0,

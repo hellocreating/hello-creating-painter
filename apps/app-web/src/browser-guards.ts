@@ -42,6 +42,19 @@ export function installBrowserGuards(): void {
   document.addEventListener("gesturechange", blockZoomGesture, { passive: false });
   document.addEventListener("gestureend", blockZoomGesture, { passive: false });
 
+  // iOS/iPadOS Safari ignores `user-scalable=no` and can pinch-zoom the visual
+  // viewport when two fingers touch chrome or before canvas gestures capture,
+  // pushing fixed/right-aligned buttons off the right edge. Block native
+  // multi-touch zoom globally while the board is active.
+  const blockBoardMultiTouch = (event: TouchEvent): void => {
+    if (document.documentElement.dataset.appMode !== "board") return;
+    if (event.touches.length < 2) return;
+    if (isEditableTarget(event.target)) return;
+    event.preventDefault();
+  };
+  document.addEventListener("touchstart", blockBoardMultiTouch, { passive: false, capture: true });
+  document.addEventListener("touchmove", blockBoardMultiTouch, { passive: false, capture: true });
+
   // iOS Safari still double-tap zooms even with user-scalable=no (a11y override).
   // Only block on non-interactive surfaces so toolbar taps stay 1:1 with presses.
   let lastTouchEndAt = 0;
