@@ -30,6 +30,8 @@ import init, {
   core_set_tolerance,
   core_set_sample_all_layers,
   core_set_selection_mode,
+  core_set_view_rotation,
+  core_update_open_shape_style,
   core_layer,
   core_plugin_doc,
   core_layer_rgba,
@@ -58,6 +60,7 @@ import init, {
   core_quick_shape_hold,
   core_quick_shape_drag,
   core_quick_shape_cancel,
+  core_quick_shape_commit,
   core_quick_shape_perfect,
   core_quick_shape_snapshot,
   core_quick_shape_apply,
@@ -96,9 +99,18 @@ export type WorkerRequest =
   | { id: number; op: "quickShapeHold"; snapAngle: boolean; perfect: boolean }
   | { id: number; op: "quickShapeDrag"; x: number; y: number; snapAngle: boolean; magnet15: boolean }
   | { id: number; op: "quickShapeCancel" }
+  | { id: number; op: "quickShapeCommit" }
   | { id: number; op: "quickShapePerfect" }
   | { id: number; op: "quickShapeSnapshot" }
   | { id: number; op: "quickShapeApply"; command: string }
+  | { id: number; op: "setViewRotation"; rotationRad: number }
+  | {
+      id: number;
+      op: "updateOpenShapeStyle";
+      diameter: number;
+      rgba: [number, number, number, number];
+      filled: boolean;
+    }
   | {
       id: number;
       op: "strokeBatch";
@@ -305,6 +317,42 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "quickShapeCancel": {
         const painted = core_quick_shape_cancel();
+        const presented = presentDirty(false);
+        return {
+          id: msg.id,
+          ok: true,
+          result: { painted, ...presented },
+          transfer: [ownedBuffer(presented.pixels)],
+        };
+      }
+      case "quickShapeCommit": {
+        const committed = core_quick_shape_commit();
+        return {
+          id: msg.id,
+          ok: true,
+          result: {
+            committed,
+            undoLabel: core_undo_label(),
+            historyState: core_history_state(),
+          },
+        };
+      }
+      case "setViewRotation": {
+        return {
+          id: msg.id,
+          ok: true,
+          result: core_set_view_rotation(msg.rotationRad),
+        };
+      }
+      case "updateOpenShapeStyle": {
+        const painted = core_update_open_shape_style(
+          msg.diameter,
+          msg.rgba[0],
+          msg.rgba[1],
+          msg.rgba[2],
+          msg.rgba[3],
+          msg.filled,
+        );
         const presented = presentDirty(false);
         return {
           id: msg.id,

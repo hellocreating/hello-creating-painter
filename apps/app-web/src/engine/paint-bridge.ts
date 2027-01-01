@@ -97,6 +97,7 @@ export class PaintBridge {
           | "quickShapeHold"
           | "quickShapeDrag"
           | "quickShapeCancel"
+          | "quickShapeCommit"
           | "quickShapePerfect"
           | "quickShapeSnapshot"
           | "quickShapeApply";

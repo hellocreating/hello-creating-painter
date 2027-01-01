@@ -60,6 +60,8 @@ import {
   core_set_tolerance,
   core_set_sample_all_layers,
   core_set_selection_mode,
+  core_set_view_rotation,
+  core_update_open_shape_style,
   core_picked,
   core_redo,
   core_selection_clear,
@@ -78,6 +80,7 @@ import {
   core_quick_shape_hold,
   core_quick_shape_drag,
   core_quick_shape_cancel,
+  core_quick_shape_commit,
   core_quick_shape_perfect,
   core_quick_shape_snapshot,
   core_quick_shape_apply,
@@ -329,6 +332,10 @@ class CoreBrushEngine implements WebBrushEngine {
   private feelApplied = false;
   /** Last pressure sent during the open stroke, used as fallback on non-pen release. */
   private lastStrokePressure = 0.5;
+  /** True while a finished line/rect/ellipse tool stroke stays open awaiting post-lift handle edits or commit. */
+  private toolShapeEditing = false;
+  /** View rotation (clockwise radians) last sent to the core session. */
+  private appliedViewRotation = 0;
 
   /**
    * Binds the host canvas to a new Rust document and paints the blank paper.
@@ -358,6 +365,7 @@ class CoreBrushEngine implements WebBrushEngine {
       this.appliedSampleAllLayers = null;
       this.pushSampleMode();
       this.appliedSelectionMode = "replace";
+      if (this.appliedViewRotation !== 0) core_set_view_rotation(this.appliedViewRotation);
       if (!options.deferInitialFrame) this.present();
     }
   }
@@ -382,6 +390,9 @@ class CoreBrushEngine implements WebBrushEngine {
     this.appliedSampleAllLayers = null;
     await this.pushSampleMode(true);
     this.appliedSelectionMode = "replace";
+    if (this.appliedViewRotation !== 0) {
+      await this.post({ op: "setViewRotation", rotationRad: this.appliedViewRotation });
+    }
     if (this.feelApplied) await this.pushFeel(true);
     await this.refreshLayerCache();
     await this.refreshUndoLabel();
@@ -428,6 +439,7 @@ class CoreBrushEngine implements WebBrushEngine {
     this.appliedSampleAllLayers = null;
     this.pushSampleMode();
     this.appliedSelectionMode = "replace";
+    if (this.appliedViewRotation !== 0) core_set_view_rotation(this.appliedViewRotation);
     if (this.feelApplied) void this.pushFeel();
     if (!deferInitialFrame) this.present();
   }
@@ -741,6 +753,70 @@ class CoreBrushEngine implements WebBrushEngine {
         this.appliedPreset = resolved;
       }
     }
+    if (
+      this.toolShapeEditing &&
+      (params.size != null ||
+        params.color != null ||
+        params.opacity != null ||
+        params.filled != null)
+    ) {
+      this.restyleOpenToolShape();
+    }
+  }
+
+  /** Syncs viewport rotation (clockwise radians) so shape tools (`rect`, `ellipse`) draw aligned with the screen. */
+  setViewRotation(rotationRad: number): void {
+    const clean = Number.isFinite(rotationRad) ? rotationRad : 0;
+    if (Math.abs(clean - this.appliedViewRotation) < 1e-5) return;
+    this.appliedViewRotation = clean;
+    if (this.remote) {
+      void this.enqueue(() => this.post({ op: "setViewRotation", rotationRad: clean }));
+      return;
+    }
+    core_set_view_rotation(clean);
+  }
+
+  /** Commits an open post-lift editable geometric shape stroke into undo history. */
+  async commitOpenShape(): Promise<boolean> {
+    if (!this.toolShapeEditing) return false;
+    this.toolShapeEditing = false;
+    if (this.remote) {
+      const res = (await this.enqueue(() =>
+        this.remote!.enqueueQuickShape({ id: 0, op: "quickShapeCommit" }),
+      )) as { committed?: boolean; undoLabel?: string; historyState?: string };
+      if (typeof res?.undoLabel === "string") this.undoLabel = res.undoLabel;
+      if (typeof res?.historyState === "string") this.cachedHistoryRaw = res.historyState;
+      return Boolean(res?.committed);
+    }
+    return core_quick_shape_commit();
+  }
+
+  /** Repaints the open post-lift shape when size, color, opacity, or fill changes on the toolbar. */
+  private restyleOpenToolShape(): void {
+    const [r, g, b] = parseHex(this.params.color);
+    const alpha = Math.round(
+      Math.min(1, Math.max(0, this.params.opacity ?? 1)) * 255,
+    );
+    const diameter = Math.max(1, this.params.size || 1);
+    const filled = Boolean(this.params.filled);
+    if (this.remote) {
+      void this.enqueue(async () => {
+        const presented = (await this.post({
+          op: "updateOpenShapeStyle",
+          diameter,
+          rgba: [r, g, b, alpha],
+          filled,
+        })) as Presented & { painted?: boolean };
+        if (presented?.painted) this.queueBlit(presented);
+      });
+      return;
+    }
+    if (core_update_open_shape_style(diameter, r, g, b, alpha, filled)) {
+      this.collectDirty();
+      const rects = this.pendingRects;
+      this.pendingRects = [];
+      for (const rect of rects) this.presentRect(rect);
+    }
   }
 
   /** Current brush settings. */
@@ -773,6 +849,8 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Starts a stroke or a one-shot tool. */
   beginStroke(sample: PointerSample): void {
     if (animationPlaybackBlocksPaint()) return;
+    // Rust `Session::begin` auto-commits any open post-lift editable shape synchronously.
+    this.toolShapeEditing = false;
     const tool = this.params.tool;
     if (tool !== "eyedropper" && tool !== "selectRect" && tool !== "selectLasso" && tool !== "selectWand") {
       this.ensureVisiblePaintLayer();
@@ -922,8 +1000,14 @@ class CoreBrushEngine implements WebBrushEngine {
         this.flushBrushMoves();
         this.send(2, last);
         this.flushPresent();
+        const t = this.params.tool;
+        if (t === "line" || t === "rect" || t === "ellipse") {
+          this.toolShapeEditing = true;
+        }
       }
       this.painting = false;
+    } else if (this.toolShapeEditing && sample === undefined) {
+      void this.commitOpenShape();
     }
     this.finishRecord(last);
     const tool = this.params.tool;
@@ -1011,9 +1095,9 @@ class CoreBrushEngine implements WebBrushEngine {
     return core_quick_shape_snapshot();
   }
 
-  /** Applies a node, scale, or kind edit to the locked shape. */
+  /** Applies a node, scale, rotate, translate, or kind edit to the locked or post-lift shape. */
   async quickShapeApply(command: string): Promise<boolean> {
-    if (!this.painting) return false;
+    if (!this.painting && !this.toolShapeEditing) return false;
     if (this.remote) {
       const presented = (await this.enqueue(() =>
         this.remote!.enqueueQuickShape({ id: 0, op: "quickShapeApply", command }),
@@ -1029,9 +1113,10 @@ class CoreBrushEngine implements WebBrushEngine {
     return painted;
   }
 
-  /** Cancels a locked quick shape and the open stroke. */
+  /** Cancels a locked quick shape or open post-lift shape and restores pen-down pixels. */
   quickShapeCancel(): void {
-    if (!this.painting) return;
+    if (!this.painting && !this.toolShapeEditing) return;
+    this.toolShapeEditing = false;
     this.moveCount = 0;
     this.lastQueued = null;
     if (this.remote) {

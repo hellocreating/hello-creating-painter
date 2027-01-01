@@ -384,6 +384,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     canvas,
     onTransform: (state) => {
       tileViewport?.syncView(state);
+      (engine as typeof engine & { setViewRotation?: (rotationRad: number) => void }).setViewRotation?.(
+        state.rotation,
+      );
       if (nativeCanvas) {
         const dpr = window.devicePixelRatio || 1;
         void platformHost.syncNativeCanvasViewport({
