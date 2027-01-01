@@ -433,12 +433,23 @@ pub struct Document {
     pub(crate) plugin_data: String,
     /// Nesting depth of an open plugin transaction. Zero when none is open.
     pub(crate) plugin_txn_depth: u32,
-    /// Full snapshot taken at the outermost plugin transaction, used to roll back.
-    pub(crate) plugin_txn_before: Option<Vec<u8>>,
+    /// Lightweight CoW snapshot taken at the outermost plugin transaction, used to roll back in O(L) without serializing HCPD bytes.
+    pub(crate) plugin_txn_before: Option<PluginTxnSnapshot>,
     /// While set, edits join the open plugin transaction instead of adding undo steps.
     pub(crate) plugin_txn_suppress: bool,
     /// Last selection copy or cut. Cleared when a saved document is restored.
     selection_clipboard: Option<SelectionClipboard>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PluginTxnSnapshot {
+    layers: Vec<Layer>,
+    active: usize,
+    selection: Option<Arc<Vec<u8>>>,
+    animation: Option<AnimationState>,
+    plugin_data: String,
+    before_rev: u64,
+    had_undo_step: bool,
 }
 
 /// A finished frame. `bytes` length is `width * height * 4`.
@@ -609,10 +620,22 @@ impl Document {
     }
 
     /// Starts a plugin transaction. Nested calls join the outer one.
+    /// Uses O(L) `Arc` reference-count clones instead of serializing multi-MB HCPD snapshots.
     pub fn begin_plugin_transaction(&mut self, title: &str) {
         if self.plugin_txn_depth == 0 {
-            self.plugin_txn_before = Some(self.export_state());
+            self.flush_cels();
+            let before_rev = self.current_rev;
+            let snap = PluginTxnSnapshot {
+                layers: self.layers.clone(),
+                active: self.active,
+                selection: self.selection.clone(),
+                animation: self.animation.clone(),
+                plugin_data: self.plugin_data.clone(),
+                before_rev,
+                had_undo_step: true,
+            };
             self.push_structure(title);
+            self.plugin_txn_before = Some(snap);
             self.plugin_txn_suppress = true;
         }
         self.plugin_txn_depth = self.plugin_txn_depth.saturating_add(1);
@@ -639,7 +662,17 @@ impl Document {
         };
         self.plugin_txn_depth = 0;
         self.plugin_txn_suppress = false;
-        let _ = self.import_state(&before);
+        self.live = None;
+        if before.had_undo_step {
+            let _ = self.undo.pop();
+        }
+        self.layers = before.layers;
+        self.active = before.active;
+        self.selection = before.selection;
+        self.animation = before.animation;
+        self.plugin_data = before.plugin_data;
+        self.current_rev = before.before_rev;
+        self.load_frame_display();
     }
 
     /// Id of the layer that receives dabs.

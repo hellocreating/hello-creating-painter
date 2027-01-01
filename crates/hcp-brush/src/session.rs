@@ -2644,6 +2644,7 @@ impl Session {
             "strokeAdd" => self.plugin_stroke_add(&command),
             "strokeEnd" => self.plugin_stroke_end(),
             "strokeCancel" => self.plugin_stroke_cancel(),
+            "strokeLines" => self.plugin_stroke_lines(&command),
             "styleSet" => self.plugin_style_set(&command),
             "color" => json!({
                 "ok": true,
@@ -2747,6 +2748,59 @@ impl Session {
             self.document.rollback_plugin_transaction();
             self.plugin_stroke_open = false;
         }
+        json!({ "ok": true }).to_string()
+    }
+
+    /// Executes an entire batch of plugin polylines (`"lines": [[sample, ...], ...]`) inside one shared
+    /// plugin transaction so multi-petal / procedural brushes run in a single call with O(1) undo cost.
+    fn plugin_stroke_lines(&mut self, command: &Value) -> String {
+        if self.plugin_stroke_open {
+            let _ = self.plugin_stroke_end();
+        }
+        self.plugin_style_set(command);
+        let Some(lines) = command.get("lines").and_then(Value::as_array) else {
+            return fail("bad_lines");
+        };
+        if lines.is_empty() {
+            return json!({ "ok": true }).to_string();
+        }
+        self.document.begin_plugin_transaction("插件笔画");
+        for line in lines {
+            let Some(points) = line.as_array() else {
+                continue;
+            };
+            if points.is_empty() {
+                continue;
+            }
+            self.plugin_last_ms = 0.0;
+            let mut drew = false;
+            for (idx, pt) in points.iter().enumerate() {
+                let phase = if idx == 0 { Phase::Begin } else { Phase::Move };
+                let built = self.plugin_sample(phase, pt);
+                if self.stroke(built) {
+                    drew = true;
+                }
+            }
+            if drew || self.last.is_some() {
+                let end_sample = Sample {
+                    phase: Phase::End,
+                    x: self.last.map(|point| point.0).unwrap_or(0.0),
+                    y: self.last.map(|point| point.1).unwrap_or(0.0),
+                    pressure: 0.0,
+                    diameter: self.plugin_diameter,
+                    color: self.plugin_color,
+                    color2: self.plugin_color2,
+                    erase: self.plugin_erase,
+                    tool: if self.plugin_erase { Tool::Eraser } else { Tool::Brush },
+                    filled: false,
+                    dtime: 0.016,
+                    xtilt: 0.0,
+                    ytilt: 0.0,
+                };
+                let _ = self.stroke(end_sample);
+            }
+        }
+        self.document.commit_plugin_transaction();
         json!({ "ok": true }).to_string()
     }
 

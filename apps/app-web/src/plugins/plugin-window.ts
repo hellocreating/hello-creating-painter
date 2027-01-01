@@ -72,7 +72,53 @@ export function clampWindow(
   return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
 }
 
-/** Computes the default floating box near the upper right of the scaled viewport. */
+/** Reads the minimum safe top offset so floating windows clear the top bar and mobile palette puck. */
+function defaultTopOffset(scale = shellScale()): number {
+  if (typeof document === "undefined") return 64;
+  const inv = 1 / Math.max(0.01, scale);
+  let minY = 64;
+  const puck = document.getElementById("mobilePalettePuck");
+  if (puck) {
+    const style = window.getComputedStyle(puck);
+    if (style.display !== "none" && style.visibility !== "hidden") {
+      const rect = puck.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        minY = Math.max(minY, Math.ceil(rect.bottom * inv + 10));
+      }
+    }
+  }
+  const topBar = document.querySelector<HTMLElement>("#studioCluster, #dockTop");
+  if (topBar) {
+    const rect = topBar.getBoundingClientRect();
+    if (rect.height > 0 && rect.top < 120) {
+      minY = Math.max(minY, Math.ceil(rect.bottom * inv + 10));
+    }
+  }
+  return minY;
+}
+
+/** True when a persisted window header collides directly with the visible `#mobilePalettePuck`. */
+function headerCollidesWithPalettePuck(box: WindowBox, scale = shellScale()): boolean {
+  if (typeof document === "undefined") return false;
+  const puck = document.getElementById("mobilePalettePuck");
+  if (!puck) return false;
+  const style = window.getComputedStyle(puck);
+  if (style.display === "none" || style.visibility === "hidden") return false;
+  const rect = puck.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const inv = 1 / Math.max(0.01, scale);
+  const px0 = rect.left * inv;
+  const py0 = rect.top * inv;
+  const px1 = rect.right * inv;
+  const py1 = rect.bottom * inv;
+  const hx0 = box.x;
+  const hy0 = box.y;
+  const hx1 = box.x + box.w;
+  const hy1 = box.y + 44;
+  return hx0 < px1 && hx1 > px0 && hy0 < py1 && hy1 > py0;
+}
+
+/** Computes the default floating box near the upper right of the scaled viewport, below any top-right chrome puck. */
 export function defaultWindowBox(
   viewW?: number,
   viewH?: number,
@@ -83,7 +129,8 @@ export function defaultWindowBox(
   const minH = preferred?.minHeight ?? DEFAULT_MIN_H;
   const w = Math.min(preferred?.width ?? DEFAULT_W, Math.max(minW, viewport.width - MARGIN * 2));
   const h = Math.min(preferred?.height ?? DEFAULT_H, Math.max(minH, viewport.height - MARGIN * 2));
-  return clampWindow({ x: viewport.width - w - MARGIN, y: 64, w, h }, viewport.width, viewport.height, minW, minH);
+  const startY = viewW == null && viewH == null ? defaultTopOffset() : 64;
+  return clampWindow({ x: viewport.width - w - MARGIN, y: startY, w, h }, viewport.width, viewport.height, minW, minH);
 }
 
 /** Loads persisted window bounds from localStorage, returning null if missing or invalid. */
@@ -230,8 +277,12 @@ export function bindFloatingWindow(
   const minH = options.minHeight ?? DEFAULT_MIN_H;
   const resizable = options.resizable !== false && handle != null;
   const saved = loadSavedBox(options.storageKey);
+  const adjustedSaved =
+    saved && headerCollidesWithPalettePuck(saved)
+      ? { ...saved, y: Math.max(saved.y, defaultTopOffset()) }
+      : saved;
   const initial =
-    saved ??
+    adjustedSaved ??
     defaultWindowBox(undefined, undefined, {
       width: options.defaultWidth,
       height: options.defaultHeight,
@@ -265,9 +316,11 @@ export function bindFloatingWindow(
     const dy = (event.clientY - drag.startY) * inv;
     if (drag.kind === "move") {
       box = applyWindowBox(root, { ...drag.origin, x: drag.origin.x + dx, y: drag.origin.y + dy }, minW, minH);
+      options.onBoundsChange?.(box);
       return;
     }
     box = applyWindowBox(root, { ...drag.origin, w: drag.origin.w + dx, h: drag.origin.h + dy }, minW, minH);
+    options.onBoundsChange?.(box);
   }
 
   /** Finishes the gesture, releases pointer capture, and persists bounds. */

@@ -192,6 +192,14 @@ impl NativeCanvasController {
             .unwrap_or_default()
     }
 
+    /// Reads the active brush / tool parameters synchronized from the UI overlay.
+    pub fn brush_state(&self) -> NativeBrushState {
+        self.brush
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
     /// Updates active brush settings from the UI overlay.
     /// Only re-applies the `.myb` preset on `Session` when the effective preset actually changes,
     /// avoiding repeated preset parsing while dragging color/size/opacity sliders.
@@ -1595,5 +1603,24 @@ mod tests {
             &frame[mid_idx..mid_idx + 4]
         );
         assert!(ctrl.undo(), "plugin stroke must undo as a single transaction");
+
+        // Multi-line batch inside an outer transaction must paint all lines and undo in 1 step
+        assert!(ctrl.plugin_doc_command(r#"{"op":"begin","title":"万花筒笔画"}"#).contains(r#""ok":true"#));
+        assert!(
+            ctrl.plugin_doc_command(
+                r#"{"op":"strokeLines","size":10,"color":[20,180,60,255],"color2":[255,255,255,255],"erase":false,"lines":[[{"x":20,"y":20,"pressure":0.7,"time":10},{"x":100,"y":20,"pressure":0.7,"time":26}],[{"x":20,"y":60,"pressure":0.7,"time":10},{"x":100,"y":60,"pressure":0.7,"time":26}]]}"#
+            )
+            .contains(r#""ok":true"#)
+        );
+        assert!(ctrl.plugin_doc_command(r#"{"op":"commit"}"#).contains(r#""ok":true"#));
+        let frame2 = ctrl.snapshot_frame_rgba().unwrap().rgba;
+        let top_line_idx = (20 * 120 + 60) * 4;
+        let bot_line_idx = (60 * 120 + 60) * 4;
+        assert!(frame2[top_line_idx + 1] > 140 && frame2[top_line_idx] < 100);
+        assert!(frame2[bot_line_idx + 1] > 140 && frame2[bot_line_idx] < 100);
+        assert!(ctrl.undo(), "single undo must revert entire multi-line outer transaction");
+        let reverted = ctrl.snapshot_frame_rgba().unwrap().rgba;
+        assert_eq!(&reverted[top_line_idx..top_line_idx + 3], &[255, 255, 255]);
+        assert_eq!(&reverted[bot_line_idx..bot_line_idx + 3], &[255, 255, 255]);
     }
 }

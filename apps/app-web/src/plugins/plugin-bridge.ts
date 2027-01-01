@@ -333,6 +333,7 @@ async function serveShell(raw: string): Promise<string> {
     message?: string;
     level?: string;
     sample?: Record<string, unknown>;
+    lines?: unknown[];
     width?: number;
     height?: number;
     minWidth?: number;
@@ -572,6 +573,7 @@ async function serveDocument(
     name?: string;
     id?: string;
     sample?: Record<string, unknown>;
+    lines?: unknown[];
     x?: number;
     y?: number;
     width?: number;
@@ -699,7 +701,7 @@ async function serveDocument(
     notePluginDocument();
     return JSON.stringify({ ok: true });
   }
-  if (op === "stroke.begin" || op === "stroke.add" || op === "stroke.end" || op === "stroke.cancel") {
+  if (op === "stroke.begin" || op === "stroke.add" || op === "stroke.end" || op === "stroke.cancel" || op === "stroke.lines") {
     const style = boardHooks?.style();
     if (op === "stroke.begin" && style) {
       await pluginPaint({
@@ -718,6 +720,18 @@ async function serveDocument(
       await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "strokeEnd" }) });
     } else if (op === "stroke.cancel") {
       await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "strokeCancel" }) });
+    } else if (op === "stroke.lines") {
+      await pluginPaint({
+        op: "pluginDoc",
+        command: JSON.stringify({
+          op: "strokeLines",
+          size: style?.size ?? 8,
+          color: style?.color ?? [24, 24, 24, 255],
+          color2: style?.color2 ?? [255, 255, 255, 255],
+          erase: Boolean(style?.erase),
+          lines: Array.isArray(request.lines) ? request.lines : [],
+        }),
+      });
     }
     notePluginDocument();
     return JSON.stringify({ ok: true });

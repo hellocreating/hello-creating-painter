@@ -4001,7 +4001,14 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
 
   /** Redraws after a plugin command changed the painting worker document. */
   const onPluginDocument = (event: Event) => {
-    const undo = Boolean((event as CustomEvent<{ undo?: boolean }>).detail?.undo);
+    const detail = (event as CustomEvent<{ undo?: boolean; live?: boolean }>).detail;
+    const undo = Boolean(detail?.undo);
+    const live = Boolean(detail?.live);
+    if (live) {
+      const pull = (engine as { pullLivePluginFrame?: () => Promise<void>; refreshAfterPlugin?: () => Promise<void> });
+      void (pull.pullLivePluginFrame ?? pull.refreshAfterPlugin)?.call(engine);
+      return;
+    }
     const refresh = (engine as { refreshAfterPlugin?: () => Promise<void> }).refreshAfterPlugin;
     void refresh?.call(engine).then(() => {
       renderLayers({ thumbs: true });

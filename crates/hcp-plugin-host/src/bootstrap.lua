@@ -124,6 +124,20 @@ app = {
       return _shell({ op = "documents.create", width = width or 1024, height = height or 1024 })
     end,
   },
+  transaction = {
+    begin = function(title)
+      _hcp_require("document.write")
+      return _shell({ op = "transaction.begin", title = tostring(title or "插件") })
+    end,
+    commit = function()
+      _hcp_require("document.write")
+      return _shell({ op = "transaction.commit" })
+    end,
+    rollback = function()
+      _hcp_require("document.write")
+      return _shell({ op = "transaction.rollback" })
+    end,
+  },
   stroke = {
     begin = function()
       _hcp_require("document.write")
@@ -140,6 +154,10 @@ app = {
     cancel = function()
       _hcp_require("document.write")
       return _shell({ op = "stroke.cancel" })
+    end,
+    lines = function(lines)
+      _hcp_require("document.write")
+      return _shell({ op = "stroke.lines", lines = lines or {} })
     end,
   },
   tools = {

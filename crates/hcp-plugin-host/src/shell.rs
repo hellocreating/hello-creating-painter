@@ -472,6 +472,25 @@ impl MemoryShell {
                 self.txn_depth = 0;
                 ok(json!({}))
             }
+            "stroke.lines" => {
+                let count = value
+                    .get("lines")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_array)
+                            .map(Vec::len)
+                            .sum::<usize>()
+                    })
+                    .unwrap_or(0);
+                self.stroke_samples += count;
+                if self.txn_depth == 0 {
+                    self.undo.push(self.layers.clone());
+                    self.redo.clear();
+                    self.revision += 1;
+                }
+                ok(json!({}))
+            }
             "color.get" => ok(json!({
                 "foreground": [0, 0, 0, 255],
                 "background": [255, 255, 255, 255],
