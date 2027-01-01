@@ -290,3 +290,89 @@ fn lua_audio_ops_and_preferences_roundtrip() {
         vec!["audio.load_package", "audio.loop", "audio.set", "audio.stop", "audio.close"]
     );
 }
+
+#[test]
+fn shell_requests_include_plugin_id_and_panel_event_populates_value() {
+    reset_memory_shell();
+    let manifest = r#"{
+      "schemaVersion": 1,
+      "id": "org.hellocreate.studio-compat",
+      "name": "Studio Compat",
+      "version": "1.0.0",
+      "api": ">=1.0 <2",
+      "runtime": "lua",
+      "entry": "main.lua",
+      "permissions": ["document.read", "document.write", "ui.panel", "input.stroke"],
+      "contributes": {
+        "commands": [{ "id": "studio.open", "title": "Open" }],
+        "panels": [{ "id": "studio.panel", "title": "Studio", "location": "window" }]
+      }
+    }"#;
+    let script = r#"
+      _seen_gain = 0
+      _seen_samples = 0
+      function activate(plugin)
+        plugin.panels.register({
+          id = "studio.panel",
+          title = "Studio",
+          location = "window",
+          on_event = function(ev)
+            if ev.id == "slider.gain" and type(ev.value) == "number" then
+              _seen_gain = ev.value
+              plugin.preferences.set({ gain = ev.value })
+            end
+          end,
+        })
+        plugin.commands.register(Command({
+          id = "studio.open",
+          title = "Open",
+          run = function()
+            app.panels.open("studio.panel", { title = "Studio", location = "window" })
+            app.notify("面板已打开", "info")
+          end,
+        }))
+        plugin.on_stroke_samples(function(samples)
+          local last = samples[#samples]
+          if last then
+            _seen_samples = #samples
+            app.panels.patch("studio.panel", { ["meter.pressure"] = last.pressure })
+          end
+        end)
+      end
+    "#;
+    let pkg = build_zip(&[("plugin.json", manifest.as_bytes()), ("main.lua", script.as_bytes())]);
+    let mut host = PluginHost::new();
+    let m = host
+        .activate(ActivateRequest {
+            bytes: &pkg,
+            granted: &[
+                "document.read".into(),
+                "document.write".into(),
+                "ui.panel".into(),
+                "input.stroke".into(),
+            ],
+        })
+        .unwrap();
+    host.run_command(&m.id, "studio.open").unwrap();
+    host.panel_event(
+        &m.id,
+        "studio.panel",
+        r#"{"id":"slider.gain","values":{"slider.gain":1.45}}"#,
+    )
+    .unwrap();
+    host.deliver_samples(
+        &m.id,
+        r#"{"samples":[{"phase":"down","x":10,"y":20,"pressure":0.75}]}"#,
+    )
+    .unwrap();
+    host.check_script(
+        &m.id,
+        r#"
+          local prefs = plugin.preferences.get()
+          assert(math.abs(_seen_gain - 1.45) < 1e-6, "ev.value must populate from ev.values[ev.id]")
+          assert(math.abs(prefs.gain - 1.45) < 1e-6, "preferences must stay isolated by plugin id")
+          assert(_seen_samples == 1, "samples[#samples] array indexing must work")
+        "#,
+    )
+    .unwrap();
+}

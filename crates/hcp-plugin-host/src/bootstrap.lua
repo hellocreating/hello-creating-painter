@@ -96,7 +96,8 @@ end
 
 app = {
   notify = function(message, level)
-    _shell({ op = "ui.notify", message = tostring(message or ""), level = level or "info" })
+    local text = tostring(message or "")
+    _shell({ op = "ui.notify", text = text, message = text, level = level or "info" })
   end,
   log = function(message)
     _hcp_log(tostring(message or ""))
@@ -121,6 +122,24 @@ app = {
     create = function(width, height)
       _hcp_require("document.write")
       return _shell({ op = "documents.create", width = width or 1024, height = height or 1024 })
+    end,
+  },
+  stroke = {
+    begin = function()
+      _hcp_require("document.write")
+      return _shell({ op = "stroke.begin" })
+    end,
+    add = function(sample)
+      _hcp_require("document.write")
+      return _shell({ op = "stroke.add", sample = sample or {} })
+    end,
+    finish = function()
+      _hcp_require("document.write")
+      return _shell({ op = "stroke.end" })
+    end,
+    cancel = function()
+      _hcp_require("document.write")
+      return _shell({ op = "stroke.cancel" })
     end,
   },
   tools = {
@@ -406,16 +425,29 @@ function _hcp_export(exporter_id)
 end
 
 function _hcp_samples(batch_json)
-  local batch = _json_loads(batch_json)
+  local decoded = _json_loads(batch_json)
+  local payload = decoded
+  if type(decoded) == "table" and type(decoded.samples) == "table" then
+    -- Support both `samples[#samples]` (1-indexed array) and `batch.samples` access on the same table!
+    payload = {}
+    for i = 1, #decoded.samples do
+      payload[i] = decoded.samples[i]
+    end
+    payload.samples = decoded.samples
+  end
   for i = 1, #_sample_handlers do
-    _sample_handlers[i](batch)
+    _sample_handlers[i](payload)
   end
 end
 
 function _hcp_panel_event(panel_id, event_json)
   local panel = _panels[panel_id]
   if not panel or type(panel.on_event) ~= "function" then return end
-  panel.on_event(_json_loads(event_json))
+  local ev = _json_loads(event_json)
+  if type(ev) == "table" and ev.value == nil and type(ev.id) == "string" and type(ev.values) == "table" then
+    ev.value = ev.values[ev.id]
+  end
+  panel.on_event(ev)
 end
 
 function _hcp_event(name, payload_json)
