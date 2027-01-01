@@ -808,22 +808,23 @@ mod feel_regression {
             "fast classic/speed stroke ({fast_ink}) must leave less ink than slow ({slow_ink})"
         );
 
-        // Regression: an 8px stylus stroke at normal pressure (0.5) and fast speed
-        // must draw a continuous visible line through the middle, not just a dot at Begin.
+        // Regression: an 8px stylus stroke at light pressure (0.25) and fast
+        // coalesced iPad speed (`dt = 0.004s`) must draw a continuous visible
+        // line through the middle, not just a dot at Begin.
         let mut session = Session::open(512, 128, [255, 255, 255]).unwrap();
         assert!(session.set_brush("classic/speed"));
         let id = session.active_id().to_string();
-        session.stroke(mk_sample(Phase::Begin, 0.1, 0.5, 0.5, 8.0, 6.0));
+        session.stroke(mk_sample(Phase::Begin, 0.1, 0.5, 0.25, 8.0, 6.0));
         for i in 1..=20 {
             let x = 0.1 + 0.8 * (i as f32 / 20.0);
-            session.stroke(mk_sample(Phase::Move, x, 0.5, 0.5, 8.0, 0.008));
+            session.stroke(mk_sample(Phase::Move, x, 0.5, 0.25, 8.0, 0.004));
         }
-        session.stroke(mk_sample(Phase::End, 0.9, 0.5, 0.5, 8.0, 0.008));
+        session.stroke(mk_sample(Phase::End, 0.9, 0.5, 0.25, 8.0, 0.004));
         let layer = session.layer_rgba(&id).unwrap();
         let mid_col = col_width(&layer, 512, 128, 256);
         assert!(
             mid_col >= 2,
-            "fast 8px classic/speed stroke must remain visible at midpoint, got width {mid_col}"
+            "fast light-pressure 8px classic/speed stroke must remain visible at midpoint, got width {mid_col}"
         );
     }
 

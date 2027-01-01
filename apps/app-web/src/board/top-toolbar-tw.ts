@@ -16,7 +16,7 @@ export const TOOLBAR_TOOL_RAIL_ACTIVE_CLASS =
   "[html[data-chrome=float][data-toolbar=top]_#dockLeft_&.is-active]:!shadow-[inset_0_3px_0_var(--ui-accent)]";
 
 export const STUDIO_CLUSTER_TOP_TOOLBAR_CLASS =
-  "[html[data-chrome=float][data-toolbar=top]_&]:!top-[calc(6px_+_var(--hcp-safe-top))] [html[data-chrome=float][data-toolbar=top]_&]:!right-[8px] [html[data-chrome=float][data-toolbar=top]_&]:!z-[calc(var(--ui-z-tooltip)_-_1)] [html[data-chrome=float][data-toolbar=top]_&]:!bg-transparent [html[data-chrome=float][data-toolbar=top]_&]:!border-transparent [html[data-chrome=float][data-toolbar=top]_&]:!shadow-none [html[data-chrome=float][data-toolbar=top]_&]:![backdrop-filter:none] [html[data-chrome=float][data-toolbar=top]_&]:![-webkit-backdrop-filter:none] [html[data-chrome=float][data-handset='1'][data-toolbar=top]_&]:!top-[calc(4px_+_var(--hcp-safe-top))]";
+  "[html[data-chrome=float][data-toolbar=top]_&]:!fixed [html[data-chrome=float][data-toolbar=top]_&]:!top-[calc(6px_+_var(--hcp-safe-top))] [html[data-chrome=float][data-toolbar=top]_&]:!right-[8px] [html[data-chrome=float][data-toolbar=top]_&]:!z-[calc(var(--ui-z-tooltip)_-_1)] [html[data-chrome=float][data-toolbar=top]_&]:!bg-transparent [html[data-chrome=float][data-toolbar=top]_&]:!border-transparent [html[data-chrome=float][data-toolbar=top]_&]:!shadow-none [html[data-chrome=float][data-toolbar=top]_&]:![backdrop-filter:none] [html[data-chrome=float][data-toolbar=top]_&]:![-webkit-backdrop-filter:none] [html[data-chrome=float][data-handset='1'][data-toolbar=top]_&]:!top-[calc(4px_+_var(--hcp-safe-top))]";
 
 export const STUDIO_CLUSTER_HANDSET_CLASS = "[html[data-handset='1']_&]:!h-10";
 

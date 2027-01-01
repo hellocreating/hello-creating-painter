@@ -2603,7 +2603,11 @@ class CoreBrushEngine implements WebBrushEngine {
     }
     const pressure = brushPressure(sample, false, this.lastStrokePressure);
     this.lastStrokePressure = pressure;
-    const dtime = Math.max(0, (now - from) / 1000) || 0.0001;
+    // iPad Safari often emits coalesced pointer samples with identical timestamps
+    // (`now === from`). Falling back to 0.0001s (10 kHz) artificially explodes
+    // Hokusai's Speed1 input; clamp duplicate/sub-ms deltas to ~250 Hz (0.004s).
+    const rawDt = (now - from) / 1000;
+    const dtime = rawDt >= 0.001 ? rawDt : 0.004;
     this.queueBrushSample(1, sample, pressure, dtime);
     this.lastMs = now;
     this.brushFrom = {

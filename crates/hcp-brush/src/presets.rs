@@ -187,8 +187,9 @@ fn push_curve(
 }
 
 /// Pen whose radius and opacity gently taper as stroke speed rises.
-/// Hokusai `Speed1` is logarithmic (typically 0.5..4.0 during normal drawing),
-/// so curves span `0.0..4.0` to stay continuously visible even on fast flicks.
+/// Hokusai `Speed1` is logarithmic (typically 0.5..5.0 during normal drawing),
+/// so curves span `0.0..5.0` to stay continuously visible even on fast flicks
+/// with light stylus pressure.
 fn speed_brush() -> Brush {
     let mut brush = hokusai::myb::from_str(PEN).expect("pen");
     set_const(&mut brush, BrushSetting::Speed1Slowness, 0.08);
@@ -196,13 +197,13 @@ fn speed_brush() -> Brush {
         &mut brush,
         BrushSetting::Radius,
         BrushInput::Speed1,
-        vec![(0.0, 0.25), (1.5, -0.15), (4.0, -0.55)],
+        vec![(0.0, 0.25), (2.0, -0.10), (5.0, -0.45)],
     );
     push_curve(
         &mut brush,
         BrushSetting::Opaque,
         BrushInput::Speed1,
-        vec![(0.0, 0.0), (2.0, -0.15), (4.0, -0.35)],
+        vec![(0.0, 0.0), (2.5, -0.10), (5.0, -0.22)],
     );
     brush
 }
