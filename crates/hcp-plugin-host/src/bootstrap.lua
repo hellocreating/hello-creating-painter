@@ -29,6 +29,43 @@ local function _shell(payload)
   return result
 end
 
+local function _build_panel_payload(op_name, id, opts)
+  local panel_id = tostring(id or "")
+  local base = _panels[panel_id]
+  local payload = { op = op_name, id = panel_id }
+  local function pick(key)
+    if type(opts) == "table" and opts[key] ~= nil then
+      return opts[key]
+    end
+    if type(base) == "table" and base[key] ~= nil then
+      return base[key]
+    end
+    return nil
+  end
+  local title = pick("title")
+  local location = pick("location")
+  local tree = pick("tree")
+  if type(tree) == "function" then
+    tree = tree()
+  end
+  local width = pick("width")
+  local height = pick("height")
+  local min_width = pick("min_width")
+  local min_height = pick("min_height")
+  local resizable = pick("resizable")
+  local remember_bounds = pick("remember_bounds")
+  if title ~= nil then payload.title = tostring(title) end
+  if location ~= nil then payload.location = tostring(location) end
+  if tree ~= nil then payload.tree = tree end
+  if width ~= nil then payload.width = width end
+  if height ~= nil then payload.height = height end
+  if min_width ~= nil then payload.minWidth = min_width end
+  if min_height ~= nil then payload.minHeight = min_height end
+  if resizable ~= nil then payload.resizable = resizable and true or false end
+  if remember_bounds ~= nil then payload.rememberBounds = remember_bounds and true or false end
+  return payload
+end
+
 function Command(spec)
   return {
     id = spec.id,
@@ -164,23 +201,18 @@ app = {
     select = function(id)
       return _shell({ op = "tool.select", id = tostring(id or "") })
     end,
+    current = function()
+      return _shell({ op = "tool.get" })
+    end,
   },
   panels = {
     open = function(id, opts)
       _hcp_require("ui.panel")
-      local payload = { op = "panel.open", id = tostring(id or "") }
-      if type(opts) == "table" then
-        if opts.title ~= nil then payload.title = tostring(opts.title) end
-        if opts.location ~= nil then payload.location = tostring(opts.location) end
-        if opts.tree ~= nil then payload.tree = opts.tree end
-        if opts.width ~= nil then payload.width = opts.width end
-        if opts.height ~= nil then payload.height = opts.height end
-        if opts.min_width ~= nil then payload.minWidth = opts.min_width end
-        if opts.min_height ~= nil then payload.minHeight = opts.min_height end
-        if opts.resizable ~= nil then payload.resizable = opts.resizable and true or false end
-        if opts.remember_bounds ~= nil then payload.rememberBounds = opts.remember_bounds and true or false end
-      end
-      return _shell(payload)
+      return _shell(_build_panel_payload("panel.open", id, opts))
+    end,
+    refresh = function(id, opts)
+      _hcp_require("ui.panel")
+      return _shell(_build_panel_payload("panel.refresh", id, opts))
     end,
     close = function(id)
       _hcp_require("ui.panel")
@@ -370,6 +402,18 @@ function _hcp_make_plugin(id, version)
           resizable = panel.resizable,
           rememberBounds = panel.remember_bounds,
         }))
+      end,
+      open = function(id, opts)
+        _hcp_require("ui.panel")
+        return _shell(_build_panel_payload("panel.open", id, opts))
+      end,
+      refresh = function(id, opts)
+        _hcp_require("ui.panel")
+        return _shell(_build_panel_payload("panel.refresh", id, opts))
+      end,
+      close = function(id)
+        _hcp_require("ui.panel")
+        return _shell({ op = "panel.close", id = tostring(id or "") })
       end,
       patch = function(id, values)
         _hcp_require("ui.panel")

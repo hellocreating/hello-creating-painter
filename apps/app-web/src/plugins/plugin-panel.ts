@@ -476,18 +476,30 @@ export function refreshPluginPanel(request: PanelRequest): void {
   if (keepId) restorePanelField(current.body, keepId, keepValue);
 }
 
-/** Updates live meter readouts in an open panel without rebuilding controls. */
+/** Updates live meter readouts and patched control values/labels in an open panel without rebuilding controls. */
 export function patchPluginPanelValues(pluginId: string, panelId: string, values: Record<string, unknown>): void {
   const current = openPanel;
   if (!current || current.plugin !== pluginId) return;
   if (panelId && current.id !== panelId) return;
-  patchPluginMeters(current.body, values);
+  patchPluginMeters(current.body, values, current.values);
+}
+
+/** Flushes any coalesced rAF control update immediately so final values are never lost on release or close. */
+function flushPendingLivePanelEvent(): void {
+  if (liveFrame) {
+    window.cancelAnimationFrame(liveFrame);
+    liveFrame = 0;
+  }
+  const pending = liveSend;
+  liveSend = null;
+  pending?.();
 }
 
 /** Closes the active panel (or only when owned by `pluginId`), running its leave motion before removal. */
 export function closePluginPanel(pluginId?: string): void {
   if (!openPanel) return;
   if (pluginId && openPanel.plugin !== pluginId) return;
+  flushPendingLivePanelEvent();
   const closing = openPanel;
   openPanel = null;
   closing.dispose?.();
@@ -518,14 +530,22 @@ function bindPanelControls(request: PanelRequest, body: HTMLElement, values: Rec
   });
   body.addEventListener("input", (event) => {
     const field = event.target;
-    if (!(field instanceof HTMLInputElement) || field.type !== "range") return;
+    if (!(field instanceof HTMLInputElement) || !body.contains(field)) return;
+    if (field.type === "checkbox" || field.type === "radio") return;
+    if (field.type === "number" && (field.value.trim() === "" || !Number.isFinite(Number(field.value)))) {
+      return;
+    }
     queueLivePanelEvent(request, body, values, field.dataset.pluginField ?? "");
   });
   body.addEventListener("change", (event) => {
     const field = event.target;
     if (!(field instanceof HTMLElement) || !body.contains(field)) return;
-    if (field instanceof HTMLInputElement && field.type === "range") return;
     if (!(field instanceof HTMLSelectElement) && !(field instanceof HTMLInputElement)) return;
+    if (liveFrame) {
+      window.cancelAnimationFrame(liveFrame);
+      liveFrame = 0;
+      liveSend = null;
+    }
     void sendLivePanelEvent(request, body, values, field.dataset.pluginField ?? "");
   });
 }

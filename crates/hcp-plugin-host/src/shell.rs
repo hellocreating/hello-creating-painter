@@ -195,6 +195,7 @@ struct MemoryShell {
     files: BTreeMap<String, Vec<u8>>,
     next_id: u32,
     dialog_ok: bool,
+    selected_plugin: String,
     selected_tool: String,
     stroke_open: bool,
     stroke_samples: usize,
@@ -229,6 +230,7 @@ impl MemoryShell {
             files: BTreeMap::new(),
             next_id: 2,
             dialog_ok: true,
+            selected_plugin: String::new(),
             selected_tool: String::new(),
             stroke_open: false,
             stroke_samples: 0,
@@ -430,6 +432,7 @@ impl MemoryShell {
                 ok(json!({}))
             }
             "tool.select" => {
+                self.selected_plugin = value.get("plugin").and_then(Value::as_str).unwrap_or("").to_string();
                 self.selected_tool = value.get("id").and_then(Value::as_str).unwrap_or("").to_string();
                 ok(json!({}))
             }
@@ -514,7 +517,7 @@ impl MemoryShell {
                     ok(json!({
                         "id": "plugin",
                         "kind": "plugin",
-                        "plugin": "",
+                        "plugin": self.selected_plugin,
                         "pluginTool": self.selected_tool,
                         "selectionMode": "replace",
                     }))

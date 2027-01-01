@@ -41,6 +41,7 @@ export type PluginControl = {
   id?: string;
   text?: string;
   label?: string;
+  icon?: string;
   value?: unknown;
   min?: number;
   max?: number;
@@ -58,6 +59,46 @@ export type ExtractedPageTabs = {
   activeId: string;
   tabs: PluginTabSpec[];
 };
+
+/** Parses a numeric `<input type="range" | "number">` value, falling back cleanly if temporarily blank. */
+function parseNumericFieldValue(field: HTMLInputElement, fallback: unknown): number {
+  const raw = field.value.trim();
+  if (raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (Number.isFinite(field.valueAsNumber)) return field.valueAsNumber;
+  if (typeof fallback === "number" && Number.isFinite(fallback)) return fallback;
+  const min = Number(field.min);
+  return Number.isFinite(min) ? min : 0;
+}
+
+/**
+ * Normalizes a `tabs` control's pages from either `tabs: [...]` or `children: [...]`
+ * (e.g. `{ type = "tabs", children = { { type = "column", id = "tab.a", label = "A", children = ... } } }`).
+ */
+function resolveTabSpecs(control: PluginControl): PluginTabSpec[] {
+  if (Array.isArray(control.tabs) && control.tabs.length > 0) {
+    return control.tabs;
+  }
+  if (!Array.isArray(control.children) || control.children.length === 0) {
+    return [];
+  }
+  return control.children.map((child, index) => {
+    const id = child.id || `tab-${index + 1}`;
+    const label = child.label || child.text || child.id || `${index + 1}`;
+    const children =
+      !child.type || child.type === "column"
+        ? (child.children ?? [])
+        : [child];
+    return {
+      id,
+      label,
+      icon: child.icon,
+      children,
+    };
+  });
+}
 
 /** Draws a declarative control tree into `parent`. Dialogs and panels share this renderer. */
 export function renderPluginTree(
@@ -77,23 +118,37 @@ export function renderPluginTree(
  */
 export function extractPageTabs(tree: unknown): ExtractedPageTabs | null {
   const root = asControl(tree);
-  if (!root || root.type !== "tabs" || !Array.isArray(root.tabs) || root.tabs.length === 0) return null;
+  if (!root || root.type !== "tabs") return null;
+  const tabs = resolveTabSpecs(root);
+  if (tabs.length === 0) return null;
   const activeCandidate = typeof root.value === "string" ? root.value : "";
-  const activeId = root.tabs.some((tab) => tab.id === activeCandidate) ? activeCandidate : root.tabs[0].id;
+  const activeId = tabs.some((tab) => tab.id === activeCandidate) ? activeCandidate : tabs[0].id;
   return {
     id: root.id ?? "",
     activeId,
-    tabs: root.tabs,
+    tabs,
   };
 }
 
-/** Copies current field values out of a rendered control tree. */
+/** Copies current field values out of a rendered control tree with proper numeric/boolean types. */
 export function readPluginValues(body: HTMLElement, values: Record<string, unknown>): void {
   for (const node of body.querySelectorAll<HTMLElement>("[data-plugin-field]")) {
     const id = node.dataset.pluginField;
     if (!id) continue;
     if (node instanceof HTMLInputElement) {
-      values[id] = node.type === "checkbox" || node.type === "radio" ? node.checked : node.value;
+      if (node.type === "checkbox") {
+        values[id] = node.checked;
+      } else if (node.type === "radio") {
+        if (node.dataset.pluginRadioValue !== undefined) {
+          if (node.checked) values[id] = node.dataset.pluginRadioValue;
+        } else {
+          values[id] = node.checked;
+        }
+      } else if (node.type === "range" || node.type === "number") {
+        values[id] = parseNumericFieldValue(node, values[id]);
+      } else {
+        values[id] = node.value;
+      }
     } else if (node instanceof HTMLSelectElement) {
       values[id] = node.value;
     } else if (node.dataset.pluginTabsActive) {
@@ -102,21 +157,59 @@ export function readPluginValues(body: HTMLElement, values: Record<string, unkno
   }
 }
 
-/** Updates live `meter` bars inside a rendered panel body without rebuilding the DOM tree. */
-export function patchPluginMeters(body: HTMLElement, values: Record<string, unknown>): void {
+/**
+ * Updates live `meter` bars and control values/labels inside a rendered panel body
+ * without rebuilding the DOM tree or stealing focus.
+ */
+export function patchPluginMeters(
+  body: HTMLElement,
+  values: Record<string, unknown>,
+  stateValues?: Record<string, unknown>,
+): void {
   for (const [id, raw] of Object.entries(values)) {
-    const num = typeof raw === "number" ? raw : Number(raw);
-    if (!Number.isFinite(num)) continue;
-    const node = body.querySelector<HTMLElement>(`[data-plugin-meter="${CSS.escape(id)}"]`);
-    if (!node) continue;
-    const min = Number(node.dataset.min ?? "0");
-    const max = Number(node.dataset.max ?? "1");
-    const ratio = max > min ? Math.min(1, Math.max(0, (num - min) / (max - min))) : 0;
-    const fill = node.querySelector<HTMLElement>(".plugin-meter-fill");
-    if (fill) fill.style.width = `${(ratio * 100).toFixed(1)}%`;
-    const readout = node.querySelector<HTMLElement>(".plugin-dialog-slider-value");
-    if (readout) readout.textContent = max <= 1 ? `${Math.round(ratio * 100)}%` : num.toFixed(1);
-    node.setAttribute("aria-valuenow", String(num));
+    const escaped = CSS.escape(id);
+    const meterNode = body.querySelector<HTMLElement>(`[data-plugin-meter="${escaped}"]`);
+    if (meterNode) {
+      const num = typeof raw === "number" ? raw : Number(raw);
+      if (!Number.isFinite(num)) continue;
+      const min = Number(meterNode.dataset.min ?? "0");
+      const max = Number(meterNode.dataset.max ?? "1");
+      const ratio = max > min ? Math.min(1, Math.max(0, (num - min) / (max - min))) : 0;
+      const fill = meterNode.querySelector<HTMLElement>(".plugin-meter-fill");
+      if (fill) fill.style.width = `${(ratio * 100).toFixed(1)}%`;
+      const readout = meterNode.querySelector<HTMLElement>(".plugin-dialog-slider-value");
+      if (readout) readout.textContent = max <= 1 ? `${Math.round(ratio * 100)}%` : num.toFixed(1);
+      meterNode.setAttribute("aria-valuenow", String(num));
+      continue;
+    }
+
+    const fieldNode = body.querySelector<HTMLElement>(`[data-plugin-field="${escaped}"]`);
+    if (!fieldNode) continue;
+    if (fieldNode instanceof HTMLInputElement) {
+      if (fieldNode.type === "checkbox" || fieldNode.type === "radio") {
+        const next = Boolean(raw);
+        fieldNode.checked = next;
+        if (stateValues) stateValues[id] = next;
+      } else if (fieldNode.type === "range" || fieldNode.type === "number") {
+        const num = typeof raw === "number" ? raw : Number(raw);
+        if (!Number.isFinite(num)) continue;
+        fieldNode.value = String(num);
+        if (fieldNode.type === "range") {
+          const group = fieldNode.closest(".plugin-dialog-slider-group");
+          const readout = group?.querySelector<HTMLElement>(".plugin-dialog-slider-value");
+          if (readout) readout.textContent = fieldNode.value;
+        }
+        if (stateValues) stateValues[id] = num;
+      } else if (raw != null) {
+        fieldNode.value = String(raw);
+        if (stateValues) stateValues[id] = fieldNode.value;
+      }
+    } else if (fieldNode instanceof HTMLSelectElement && raw != null) {
+      fieldNode.value = String(raw);
+      if (stateValues) stateValues[id] = fieldNode.value;
+    } else if (fieldNode.classList.contains("plugin-dialog-label") && raw != null) {
+      fieldNode.textContent = String(raw);
+    }
   }
 }
 
@@ -308,7 +401,7 @@ function renderControl(
       wrap.append(row);
     }
     parent.append(wrap);
-    if (control.id) values[control.id] = field.value;
+    if (control.id) values[control.id] = parseNumericFieldValue(field, control.min ?? 0);
     return;
   }
 
@@ -354,7 +447,12 @@ function renderControl(
   } else {
     parent.append(field);
   }
-  if (control.id) values[control.id] = field.value;
+  if (control.id) {
+    values[control.id] =
+      field instanceof HTMLInputElement && field.type === "number"
+        ? parseNumericFieldValue(field, control.min ?? 0)
+        : field.value;
+  }
 }
 
 /** Renders an inline tab bar and panel area for Aseprite-style multi-page forms. */
@@ -364,7 +462,7 @@ function renderTabs(
   values: Record<string, unknown>,
   onTabChange?: (tabControlId: string, tabId: string) => void,
 ): void {
-  const tabs = Array.isArray(control.tabs) ? control.tabs : [];
+  const tabs = resolveTabSpecs(control);
   if (!tabs.length) return;
   const controlId = control.id ?? "";
   const requested = typeof control.value === "string" ? control.value : "";

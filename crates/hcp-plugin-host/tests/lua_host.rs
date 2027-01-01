@@ -376,3 +376,109 @@ fn shell_requests_include_plugin_id_and_panel_event_populates_value() {
     )
     .unwrap();
 }
+
+#[test]
+fn tools_current_and_panel_refresh_roundtrip_in_lua() {
+    reset_memory_shell();
+    let manifest = r#"{
+      "schemaVersion": 1,
+      "id": "org.hellocreate.radial-test",
+      "name": "Radial Test",
+      "version": "1.2.0",
+      "api": ">=1.0 <2",
+      "runtime": "lua",
+      "entry": "main.lua",
+      "permissions": ["ui.panel"],
+      "contributes": {
+        "commands": [{ "id": "radial.toggle", "title": "Toggle" }],
+        "tools": [{ "id": "radial.pen", "title": "Radial Pen" }],
+        "panels": [{ "id": "radial.panel", "title": "Radial Settings", "location": "window" }]
+      }
+    }"#;
+    let script = r#"
+      local petals = 6
+      function activate(plugin)
+        plugin.panels.register({
+          id = "radial.panel",
+          title = "万花筒设置",
+          location = "window",
+          width = 280,
+          height = 220,
+          tree = function()
+            return { type = "column", children = { { type = "slider", id = "slider.petals", value = petals } } }
+          end,
+          on_event = function(ev)
+            if ev.id == "slider.petals" and type(ev.value) == "number" then
+              petals = ev.value
+              app.panels.refresh("radial.panel")
+            end
+          end,
+        })
+        plugin.tools.register(Tool({ id = "radial.pen", title = "万花筒笔", icon = "flare" }))
+        plugin.commands.register(Command({
+          id = "radial.toggle",
+          title = "Toggle",
+          run = function()
+            local cur = app.tools.current()
+            if cur.kind == "plugin" and cur.plugin == plugin.id and cur.pluginTool == "radial.pen" then
+              app.panels.open("radial.panel")
+              _toggled_panel = true
+            else
+              app.tools.select("radial.pen")
+              _selected_once = true
+            end
+          end,
+        }))
+      end
+    "#;
+    let pkg = build_zip(&[("plugin.json", manifest.as_bytes()), ("main.lua", script.as_bytes())]);
+    let mut host = PluginHost::new();
+    let m = host
+        .activate(ActivateRequest {
+            bytes: &pkg,
+            granted: &["ui.panel".into()],
+        })
+        .unwrap();
+    // First run selects the tool; second run detects tool is active and opens settings panel.
+    host.run_command(&m.id, "radial.toggle").unwrap();
+    assert_eq!(hcp_plugin_host::memory_opened_panel(), "");
+    host.run_command(&m.id, "radial.toggle").unwrap();
+    assert_eq!(hcp_plugin_host::memory_opened_panel(), "radial.panel");
+    host.panel_event(&m.id, "radial.panel", r#"{"id":"slider.petals","value":10}"#).unwrap();
+    host.check_script(&m.id, r#"assert(_selected_once and _toggled_panel)"#).unwrap();
+}
+
+#[test]
+fn studio_demo_fixture_activates_and_persists_slider_gain() {
+    reset_memory_shell();
+    let pkg = build_zip(&[
+        ("plugin.json", include_bytes!("fixtures/studio-demo/plugin.json")),
+        ("main.lua", include_bytes!("fixtures/studio-demo/main.lua")),
+        ("util/format.lua", include_bytes!("fixtures/studio-demo/util/format.lua")),
+    ]);
+    let mut host = PluginHost::new();
+    let m = host
+        .activate(ActivateRequest {
+            bytes: &pkg,
+            granted: &[
+                "document.read".into(),
+                "document.write".into(),
+                "ui.panel".into(),
+                "input.stroke".into(),
+            ],
+        })
+        .unwrap();
+    assert_eq!(host.commands(&m.id).len(), 2);
+    assert_eq!(host.panels(&m.id).len(), 1);
+    host.run_command(&m.id, "studio.open").unwrap();
+    host.panel_event(&m.id, "studio.panel", r#"{"id":"slider.gain","value":1.35}"#)
+        .unwrap();
+    host.check_script(
+        &m.id,
+        r#"
+          local prefs = plugin.preferences.get()
+          assert(math.abs(prefs.gain - 1.35) < 1e-6, "studio-demo slider.gain must auto-save preferences")
+        "#,
+    )
+    .unwrap();
+}
