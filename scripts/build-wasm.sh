@@ -54,7 +54,8 @@ if ! command -v wasm-bindgen >/dev/null 2>&1; then
   exit 1
 fi
 
-export CC_wasm32_unknown_unknown="$cc"
+export HCP_WASI_REAL_CC="$cc"
+export CC_wasm32_unknown_unknown="$root/scripts/wasi-cc-wrapper.sh"
 export AR_wasm32_unknown_unknown="$ar"
 export CFLAGS_wasm32_unknown_unknown="--target=wasm32-wasip1 --sysroot=$sysroot"
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$rustflags"
