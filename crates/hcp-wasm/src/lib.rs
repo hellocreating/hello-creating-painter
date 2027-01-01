@@ -290,7 +290,8 @@ mod bind {
     /// Replaces the process session. `false` when the session could not be stored.
     fn store_session(session: Result<Session, &'static str>) -> bool {
         match session {
-            Ok(session) => {
+            Ok(mut session) => {
+                session.set_shape_edit_mode(true);
                 if let Ok(mut guard) = CORE.lock() {
                     *guard = Some(session);
                     return true;
@@ -387,6 +388,51 @@ mod bind {
         };
         session.set_sample_all_layers(all_layers);
         true
+    }
+
+    /// Updates the active view rotation (clockwise radians) so geometric shape tools
+    /// (`Rect`, `Ellipse`) draw aligned with the screen viewport instead of rotated paper axes.
+    #[wasm_bindgen]
+    pub fn core_set_view_rotation(rotation_rad: f32) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.set_view_rotation(rotation_rad);
+        true
+    }
+
+    /// Restyles an open post-lift editable geometric shape when diameter, color, or fill changes.
+    #[wasm_bindgen]
+    pub fn core_update_open_shape_style(
+        diameter: f32,
+        red: u8,
+        green: u8,
+        blue: u8,
+        alpha: u8,
+        filled: bool,
+    ) -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.update_open_shape_style(diameter, [red, green, blue, alpha], filled)
+    }
+
+    /// Commits a held geometric shape stroke into undo history.
+    #[wasm_bindgen]
+    pub fn core_quick_shape_commit() -> bool {
+        let Ok(mut guard) = CORE.lock() else {
+            return false;
+        };
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        session.commit_open_shape()
     }
 
     /// Recognizes the open freehand stroke and redraws it as a shape.
@@ -910,19 +956,28 @@ mod bind {
     pub fn core_document_export_draft() -> Vec<u8> {
         CORE.lock()
             .ok()
-            .and_then(|guard| guard.as_ref().map(|session| session.export_draft()))
+            .and_then(|mut guard| {
+                let session = guard.as_mut()?;
+                if session.is_shape_editing() {
+                    let _ = session.commit_open_shape();
+                }
+                Some(session.export_draft())
+            })
             .unwrap_or_default()
     }
 
     /// Exports layers plus capped undo/redo as an `HCPD` binary blob.
     #[wasm_bindgen]
     pub fn core_document_export() -> Vec<u8> {
-        let Ok(guard) = CORE.lock() else {
+        let Ok(mut guard) = CORE.lock() else {
             return Vec::new();
         };
-        let Some(session) = guard.as_ref() else {
+        let Some(session) = guard.as_mut() else {
             return Vec::new();
         };
+        if session.is_shape_editing() {
+            let _ = session.commit_open_shape();
+        }
         session.export_state()
     }
 

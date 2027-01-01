@@ -195,8 +195,10 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let quickShiftHeld = false;
   /** True while a second finger or Shift asks for 15° rotation. */
   let quickMagnet = false;
-  /** True after pen-up left the shaped stroke open for editing. */
+  /** True after pen-up left a freehand QuickShape or geometric tool shape open for editing. */
   let quickPending = false;
+  /** True when `quickPending` belongs to a finished line/rect/ellipse tool stroke (`Phase::End` already sent). */
+  let quickToolPending = false;
   /** Last sample of the shaped stroke, used to commit it later. */
   let quickCommitSample: PointerSample | null = null;
   const stopAngleSnapWatch = watch(
@@ -402,9 +404,14 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   /** Ends a shaped stroke that stayed open after pen-up. */
   function commitQuickShape(): void {
     if (!quickPending) return;
-    const sample = quickCommitSample ?? quickLastSample ?? undefined;
-    engine.endStroke(sample);
+    if (quickToolPending) {
+      engine.endStroke();
+    } else {
+      const sample = quickCommitSample ?? quickLastSample ?? undefined;
+      engine.endStroke(sample);
+    }
     quickPending = false;
+    quickToolPending = false;
     quickCommitSample = null;
     resetSeenSamples();
     resetQuickShape();
@@ -416,6 +423,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   /** Leaves the shaped stroke open and shows the edit entry. */
   function holdQuickShapeForEdit(sample: PointerSample): void {
     quickPending = true;
+    quickToolPending = false;
     quickCommitSample = sample;
     resetSeenSamples();
     activePointerId = null;
@@ -1278,6 +1286,23 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     resetQuickShape();
     activePointerId = null;
     drawing = false;
+    if (
+      event.type !== "pointercancel" &&
+      (endedTool === "line" || endedTool === "rect" || endedTool === "ellipse") &&
+      typeof engine.quickShapeSnapshot === "function"
+    ) {
+      void Promise.resolve(engine.quickShapeSnapshot()).then((snap) => {
+        if (snap && !drawing && activePointerId == null && !armed) {
+          quickPending = true;
+          quickToolPending = true;
+          quickCommitSample = null;
+          deps.onQuickShapePending?.();
+          return;
+        }
+        deps.commitEdit();
+      });
+      return;
+    }
     deps.commitEdit();
   }
 
