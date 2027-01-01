@@ -14,11 +14,16 @@ import "./styles.css";
 import App from "./App.vue";
 import { installBrowserGuards } from "./browser-guards";
 import { initShellPlatform } from "./platform";
+import { platformHost } from "./platform-host";
 import { installPwaPromptListener, registerProductionServiceWorker } from "./pwa-install";
 
 // Theme and platform must be tagged before the first shell renders, otherwise
 // the platform token overrides and color-scheme arrive a frame late.
 initShellPlatform();
+if (platformHost.isNativeShell()) {
+  // Website ICP filing belongs to the web homepage only, never inside native apps.
+  document.querySelector(".site-footer")?.remove();
+}
 installBrowserGuards();
 installPwaPromptListener();
 registerProductionServiceWorker();
