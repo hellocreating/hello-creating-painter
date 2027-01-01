@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "org.hellocreate.studio-demo",
+  "name": "Studio Demo",
+  "version": "1.1.0",
+  "api": ">=1.0 <2",
+  "runtime": "lua",
+  "entry": "main.lua",
+  "permissions": ["document.read", "document.write", "ui.panel", "input.stroke"],
+  "contributes": {
+    "commands": [
+      { "id": "studio.open", "title": "打开演示面板" },
+      { "id": "studio.addLayer", "title": "新建时间戳图层" }
+    ],
+    "panels": [
+      { "id": "studio.panel", "title": "Studio Demo", "location": "window" }
+    ]
+  }
+}
