@@ -37,7 +37,6 @@ export async function importPluginFile(
         pluginId,
         importerId,
         header,
-        sab: new SharedArrayBuffer(8),
       }),
     ) as { ok?: boolean; score?: number; error?: string };
     if (!probed.ok || (probed.score ?? 0) <= 0) {
@@ -50,7 +49,6 @@ export async function importPluginFile(
         pluginId,
         importerId,
         data: JSON.stringify(bytes),
-        sab: new SharedArrayBuffer(8),
       }),
     ) as { ok?: boolean; error?: string };
     if (!imported.ok) throw new Error(imported.error || "导入失败");

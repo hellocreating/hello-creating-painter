@@ -19,6 +19,7 @@ import {
 } from "../ui/settings-tw";
 import { computed, onMounted, ref } from "vue";
 import { deletePlugin, listPlugins, savePlugin, type StoredPlugin } from "@hcp/gallery";
+import { platformHost } from "../platform-host";
 import { confirmAction } from "../ui/confirm";
 import { openDialog } from "../ui/dialog";
 import { notify } from "../ui/feedback";
@@ -52,6 +53,8 @@ const pendingBytes = ref<Uint8Array | null>(null);
 const confirmError = ref("");
 const replacing = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
+/** Native Android SAF disables unknown custom extensions like `.hcp-plugin` when `application/zip` is the sole resolved MIME. */
+const pluginFileAccept = platformHost.isNativeShell() ? "*/*" : ".hcp-plugin,.zip,application/zip";
 
 const visible = computed(() => {
   const needle = query.value.trim().toLowerCase();
@@ -307,7 +310,7 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
       ref="fileInput"
       class="plugin-file [display:none]"
       type="file"
-      accept=".hcp-plugin,.zip,application/zip"
+      :accept="pluginFileAccept"
       @change="onFile"
     />
     <div v-if="confirm || confirmError">

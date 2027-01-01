@@ -29,6 +29,7 @@ hcp-file = { path = "../../../crates/hcp-file" }
 hcp-gallery = { path = "../../../crates/hcp-gallery" }
 hcp-native-canvas = { path = "../../../crates/hcp-native-canvas" }
 hcp-platform-api = { path = "../../../crates/hcp-platform-api" }
+hcp-plugin-host = { path = "../../../crates/hcp-plugin-host" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }

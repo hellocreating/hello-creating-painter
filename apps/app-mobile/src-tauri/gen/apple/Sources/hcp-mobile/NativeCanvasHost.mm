@@ -277,6 +277,9 @@ struct HcpCanvasUniforms {
 @interface HcpNativeCanvasInputRecognizer : UIGestureRecognizer
 
 @property(nonatomic, weak) HcpNativeCanvasView *canvasView;
+@property(nonatomic, weak) WKWebView *webView;
+@property(nonatomic, assign) BOOL pluginToolActive;
+@property(nonatomic, assign) BOOL pluginSampleActive;
 
 @end
 
@@ -365,6 +368,28 @@ struct HcpCanvasUniforms {
 
     if (hcp_native_canvas_c_push_pointer(samplePhase, 0, screenX, screenY, pressure, xtilt, ytilt, dt) != 0) {
       changed = YES;
+    }
+
+    if (self.pluginToolActive || self.pluginSampleActive) {
+      WKWebView *wv = self.webView;
+      uint32_t docW = 0, docH = 0;
+      hcp_native_canvas_c_get_doc_size(&docW, &docH);
+      if (wv && docW > 0 && docH > 0) {
+        float sc = fmaxf(cv.viewScale, 0.001f);
+        float dx = screenX - cv.panX;
+        float dy = screenY - cv.panY;
+        float cosR = cosf(-cv.rotationRad);
+        float sinR = sinf(-cv.rotationRad);
+        float normX = ((dx * cosR - dy * sinR) / sc) / (float)docW;
+        float normY = ((dx * sinR + dy * cosR) / sc) / (float)docH;
+        long long timeMs = (long long)(sample.timestamp * 1000.0);
+        NSString *js = [NSString stringWithFormat:
+            @"window.__hcpNativePluginSample && window.__hcpNativePluginSample(%d,0,%f,%f,%f,%f,%f,%lld);",
+            samplePhase, normX, normY, pressure, xtilt, ytilt, timeMs];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [wv evaluateJavaScript:js completionHandler:nil];
+        });
+      }
     }
   }
 
@@ -514,7 +539,10 @@ static NSString *const kHcpNativeJsShim = @R"(
     hasNativeCanvas: function() { return true; },
     setNativeCanvasActive: function(active) { post({ op: 'setNativeCanvasActive', active: !!active }); },
     requestNativeCanvasRedraw: function() { post({ op: 'requestNativeCanvasRedraw' }); },
-    fitNativeCanvas: function() { post({ op: 'fitNativeCanvas' }); }
+    fitNativeCanvas: function() { post({ op: 'fitNativeCanvas' }); },
+    setPluginPointerMode: function(toolActive, sampleActive) {
+      post({ op: 'setPluginPointerMode', toolActive: !!toolActive, sampleActive: !!sampleActive });
+    }
   };
 })();
 )";
@@ -596,6 +624,7 @@ static NSString *const kHcpNativeJsShim = @R"(
   _canvasView = canvasView;
 
   HcpNativeCanvasInputRecognizer *rec = [[HcpNativeCanvasInputRecognizer alloc] initWithCanvasView:canvasView];
+  rec.webView = found;
   [parent addGestureRecognizer:rec];
   _recognizer = rec;
 
@@ -623,6 +652,12 @@ static NSString *const kHcpNativeJsShim = @R"(
   } else if ([op isEqualToString:@"fitNativeCanvas"]) {
     [_canvasView fitDocumentToSurface];
     [_canvasView redrawFromNative];
+  } else if ([op isEqualToString:@"setPluginPointerMode"]) {
+    BOOL toolActive = [dict[@"toolActive"] boolValue];
+    BOOL sampleActive = [dict[@"sampleActive"] boolValue];
+    _recognizer.pluginToolActive = toolActive;
+    _recognizer.pluginSampleActive = sampleActive;
+    hcp_native_canvas_c_set_plugin_tool_active(toolActive ? 1 : 0);
   }
 }
 

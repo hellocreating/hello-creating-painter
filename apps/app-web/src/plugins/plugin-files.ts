@@ -8,6 +8,8 @@
  * never a browser path. Package reads are answered inside the plugin worker.
  */
 
+import { platformHost } from "../platform-host";
+
 const QUOTA = 1024 * 1024;
 const READ_LIMIT = 8 * 1024 * 1024;
 
@@ -21,24 +23,36 @@ export function choosePluginFile(plugin: string, extensions: string[]): Promise<
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    if (extensions.length) input.accept = extensions.map((item) => (item.startsWith(".") ? item : `.${item}`)).join(",");
+    if (extensions.length && !platformHost.isNativeShell()) {
+      input.accept = extensions.map((item) => (item.startsWith(".") ? item : `.${item}`)).join(",");
+    }
+    let settled = false;
+    const finish = (value: { handle: string; name: string } | null) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(value);
+    };
+    input.addEventListener("cancel", () => finish(null));
     input.addEventListener("change", () => {
       const file = input.files?.[0];
       if (!file) {
-        resolve(null);
+        finish(null);
         return;
       }
       void file.arrayBuffer().then((buffer) => {
         const bytes = new Uint8Array(buffer);
         if (bytes.length > READ_LIMIT) {
-          resolve(null);
+          finish(null);
           return;
         }
         const handle = `file-${nextHandle++}`;
         handles.set(handle, { plugin, name: file.name, bytes });
-        resolve({ handle, name: file.name });
+        finish({ handle, name: file.name });
       });
     });
+    input.style.display = "none";
+    document.body.append(input);
     input.click();
   });
 }

@@ -158,7 +158,14 @@ import {
   findShortcut,
 } from "./input/shortcut-map";
 import { bindPluginBoard, bindPluginGallery, bindPluginPaint, pluginCall, pluginToolSnapshot } from "./plugins/plugin-bridge";
-import { bindPluginInput, cancelPluginPointer, setSamplePlugins } from "./plugins/plugin-input";
+import {
+  bindPluginInput,
+  cancelPluginPointer,
+  offerStrokeSamples,
+  pluginToolActive,
+  sendPluginPointer,
+  setSamplePlugins,
+} from "./plugins/plugin-input";
 import {
   activePluginTool,
   clearPluginTool,
@@ -3107,7 +3114,6 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
           op: "export",
           pluginId: pluginId ?? "",
           exporterId: exporterId ?? "",
-          sab: new SharedArrayBuffer(8),
         }),
       ) as { ok?: boolean; bytes?: number[]; error?: string };
       if (!exported.ok) throw new Error(exported.error || "插件导出失败");
@@ -4035,6 +4041,53 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   });
   bindPluginGallery(boardGalleryHooks());
   setSamplePlugins([...pluginSampleIds.value]);
+  const syncNativePluginPointerMode = () => {
+    setSamplePlugins([...pluginSampleIds.value]);
+    if (nativeCanvas) {
+      platformHost.setNativePluginPointerMode(
+        activePluginTool.value != null,
+        pluginSampleIds.value.length > 0,
+      );
+    }
+  };
+  syncNativePluginPointerMode();
+  const unwatchPluginPointerMode = watch(
+    () => [activePluginTool.value, pluginSampleIds.value.length] as const,
+    () => {
+      syncNativePluginPointerMode();
+    },
+  );
+  const stopNativePluginSample = nativeCanvas
+    ? platformHost.onNativePluginPointerSample((raw) => {
+        const phase =
+          raw.phaseCode === 0
+            ? "down"
+            : raw.phaseCode === 1
+              ? "move"
+              : raw.phaseCode === 2
+                ? "up"
+                : "cancel";
+        const pointerType =
+          raw.kindCode === 0 || raw.kindCode === 1
+            ? "pen"
+            : raw.kindCode === 2
+              ? "touch"
+              : "mouse";
+        const sample = {
+          x: raw.normX,
+          y: raw.normY,
+          pressure: raw.pressure,
+          tiltX: raw.xtilt * 90,
+          tiltY: raw.ytilt * 90,
+          time: raw.timeMs,
+          pointerType,
+        } as const;
+        if (pluginToolActive()) {
+          sendPluginPointer(phase, sample);
+        }
+        offerStrokeSamples(phase, [sample]);
+      })
+    : null;
 
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKeyUp);
@@ -4129,6 +4182,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     stopNativeViewport?.();
     stopNativeColorPicked?.();
     stopNativeTouchGesture?.();
+    stopNativePluginSample?.();
+    unwatchPluginPointerMode();
+    if (nativeCanvas) {
+      platformHost.setNativePluginPointerMode(false, false);
+    }
     clearNativePendingTap();
     unwatchRotationSnap?.();
     if (nativeCanvas) {

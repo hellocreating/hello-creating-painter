@@ -25,6 +25,7 @@ import {
   MENU_ITEM_ICON_CLASS,
 } from "../ui/button-tw";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { platformHost } from "../platform-host";
 import {
   ALLOW_CROSS_FOLDER_COVER,
   DEFAULT_FOLDER_ID,
@@ -101,6 +102,7 @@ const covers = ref<Record<string, string>>({});
 const importInput = ref<HTMLInputElement | null>(null);
 /** Built-in formats first, then extensions claimed by enabled plugin importers. */
 const importAccept = computed(() => {
+  if (platformHost.isNativeShell()) return "*/*";
   const extra = pluginImportExtensions().map((extension) => `.${extension}`);
   return [".hcpcan", ".psd", "image/vnd.adobe.photoshop", "image/png", "image/jpeg", "image/webp", ...extra].join(",");
 });

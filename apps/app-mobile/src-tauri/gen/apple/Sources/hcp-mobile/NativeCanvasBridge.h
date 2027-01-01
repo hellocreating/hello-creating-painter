@@ -40,6 +40,8 @@ size_t hcp_native_canvas_c_copy_rgba(
     size_t capacity
 );
 
+void hcp_native_canvas_c_set_plugin_tool_active(uint8_t active);
+
 #ifdef __cplusplus
 }
 #endif

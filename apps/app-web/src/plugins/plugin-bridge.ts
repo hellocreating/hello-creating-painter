@@ -10,6 +10,7 @@
 
 import { UI_BTN_CLASS } from "../ui/ui-tw";
 import wasmUrl from "../../../../packages/gallery/src/wasm/hcp_wasm_bg.wasm?url";
+import { platformHost } from "../platform-host";
 import { notify } from "../ui/feedback";
 import {
   closeAllPluginAudio,
@@ -119,12 +120,20 @@ let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Map<number, Pending>();
 let starting: Promise<void> | null = null;
+let nativeShellBound = false;
 let commandSab: SharedArrayBuffer | null = null;
 /** One shell call at a time so a later call cannot replace the waiting buffer. */
 let shellChain: Promise<void> = Promise.resolve();
 
-/** Starts the plugin worker once. */
+/** Starts the plugin worker once (or binds the native Tauri Lua plugin host bridge). */
 export function startPluginWorker(): Promise<void> {
+  if (platformHost.isNativeShell()) {
+    if (!nativeShellBound) {
+      nativeShellBound = true;
+      platformHost.bindNativePluginShellHandler((raw) => serveShell(raw));
+    }
+    return Promise.resolve();
+  }
   if (starting) return starting;
   starting = new Promise((resolve, reject) => {
     worker = new Worker(new URL("./plugin-worker.ts", import.meta.url), { type: "module" });
@@ -152,11 +161,27 @@ export async function pluginCall(
   request: PluginWorkerRequest extends infer Req ? (Req extends { id: number } ? Omit<Req, "id"> : never) : never,
 ): Promise<string> {
   await startPluginWorker();
+  if (platformHost.isNativeShell()) {
+    if (!SHELL_OPS.has(request.op)) {
+      return platformHost.nativePluginCall(request as unknown as Record<string, unknown>);
+    }
+    const run = shellChain.then(() =>
+      platformHost.nativePluginCall(request as unknown as Record<string, unknown>),
+    );
+    shellChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
   const id = nextId++;
   if (!SHELL_OPS.has(request.op)) {
     return call({ ...request, id } as PluginWorkerRequest);
   }
   const run = shellChain.then(() => {
+    if (typeof SharedArrayBuffer === "undefined") {
+      throw new Error("当前浏览器环境未开启 SharedArrayBuffer，无法执行同步插件回调");
+    }
     commandSab = new SharedArrayBuffer(SAB_HEADER + SAB_BYTES);
     return call({ ...request, id, sab: commandSab } as PluginWorkerRequest);
   });
@@ -169,7 +194,7 @@ export async function pluginCall(
 
 /** Sends stroke samples and returns without waiting for the plugin. */
 export function pluginSamplesSoon(pluginId: string, batch: string): void {
-  void pluginCall({ op: "samples", pluginId, batch, sab: new SharedArrayBuffer(8) }).catch(() => undefined);
+  void pluginCall({ op: "samples", pluginId, batch }).catch(() => undefined);
 }
 
 let taskCancelled = false;
@@ -191,7 +216,6 @@ export async function pluginCommandBefore(commandId: string, pluginIds: string[]
       pluginId,
       name: "command.before",
       payload: JSON.stringify({ id: commandId }),
-      sab: new SharedArrayBuffer(8),
     });
     const parsed = JSON.parse(json) as { result?: string };
     if (parsed.result === "cancel") return true;
@@ -207,7 +231,6 @@ export function pluginEventSoon(pluginIds: string[], name: string, payload: obje
       pluginId,
       name,
       payload: JSON.stringify(payload),
-      sab: new SharedArrayBuffer(8),
     }).catch(() => undefined);
   }
 }
@@ -240,7 +263,7 @@ function notePluginDocument(undo = false): void {
 export async function runPluginCommand(pluginId: string, commandId: string): Promise<void> {
   try {
     if (commandGate && (await commandGate(commandId))) return;
-    const json = await pluginCall({ op: "run", pluginId, commandId, sab: new SharedArrayBuffer(8) });
+    const json = await pluginCall({ op: "run", pluginId, commandId });
     const parsed = JSON.parse(json) as { ok?: boolean; error?: string };
     notePluginDocument();
     if (!parsed.ok) throw new Error(parsed.error || "命令失败");
@@ -251,7 +274,7 @@ export async function runPluginCommand(pluginId: string, commandId: string): Pro
 }
 
 bindPanelEventSender(async (pluginId, panelId, event) => {
-  await pluginCall({ op: "panelEvent", pluginId, panelId, event, sab: new SharedArrayBuffer(8) });
+  await pluginCall({ op: "panelEvent", pluginId, panelId, event });
 });
 
 function call(request: PluginWorkerRequest): Promise<string> {

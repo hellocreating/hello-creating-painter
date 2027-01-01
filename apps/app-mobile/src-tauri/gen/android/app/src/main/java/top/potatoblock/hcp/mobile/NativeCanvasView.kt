@@ -62,7 +62,9 @@ object NativeCanvasBridge {
 
   external fun nativeDrainDirtyPatch(): ByteArray
 
-  external fun nativeTakePickedColor(): Int
+    external fun nativeTakePickedColor(): Int
+
+  external fun nativeSetPluginToolActive(active: Boolean)
 }
 
 /**
@@ -97,6 +99,22 @@ class NativeCanvasView(context: Context) : TextureView(context), TextureView.Sur
    * `"tap-2"`, `"tap-3"`, `"tap-4"`, or `"two-swipe-<dir>"` / `"three-swipe-<dir>"`.
    */
   var onMultiFingerGesture: ((gesture: String) -> Unit)? = null
+
+  /**
+   * Invoked when `pluginToolActive` or `pluginSampleActive` is true so active Lua plugin tools
+   * and `input.stroke` subscribers receive normalized `[0..1]` document coordinates.
+   */
+  var onPluginPointerSample: ((phaseCode: Int, kindCode: Int, normX: Float, normY: Float, pressure: Float, xtilt: Float, ytilt: Float, timeMs: Long) -> Unit)? = null
+
+  @Volatile
+  var pluginToolActive: Boolean = false
+    set(value) {
+      field = value
+      runCatching { NativeCanvasBridge.nativeSetPluginToolActive(value) }
+    }
+
+  @Volatile
+  var pluginSampleActive: Boolean = false
 
   /** Cardinal 0°/90°/180°/270° magnetic rotation snap switch (synced from SettingsDialog). */
   @Volatile
@@ -576,6 +594,16 @@ class NativeCanvasView(context: Context) : TextureView(context), TextureView.Sur
       0f,
       0.008,
     )
+    emitPluginSampleIfNeeded(
+      3,
+      kindCode,
+      event.getX(idx) - offsetX,
+      event.getY(idx) - offsetY,
+      0f,
+      0f,
+      0f,
+      event.eventTime,
+    )
     if (changed) {
       redrawFromNative()
     }
@@ -843,7 +871,9 @@ class NativeCanvasView(context: Context) : TextureView(context), TextureView.Sur
               onStrokeBegan?.invoke()
               NativeCanvasBridge.nativeSetViewport(scale, panX, panY, rotationRad)
               val c1 = NativeCanvasBridge.nativePushPointer(0, 2, pendingDownX, pendingDownY, pendingDownPressure, 0f, 0f, 10.0)
+              emitPluginSampleIfNeeded(0, 2, pendingDownX, pendingDownY, pendingDownPressure, 0f, 0f, pendingDownTimeMs)
               val c2 = NativeCanvasBridge.nativePushPointer(2, 2, pendingDownX, pendingDownY, 0f, 0f, 0f, 0.016)
+              emitPluginSampleIfNeeded(2, 2, pendingDownX, pendingDownY, 0f, 0f, 0f, event.eventTime)
               checkPickedColor(commit = true)
               if (c1 || c2) {
                 redrawFromNative()
@@ -916,6 +946,7 @@ class NativeCanvasView(context: Context) : TextureView(context), TextureView.Sur
               0f,
               10.0,
             )
+            emitPluginSampleIfNeeded(0, 2, pendingDownX, pendingDownY, pendingDownPressure, 0f, 0f, pendingDownTimeMs)
             val c2 = dispatchPointerToRust(event, ptrIndex, 2, 1, offsetX, offsetY, redraw = false)
             if (c1 || c2) {
               strokeMutated = true
@@ -980,6 +1011,16 @@ class NativeCanvasView(context: Context) : TextureView(context), TextureView.Sur
         ) {
           changed = true
         }
+        emitPluginSampleIfNeeded(
+          1,
+          kindCode,
+          event.getHistoricalX(ptrIndex, h) - offsetX,
+          event.getHistoricalY(ptrIndex, h) - offsetY,
+          hp,
+          xtilt,
+          ytilt,
+          t,
+        )
       }
     }
 
@@ -996,11 +1037,13 @@ class NativeCanvasView(context: Context) : TextureView(context), TextureView.Sur
       kindCode == 0 || kindCode == 1 -> if (rawP > 0.01f) rawP else 0.5f
       else -> 0.5f
     }
+    val sx = event.getX(ptrIndex) - offsetX
+    val sy = event.getY(ptrIndex) - offsetY
     if (NativeCanvasBridge.nativePushPointer(
         phaseCode,
         kindCode,
-        event.getX(ptrIndex) - offsetX,
-        event.getY(ptrIndex) - offsetY,
+        sx,
+        sy,
         effP,
         xtilt,
         ytilt,
@@ -1009,6 +1052,7 @@ class NativeCanvasView(context: Context) : TextureView(context), TextureView.Sur
     ) {
       changed = true
     }
+    emitPluginSampleIfNeeded(phaseCode, kindCode, sx, sy, effP, xtilt, ytilt, event.eventTime)
 
     checkPickedColor(commit = phaseCode == 2)
 
@@ -1140,5 +1184,31 @@ class NativeCanvasView(context: Context) : TextureView(context), TextureView.Sur
     val xtilt = (sin(orientationRad) * norm).coerceIn(-1f, 1f)
     val ytilt = (-cos(orientationRad) * norm).coerceIn(-1f, 1f)
     return Pair(xtilt, ytilt)
+  }
+
+  private fun emitPluginSampleIfNeeded(
+    phaseCode: Int,
+    kindCode: Int,
+    screenX: Float,
+    screenY: Float,
+    pressure: Float,
+    xtilt: Float,
+    ytilt: Float,
+    timeMs: Long,
+  ) {
+    if (!pluginToolActive && !pluginSampleActive) return
+    val cb = onPluginPointerSample ?: return
+    val dims = runCatching { NativeCanvasBridge.nativeGetDocSize() }.getOrNull() ?: return
+    if (dims.size < 2 || dims[0] <= 0 || dims[1] <= 0) return
+    val s = scale.coerceAtLeast(0.001f)
+    val dx = screenX - panX
+    val dy = screenY - panY
+    val cosR = cos((-rotationRad).toDouble()).toFloat()
+    val sinR = sin((-rotationRad).toDouble()).toFloat()
+    val docX = (dx * cosR - dy * sinR) / s
+    val docY = (dx * sinR + dy * cosR) / s
+    val normX = docX / dims[0].toFloat()
+    val normY = docY / dims[1].toFloat()
+    cb.invoke(phaseCode, kindCode, normX, normY, pressure, xtilt, ytilt, timeMs)
   }
 }

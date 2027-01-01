@@ -28,6 +28,7 @@ import { createStubBrushEngine } from "@hcp/brush-engine-stub";
 import { base64ToBytes, readHcpcanDocumentBytesAsync } from "@hcp/gallery";
 import type { EngineFeelConfig } from "../canvas/feel-settings";
 import { platformHost } from "../platform-host";
+import { bindPluginPaint } from "../plugins/plugin-bridge";
 import { enginePresetId } from "../tools/tool-set";
 
 export const NATIVE_TOOL_CODE_MAP: Record<BrushTool, number> = {
@@ -203,6 +204,8 @@ type NativeBrushEngine = WebBrushEngine & {
   previewLayerFilter(payload: Record<string, unknown>): void;
   commitLayerFilter(label: string): void;
   cancelLayerFilter(): void;
+  pluginDoc(command: object): Promise<string>;
+  refreshAfterPlugin(): Promise<void>;
   takeQuickShapeInlineSnapshot?(): { kind: string; nodes: Array<[number, number]> } | null;
 };
 
@@ -388,6 +391,60 @@ export function createNativeBrushEngine(options: WebBrushEngineOptions): WebBrus
     });
   }
 
+  bindPluginPaint((body) => {
+    const req = body as { op?: string; command?: string };
+    const op = req.op ?? "";
+    if (op === "pluginDoc") {
+      return enqueue(() => platformHost.nativeCanvasPluginDoc(String(req.command ?? "{}")));
+    }
+    if (op === "layer") {
+      let parsedCmd: Record<string, unknown> = { op: "list" };
+      try {
+        parsedCmd = JSON.parse(String(req.command ?? "{}")) as Record<string, unknown>;
+      } catch {
+        parsedCmd = { op: "list" };
+      }
+      return enqueue(async () => {
+        const raw = await platformHost.nativeCanvasLayerCommand(parsedCmd);
+        applyLayerReply(raw);
+        if (parsedCmd.op !== "list") {
+          await syncHistoryFromNative();
+        }
+        return raw;
+      });
+    }
+    if (op === "undo") {
+      return enqueue(async () => {
+        const ok = await platformHost.nativeCanvasUndo();
+        if (ok) {
+          await syncLayersFromNative();
+          await syncHistoryFromNative();
+        }
+        return ok;
+      });
+    }
+    if (op === "redo") {
+      return enqueue(async () => {
+        const ok = await platformHost.nativeCanvasRedo();
+        if (ok) {
+          await syncLayersFromNative();
+          await syncHistoryFromNative();
+        }
+        return ok;
+      });
+    }
+    if (op === "selectionAll") {
+      return runSelectionCommand({ op: "selectAll" });
+    }
+    if (op === "selectionClear") {
+      return runSelectionCommand({ op: "clear" });
+    }
+    if (op === "selectionInvert") {
+      return runSelectionCommand({ op: "invert" });
+    }
+    return Promise.resolve('{"ok":false,"error":"unsupported_native_plugin_op"}');
+  });
+
   const runHistory = (delta: number): Promise<number> => {
     if (!delta) return Promise.resolve(0);
     return enqueue(async () => {
@@ -462,6 +519,21 @@ export function createNativeBrushEngine(options: WebBrushEngineOptions): WebBrus
         await syncHistoryFromNative();
         const rawSel = await platformHost.nativeCanvasSelectionCommand({ op: "state" });
         applySelectionReply(rawSel);
+      });
+    },
+
+    pluginDoc(command: object): Promise<string> {
+      const payload = JSON.stringify(command);
+      return enqueue(() => platformHost.nativeCanvasPluginDoc(payload));
+    },
+
+    refreshAfterPlugin(): Promise<void> {
+      return enqueue(async () => {
+        await syncLayersFromNative();
+        await syncHistoryFromNative();
+        const rawSel = await platformHost.nativeCanvasSelectionCommand({ op: "state" });
+        applySelectionReply(rawSel);
+        platformHost.requestNativeCanvasRedraw();
       });
     },
 
