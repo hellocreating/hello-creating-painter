@@ -364,6 +364,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
   let lastResizeKey = "";
 
   const zoomBadge = root.querySelector<HTMLElement>("[data-zoom-badge]");
+  let lastZoomBadgeLabel = "";
+  let zoomBadgeInitialized = false;
+  let zoomBadgeHideTimer = 0;
+
+  /** Briefly reveals the floating zoom/rotation badge on mobile while zooming or rotating. */
+  function flashZoomBadge(): void {
+    if (!zoomBadge) return;
+    zoomBadge.classList.add("is-zoom-active");
+    if (zoomBadgeHideTimer) window.clearTimeout(zoomBadgeHideTimer);
+    zoomBadgeHideTimer = window.setTimeout(() => {
+      zoomBadgeHideTimer = 0;
+      zoomBadge.classList.remove("is-zoom-active");
+    }, 1200);
+  }
   /** Shows while strokes are being written into the active layer's mask. */
   const maskBadge = root.querySelector<HTMLElement>("[data-mask-badge]");
   const brushCursor = createBrushCursor(stage);
@@ -404,7 +418,15 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
         if (deg > 180) deg -= 360;
         if (deg <= -180) deg += 360;
         if (Object.is(deg, -0)) deg = 0;
-        zoomBadge.textContent = deg === 0 ? `${percent}%` : `${percent}% · ${deg}°`;
+        const nextLabel = deg === 0 ? `${percent}%` : `${percent}% · ${deg}°`;
+        zoomBadge.textContent = nextLabel;
+        if (!zoomBadgeInitialized) {
+          zoomBadgeInitialized = true;
+          lastZoomBadgeLabel = nextLabel;
+        } else if (nextLabel !== lastZoomBadgeLabel) {
+          lastZoomBadgeLabel = nextLabel;
+          flashZoomBadge();
+        }
       }
       brushCursor.setScale(state.scale);
       selectionOverlay?.followView();
