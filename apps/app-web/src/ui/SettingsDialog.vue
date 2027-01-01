@@ -47,6 +47,8 @@ import { promptPwaInstall, pwaInstall } from "../pwa-install";
 import { attachDialogShell, type DialogShell } from "./dialog-shell";
 import type { BoardBridge } from "../board/board-ui";
 import type { GalleryLibrary } from "@hcp/gallery";
+import { platformHost } from "../platform-host";
+import { SITE_INFO } from "../site-info";
 import GalleryBackgroundSettings from "../gallery/GalleryBackgroundSettings.vue";
 import PluginSettings from "../gallery/PluginSettings.vue";
 import {
@@ -68,6 +70,8 @@ const props = defineProps<{ bridge?: BoardBridge; library?: GalleryLibrary; menu
 const isDesktop = computed(
   () => typeof document !== "undefined" && document.documentElement.dataset.chrome !== "float",
 );
+/** True inside Android/iOS/desktop native shells rather than the browser web app. */
+const isNativeApp = computed(() => platformHost.isNativeShell());
 
 /** Registered categories; new settings areas append here. */
 const CATEGORIES = computed<SettingsCategory[]>(() => {
@@ -81,7 +85,10 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
   }
   list.push({ id: "appearance", label: "外观", icon: "contrast" });
   list.push({ id: "storage", label: "存储管理", icon: "folder" });
-  if (!props.bridge) list.push({ id: "app", label: "应用", icon: "download" });
+  if (!props.bridge) {
+    if (isNativeApp.value) list.push({ id: "about", label: "关于", icon: "info" });
+    else list.push({ id: "app", label: "应用", icon: "download" });
+  }
   if (!props.bridge) list.push({ id: "plugins", label: "插件", icon: "apps" });
   return list;
 });
@@ -294,6 +301,23 @@ onBeforeUnmount(() => {
               </template>
               <p v-else :class="SETTINGS_SECTION_TEXT_CLASS">
                 这个浏览器不能直接弹出安装。在 Safari 里点分享，再选「添加到主屏幕」。
+              </p>
+              <h3 :class="SETTINGS_SECTION_TITLE_CLASS">构建版本</h3>
+              <p :class="SETTINGS_SECTION_TEXT_CLASS">
+                当前提交：<code>{{ buildCommit }}</code>
+              </p>
+            </section>
+            <section v-else-if="active === 'about'" class="settings-section">
+              <h3 :class="SETTINGS_SECTION_TITLE_CLASS">APP 备案号</h3>
+              <p :class="SETTINGS_SECTION_TEXT_CLASS">
+                <a
+                  v-if="SITE_INFO.appIcpNumber && SITE_INFO.appIcpNumber !== '暂无'"
+                  class="text-inherit underline hover:text-[var(--ui-text)]"
+                  :href="SITE_INFO.icpUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >{{ SITE_INFO.appIcpNumber }}</a>
+                <span v-else>{{ SITE_INFO.appIcpNumber || "暂无" }}</span>
               </p>
               <h3 :class="SETTINGS_SECTION_TITLE_CLASS">构建版本</h3>
               <p :class="SETTINGS_SECTION_TEXT_CLASS">
