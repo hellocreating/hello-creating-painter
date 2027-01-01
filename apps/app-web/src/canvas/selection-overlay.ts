@@ -470,8 +470,11 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
     });
   }
 
-  bar.addEventListener("click", (event) => {
-    const styleItem = (event.target as HTMLElement).closest<HTMLElement>("[data-sel-style]");
+  /** Runs one floating bar action immediately (used by both pointerdown and keyboard/fallback click). */
+  function handleBarInteraction(event: Event): void {
+    const targetEl = event.target as HTMLElement | null;
+    if (!targetEl) return;
+    const styleItem = targetEl.closest<HTMLElement>("[data-sel-style]");
     if (styleItem) {
       event.preventDefault();
       event.stopPropagation();
@@ -483,7 +486,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
       closeStylePop();
       return;
     }
-    const modeItem = (event.target as HTMLElement).closest<HTMLElement>("[data-sel-mode]");
+    const modeItem = targetEl.closest<HTMLElement>("[data-sel-mode]");
     if (modeItem) {
       event.preventDefault();
       event.stopPropagation();
@@ -495,7 +498,7 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
       closeModePop();
       return;
     }
-    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-sel-action]");
+    const target = targetEl.closest<HTMLElement>("[data-sel-action]");
     if (!target) return;
     event.preventDefault();
     event.stopPropagation();
@@ -534,6 +537,25 @@ export function createSelectionOverlay(deps: SelectionOverlayDeps): SelectionOve
       if (!engine.pasteSelection?.()) return;
       afterCommand(true);
     }
+  }
+
+  let lastBarPointerDownAt = -1;
+  // Stop pointerdown from bubbling into `stage` (touch gestures / proximity-hide)
+  // and execute immediately on primary pointerdown so rapid taps never drop.
+  bar.addEventListener("pointerdown", (event) => {
+    event.stopPropagation();
+    if (event.button !== 0 || !event.isPrimary) return;
+    lastBarPointerDownAt = performance.now();
+    handleBarInteraction(event);
+  });
+
+  bar.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (lastBarPointerDownAt >= 0 && performance.now() - lastBarPointerDownAt < 500) {
+      lastBarPointerDownAt = -1;
+      return;
+    }
+    handleBarInteraction(event);
   });
 
   /** Rebuilds mask state from the engine and shows or hides the overlay. */

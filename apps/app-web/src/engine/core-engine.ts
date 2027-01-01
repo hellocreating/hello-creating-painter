@@ -619,7 +619,7 @@ class CoreBrushEngine implements WebBrushEngine {
     return Promise.resolve();
   }
 
-  /** Remembers selection info and, when one is active, its mask bytes and outline loops. */
+  /** Remembers selection info and, when one is active, its outline loops. */
   private async refreshSelection(): Promise<void> {
     if (!this.remote) {
       this.selectionCache = selectionInfo();
@@ -627,15 +627,46 @@ class CoreBrushEngine implements WebBrushEngine {
     }
     const info = String((await this.post({ op: "selectionInfo" })) ?? "");
     this.rememberSelection(info);
+    this.maskCache = null;
     if (!this.selectionCache.active) {
-      this.maskCache = null;
       this.outlineCache = null;
       return;
     }
-    const mask = (await this.post({ op: "selectionMask" })) as Uint8Array;
-    this.maskCache = mask?.length ? new Uint8Array(mask) : null;
     const outline = String((await this.post({ op: "selectionOutline" })) ?? "");
     this.outlineCache = parseSelectionOutline(outline);
+  }
+
+  /** Hydrates selection info, outline, and history caches from a single worker RPC result. */
+  private hydrateSelectionResult(raw: unknown): { ok: boolean; clipboard?: boolean } {
+    if (typeof raw !== "object" || raw === null) {
+      return { ok: Boolean(raw) };
+    }
+    const res = raw as {
+      ok?: boolean;
+      clipboard?: boolean;
+      selection?: string;
+      selectionOutline?: string;
+      undoLabel?: string;
+      historyState?: string;
+    };
+    if (typeof res.selection === "string") {
+      this.rememberSelection(res.selection);
+      this.maskCache = null;
+      this.outlineCache =
+        this.selectionCache.active && typeof res.selectionOutline === "string"
+          ? parseSelectionOutline(res.selectionOutline)
+          : null;
+    }
+    if (typeof res.undoLabel === "string") {
+      this.undoLabel = res.undoLabel;
+    }
+    if (typeof res.historyState === "string") {
+      this.cachedHistoryRaw = res.historyState;
+    }
+    if (typeof res.clipboard === "boolean") {
+      this.clipboardCache = res.clipboard;
+    }
+    return { ok: Boolean(res.ok), clipboard: res.clipboard };
   }
 
   /** Parses a selection JSON payload into the cache the overlay reads. */
@@ -1710,9 +1741,9 @@ class CoreBrushEngine implements WebBrushEngine {
       this.pluginRefreshCanvasPending = true;
       return this.post({ op: "redo" });
     }
-    if (op === "selectionAll") return this.post({ op: "selectionAll" });
-    if (op === "selectionClear") return this.post({ op: "selectionClear" });
-    if (op === "selectionInvert") return this.post({ op: "selectionInvert" });
+    if (op === "selectionAll" || op === "selectionClear" || op === "selectionInvert") {
+      return this.hydrateSelectionResult(await this.post({ op })).ok;
+    }
     return this.post(body as never);
   }
 
@@ -1917,9 +1948,10 @@ class CoreBrushEngine implements WebBrushEngine {
     const payload = flat.join(",");
     if (this.remote) {
       void this.enqueue(async () => {
-        const ok = Boolean(await this.post({ op: "selectionPolygon", points: payload }));
+        const { ok } = this.hydrateSelectionResult(
+          await this.post({ op: "selectionPolygon", points: payload }),
+        );
         if (ok) this.layerRecords.push({ action: "selectionPolygon", selection: true });
-        await this.refreshSelection();
       });
       return true;
     }
@@ -1933,9 +1965,8 @@ class CoreBrushEngine implements WebBrushEngine {
   selectAll(): boolean {
     if (this.remote) {
       void this.enqueue(async () => {
-        const ok = Boolean(await this.post({ op: "selectionAll" }));
+        const { ok } = this.hydrateSelectionResult(await this.post({ op: "selectionAll" }));
         if (ok) this.layerRecords.push({ action: "selectionAll", selection: true });
-        await this.refreshSelection();
       });
       return true;
     }
@@ -1956,9 +1987,8 @@ class CoreBrushEngine implements WebBrushEngine {
   invertSelection(): boolean {
     if (this.remote) {
       void this.enqueue(async () => {
-        const ok = Boolean(await this.post({ op: "selectionInvert" }));
+        const { ok } = this.hydrateSelectionResult(await this.post({ op: "selectionInvert" }));
         if (ok) this.layerRecords.push({ action: "selectionInvert", selection: true });
-        await this.refreshSelection();
       });
       return true;
     }
@@ -1971,9 +2001,8 @@ class CoreBrushEngine implements WebBrushEngine {
   clearSelection(): boolean {
     if (this.remote) {
       void this.enqueue(async () => {
-        const ok = Boolean(await this.post({ op: "selectionClear" }));
+        const { ok } = this.hydrateSelectionResult(await this.post({ op: "selectionClear" }));
         if (ok) this.layerRecords.push({ action: "selectionClear", selection: true });
-        await this.refreshSelection();
       });
       return true;
     }
@@ -1986,9 +2015,7 @@ class CoreBrushEngine implements WebBrushEngine {
   copySelection(): boolean {
     if (this.remote) {
       void this.enqueue(async () => {
-        const ok = Boolean(await this.post({ op: "selectionCopy" }));
-        this.clipboardCache = Boolean(await this.post({ op: "selectionClipboard" }));
-        if (!ok) return;
+        this.hydrateSelectionResult(await this.post({ op: "selectionCopy" }));
       });
       return true;
     }
@@ -1997,15 +2024,14 @@ class CoreBrushEngine implements WebBrushEngine {
     return ok;
   }
 
-  /** Copies the selection, then clears those pixels. Refreshes the canvas. */
+  /** Copies the selection, then clears those pixels. Refreshes the canvas (including tiled high-zoom). */
   cutSelection(): boolean {
     if (this.remote) {
       void this.enqueue(async () => {
-        const ok = Boolean(await this.post({ op: "selectionCut" }));
-        this.clipboardCache = Boolean(await this.post({ op: "selectionClipboard" }));
+        const { ok } = this.hydrateSelectionResult(await this.post({ op: "selectionCut" }));
         if (!ok) return;
         this.layerRecords.push({ action: "selectionCut" });
-        await this.pullFrame(true);
+        await this.pullFrame();
       });
       return true;
     }
@@ -2018,14 +2044,14 @@ class CoreBrushEngine implements WebBrushEngine {
     return ok;
   }
 
-  /** Pastes the session clipboard onto the active layer at the copied position. */
+  /** Pastes the session clipboard onto the active layer at the copied position (including tiled high-zoom). */
   pasteSelection(): boolean {
     if (this.remote) {
       void this.enqueue(async () => {
-        const ok = Boolean(await this.post({ op: "selectionPaste" }));
+        const { ok } = this.hydrateSelectionResult(await this.post({ op: "selectionPaste" }));
         if (!ok) return;
         this.layerRecords.push({ action: "selectionPaste" });
-        await this.pullFrame(true);
+        await this.pullFrame();
       });
       return true;
     }

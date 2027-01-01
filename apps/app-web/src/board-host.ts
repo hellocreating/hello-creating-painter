@@ -2617,8 +2617,11 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     noteView,
     syncToolbar: syncToolbarFromEngine,
     commitEdit: () => {
+      const tool = engine.getParams().tool;
+      const isSelectTool = tool === "selectRect" || tool === "selectLasso" || tool === "selectWand";
       afterEngine(() => {
         noteEdit();
+        if (isSelectTool) selectionOverlay?.sync();
         scheduleDeferredPostStrokeUi();
       });
     },
