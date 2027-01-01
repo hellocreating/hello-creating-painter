@@ -142,11 +142,16 @@ export function computeTilePlan(params: {
 }): {
   visible: TileCoord[];
   prefetch: TileCoord[];
+  docBounds: { minX: number; minY: number; maxX: number; maxY: number };
 } {
   const tileSize = params.tileSize ?? TILE_PX;
   const { docW, docH, stageW, stageH, view, panDx, panDy } = params;
   if (docW <= 0 || docH <= 0 || stageW <= 0 || stageH <= 0 || view.scale <= 0) {
-    return { visible: [], prefetch: [] };
+    return {
+      visible: [],
+      prefetch: [],
+      docBounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+    };
   }
 
   const cos = Math.cos(-view.rotation);
@@ -179,6 +184,13 @@ export function computeTilePlan(params: {
     if (docY > maxY) maxY = docY;
   }
 
+  const docBounds = {
+    minX: Math.max(0, minX),
+    minY: Math.max(0, minY),
+    maxX: Math.min(docW, maxX),
+    maxY: Math.min(docH, maxY),
+  };
+
   const cols = Math.ceil(docW / tileSize);
   const rows = Math.ceil(docH / tileSize);
   const tx0 = Math.max(0, Math.floor(minX / tileSize));
@@ -187,7 +199,7 @@ export function computeTilePlan(params: {
   const ty1 = Math.min(rows - 1, Math.floor(Math.max(0, maxY - 1e-3) / tileSize));
 
   if (tx1 < tx0 || ty1 < ty0) {
-    return { visible: [], prefetch: [] };
+    return { visible: [], prefetch: [], docBounds };
   }
 
   const visible: TileCoord[] = [];
@@ -238,15 +250,33 @@ export function computeTilePlan(params: {
     }
   }
 
-  return { visible, prefetch };
+  return { visible, prefetch, docBounds };
 }
 
 /** Creates the high-zoom tiled viewport renderer for one board session. */
 export function createTileViewport(options: TileViewportOptions): TileViewportHandle {
   const { stage, sourceCanvas, tileCanvas, source } = options;
-  const tileCtx = tileCanvas.getContext("2d", { colorSpace: "srgb" });
+  const tileCtx =
+    (tileCanvas.getContext("2d", { colorSpace: "srgb", alpha: false }) as CanvasRenderingContext2D | null) ??
+    tileCanvas.getContext("2d", { colorSpace: "srgb" });
   if (!tileCtx) {
     throw new Error("tile viewport requires a 2d canvas context");
+  }
+
+  let stageBgTheme = "";
+  let stageBgColor = "";
+  function readStageBgColor(): string {
+    const theme = document.documentElement.dataset.theme ?? "";
+    if (stageBgColor && stageBgTheme === theme) return stageBgColor;
+    stageBgTheme = theme;
+    const style = getComputedStyle(stage);
+    const bg = style.backgroundColor;
+    if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
+      stageBgColor = bg;
+      return stageBgColor;
+    }
+    stageBgColor = style.getPropertyValue("--ui-bg").trim() || (theme === "light" ? "#e5e5ea" : "#181818");
+    return stageBgColor;
   }
 
   let active = false;
@@ -262,11 +292,14 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
   let generation = 0;
   let fetchInFlight = false;
   let renderRaf = 0;
+  let prefetchSliceRaf = 0;
 
   const cache = new Map<string, TileEntry>();
   const freePool: HTMLCanvasElement[] = [];
   const inFlightKeys = new Set<string>();
+  const keepKeysScratch = new Set<string>();
   let pendingFetchCoords: TileCoord[] = [];
+  let pendingPrefetchSlices: TileCoord[] = [];
 
   /** Low-res overview bitmap drawn underneath tiles to eliminate blank flashes and rotated seams. */
   let overviewCanvas: HTMLCanvasElement | null = null;
@@ -322,6 +355,11 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
   }
 
   function clearCache(): void {
+    if (prefetchSliceRaf) {
+      cancelAnimationFrame(prefetchSliceRaf);
+      prefetchSliceRaf = 0;
+    }
+    pendingPrefetchSlices = [];
     for (const entry of cache.values()) releaseEntry(entry);
     cache.clear();
     inFlightKeys.clear();
@@ -608,7 +646,24 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     });
   }
 
-  /** Paints the screen-sized viewport canvas from cached visible tiles (+ overview backdrop). */
+  function schedulePrefetchSlice(): void {
+    if (prefetchSliceRaf || !active || fullCanvasStale || pendingPrefetchSlices.length === 0) return;
+    prefetchSliceRaf = requestAnimationFrame(() => {
+      prefetchSliceRaf = 0;
+      if (!active || fullCanvasStale || pendingPrefetchSlices.length === 0) return;
+      let sliced = 0;
+      while (pendingPrefetchSlices.length > 0 && sliced < 3) {
+        const coord = pendingPrefetchSlices.shift()!;
+        const key = tileKey(coord.tx, coord.ty);
+        if (cache.has(key)) continue;
+        sliceFromSourceCanvas(coord.tx, coord.ty);
+        sliced += 1;
+      }
+      if (pendingPrefetchSlices.length > 0) schedulePrefetchSlice();
+    });
+  }
+
+  /** Paints the screen-sized viewport canvas from cached visible tiles (+ overview backdrop when missing). */
   function renderNow(): void {
     if (!active) return;
     if (stageW < 1 || stageH < 1) ensureStageSize();
@@ -620,7 +675,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     const dpr = tileCanvas.width / stageW;
     const view = lastView;
 
-    const { visible, prefetch } = computeTilePlan({
+    const { visible, prefetch, docBounds } = computeTilePlan({
       docW,
       docH,
       stageW,
@@ -632,11 +687,12 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
 
     const missingVisible: TileCoord[] = [];
     const missingPrefetch: TileCoord[] = [];
-    const keepKeys = new Set<string>();
+    const nextPrefetchSlices: TileCoord[] = [];
+    keepKeysScratch.clear();
 
     for (const coord of visible) {
       const key = tileKey(coord.tx, coord.ty);
-      keepKeys.add(key);
+      keepKeysScratch.add(key);
       let entry = cache.get(key);
       if (!entry && !fullCanvasStale) {
         entry = sliceFromSourceCanvas(coord.tx, coord.ty) ?? undefined;
@@ -651,47 +707,40 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
 
     for (const coord of prefetch) {
       const key = tileKey(coord.tx, coord.ty);
-      keepKeys.add(key);
+      keepKeysScratch.add(key);
       const entry = cache.get(key);
       if (entry) {
         entry.lastUsed = ++useTick;
         if (entry.stale) missingPrefetch.push(coord);
       } else if (!fullCanvasStale) {
-        // Slice at most 4 prefetch tiles synchronously per frame when sourceCanvas is clean.
-        if (missingPrefetch.length < 4) {
-          sliceFromSourceCanvas(coord.tx, coord.ty);
-          missingPrefetch.push(coord);
-        }
+        nextPrefetchSlices.push(coord);
       } else {
         missingPrefetch.push(coord);
       }
     }
 
-    evictExcess(keepKeys);
+    evictExcess(keepKeysScratch);
 
     // Draw stage frame: exact inverse of `viewport.screenToCanvas`.
     tileCtx!.setTransform(dpr, 0, 0, dpr, 0, 0);
-    tileCtx!.clearRect(0, 0, stageW, stageH);
+    tileCtx!.fillStyle = readStageBgColor();
+    tileCtx!.fillRect(0, 0, stageW, stageH);
 
     if (visible.length > 0) {
-      // Bound every draw call to the visible tile envelope so extreme zooms (e.g.
-      // 800% on 4K @ 2x DPR) never ask the GPU to clip/rasterize a 65,536px rect.
-      let visX0 = docW;
-      let visY0 = docH;
-      let visX1 = 0;
-      let visY1 = 0;
+      const clipX0 = docBounds.minX;
+      const clipY0 = docBounds.minY;
+      const clipX1 = docBounds.maxX;
+      const clipY1 = docBounds.maxY;
+      const clipW = clipX1 - clipX0;
+      const clipH = clipY1 - clipY0;
+
+      let presentVisibleCount = 0;
       for (const coord of visible) {
-        const x0 = coord.tx * TILE_PX;
-        const y0 = coord.ty * TILE_PX;
-        const x1 = Math.min(docW, x0 + TILE_PX);
-        const y1 = Math.min(docH, y0 + TILE_PX);
-        if (x0 < visX0) visX0 = x0;
-        if (y0 < visY0) visY0 = y0;
-        if (x1 > visX1) visX1 = x1;
-        if (y1 > visY1) visY1 = y1;
+        if (cache.has(tileKey(coord.tx, coord.ty))) {
+          presentVisibleCount += 1;
+        }
       }
-      const visW = visX1 - visX0;
-      const visH = visY1 - visY0;
+      const allVisibleCached = presentVisibleCount === visible.length;
 
       tileCtx!.save();
       tileCtx!.translate(stageW * 0.5 + view.panX, stageH * 0.5 + view.panY);
@@ -702,34 +751,69 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
       const smoothing = pickSmoothing(sampling, view.scale, dpr);
       tileCtx!.imageSmoothingEnabled = smoothing.enabled;
       tileCtx!.imageSmoothingQuality = smoothing.quality;
-      if (visW > 0 && visH > 0) {
-        paintCheckerboard(tileCtx!, tileCanvas, visX0, visY0, visW, visH);
-        if (overviewReady && overviewCanvas) {
+
+      if (clipW > 0 && clipH > 0) {
+        // Paint the transparency checkerboard once over the exact screen-visible document clip.
+        paintCheckerboard(tileCtx!, tileCanvas, clipX0, clipY0, clipW, clipH);
+      }
+
+      if (allVisibleCached) {
+        // Fast path (99% of zoom, pan, and brush frames): every visible tile is already in cache,
+        // so skip the expensive full-screen bicubic `overviewCanvas` upscale and per-tile checker overdraw.
+        const isRotated = Math.abs(view.rotation) > 1e-4;
+        const seamPad = isRotated ? 0.5 / Math.max(1, view.scale * dpr) : 0;
+        for (const coord of visible) {
+          const entry = cache.get(tileKey(coord.tx, coord.ty))!;
+          if (seamPad > 0) {
+            const padR = entry.x + entry.width < docW ? seamPad : 0;
+            const padB = entry.y + entry.height < docH ? seamPad : 0;
+            tileCtx!.drawImage(
+              entry.canvas,
+              0,
+              0,
+              entry.width,
+              entry.height,
+              entry.x,
+              entry.y,
+              entry.width + padR,
+              entry.height + padB,
+            );
+          } else {
+            tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
+          }
+        }
+      } else {
+        // Fallback while panning faster than worker tile fetches: fill missing regions from overview,
+        // then stamp already-cached sharp tiles on top with their own clean checker background.
+        if (clipW > 0 && clipH > 0 && overviewReady && overviewCanvas) {
           const sx = overviewCanvas.width / docW;
           const sy = overviewCanvas.height / docH;
+          const prevQuality = tileCtx!.imageSmoothingQuality;
+          tileCtx!.imageSmoothingQuality = "low";
           tileCtx!.drawImage(
             overviewCanvas,
-            visX0 * sx,
-            visY0 * sy,
-            visW * sx,
-            visH * sy,
-            visX0,
-            visY0,
-            visW,
-            visH,
+            clipX0 * sx,
+            clipY0 * sy,
+            clipW * sx,
+            clipH * sy,
+            clipX0,
+            clipY0,
+            clipW,
+            clipH,
           );
+          tileCtx!.imageSmoothingQuality = prevQuality;
+        }
+        for (const coord of visible) {
+          const entry = cache.get(tileKey(coord.tx, coord.ty));
+          if (!entry) continue;
+          paintCheckerboard(tileCtx!, tileCanvas, entry.x, entry.y, entry.width, entry.height);
+          tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
         }
       }
 
-      for (const coord of visible) {
-        const entry = cache.get(tileKey(coord.tx, coord.ty));
-        if (!entry) continue;
-        // Repaint the checker under the tile so transparent pixels replace a stale opaque overview.
-        paintCheckerboard(tileCtx!, tileCanvas, entry.x, entry.y, entry.width, entry.height);
-        tileCtx!.drawImage(entry.canvas, entry.x, entry.y, entry.width, entry.height);
+      if (clipW > 0 && clipH > 0) {
+        drawPixelGrid(tileCtx!, docW, docH, view.scale, dpr, clipX0, clipY0, clipX1, clipY1);
       }
-
-      drawPixelGrid(tileCtx!, docW, docH, view.scale, dpr, visX0, visY0, visX1, visY1);
 
       tileCtx!.restore();
     }
@@ -738,6 +822,9 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     if (fullCanvasStale) {
       pendingFetchCoords = [...missingVisible, ...missingPrefetch];
       drainFetchQueue();
+    } else if (nextPrefetchSlices.length > 0) {
+      pendingPrefetchSlices = nextPrefetchSlices;
+      schedulePrefetchSlice();
     }
   }
 
@@ -923,6 +1010,8 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     destroy(): void {
       if (renderRaf) cancelAnimationFrame(renderRaf);
       renderRaf = 0;
+      if (prefetchSliceRaf) cancelAnimationFrame(prefetchSliceRaf);
+      prefetchSliceRaf = 0;
       generation += 1;
       clearCache();
       freePool.length = 0;

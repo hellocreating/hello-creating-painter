@@ -765,6 +765,12 @@ body.is-dock-split-dragging * {
   overflow: hidden;
   background: var(--ui-paper) !important;
 }
+/* Drop compositor layer promotion when the screen-sized tiled presenter owns rendering,
+   preventing Chromium/WebKit from rasterizing a 15,000px+ backing layer on every high-zoom frame. */
+.workspace.drawing-board .is-tiled-viewport .canvas-stage-surface,
+#dockCenter .is-tiled-viewport .canvas-stage-surface {
+  will-change: auto;
+}
 /* A rounded clip on a CSS-scaled canvas makes the browser resample the
    bitmap. The class stays up through the gesture and while the paper is
    still zoomed or rotated, so that resample is not charged to the next stroke. */

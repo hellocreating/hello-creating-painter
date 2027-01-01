@@ -26,8 +26,8 @@ export type DeviceProfile = {
 export const MAX_RENDER_DPR = 3;
 /** DPR used on low-end devices (≤4 cores or ≤4 GB RAM). */
 export const LOW_END_RENDER_DPR = 2;
-/** Upper bound on screen backing pixels (~4K UHD). */
-export const MAX_BACKING_PIXELS = 8_300_000;
+/** Upper bound on screen backing pixels (~2.5K QHD: ~4.2M pixels keeps 60/120fps Canvas 2D blits smooth on 2x/3x Retina displays). */
+export const MAX_BACKING_PIXELS = 4_200_000;
 /** Document-to-CSS scale where `auto` switches from smooth to nearest-neighbour. */
 export const AUTO_SHARP_SCALE = 2;
 /** Hysteresis: enter screen renderer when one doc px exceeds this many device px. */
