@@ -12,6 +12,7 @@ SPDX-License-Identifier: MPL-2.0
  * before replacing the installed copy. Does not run painting commands.
  */
 import { UI_BTN_CLASS } from "../ui/ui-tw";
+import UiSwitch from "../ui/UiSwitch.vue";
 import {
   SETTINGS_SECTION_TEXT_CLASS,
   SETTINGS_SECTION_TITLE_CLASS,
@@ -355,11 +356,10 @@ async function uninstall(plugin: StoredPlugin): Promise<void> {
             <span v-if="plugin.error" class="block text-xs text-[var(--ui-muted)]">{{ plugin.error }}</span>
           </div>
           <div class="plugin-actions flex items-center gap-2">
-            <el-switch
+            <UiSwitch
               :model-value="plugin.enabled"
-              size="small"
-              :aria-label="`启用 ${plugin.name}`"
-              @change="(value: string | number | boolean) => toggle(plugin, Boolean(value))"
+              :label="`启用 ${plugin.name}`"
+              @update:model-value="(value: boolean) => toggle(plugin, value)"
             />
             <button type="button" :class="[UI_BTN_CLASS, 'is-danger-soft is-sm']" @click="uninstall(plugin)">卸载</button>
           </div>

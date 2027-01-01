@@ -267,17 +267,21 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       slider.classList.toggle("is-snapped", matched !== null);
       if (marksEl) {
         const marks = readMarks(brushId, kind);
-        marksEl.replaceChildren(
-          ...marks.map((markVal) => {
-            const tick = document.createElement("span");
-            tick.className = SO_RAIL_MARK_CLASS;
-            if (matched !== null && (kind === "size" ? markVal === matched : Math.abs(markVal - matched) < 0.01)) {
-              tick.classList.add("is-active");
-            }
-            tick.style.bottom = `${(markToT(kind, markVal) * 100).toFixed(1)}%`;
-            return tick;
-          }),
-        );
+        const marksKey = `${brushId}|${kind}|${marks.join(",")}|${matched ?? ""}`;
+        if (marksEl.dataset.marksKey !== marksKey) {
+          marksEl.dataset.marksKey = marksKey;
+          marksEl.replaceChildren(
+            ...marks.map((markVal) => {
+              const tick = document.createElement("span");
+              tick.className = SO_RAIL_MARK_CLASS;
+              if (matched !== null && (kind === "size" ? markVal === matched : Math.abs(markVal - matched) < 0.01)) {
+                tick.classList.add("is-active");
+              }
+              tick.style.bottom = `${(markToT(kind, markVal) * 100).toFixed(1)}%`;
+              return tick;
+            }),
+          );
+        }
       }
       if (fill) fill.style.height = pct;
       if (thumb) thumb.style.bottom = pct;
@@ -658,11 +662,14 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       // Window listeners are not needed when capture falls back on the element.
     }
 
+    const trackRect = track.getBoundingClientRect();
+    let moveRaf = 0;
+    let pendingClientY: number | null = null;
+
     /** Maps a pointer clientY to normalized 0..1 from bottom to top, snapping to saved marks. */
     const applyClientY = (clientY: number): void => {
-      const rect = track.getBoundingClientRect();
-      if (!rect.height) return;
-      const t = clampSo((rect.bottom - clientY) / rect.height, 0, 1);
+      if (!trackRect.height) return;
+      const t = clampSo((trackRect.bottom - clientY) / trackRect.height, 0, 1);
       const brushId = options.getActiveBrushId?.() || "__default__";
       const snapped = findSnappedMark(brushId, kind, t);
       if (snapped !== null) {
@@ -676,6 +683,14 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       paintCard(kind);
     };
 
+    const flushQueuedMove = (): void => {
+      moveRaf = 0;
+      if (pendingClientY === null) return;
+      const y = pendingClientY;
+      pendingClientY = null;
+      applyClientY(y);
+    };
+
     showCard(kind, slider);
     if (!startedOnThumb) {
       applyClientY(event.clientY);
@@ -686,10 +701,20 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
         moved = true;
       }
       if (!startedOnThumb || moved) {
-        applyClientY(move.clientY);
+        pendingClientY = move.clientY;
+        if (!moveRaf) moveRaf = requestAnimationFrame(flushQueuedMove);
       }
     };
     const onUp = (): void => {
+      if (moveRaf) {
+        cancelAnimationFrame(moveRaf);
+        moveRaf = 0;
+      }
+      if (pendingClientY !== null) {
+        const y = pendingClientY;
+        pendingClientY = null;
+        applyClientY(y);
+      }
       slider.removeEventListener("pointermove", onMove);
       slider.removeEventListener("pointerup", onUp);
       slider.removeEventListener("pointercancel", onUp);
@@ -753,6 +778,7 @@ export function createEdgeSliders(options: EdgeSliderOptions): EdgeSliderHandle 
       hideMarkPop();
       closePrecise();
       floatRoot?.removeEventListener("pointerdown", onVirtualDown);
+      railRoot?.removeEventListener("pointerdown", onRailSliderDown);
       markPop?.removeEventListener("click", onMarkPopClick);
       document.removeEventListener("pointerdown", onDocPointerDown);
       window.removeEventListener("keydown", onKey);

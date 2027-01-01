@@ -39,6 +39,18 @@ const MAX_WET_SIZE = 64;
 
 /** Creates a disposable wet overlay canvas aligned directly over `drawCanvas`. */
 export function createWetOverlay(drawCanvas: HTMLCanvasElement): WetOverlayHandle {
+  if (!WET_OVERLAY_ENABLED) {
+    // Avoid allocating a full-document GPU canvas (up to 64 MB) and extra compositor
+    // layer while the wet overlay is disabled.
+    return {
+      begin() {},
+      move() {},
+      end() {},
+      clear() {},
+      syncSize() {},
+      destroy() {},
+    };
+  }
   const overlay = document.createElement("canvas");
   overlay.className = "hcp-wet-overlay";
   overlay.style.position = "absolute";

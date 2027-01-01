@@ -523,9 +523,12 @@ class CoreBrushEngine implements WebBrushEngine {
     return direct ? send() : this.enqueue(send);
   }
 
-  /** Resolves when queued worker jobs, including the latest stroke, have landed. */
-  whenIdle(): Promise<void> {
-    return this.chain;
+  /** Resolves when queued worker jobs, including any buffered pen-up brush batch, have landed. */
+  async whenIdle(): Promise<void> {
+    while (true) {
+      await this.chain;
+      if (!this.remote || (!this.brushBatchBusy && this.moveCount === 0)) return;
+    }
   }
 
   /** Runs `job` after earlier worker jobs. Main-thread mode runs it immediately. */
@@ -781,7 +784,6 @@ class CoreBrushEngine implements WebBrushEngine {
     this.brushFrom = null;
     this.beginRecord(sample);
     if (this.remote && this.usingBrush) {
-      this.cachedHistoryRaw = null;
       this.queueBrushSample(0, sample, this.lastStrokePressure, 5.001);
       this.painting = true;
       this.brushFrom = {
@@ -826,6 +828,14 @@ class CoreBrushEngine implements WebBrushEngine {
    * the eyedropper, or the next brush stroke draws nothing.
    */
   pickColor(sample: PointerSample): Promise<string | null> {
+    if (this.remote) {
+      this.painting = false;
+      return this.enqueue(async () => {
+        const hex = String((await this.post({ op: "pick", x: sample.x, y: sample.y })) ?? "");
+        if (hex) this.params = { ...this.params, color: hex };
+        return hex || null;
+      });
+    }
     const tool = this.params.tool;
     this.params = { ...this.params, tool: "eyedropper" };
     this.usingBrush = false;
@@ -1233,14 +1243,65 @@ class CoreBrushEngine implements WebBrushEngine {
     this.command({ op: "rename", id, name });
   }
 
+  private opacityPreviewBusy = false;
+  private pendingOpacityPreview: { id: string; opacity: number } | null = null;
+  private filterPreviewBusy = false;
+  private pendingFilterPreview: LayerFilterPayload | null = null;
+
+  /** Flushes at most one in-flight layer opacity preview RPC (latest-wins pacing). */
+  private flushOpacityPreview(): void {
+    if (!this.remote || this.opacityPreviewBusy || !this.pendingOpacityPreview) return;
+    const next = this.pendingOpacityPreview;
+    this.pendingOpacityPreview = null;
+    this.opacityPreviewBusy = true;
+    void this.enqueue(async () => {
+      try {
+        await this.post({
+          op: "layer",
+          command: JSON.stringify({ op: "opacityPreview", id: next.id, value: next.opacity }),
+        });
+        await this.pullFrame();
+      } finally {
+        this.opacityPreviewBusy = false;
+        this.flushOpacityPreview();
+      }
+    });
+  }
+
+  /** Flushes at most one in-flight layer filter preview RPC (latest-wins pacing). */
+  private flushFilterPreview(): void {
+    if (!this.remote || this.filterPreviewBusy || !this.pendingFilterPreview) return;
+    const next = this.pendingFilterPreview;
+    this.pendingFilterPreview = null;
+    this.filterPreviewBusy = true;
+    void this.enqueue(async () => {
+      try {
+        await this.post({
+          op: "layer",
+          command: JSON.stringify({ op: "filterPreview", ...next }),
+        });
+        await this.pullFrame();
+      } finally {
+        this.filterPreviewBusy = false;
+        this.flushFilterPreview();
+      }
+    });
+  }
+
   /** Sets layer opacity in 0..1. */
   setLayerOpacity(id: string, opacity: number): void {
+    this.pendingOpacityPreview = null;
     this.command({ op: "opacity", id, value: opacity });
     this.present();
   }
 
-  /** Live opacity preview during slider drag without recording an undo step. */
+  /** Live opacity preview during slider drag without recording an undo step (single-flight latest-wins). */
   previewLayerOpacity(id: string, opacity: number): void {
+    if (this.remote) {
+      this.pendingOpacityPreview = { id, opacity };
+      this.flushOpacityPreview();
+      return;
+    }
     this.command({ op: "opacityPreview", id, value: opacity });
     this.present();
   }
@@ -1342,20 +1403,27 @@ class CoreBrushEngine implements WebBrushEngine {
     return Promise.resolve(this.command({ op: "filterBegin", id }).ok);
   }
 
-  /** Updates live filter preview pixels and presents the canvas. */
+  /** Updates live filter preview pixels and presents the canvas (single-flight latest-wins). */
   previewLayerFilter(payload: LayerFilterPayload): void {
+    if (this.remote) {
+      this.pendingFilterPreview = payload;
+      this.flushFilterPreview();
+      return;
+    }
     this.command({ op: "filterPreview", ...payload });
     this.present();
   }
 
   /** Commits the active filter preview as one undo step. */
   commitLayerFilter(label: string): void {
+    this.pendingFilterPreview = null;
     this.command({ op: "filterCommit", label });
     this.present();
   }
 
   /** Cancels the active filter preview and restores original pixels. */
   cancelLayerFilter(): void {
+    this.pendingFilterPreview = null;
     this.command({ op: "filterCancel" });
     this.present();
   }

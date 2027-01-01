@@ -513,9 +513,45 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
    * Strokes one-screen-pixel dividers on document pixel edges.
    * `scale` is already applied by the caller, so line width is `1 / scale`.
    */
+  let checkerTheme = "";
+  let checkerPattern: CanvasPattern | null = null;
+  let checkerFallback = "";
+
+  /**
+   * Returns a cached 16×16 document-space checkerboard pattern (8px squares),
+   * refreshing CSS tokens only when `data-theme` changes.
+   */
+  function getCheckerFill(
+    ctx: CanvasRenderingContext2D,
+    host: HTMLCanvasElement,
+  ): CanvasPattern | string {
+    const theme = document.documentElement.dataset.theme ?? "";
+    if (checkerPattern && checkerTheme === theme) return checkerPattern;
+    const style = getComputedStyle(host);
+    const light = style.getPropertyValue("--ui-checker-bg").trim() || style.backgroundColor || "#ffffff";
+    const dark = style.getPropertyValue("--ui-checker").trim() || light;
+    checkerTheme = theme;
+    checkerFallback = light;
+    const tile = document.createElement("canvas");
+    tile.width = 16;
+    tile.height = 16;
+    const tctx = tile.getContext("2d");
+    if (!tctx) {
+      checkerPattern = null;
+      return light;
+    }
+    tctx.fillStyle = light;
+    tctx.fillRect(0, 0, 16, 16);
+    tctx.fillStyle = dark;
+    tctx.fillRect(8, 0, 8, 8);
+    tctx.fillRect(0, 8, 8, 8);
+    checkerPattern = ctx.createPattern(tile, "repeat");
+    return checkerPattern ?? checkerFallback;
+  }
+
   /**
    * Paints the transparency checker in document space, under the composited tiles.
-   * Cell size matches the 8px squares used on `#drawCanvas`.
+   * Uses a cached 16×16 CanvasPattern instead of per-cell fillRect loops.
    */
   function paintCheckerboard(
     ctx: CanvasRenderingContext2D,
@@ -525,26 +561,8 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
     w: number,
     h: number,
   ): void {
-    const style = getComputedStyle(host);
-    const light = style.getPropertyValue("--ui-checker-bg").trim() || style.backgroundColor;
-    const dark = style.getPropertyValue("--ui-checker").trim() || light;
-    const cell = 8;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
-    ctx.fillStyle = light;
+    ctx.fillStyle = getCheckerFill(ctx, host);
     ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = dark;
-    const x1 = x + w;
-    const y1 = y + h;
-    for (let cy = Math.floor(y / cell) * cell; cy < y1; cy += cell) {
-      for (let cx = Math.floor(x / cell) * cell; cx < x1; cx += cell) {
-        if (((cx / cell) + (cy / cell)) % 2 === 0) continue;
-        ctx.fillRect(cx, cy, cell, cell);
-      }
-    }
-    ctx.restore();
   }
 
   /** Draws a subtle 1-device-pixel neutral gray pixel grid at ≥400% zoom. */
@@ -593,7 +611,7 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
   /** Paints the screen-sized viewport canvas from cached visible tiles (+ overview backdrop). */
   function renderNow(): void {
     if (!active) return;
-    if (stage.clientWidth !== stageW || stage.clientHeight !== stageH) ensureStageSize();
+    if (stageW < 1 || stageH < 1) ensureStageSize();
     if (stageW < 1 || stageH < 1) return;
     const docW = sourceCanvas.width;
     const docH = sourceCanvas.height;
@@ -787,12 +805,13 @@ export function createTileViewport(options: TileViewportOptions): TileViewportHa
 
       const docW = sourceCanvas.width;
       const docH = sourceCanvas.height;
+      if (stageW < 1 || stageH < 1) ensureStageSize();
       const wantTiled = shouldUseTiledViewport(
         docW,
         docH,
         view.scale,
         active,
-        clampDprToBudget(resolveRenderDpr(), stage.clientWidth, stage.clientHeight),
+        clampDprToBudget(resolveRenderDpr(), stageW, stageH),
       );
 
       if (wantTiled && !active) {

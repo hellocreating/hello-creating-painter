@@ -1086,22 +1086,27 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
       trackPaintDodge(event);
       return;
     }
-    const activeTool = engine.getParams().tool;
-    if (SHAPE_PREVIEW_TOOLS.has(activeTool)) {
+    const activeParams = engine.getParams();
+    if (SHAPE_PREVIEW_TOOLS.has(activeParams.tool)) {
       // Shapes only depend on start + latest endpoint; skip expanding coalesced sub-events.
       engine.addSample(sampleFromEvent(event));
       trackPaintDodge(event);
       return;
     }
-    const activeParams = engine.getParams();
-    const moved = freshSamples(samplesFromEvent(event));
+    const rawSamples = samplesFromEvent(event);
+    const moved = freshSamples(rawSamples);
     for (const sample of moved) {
       deps.wetOverlay?.move(sample, activeParams);
       engine.addSample(sample);
     }
     offerStrokeSamples("move", moved);
     quickMoved = true;
-    quickLastSample = sampleFromEvent(event);
+    quickLastSample =
+      moved.length > 0
+        ? moved[moved.length - 1]!
+        : rawSamples.length > 0
+          ? rawSamples[rawSamples.length - 1]!
+          : sampleFromEvent(event);
     quickClientX = event.clientX;
     quickClientY = event.clientY;
     armQuickHold(event);

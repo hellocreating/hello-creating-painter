@@ -121,6 +121,7 @@ export type WorkerRequest =
   | { id: number; op: "undo" }
   | { id: number; op: "redo" }
   | { id: number; op: "undoLabel" }
+  | { id: number; op: "pick"; x: number; y: number }
   | { id: number; op: "picked" }
   | { id: number; op: "paperHex" }
   | { id: number; op: "paperAlpha" }
@@ -517,6 +518,10 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
         return { id: msg.id, ok: true, result: core_redo() };
       case "undoLabel":
         return { id: msg.id, ok: true, result: core_undo_label() };
+      case "pick": {
+        core_stroke(0, msg.x, msg.y, 0.5, 1, 0, 0, 0, 255, 0, 0, 0, 255, false, 6, false, 0, 0, 0);
+        return { id: msg.id, ok: true, result: core_picked() };
+      }
       case "picked":
         return { id: msg.id, ok: true, result: core_picked() };
       case "paperHex":
