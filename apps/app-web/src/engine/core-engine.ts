@@ -196,13 +196,10 @@ export async function createCoreBrushEngine(options: WebBrushEngineOptions): Pro
   } catch {
     bridge = null;
   }
-  if (bridge) {
-    const paint = bridge;
-    bindPluginPaint((body) => paint.request(body as never));
-  }
   // Class body is hoisted for `new`; ESLint still flags the factory line — not a let TDZ risk.
   // eslint-disable-next-line @typescript-eslint/no-use-before-define -- see above
   const engine = new CoreBrushEngine(options, bridge);
+  bindPluginPaint((body) => engine.handlePluginPaint(body as Record<string, unknown>));
   if (bridge) {
     try {
       await engine.bootRemote(Boolean(options.deferInitialFrame));
@@ -259,6 +256,8 @@ class CoreBrushEngine implements WebBrushEngine {
   private undoLabel = "";
   /** Latest historyState piggybacked on a `strokeBatch` containing `Phase::End`. */
   private cachedHistoryRaw: string | null = null;
+  /** True when a plugin document op changed composite pixels outside dirty-rect blits. */
+  private pluginRefreshCanvasPending = false;
   /** Optional listener invoked immediately after authoritative brush pixels blit. */
   private onBrushBlit: (() => void) | null = null;
 
@@ -1633,21 +1632,97 @@ class CoreBrushEngine implements WebBrushEngine {
   /** Reloads the layer list and canvas after a plugin command changed the document. */
   async refreshAfterPlugin(): Promise<void> {
     if (!this.remote) {
-      this.present();
+      if (this.pluginRefreshCanvasPending) {
+        this.pluginRefreshCanvasPending = false;
+        this.present();
+      }
       return;
     }
     await this.refreshLayerCache();
-    await this.pullFrame(true);
+    if (this.pluginRefreshCanvasPending) {
+      this.pluginRefreshCanvasPending = false;
+      await this.pullFrame(false);
+    }
     await this.refreshUndoLabel();
   }
 
   /** Pulls dirty canvas pixels during a live plugin pointer move without rebuilding layer caches. */
   async pullLivePluginFrame(): Promise<void> {
     if (!this.remote) {
-      this.present();
+      this.presentMainThreadDirty();
       return;
     }
-    await this.pullFrame(false);
+  }
+
+  /** Main-thread shell entry for plugin document, layer, undo, and selection ops. */
+  async handlePluginPaint(body: Record<string, unknown>): Promise<unknown> {
+    const op = String(body.op ?? "");
+    if (op === "pluginDoc") {
+      return this.pluginDocFromJson(String(body.command ?? "{}"));
+    }
+    if (!this.remote) {
+      if (op === "layer") {
+        const command = String(body.command ?? "{}");
+        let layerOp = "";
+        try {
+          layerOp = String((JSON.parse(command) as { op?: unknown }).op ?? "");
+        } catch {
+          layerOp = "";
+        }
+        if (layerOp && layerOp !== "list") {
+          this.pluginRefreshCanvasPending = true;
+        }
+        return core_layer(command);
+      }
+      if (op === "undo" || op === "redo") {
+        this.presentHistory = false;
+        try {
+          const ok = op === "undo" ? this.undo() : this.redo();
+          this.pluginRefreshCanvasPending = true;
+          return ok;
+        } finally {
+          this.presentHistory = true;
+        }
+      }
+      if (op === "selectionAll") return core_selection_all();
+      if (op === "selectionClear") return core_selection_clear();
+      if (op === "selectionInvert") return core_selection_invert();
+      return '{"ok":false,"error":"unsupported"}';
+    }
+    if (op === "layer") {
+      const command = String(body.command ?? "{}");
+      let layerOp = "";
+      try {
+        layerOp = String((JSON.parse(command) as { op?: unknown }).op ?? "");
+      } catch {
+        layerOp = "";
+      }
+      if (layerOp && layerOp !== "list") {
+        this.pluginRefreshCanvasPending = true;
+      }
+      return String(await this.post({ op: "layer", command }));
+    }
+    if (op === "undo") {
+      this.pluginRefreshCanvasPending = true;
+      return this.post({ op: "undo" });
+    }
+    if (op === "redo") {
+      this.pluginRefreshCanvasPending = true;
+      return this.post({ op: "redo" });
+    }
+    if (op === "selectionAll") return this.post({ op: "selectionAll" });
+    if (op === "selectionClear") return this.post({ op: "selectionClear" });
+    if (op === "selectionInvert") return this.post({ op: "selectionInvert" });
+    return this.post(body as never);
+  }
+
+  /** Presents dirty main-thread WASM rects produced by plugin edits. */
+  private presentMainThreadDirty(): void {
+    this.collectDirty();
+    if (this.pendingRects.length === 0) return;
+    const rects = this.pendingRects;
+    this.pendingRects = [];
+    for (const rect of rects) this.presentRect(rect);
   }
 
   /**
@@ -1655,11 +1730,42 @@ class CoreBrushEngine implements WebBrushEngine {
    * Returns the session JSON.
    */
   async pluginDoc(command: object): Promise<string> {
-    const payload = JSON.stringify(command);
-    if (this.remote) {
-      return String(await this.post({ op: "pluginDoc", command: payload }));
+    return this.pluginDocFromJson(JSON.stringify(command));
+  }
+
+  /** Runs a pre-serialized plugin document command and blits any dirty rectangles it produced. */
+  async pluginDocFromJson(payload: string): Promise<string> {
+    let reqOp = "";
+    try {
+      reqOp = String((JSON.parse(payload) as { op?: unknown }).op ?? "");
+    } catch {
+      reqOp = "";
     }
-    return core_plugin_doc(payload);
+    const needsCompositeRefresh =
+      reqOp === "rollback" ||
+      reqOp === "layerVisible" ||
+      reqOp === "layerOpacity" ||
+      reqOp === "layerBlend" ||
+      reqOp === "layerRename";
+    if (!this.remote) {
+      const json = core_plugin_doc(payload);
+      this.presentMainThreadDirty();
+      if (needsCompositeRefresh) {
+        this.pluginRefreshCanvasPending = true;
+      }
+      return json;
+    }
+    const raw = (await this.post({ op: "pluginDoc", command: payload })) as
+      | { json?: string; rects?: number[]; pixels?: Uint8Array }
+      | string;
+    if (needsCompositeRefresh) {
+      this.pluginRefreshCanvasPending = true;
+    }
+    if (typeof raw === "string") return raw;
+    if (Array.isArray(raw.rects) && raw.rects.length >= 4 && raw.pixels) {
+      this.queueBlit({ rects: raw.rects, pixels: raw.pixels });
+    }
+    return String(raw.json ?? '{"ok":true}');
   }
 
   /** Starts a plugin stroke with the current brush colour, size, and eraser flag. */

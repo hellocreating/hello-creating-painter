@@ -182,7 +182,9 @@ export async function pluginCall(
     if (typeof SharedArrayBuffer === "undefined") {
       throw new Error("当前浏览器环境未开启 SharedArrayBuffer，无法执行同步插件回调");
     }
-    commandSab = new SharedArrayBuffer(SAB_HEADER + SAB_BYTES);
+    if (!commandSab) {
+      commandSab = new SharedArrayBuffer(SAB_HEADER + SAB_BYTES);
+    }
     return call({ ...request, id, sab: commandSab } as PluginWorkerRequest);
   });
   shellChain = run.then(
@@ -587,34 +589,33 @@ async function serveDocument(
   }
   if (op === "transaction.commit") {
     await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "commit" }) });
+    notePluginDocument();
     return JSON.stringify({ ok: true });
   }
   if (op === "transaction.rollback") {
     await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "rollback" }) });
+    notePluginDocument();
     return JSON.stringify({ ok: true });
   }
   if (op === "document.snapshot") {
-    const listed = JSON.parse(String(await pluginPaint({ op: "layer", command: JSON.stringify({ op: "list" }) }))) as {
-      layers?: { id: string }[];
-      active?: string;
-    };
     const snap = JSON.parse(String(await pluginPaint({ op: "pluginDoc", command: JSON.stringify({ op: "snapshot" }) }))) as {
       width?: number;
       height?: number;
       active?: string;
       revision?: number;
       modified?: boolean;
-      layerRows?: unknown[];
+      layerRows?: { id?: string }[];
       selection?: unknown;
     };
+    const rows = Array.isArray(snap.layerRows) ? snap.layerRows : [];
     const meta = boardHooks?.documentMeta?.();
     return JSON.stringify({
       ok: true,
       id: meta?.id ?? "",
       title: meta?.title ?? "",
-      layers: (listed.layers ?? []).map((layer) => layer.id),
-      layerRows: snap.layerRows ?? listed.layers ?? [],
-      active: snap.active ?? listed.active,
+      layers: rows.map((layer) => String(layer.id ?? "")).filter(Boolean),
+      layerRows: rows,
+      active: snap.active ?? "",
       width: snap.width ?? 0,
       height: snap.height ?? 0,
       revision: snap.revision ?? 0,
@@ -733,7 +734,9 @@ async function serveDocument(
         }),
       });
     }
-    notePluginDocument();
+    if (op === "stroke.end" || op === "stroke.cancel") {
+      notePluginDocument();
+    }
     return JSON.stringify({ ok: true });
   }
   return JSON.stringify({ ok: false, error: "宿主不支持这项操作" });

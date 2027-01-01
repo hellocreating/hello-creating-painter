@@ -547,9 +547,14 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "layer":
         return { id: msg.id, ok: true, result: core_layer(msg.command) };
-      case "pluginDoc":
-        // Plugin transactions, plugin data, and plugin stroke begin/add/end/cancel.
-        return { id: msg.id, ok: true, result: core_plugin_doc(msg.command) };
+      case "pluginDoc": {
+        // Plugin transactions, plugin data, and plugin strokes: return dirty pixels
+        // in the same RPC so the host can blit incrementally without pulling a full frame.
+        const json = core_plugin_doc(msg.command);
+        const presented = presentDirty(false);
+        const transfer = presented.rects.length > 0 ? [ownedBuffer(presented.pixels)] : undefined;
+        return { id: msg.id, ok: true, result: { json, ...presented }, transfer };
+      }
       case "animation":
         return { id: msg.id, ok: true, result: core_animation(msg.command) };
       case "frameThumbAt": {
