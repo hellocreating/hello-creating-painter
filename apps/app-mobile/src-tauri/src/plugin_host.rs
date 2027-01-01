@@ -14,15 +14,22 @@
 //! the main WebView window, and waits synchronously for `hcp_plugin_shell_reply` without blocking
 //! Tauri's async IPC runtime or the main UI thread.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use hcp_native_canvas::NativeCanvasController;
 use serde::Deserialize;
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
 use crate::adapter::BinaryInput;
+
+thread_local! {
+    static NATIVE_CANVAS_MUTATED: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Timeout for synchronous shell callbacks (long enough for modal user dialogs and file pickers,
 /// bounded so a WebView reload or crash never wedges the Lua worker thread permanently).
@@ -37,8 +44,217 @@ fn pending_replies() -> &'static Mutex<HashMap<u64, mpsc::SyncSender<String>>> {
     PENDING_SHELL_REPLIES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Fast-path in-process execution of canvas document, brush, transaction, selection, and layer ops
+/// directly against `NativeCanvasController::global()` while the native canvas is active.
+/// Eliminates multi-millisecond `webview.eval` <-> `hcp_plugin_shell_reply` round-trips during strokes!
+fn try_fast_native_canvas_shell(request: &str) -> Option<String> {
+    let canvas = NativeCanvasController::global();
+    if !canvas.is_active() {
+        return None;
+    }
+    let val: Value = serde_json::from_str(request).ok()?;
+    let op = val.get("op").and_then(Value::as_str)?;
+    match op {
+        "transaction.begin" => {
+            let title = val.get("title").and_then(Value::as_str).unwrap_or("插件");
+            Some(canvas.plugin_doc_command(&json!({ "op": "begin", "title": title }).to_string()))
+        }
+        "transaction.commit" => {
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            Some(canvas.plugin_doc_command(r#"{"op":"commit"}"#))
+        }
+        "transaction.rollback" => {
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            Some(canvas.plugin_doc_command(r#"{"op":"rollback"}"#))
+        }
+        "stroke.begin" => {
+            let brush = canvas.brush_state();
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            Some(
+                canvas.plugin_doc_command(
+                    &json!({
+                        "op": "strokeBegin",
+                        "size": brush.diameter,
+                        "color": brush.color,
+                        "color2": brush.color2,
+                        "erase": brush.erase,
+                    })
+                    .to_string(),
+                ),
+            )
+        }
+        "stroke.add" => {
+            let sample = val.get("sample").cloned().unwrap_or_else(|| json!({}));
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            Some(
+                canvas.plugin_doc_command(
+                    &json!({
+                        "op": "strokeAdd",
+                        "sample": sample,
+                    })
+                    .to_string(),
+                ),
+            )
+        }
+        "stroke.end" => {
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            Some(canvas.plugin_doc_command(r#"{"op":"strokeEnd"}"#))
+        }
+        "stroke.cancel" => {
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            Some(canvas.plugin_doc_command(r#"{"op":"strokeCancel"}"#))
+        }
+        "stroke.lines" => {
+            let brush = canvas.brush_state();
+            let lines = val.get("lines").cloned().unwrap_or_else(|| json!([]));
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            Some(
+                canvas.plugin_doc_command(
+                    &json!({
+                        "op": "strokeLines",
+                        "size": brush.diameter,
+                        "color": brush.color,
+                        "color2": brush.color2,
+                        "erase": brush.erase,
+                        "lines": lines,
+                    })
+                    .to_string(),
+                ),
+            )
+        }
+        "selection.bounds" => {
+            let raw = canvas.plugin_doc_command(r#"{"op":"snapshot"}"#);
+            let snap: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+            Some(
+                json!({
+                    "ok": true,
+                    "bounds": snap.get("selection").cloned().unwrap_or(Value::Null),
+                })
+                .to_string(),
+            )
+        }
+        "selection.rect" => {
+            let x = val.get("x").and_then(Value::as_i64).unwrap_or(0);
+            let y = val.get("y").and_then(Value::as_i64).unwrap_or(0);
+            let w = val.get("width").and_then(Value::as_i64).unwrap_or(0);
+            let h = val.get("height").and_then(Value::as_i64).unwrap_or(0);
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            Some(
+                canvas.plugin_doc_command(
+                    &json!({
+                        "op": "selectionRect",
+                        "x": x,
+                        "y": y,
+                        "width": w,
+                        "height": h,
+                    })
+                    .to_string(),
+                ),
+            )
+        }
+        "selection.all" => {
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            let _ = canvas.selection_command(r#"{"op":"selectAll"}"#);
+            Some(r#"{"ok":true}"#.to_string())
+        }
+        "selection.none" => {
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            let _ = canvas.selection_command(r#"{"op":"clear"}"#);
+            Some(r#"{"ok":true}"#.to_string())
+        }
+        "selection.invert" => {
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            let _ = canvas.selection_command(r#"{"op":"invert"}"#);
+            Some(r#"{"ok":true}"#.to_string())
+        }
+        "document.undo" => {
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            let _ = canvas.undo();
+            Some(r#"{"ok":true}"#.to_string())
+        }
+        "document.redo" => {
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            let _ = canvas.redo();
+            Some(r#"{"ok":true}"#.to_string())
+        }
+        "color.get" => {
+            let brush = canvas.brush_state();
+            Some(
+                json!({
+                    "ok": true,
+                    "foreground": brush.color,
+                    "background": brush.color2,
+                })
+                .to_string(),
+            )
+        }
+        "brush.get" => {
+            let brush = canvas.brush_state();
+            Some(
+                json!({
+                    "ok": true,
+                    "name": brush.preset_id,
+                    "size": brush.diameter,
+                    "opacity": f32::from(brush.color[3]) / 255.0,
+                    "tool": if brush.erase { "eraser" } else { "brush" },
+                })
+                .to_string(),
+            )
+        }
+        "layer.new" | "layer.delete" | "layer.duplicate" | "layer.merge_down" => {
+            let mapped = match op {
+                "layer.new" => json!({ "op": "add", "name": val.get("name").and_then(Value::as_str).unwrap_or("") }),
+                "layer.delete" => json!({ "op": "delete", "id": val.get("id").and_then(Value::as_str).unwrap_or("") }),
+                "layer.duplicate" => json!({ "op": "duplicate", "id": val.get("id").and_then(Value::as_str).unwrap_or("") }),
+                _ => json!({ "op": "mergeDown", "id": val.get("id").and_then(Value::as_str).unwrap_or("") }),
+            };
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            let raw = canvas.layer_command(&mapped.to_string());
+            let parsed: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+            if parsed.get("ok").and_then(Value::as_bool) == Some(true) {
+                Some(
+                    json!({
+                        "ok": true,
+                        "id": parsed.get("active").and_then(Value::as_str).unwrap_or(""),
+                    })
+                    .to_string(),
+                )
+            } else {
+                Some(r#"{"ok":false,"error":"图层命令失败"}"#.to_string())
+            }
+        }
+        "layer.rename" | "layer.visible" | "layer.lock" | "layer.opacity" | "layer.blend" => {
+            let mapped_op = match op {
+                "layer.rename" => "layerRename",
+                "layer.visible" => "layerVisible",
+                "layer.lock" => "layerLock",
+                "layer.opacity" => "layerOpacity",
+                _ => "layerBlend",
+            };
+            NATIVE_CANVAS_MUTATED.with(|flag| flag.set(true));
+            let cmd = json!({
+                "op": mapped_op,
+                "id": val.get("id").and_then(Value::as_str).unwrap_or(""),
+                "name": val.get("name").and_then(Value::as_str).unwrap_or(""),
+                "value": val.get("value").cloned().unwrap_or(Value::Null),
+            });
+            let raw = canvas.plugin_doc_command(&cmd.to_string());
+            let parsed: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+            if parsed.get("ok").and_then(Value::as_bool) == Some(true) {
+                Some(r#"{"ok":true}"#.to_string())
+            } else {
+                Some(r#"{"ok":false,"error":"图层命令失败"}"#.to_string())
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Synchronous `ShellFn` installed onto the dedicated `"hcp-plugin-lua"` thread.
 fn mobile_plugin_shell(request: &str) -> String {
+    if let Some(fast_reply) = try_fast_native_canvas_shell(request) {
+        return fast_reply;
+    }
     let Some(app) = GLOBAL_APP_HANDLE.get() else {
         return r#"{"ok":false,"error":"插件宿主未连接窗口"}"#.to_string();
     };
@@ -278,12 +494,25 @@ impl NativePluginHostState {
             .spawn(move || {
                 hcp_plugin_host::set_shell(Some(mobile_plugin_shell));
                 while let Ok(LuaJob::Call { req, reply }) = rx.recv() {
+                    NATIVE_CANVAS_MUTATED.with(|flag| flag.set(false));
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         req.execute()
                     }))
                     .unwrap_or_else(|_| {
                         r#"{"ok":false,"error":"插件运行时内部异常"}"#.to_string()
                     });
+                    if NATIVE_CANVAS_MUTATED.with(Cell::get) {
+                        if let Some(app) = GLOBAL_APP_HANDLE.get() {
+                            if let Some(webview) = app
+                                .get_webview_window("main")
+                                .or_else(|| app.webview_windows().into_values().next())
+                            {
+                                let _ = webview.eval(
+                                    "window.HcpNative&&window.HcpNative.requestNativeCanvasRedraw&&window.HcpNative.requestNativeCanvasRedraw();",
+                                );
+                            }
+                        }
+                    }
                     let _ = reply.send(result);
                 }
             })

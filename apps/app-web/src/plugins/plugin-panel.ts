@@ -60,9 +60,9 @@ export type PanelRequest = {
 
 type PanelMode = "window" | "page" | "popup" | "modal";
 
-/** Shared glass card chrome for floating and popup plugin panels. */
+/** Shared glass card chrome for floating and popup plugin panels (`--ui-z-sheet-float` keeps windows above `#mobilePalettePuck`). */
 const PANEL_BASE_CLASS =
-  "plugin-panel box-border z-[var(--ui-z-float)] rounded-[var(--ui-radius-card)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-glass,var(--ui-panel))] text-[var(--ui-text)] shadow-[var(--ui-shadow-3)] backdrop-blur-[var(--ui-glass-blur,12px)]";
+  "plugin-panel box-border z-[var(--ui-z-sheet-float)] rounded-[var(--ui-radius-card)] border border-[var(--ui-line-strong)] bg-[var(--ui-panel-glass,var(--ui-panel))] text-[var(--ui-text)] shadow-[var(--ui-shadow-3)] backdrop-blur-[var(--ui-glass-blur,12px)]";
 
 /** Hides the board shell while a full-viewport plugin page is open. */
 function setBoardShellHidden(hidden: boolean): void {
@@ -184,9 +184,12 @@ function openFloatingPanel(request: PanelRequest): void {
   title.textContent = panelTitleText(request);
   const close = document.createElement("button");
   close.type = "button";
-  close.className = `${UI_BTN_CLASS} is-icon plugin-panel-close h-7 w-7 shrink-0 rounded-[var(--ui-radius-card)] p-0`;
+  close.className = `${UI_BTN_CLASS} is-icon plugin-panel-close h-9 w-9 shrink-0 rounded-[var(--ui-radius-card)] p-0 [touch-action:manipulation]`;
   close.setAttribute("aria-label", "关闭");
   close.innerHTML = iconHtml("close");
+  close.addEventListener("pointerdown", (event) => {
+    event.stopPropagation();
+  });
   close.addEventListener("click", () => closePluginPanel(request.plugin));
   head.append(title, close);
 
@@ -498,8 +501,10 @@ export function closePluginPanel(pluginId?: string): void {
   setExpandOpen(closing.root, false, kind, {
     afterClosed: () => {
       closing.host.remove();
+      platformHost.scheduleUiOverlayRefresh();
     },
   });
+  platformHost.scheduleUiOverlayRefresh();
 }
 
 /** Listens for buttons, sliders, and form changes inside a panel body. */

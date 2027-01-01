@@ -1641,6 +1641,15 @@ class CoreBrushEngine implements WebBrushEngine {
     await this.refreshUndoLabel();
   }
 
+  /** Pulls dirty canvas pixels during a live plugin pointer move without rebuilding layer caches. */
+  async pullLivePluginFrame(): Promise<void> {
+    if (!this.remote) {
+      this.present();
+      return;
+    }
+    await this.pullFrame(false);
+  }
+
   /**
    * Runs one plugin document command, including snapshot, layer properties, selection, and strokes.
    * Returns the session JSON.

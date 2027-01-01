@@ -206,6 +206,7 @@ type NativeBrushEngine = WebBrushEngine & {
   cancelLayerFilter(): void;
   pluginDoc(command: object): Promise<string>;
   refreshAfterPlugin(): Promise<void>;
+  pullLivePluginFrame(): Promise<void>;
   takeQuickShapeInlineSnapshot?(): { kind: string; nodes: Array<[number, number]> } | null;
 };
 
@@ -535,6 +536,11 @@ export function createNativeBrushEngine(options: WebBrushEngineOptions): WebBrus
         applySelectionReply(rawSel);
         platformHost.requestNativeCanvasRedraw();
       });
+    },
+
+    pullLivePluginFrame(): Promise<void> {
+      platformHost.requestNativeCanvasRedraw();
+      return Promise.resolve();
     },
 
     hasSelection(): boolean {

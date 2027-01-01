@@ -9,6 +9,7 @@
  */
 
 import type { PointerSample } from "@hcp/brush-api";
+import { platformHost } from "../platform-host";
 import { pluginCall } from "./plugin-bridge";
 import { activePluginTool, pluginTools } from "./plugin-state";
 
@@ -22,9 +23,17 @@ type SampleSink = {
   brushInfo?: () => { id: string; size: number };
 };
 
+type QueuedPointer = {
+  pluginId: string;
+  toolId: string;
+  phase: PluginPointerPhase;
+  payload: string;
+};
+
 let sink: SampleSink | null = null;
-let pointerChain: Promise<void> = Promise.resolve();
 let pointerBusy = 0;
+let pointerLoopRunning = false;
+let pointerQueue: QueuedPointer[] = [];
 let sampleInflight = 0;
 let pendingMove: string | null = null;
 let pendingEnds: string[] = [];
@@ -36,6 +45,7 @@ export function bindPluginInput(next: SampleSink | null): void {
   sink = next;
   if (!next) {
     subscribed = [];
+    pointerQueue = [];
     pendingMove = null;
     pendingEnds = [];
     lastPoint = null;
@@ -52,27 +62,64 @@ export function pluginToolActive(): boolean {
   return activePluginTool.value != null;
 }
 
-/** Sends one pointer phase to the active plugin tool, in order. */
+/**
+ * Sends one pointer phase to the active plugin tool in single-flight order.
+ * Coalesces superseded `move` samples while Lua is still processing the previous move
+ * so 120Hz/240Hz touch or stylus bursts never build an unbounded lag backlog.
+ */
 export function sendPluginPointer(phase: PluginPointerPhase, sample: PointerSample): void {
   const tool = activePluginTool.value;
   if (!tool || !sink) return;
   const payload = JSON.stringify(toPluginSample(phase, sample));
+  const last = pointerQueue[pointerQueue.length - 1];
+  if (
+    phase === "move" &&
+    last &&
+    last.phase === "move" &&
+    last.pluginId === tool.pluginId &&
+    last.toolId === tool.toolId
+  ) {
+    last.payload = payload;
+  } else {
+    pointerQueue.push({
+      pluginId: tool.pluginId,
+      toolId: tool.toolId,
+      phase,
+      payload,
+    });
+  }
+  void pumpPointerQueue();
+}
+
+async function pumpPointerQueue(): Promise<void> {
+  if (pointerLoopRunning) return;
+  pointerLoopRunning = true;
   pointerBusy += 1;
-  pointerChain = pointerChain
-    .then(async () => {
+  try {
+    while (pointerQueue.length > 0) {
+      const item = pointerQueue.shift()!;
       await pluginCall({
         op: "pointer",
-        pluginId: tool.pluginId,
-        toolId: tool.toolId,
-        sample: payload,
-      });
-      window.dispatchEvent(new Event("hcp-plugin-document"));
-    })
-    .catch(() => undefined)
-    .finally(() => {
-      pointerBusy = Math.max(0, pointerBusy - 1);
-      if (pointerBusy === 0) flushDeferredSamples();
-    });
+        pluginId: item.pluginId,
+        toolId: item.toolId,
+        sample: item.payload,
+      }).catch(() => undefined);
+      if (item.phase === "up" || item.phase === "cancel") {
+        window.dispatchEvent(new Event("hcp-plugin-document"));
+      } else if (!platformHost.hasNativeCanvas()) {
+        // On Web Canvas 2D/WebGL, flush dirty pixels without regenerating layer thumbnails mid-stroke.
+        window.dispatchEvent(new CustomEvent("hcp-plugin-document", { detail: { live: true } }));
+      }
+    }
+  } finally {
+    pointerLoopRunning = false;
+    pointerBusy = Math.max(0, pointerBusy - 1);
+    if (pointerQueue.length > 0) {
+      void pumpPointerQueue();
+    } else if (pointerBusy === 0) {
+      flushDeferredSamples();
+    }
+  }
 }
 
 /**
