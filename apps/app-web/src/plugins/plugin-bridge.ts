@@ -330,6 +330,8 @@ async function serveShell(raw: string): Promise<string> {
     format?: string;
     tree?: unknown;
     text?: string;
+    message?: string;
+    level?: string;
     sample?: Record<string, unknown>;
     width?: number;
     height?: number;
@@ -374,7 +376,11 @@ async function serveShell(raw: string): Promise<string> {
     return JSON.stringify({ ok: true, confirmed: result.confirmed, values: result.values });
   }
   if (op === "ui.notify") {
-    notify(request.text ?? "");
+    const level =
+      request.level === "error" || request.level === "warn" || request.level === "success"
+        ? request.level
+        : "info";
+    notify(request.text ?? request.message ?? "", level);
     return JSON.stringify({ ok: true });
   }
   if (op === "ui.choose_file") {

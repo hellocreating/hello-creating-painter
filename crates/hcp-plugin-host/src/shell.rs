@@ -31,21 +31,26 @@ thread_local! {
 
 /// Package bytes and grants for the plugin call currently on this thread.
 struct CurrentPlugin {
+    id: String,
     files: BTreeMap<String, Vec<u8>>,
 }
 
 impl CurrentPlugin {
     fn empty() -> Self {
         Self {
+            id: String::new(),
             files: BTreeMap::new(),
         }
     }
 }
 
-/// Makes package reads for this plugin visible to `call_shell`.
-pub fn set_current_plugin(_id: &str, files: BTreeMap<String, Vec<u8>>) {
+/// Makes package reads and plugin identity for this plugin visible to `call_shell`.
+pub fn set_current_plugin(id: &str, files: BTreeMap<String, Vec<u8>>) {
     CURRENT.with(|slot| {
-        *slot.borrow_mut() = CurrentPlugin { files };
+        *slot.borrow_mut() = CurrentPlugin {
+            id: id.to_string(),
+            files,
+        };
     });
 }
 
@@ -57,7 +62,8 @@ pub fn clear_current_plugin() {
 /// Sends one shell request. Without an installed shell, the memory shell answers.
 /// Host-owned ops are answered here so both shells report the same limits.
 pub fn call_shell(request: &str) -> String {
-    if let Ok(value) = serde_json::from_str::<Value>(request) {
+    let mut enriched: Option<String> = None;
+    if let Ok(mut value) = serde_json::from_str::<Value>(request) {
         let op = value.get("op").and_then(Value::as_str).unwrap_or("");
         if op == "format.bytes" {
             let bytes = FORMAT_BYTES.with(|slot| slot.borrow().clone());
@@ -77,12 +83,27 @@ pub fn call_shell(request: &str) -> String {
                 return err(&message);
             }
         }
+        if let Some(obj) = value.as_object_mut() {
+            let missing_plugin = obj
+                .get("plugin")
+                .and_then(Value::as_str)
+                .map(str::is_empty)
+                .unwrap_or(true);
+            if missing_plugin {
+                let current_id = CURRENT.with(|slot| slot.borrow().id.clone());
+                if !current_id.is_empty() {
+                    obj.insert("plugin".to_string(), Value::String(current_id));
+                    enriched = serde_json::to_string(&value).ok();
+                }
+            }
+        }
     }
+    let effective = enriched.as_deref().unwrap_or(request);
     let installed = SHELL.with(|slot| *slot.borrow());
     if let Some(shell) = installed {
-        return shell(request);
+        return shell(effective);
     }
-    MEMORY.with(|shell| shell.borrow_mut().handle(request))
+    MEMORY.with(|shell| shell.borrow_mut().handle(effective))
 }
 
 /// Stores the bytes the next importer will read.

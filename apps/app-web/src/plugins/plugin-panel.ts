@@ -554,7 +554,8 @@ async function sendLivePanelEvent(
 ): Promise<void> {
   readPluginValues(body, values);
   if (controlId && overrideValue !== undefined) values[controlId] = overrideValue;
-  await sendPanelEvent?.(request.plugin, request.id, JSON.stringify({ id: controlId, values }));
+  const value = controlId ? values[controlId] : undefined;
+  await sendPanelEvent?.(request.plugin, request.id, JSON.stringify({ id: controlId, value, values }));
 }
 
 /** Sends one panel button press to the plugin; danger buttons prompt for confirmation first. */
