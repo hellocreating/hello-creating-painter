@@ -1995,6 +1995,21 @@ impl Document {
         let Some(before) = self.live.take() else {
             return false;
         };
+        // Inside an outer plugin transaction, per-stroke undo steps are suppressed
+        // because the transaction records one CoW layer snapshot at begin; skip
+        // building sparse tile patches that `push_undo` would discard immediately.
+        if self.plugin_txn_suppress && before.sparse {
+            let changed = before.touched.is_some();
+            if changed {
+                self.store_current_cel(before.index);
+            } else if let Some(hold) = before.hold_pixels {
+                self.layers[before.index].pixels = hold;
+                self.layers[before.index].cels.remove(&before.frame);
+                self.layers[before.index].owns_current = false;
+                self.load_frame_display();
+            }
+            return changed;
+        }
         let rect = before
             .touched
             .and_then(|rect| rect.clip(self.width, self.height))

@@ -9,7 +9,6 @@
  */
 
 import type { PointerSample } from "@hcp/brush-api";
-import { platformHost } from "../platform-host";
 import { pluginCall } from "./plugin-bridge";
 import { activePluginTool, pluginTools } from "./plugin-state";
 
@@ -106,9 +105,6 @@ async function pumpPointerQueue(): Promise<void> {
       }).catch(() => undefined);
       if (item.phase === "up" || item.phase === "cancel") {
         window.dispatchEvent(new Event("hcp-plugin-document"));
-      } else if (!platformHost.hasNativeCanvas()) {
-        // On Web Canvas 2D/WebGL, flush dirty pixels without regenerating layer thumbnails mid-stroke.
-        window.dispatchEvent(new CustomEvent("hcp-plugin-document", { detail: { live: true } }));
       }
     }
   } finally {

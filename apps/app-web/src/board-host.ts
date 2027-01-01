@@ -3999,6 +3999,20 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     runShortcut(action.id, event.clientX, event.clientY);
   };
 
+  /** Coalesces back-to-back plugin document notifications (e.g. commit + pointer up) into one refresh. */
+  let pluginDocRefreshRaf = 0;
+  let pluginDocRefreshUndo = false;
+  const runPluginDocumentRefresh = (): void => {
+    pluginDocRefreshRaf = 0;
+    const undo = pluginDocRefreshUndo;
+    pluginDocRefreshUndo = false;
+    const refresh = (engine as { refreshAfterPlugin?: () => Promise<void> }).refreshAfterPlugin;
+    void refresh?.call(engine).then(() => {
+      renderLayers({ thumbs: true });
+      noteEdit(undo);
+    });
+  };
+
   /** Redraws after a plugin command changed the painting worker document. */
   const onPluginDocument = (event: Event) => {
     const detail = (event as CustomEvent<{ undo?: boolean; live?: boolean }>).detail;
@@ -4009,11 +4023,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
       void (pull.pullLivePluginFrame ?? pull.refreshAfterPlugin)?.call(engine);
       return;
     }
-    const refresh = (engine as { refreshAfterPlugin?: () => Promise<void> }).refreshAfterPlugin;
-    void refresh?.call(engine).then(() => {
-      renderLayers({ thumbs: true });
-      noteEdit(undo);
-    });
+    pluginDocRefreshUndo = pluginDocRefreshUndo || undo;
+    if (pluginDocRefreshRaf) return;
+    pluginDocRefreshRaf = window.requestAnimationFrame(runPluginDocumentRefresh);
   };
   window.addEventListener("hcp-plugin-document", onPluginDocument);
   bindPluginBoard({
@@ -4264,6 +4276,9 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     autosave.destroy();
     dropPersistBridge();
     for (const preview of sizePreviews) preview.destroy();
+    if (pluginDocRefreshRaf) cancelAnimationFrame(pluginDocRefreshRaf);
+    pluginDocRefreshRaf = 0;
+    pluginDocRefreshUndo = false;
     window.removeEventListener("hcp-plugin-document", onPluginDocument);
     bindPluginPaint(null);
     bindPluginBoard(null);
