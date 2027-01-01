@@ -311,13 +311,11 @@ onBeforeUnmount(() => {
               <h3 :class="SETTINGS_SECTION_TITLE_CLASS">APP 备案号</h3>
               <p :class="SETTINGS_SECTION_TEXT_CLASS">
                 <a
-                  v-if="SITE_INFO.appIcpNumber && SITE_INFO.appIcpNumber !== '暂无'"
                   class="text-inherit underline hover:text-[var(--ui-text)]"
                   :href="SITE_INFO.icpUrl"
                   target="_blank"
                   rel="noopener noreferrer"
-                >{{ SITE_INFO.appIcpNumber }}</a>
-                <span v-else>{{ SITE_INFO.appIcpNumber || "暂无" }}</span>
+                >{{ SITE_INFO.appIcpNumber || "暂无" }}</a>
               </p>
               <h3 :class="SETTINGS_SECTION_TITLE_CLASS">构建版本</h3>
               <p :class="SETTINGS_SECTION_TEXT_CLASS">
