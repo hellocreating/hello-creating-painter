@@ -445,7 +445,7 @@ export function createCanvasViewport(options: CanvasViewportOptions): CanvasView
     zoomBy(factor: number, anchor?: { clientX: number; clientY: number }): void {
       const point = anchor ?? stageCenter();
       const from = fromCenter(point.clientX, point.clientY);
-      if (gesturing) {
+      if (gesturing || viewRaf) {
         queueView({ op: "zoomBy", factor, anchorX: from.x, anchorY: from.y });
         return;
       }
