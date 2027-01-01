@@ -109,7 +109,7 @@ function clearStudioCluster(parent: HTMLElement): void {
 }
 
 /** Removes every toast currently in the host (instant, no leave animation). */
-function clearToasts(): void {
+export function clearToasts(): void {
   activeDismiss?.();
   activeDismiss = null;
   const parent = host;
@@ -151,7 +151,7 @@ export function notify(message: string, level: NotifyLevel = "info", place: Noti
     if (activeDismiss === dismiss) activeDismiss = null;
     if (!toast.isConnected) return;
     toast.classList.remove("[transition:opacity_var(--ui-spring-snug),transform_var(--ui-spring-snug)]");
-    toast.classList.add("is-leaving", TOAST_LEAVE_CLASS);
+    toast.classList.add("is-leaving", ...TOAST_LEAVE_CLASS.split(/\s+/).filter(Boolean));
     window.setTimeout(() => toast.remove(), 120);
   }
 

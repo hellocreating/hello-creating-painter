@@ -186,20 +186,23 @@ fn push_curve(
     slot.inputs.push(InputMapping { input, points });
 }
 
-/// Pen whose radius and opacity fall as speed rises.
+/// Pen whose radius and opacity gently taper as stroke speed rises.
+/// Hokusai `Speed1` is logarithmic (typically 0.5..4.0 during normal drawing),
+/// so curves span `0.0..4.0` to stay continuously visible even on fast flicks.
 fn speed_brush() -> Brush {
     let mut brush = hokusai::myb::from_str(PEN).expect("pen");
+    set_const(&mut brush, BrushSetting::Speed1Slowness, 0.08);
     push_curve(
         &mut brush,
         BrushSetting::Radius,
         BrushInput::Speed1,
-        vec![(0.0, 0.35), (1.0, -0.9)],
+        vec![(0.0, 0.25), (1.5, -0.15), (4.0, -0.55)],
     );
     push_curve(
         &mut brush,
         BrushSetting::Opaque,
         BrushInput::Speed1,
-        vec![(0.0, 0.0), (1.0, -0.75)],
+        vec![(0.0, 0.0), (2.0, -0.15), (4.0, -0.35)],
     );
     brush
 }
