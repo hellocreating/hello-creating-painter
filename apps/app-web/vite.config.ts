@@ -9,6 +9,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "node:path";
 import { execSync } from "node:child_process";
+import { SITE_INFO } from "./src/site-info";
 
 function resolveBuildCommit(): string {
   const envSha = process.env.GITHUB_SHA?.trim();
@@ -24,6 +25,35 @@ function resolveBuildCommit(): string {
 
 const BUILD_COMMIT = resolveBuildCommit();
 const MOBILE_NO_WASM = process.env.HCP_MOBILE_NO_WASM === "1";
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+/** Injects legal/site metadata from `src/site-info.ts` (or VITE_SITE_ICP_* env) into index.html. */
+function siteInfoPlugin() {
+  const icpNumber = process.env.VITE_SITE_ICP_NUMBER?.trim() || SITE_INFO.icpNumber;
+  const icpUrl = process.env.VITE_SITE_ICP_URL?.trim() || SITE_INFO.icpUrl;
+  return {
+    name: "hcp-site-info",
+    transformIndexHtml(html: string) {
+      // Native mobile bundles do not publish a website homepage footer.
+      let cleaned = html;
+      if (MOBILE_NO_WASM) {
+        cleaned = cleaned
+          .replace(/\s*<!--\s*ICP:[\s\S]*?-->/i, "")
+          .replace(/\s*<footer[^>]*class="[^"]*\bsite-footer\b[^"]*"[^>]*>[\s\S]*?<\/footer>/i, "");
+      }
+      return cleaned
+        .replaceAll("__SITE_ICP_NUMBER__", escapeHtml(icpNumber))
+        .replaceAll("__SITE_ICP_URL__", escapeHtml(icpUrl));
+    },
+  };
+}
 
 /**
  * Virtual stub plugin used when building the mobile native shell (`HCP_MOBILE_NO_WASM=1`).
@@ -97,6 +127,7 @@ export default defineConfig({
   },
   plugins: [
     mobileNoWasmPlugin(),
+    siteInfoPlugin(),
     tailwindcss(),
     vue(),
     VitePWA({
