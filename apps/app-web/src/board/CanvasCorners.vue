@@ -11,11 +11,12 @@ SPDX-License-Identifier: MPL-2.0
   The top-left corner starts as undo.
 -->
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { iconHtml } from "../icons";
 import {
   CANVAS_CORNER_CLASS,
   CANVAS_CORNER_ICON_CLASS,
+  CANVAS_CORNER_LABEL_CLASS,
   CORNER_PICKER_BACKDROP_CLASS,
   CORNER_PICKER_CLASS,
   CORNER_PICKER_TITLE_CLASS,
@@ -215,13 +216,28 @@ function assign(action: CornerAction | null): void {
   closePicker();
 }
 
+/** Resets all three canvas corners back to default slots when layout reset fires. */
+function onLayoutReset(): void {
+  const defaults = defaultSlots();
+  for (const corner of CORNERS) {
+    slots[corner.id] = defaults[corner.id];
+  }
+  saveSlots();
+  closePicker();
+}
+
 watch(pickerSlot, (slot) => {
   if (slot) window.addEventListener("resize", onViewportChange);
   else window.removeEventListener("resize", onViewportChange);
 });
 
+onMounted(() => {
+  window.addEventListener("hcp:layout-reset", onLayoutReset);
+});
+
 onBeforeUnmount(() => {
   window.removeEventListener("resize", onViewportChange);
+  window.removeEventListener("hcp:layout-reset", onLayoutReset);
 });
 </script>
 
@@ -250,6 +266,9 @@ onBeforeUnmount(() => {
       :class="CANVAS_CORNER_ICON_CLASS"
       v-html="iconHtml(slots[corner.id] ? actionOf(slots[corner.id]!).icon : 'add')"
     ></span>
+    <span v-if="props.bridge.ui.layoutEdit" :class="CANVAS_CORNER_LABEL_CLASS">
+      {{ corner.label }} · {{ slots[corner.id] ? actionOf(slots[corner.id]!).label : "添加快捷" }} ▾
+    </span>
   </button>
   <Teleport to="body">
     <div v-if="pickerSlot" :class="CORNER_PICKER_BACKDROP_CLASS" @click="closePicker">
@@ -267,28 +286,38 @@ onBeforeUnmount(() => {
           v-for="action in ACTIONS"
           :key="action.id"
           type="button"
-          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-[var(--ui-text)] hover:bg-[var(--ui-panel-2)]"
-          :class="slots[pickerSlot] === action.id ? 'bg-[var(--ui-panel-2)]' : 'bg-transparent'"
+          class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-[var(--ui-text)] hover:bg-[var(--ui-panel-2)]"
+          :class="slots[pickerSlot] === action.id ? 'bg-[var(--ui-panel-2)] font-medium' : 'bg-transparent'"
           @click="assign(action.id)"
         >
-          <span v-html="iconHtml(action.icon)"></span><span>{{ action.label }}</span>
+          <span class="flex items-center gap-2">
+            <span v-html="iconHtml(action.icon)"></span><span>{{ action.label }}</span>
+          </span>
+          <span v-if="slots[pickerSlot] === action.id" class="text-[var(--ui-accent)]" v-html="iconHtml('check')"></span>
         </button>
         <button
           v-for="command in pluginCommands"
           :key="command.id"
           type="button"
-          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-[var(--ui-text)] hover:bg-[var(--ui-panel-2)]"
-          :class="slots[pickerSlot] === `plugin:${command.id}` ? 'bg-[var(--ui-panel-2)]' : 'bg-transparent'"
+          class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-[var(--ui-text)] hover:bg-[var(--ui-panel-2)]"
+          :class="slots[pickerSlot] === `plugin:${command.id}` ? 'bg-[var(--ui-panel-2)] font-medium' : 'bg-transparent'"
           @click="assign(`plugin:${command.id}`)"
         >
-          <span v-html="iconHtml('extension')"></span><span>{{ command.pluginName }} · {{ command.title }}</span>
+          <span class="flex items-center gap-2">
+            <span v-html="iconHtml('extension')"></span><span>{{ command.pluginName }} · {{ command.title }}</span>
+          </span>
+          <span v-if="slots[pickerSlot] === `plugin:${command.id}`" class="text-[var(--ui-accent)]" v-html="iconHtml('check')"></span>
         </button>
         <button
           type="button"
-          class="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-[var(--ui-text)] hover:bg-[var(--ui-panel-2)]"
+          class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-[var(--ui-text)] hover:bg-[var(--ui-panel-2)]"
+          :class="slots[pickerSlot] == null ? 'bg-[var(--ui-panel-2)] font-medium' : 'bg-transparent'"
           @click="assign(null)"
         >
-          <span v-html="iconHtml('close')"></span><span>不使用</span>
+          <span class="flex items-center gap-2">
+            <span v-html="iconHtml('close')"></span><span>不使用</span>
+          </span>
+          <span v-if="slots[pickerSlot] == null" class="text-[var(--ui-accent)]" v-html="iconHtml('check')"></span>
         </button>
       </div>
     </div>
