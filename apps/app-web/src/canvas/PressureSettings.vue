@@ -527,14 +527,14 @@ onBeforeUnmount(() => {
           id="feel-quick-hold"
           :class="PRESSURE_GAIN_RANGE_CLASS"
           type="range"
-          min="100"
-          max="1500"
-          step="10"
+          min="200"
+          max="3000"
+          step="50"
           :value="feel.quickShapeHoldMs"
           aria-label="停笔毫秒"
           @input="onQuickHoldRange"
         />
-        <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">画出一段之后停住这么久才成型，默认约 650ms；原地按住仍走长按取色</span>
+        <span class="text-[11px] leading-[1.35] text-[var(--ui-muted)]">画出一段之后停住这么久才成型，默认约 750ms（对齐画世界Pro）；原地按住仍走长按取色</span>
       </div>
 
       <div :class="[PRESSURE_ROW_CLASS, 'justify-between pt-0.5']">

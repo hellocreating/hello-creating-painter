@@ -60,9 +60,9 @@ const HOLD_PICK_SLOP = 4;
 /** Tighter slop for stylus tips so short strokes start with minimal deadzone. */
 const HOLD_PICK_SLOP_PEN = 2;
 /** Stillness for QuickShape, looser than the eyedropper so a jittery tip can pause. */
-const HOLD_SHAPE_SLOP_MOUSE = 6;
-/** Pen and finger pause tolerance, in CSS pixels. */
-const HOLD_SHAPE_SLOP_PEN = 9;
+const HOLD_SHAPE_SLOP_MOUSE = 7;
+/** Pen and finger pause tolerance, in CSS pixels (absorbs 120Hz Apple Pencil micro-jitter). */
+const HOLD_SHAPE_SLOP_PEN = 12;
 /** After a snap, travel this far in CSS pixels before the shape scales or rotates. */
 const QUICK_DRAG_UNLOCK_PX = 9;
 /** A drag smaller than this on either side stays a click-to-zoom. */
@@ -173,6 +173,8 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
   let quickShaped = false;
   /** True while a hold request is in flight, so late moves wait for the answer. */
   let quickHoldPending = false;
+  /** True after a hold check rejected the current pause, preventing repeated RPC spam in place. */
+  let quickHoldFailed = false;
   let quickHoldTimer = 0;
   let quickStillX = 0;
   let quickStillY = 0;
@@ -392,6 +394,7 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     quickHoldTimer = 0;
     quickShaped = false;
     quickHoldPending = false;
+    quickHoldFailed = false;
     quickMoved = false;
     quickBuffered = [];
     quickRelease = null;
@@ -449,6 +452,11 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
     quickClientY = event.clientY;
     const slop = quickHoldSlop(event.pointerType || quickPointerType);
     const moved = Math.hypot(event.clientX - quickStillX, event.clientY - quickStillY);
+    if (quickHoldFailed) {
+      // Wait until the pointer actually moves past slop before retrying recognition.
+      if (moved < slop) return;
+      quickHoldFailed = false;
+    }
     if (moved >= slop || quickHoldTimer === 0) {
       quickStillX = event.clientX;
       quickStillY = event.clientY;
@@ -485,6 +493,9 @@ export function createCanvasPointer(deps: CanvasPointerDeps): CanvasPointerHandl
         engine.quickShapePerfect?.();
       }
     } else if (drawing) {
+      quickHoldFailed = true;
+      quickStillX = quickClientX;
+      quickStillY = quickClientY;
       for (const sample of buffered) engine.addSample(sample);
     }
     const release = quickRelease;
