@@ -1925,6 +1925,7 @@ export async function mountBoardHost(options: BoardHostOptions): Promise<() => v
     setLayoutEdit: (on) => setLayoutEdit(on),
     resetToolbarLayout: () => {
       bridge.apis.shelf?.resetLayout();
+      window.dispatchEvent(new CustomEvent("hcp:layout-reset"));
     },
     setToolbarPlacement: (placement: ToolbarPlacement) => {
       bridge.ui.toolbarPlacement = placement;

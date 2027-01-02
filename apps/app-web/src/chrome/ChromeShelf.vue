@@ -25,7 +25,9 @@ import { BTN_PRIMARY_CLASS, BTN_SECONDARY_CLASS, BTN_SM_CLASS } from "../ui/butt
 import {
   CHROME_BTN_CLASS,
   CHROME_DRAG_GHOST_CLASS,
+  CHROME_FOLD_BADGE_CLASS,
   CHROME_LABEL_CLASS,
+  CHROME_LOCK_BADGE_CLASS,
   CHROME_ROW_CLASS,
   CHROME_SHELF_BTN_CLASS,
   CHROME_SHELF_CLASS,
@@ -46,6 +48,7 @@ import {
   CHROME_TRAY_HEAD_ROW_CLASS,
   CHROME_TRAY_HINT_CLASS,
   CHROME_TRAY_HOST_CLASS,
+  CHROME_TRAY_PLUS_BADGE_CLASS,
   CHROME_TRAY_ROW_CLASS,
   CHROME_TRAY_TILE_CLASS,
   CHROME_TRAY_TILE_LABEL_CLASS,
@@ -375,12 +378,19 @@ function onDoneEdit(): void {
   props.bridge.actions.chrome?.setLayoutEdit(false);
 }
 
-/** Resets toolbar layout to defaults via the board bridge (or locally as fallback). */
+/** Moves a single item into or out of the Tool Tray in one tap. */
+function setShelved(id: ChromeItemId, shelved: boolean): void {
+  if (shelved && isPinnedRailItem(id)) return;
+  moveItem(id, null, shelved);
+}
+
+/** Resets toolbar layout (and canvas corners via bridge/event) to defaults. */
 function onResetToolbarLayout(): void {
   if (props.bridge.actions.chrome?.resetToolbarLayout) {
     props.bridge.actions.chrome.resetToolbarLayout();
   } else {
     resetLayout();
+    window.dispatchEvent(new CustomEvent("hcp:layout-reset"));
   }
 }
 
@@ -671,6 +681,8 @@ function onRowPointerDown(id: ChromeItemId, event: PointerEvent): void {
   if (!editing.value) return;
   if (event.button !== 0) return;
   if (!(event.currentTarget instanceof HTMLElement)) return;
+  // Let direct clicks on the circular − badge shelve immediately without starting a drag.
+  if (event.target instanceof Element && event.target.closest(".chrome-fold")) return;
   event.preventDefault();
   cleanupPointerDrag();
   pointerDrag = {
@@ -854,7 +866,7 @@ function onPointerDragMove(event: PointerEvent): void {
   syncEdgeScroll(event.clientX, event.clientY);
 }
 
-/** Commits the pending reorder / shelve / unshelve on drop (or snaps back cleanly) and cleans up. */
+/** Commits the pending reorder / shelve / unshelve on drop, or restores a tapped tray tile. */
 function onPointerDragEnd(event: PointerEvent): void {
   if (!pointerDrag || event.pointerId !== pointerDrag.pointerId) return;
   const session = pointerDrag;
@@ -862,7 +874,12 @@ function onPointerDragEnd(event: PointerEvent): void {
   const target = dropTarget.value;
   const dragged = session.id;
   cleanupPointerDrag();
-  if (!wasActive || !target) return;
+  if (!wasActive) {
+    // Tapping a shelved tile in the tray restores it to the toolbar in one tap.
+    if (session.fromShelved) setShelved(dragged, false);
+    return;
+  }
+  if (!target) return;
   if (target === "tray") {
     if (!isPinnedRailItem(dragged)) {
       moveItem(dragged, null, true);
@@ -920,6 +937,22 @@ function cleanupPointerDrag(): void {
       @click.stop="activate(itemOf(id), $event)"
       v-html="itemIcon(itemOf(id))"
     ></button>
+    <button
+      v-if="editing && !isPinnedRailItem(id)"
+      type="button"
+      :class="CHROME_FOLD_BADGE_CLASS"
+      :aria-label="`收纳${itemOf(id).label}`"
+      :title="`收纳${itemOf(id).label}`"
+      @pointerdown.stop
+      @click.stop.prevent="setShelved(id, true)"
+    >−</button>
+    <span
+      v-else-if="editing && isPinnedRailItem(id)"
+      :class="CHROME_LOCK_BADGE_CLASS"
+      aria-hidden="true"
+      title="必留工具，可拖动排序但不可收纳"
+      v-html="iconHtml('lock')"
+    ></span>
   </div>
 
   <!-- Shelf button: opens the shelved items outside edit mode; drop target while editing. -->
@@ -1023,7 +1056,7 @@ function cleanupPointerDrag(): void {
               </div>
             </div>
             <p :class="CHROME_TRAY_HINT_CLASS">
-              拖动图标排序或移入/移出托盘，可点击画布角落配置快捷按钮
+              拖动图标排序，点 − / + 一键进出托盘，点击画布角落配置快捷按钮
             </p>
           </header>
 
@@ -1075,7 +1108,8 @@ function cleanupPointerDrag(): void {
                 :data-chrome-id="id"
                 @pointerdown="onRowPointerDown(id, $event)"
               >
-                <div :class="CHROME_TRAY_TILE_CLASS" :aria-label="itemOf(id).label">
+                <div :class="CHROME_TRAY_TILE_CLASS" :aria-label="`放回${itemOf(id).label}`">
+                  <span :class="CHROME_TRAY_PLUS_BADGE_CLASS" aria-hidden="true">+</span>
                   <span v-html="itemIcon(itemOf(id))"></span>
                   <span :class="CHROME_TRAY_TILE_LABEL_CLASS">{{ itemOf(id).label }}</span>
                 </div>
