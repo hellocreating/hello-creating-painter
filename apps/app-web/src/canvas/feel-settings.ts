@@ -54,15 +54,15 @@ const DEFAULT_FEEL: FeelSettingsState = {
   longPressEyedropper: false,
   penLongPressEyedropper: false,
   quickShape: true,
-  quickShapeHoldMs: 3000,
+  quickShapeHoldMs: 750,
   angleSnap: true,
 };
 
-/** Keeps the hold delay inside 100–5000ms (default 3000ms, 画世界 Pro style). */
+/** Keeps the hold delay inside 200–3000ms (default 750ms, aligned with 画世界 Pro). */
 function clampHoldMs(value: unknown, fallback: number): number {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
-  return Math.min(5000, Math.max(100, Math.round(n)));
+  return Math.min(3000, Math.max(200, Math.round(n)));
 }
 
 /** Clamps a slider percentage into `0..=100`. */
@@ -100,7 +100,11 @@ function loadFeel(): FeelSettingsState {
           ? parsed.penLongPressEyedropper
           : DEFAULT_FEEL.penLongPressEyedropper,
       quickShape: typeof parsed.quickShape === "boolean" ? parsed.quickShape : DEFAULT_FEEL.quickShape,
-      quickShapeHoldMs: clampHoldMs(parsed.quickShapeHoldMs, DEFAULT_FEEL.quickShapeHoldMs),
+      // Migrate the previous overly slow 3000ms default down to 750ms automatically.
+      quickShapeHoldMs:
+        parsed.quickShapeHoldMs === 3000
+          ? DEFAULT_FEEL.quickShapeHoldMs
+          : clampHoldMs(parsed.quickShapeHoldMs, DEFAULT_FEEL.quickShapeHoldMs),
       angleSnap: typeof parsed.angleSnap === "boolean" ? parsed.angleSnap : DEFAULT_FEEL.angleSnap,
     };
   } catch {

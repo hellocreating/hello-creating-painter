@@ -65,40 +65,111 @@ pub fn recognize(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
         return None;
     }
     let length = path_length(&cleaned);
-    let span = cleaned[0].dist(*cleaned.last()?);
     if length < 12.0 {
         return None;
     }
-    let closed = span < (length * 0.22).max(14.0) && span < bbox_diag(&cleaned) * 0.45;
-    if !closed {
-        if let Some(line) = fit_line(&cleaned, snap_angle) {
-            return Some(line);
+    if let Some(loop_pts) = detect_and_trim_closed(&cleaned) {
+        return recognize_closed(&loop_pts, snap_angle);
+    }
+    if let Some(line) = fit_line(&cleaned, snap_angle) {
+        return Some(line);
+    }
+    if !open_has_hard_corner(&cleaned) {
+        if let Some(arc) = fit_arc(&cleaned, snap_angle) {
+            return Some(arc);
         }
-        if !open_has_hard_corner(&cleaned) {
-            if let Some(arc) = fit_arc(&cleaned, snap_angle) {
-                return Some(arc);
+    }
+    if let Some(poly) = fit_polyline(&cleaned) {
+        return Some(poly);
+    }
+    fit_arc(&cleaned, snap_angle)
+}
+
+/// Detects overshoot past the start point (trimming the tail) or direct closure.
+fn detect_and_trim_closed(points: &[QPoint]) -> Option<Vec<QPoint>> {
+    if points.len() < 4 {
+        return None;
+    }
+    let length = path_length(points);
+    let diag = bbox_diag(points).max(1.0);
+    // Trim overshoot tails first so duplicated overlap points do not bias ellipse covariance.
+    let start_idx = (points.len() * 7) / 10;
+    if start_idx < points.len() - 1 {
+        let mut best_idx = start_idx;
+        let mut best_dist = f32::MAX;
+        for (i, pt) in points.iter().enumerate().skip(start_idx) {
+            let d = points[0].dist(*pt);
+            if d < best_dist {
+                best_dist = d;
+                best_idx = i;
             }
         }
-        if let Some(poly) = fit_polyline(&cleaned) {
-            return Some(poly);
-        }
-        return fit_arc(&cleaned, snap_angle);
-    }
-    if !closed_has_hard_corner(&cleaned) {
-        if let Some(ellipse) = fit_ellipse(&cleaned, snap_angle) {
-            return Some(ellipse);
+        if best_idx < points.len() - 1 && best_dist < (diag * 0.16).max(14.0) && best_idx >= 3 {
+            let prefix = &points[..=best_idx];
+            if path_length(prefix) >= diag * 1.8 {
+                return Some(prefix.to_vec());
+            }
         }
     }
-    if let Some(triangle) = fit_triangle(&cleaned, snap_angle) {
-        return Some(triangle);
+    let span = points[0].dist(*points.last()?);
+    // Slightly looser closure tolerance matches hand-drawn circles with a small gap.
+    if span < (length * 0.28).max(20.0) && span < diag * 0.52 {
+        return Some(points.to_vec());
     }
-    if let Some(rect) = fit_rect(&cleaned, snap_angle) {
-        return Some(rect);
+    None
+}
+
+/// Classifies a closed loop by competing ellipse radial error against polygon edge error.
+fn recognize_closed(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
+    let diag = bbox_diag(points).max(1.0);
+    let ellipse = fit_ellipse(points, snap_angle);
+    let ellipse_err = ellipse_radial_error(points);
+
+    let mut best_poly: Option<(f32, QuickShape)> = None;
+    let mut consider = |shape: Option<QuickShape>| {
+        let Some(candidate) = shape else {
+            return;
+        };
+        let err = polygon_norm_error(&candidate, points, diag);
+        if best_poly
+            .as_ref()
+            .is_none_or(|(best_err, _)| err < *best_err)
+        {
+            best_poly = Some((err, candidate));
+        }
+    };
+    consider(fit_triangle(points, snap_angle));
+    consider(fit_rect(points, snap_angle));
+    consider(fit_quad(points, snap_angle));
+
+    if let (Some(e_shape), Some(e_err)) = (ellipse, ellipse_err) {
+        let poly_beats = best_poly
+            .as_ref()
+            .is_some_and(|(p_err, _)| *p_err < e_err * 0.92);
+        // Smooth circles/ovals win unless a polygon hugs the samples clearly tighter.
+        if !poly_beats && (e_err < 0.085 || best_poly.is_none()) {
+            return Some(e_shape);
+        }
+        if let Some((p_err, p_shape)) = best_poly {
+            if e_err < p_err * 0.92 {
+                return Some(e_shape);
+            }
+            return Some(p_shape);
+        }
+        return Some(e_shape);
     }
-    if let Some(quad) = fit_quad(&cleaned, snap_angle) {
-        return Some(quad);
+    best_poly.map(|(_, shape)| shape)
+}
+
+/// Normalized mean edge error for a polygon candidate against the raw stroke points.
+fn polygon_norm_error(shape: &QuickShape, points: &[QPoint], diag: f32) -> f32 {
+    match shape {
+        QuickShape::Triangle { corners } => edge_error_n(points, corners) / diag.max(1.0),
+        QuickShape::Rect { corners } | QuickShape::Quad { corners } => {
+            edge_error_n(points, corners) / diag.max(1.0)
+        }
+        _ => f32::MAX,
     }
-    fit_ellipse(&cleaned, snap_angle)
 }
 
 /// True when an open stroke has at least one clear fold after simplification.
@@ -106,29 +177,6 @@ fn open_has_hard_corner(points: &[QPoint]) -> bool {
     let length = path_length(points);
     let simple = rdp(points, (length * 0.03).max(3.2));
     simple.windows(3).any(|triple| turn_amount(triple[0], triple[1], triple[2]) >= 0.62)
-}
-
-/// True when a closed loop still shows a real corner after simplification.
-fn closed_has_hard_corner(points: &[QPoint]) -> bool {
-    let diag = bbox_diag(points).max(1.0);
-    let mut loop_pts = points.to_vec();
-    if let Some(last) = loop_pts.last().copied() {
-        if loop_pts.len() >= 2 && loop_pts[0].dist(last) < diag * 0.12 {
-            loop_pts.pop();
-        }
-    }
-    if loop_pts.len() < 3 {
-        return false;
-    }
-    let simple = rdp_closed(&loop_pts, (diag * 0.045).max(2.5));
-    if simple.len() < 3 {
-        return false;
-    }
-    (0..simple.len()).any(|i| {
-        let prev = simple[(i + simple.len() - 1) % simple.len()];
-        let next = simple[(i + 1) % simple.len()];
-        turn_amount(prev, simple[i], next) >= 0.62
-    })
 }
 
 /// Samples `shape` at roughly `spacing` pixels along its outline.
@@ -629,7 +677,7 @@ fn fit_line(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
     for point in points {
         worst = worst.max(point_line_dist(*point, a, b));
     }
-    if worst > (chord * 0.12).max(4.5) {
+    if worst > (chord * 0.075).max(4.0) {
         return None;
     }
     let mut angle = (b.y - a.y).atan2(b.x - a.x);
@@ -770,14 +818,63 @@ fn fit_rect(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
         return None;
     }
     let diag = bbox_diag(points).max(1.0);
-    if edge_error(points, &fitted) > diag * 0.06 {
+    if edge_error(points, &fitted) > diag * 0.085 {
         return None;
     }
-    let mut fitted = fitted;
+    // Enforce exact 90-degree corners aligned to the average opposite-edge direction.
+    let mut fitted = orthogonalize_rect(fitted);
     if snap_angle {
         fitted = snap_rect(fitted);
     }
     Some(QuickShape::Rect { corners: fitted })
+}
+
+/// Projects four rectangle-like corners onto their average primary axis so all corners are 90°.
+fn orthogonalize_rect(corners: [QPoint; 4]) -> [QPoint; 4] {
+    let ordered = order_corners(corners);
+    let e0x = ordered[1].x - ordered[0].x;
+    let e0y = ordered[1].y - ordered[0].y;
+    let e2x = ordered[2].x - ordered[3].x;
+    let e2y = ordered[2].y - ordered[3].y;
+    let mut ax = e0x + e2x;
+    let mut ay = e0y + e2y;
+    let len = ax.hypot(ay);
+    if len < 1e-4 {
+        return ordered;
+    }
+    ax /= len;
+    ay /= len;
+    let px = -ay;
+    let py = ax;
+    let center = rect_center(ordered);
+    let mut half_w: f32 = 0.0;
+    let mut half_h: f32 = 0.0;
+    for corner in &ordered {
+        let dx = corner.x - center.x;
+        let dy = corner.y - center.y;
+        half_w += (dx * ax + dy * ay).abs();
+        half_h += (dx * px + dy * py).abs();
+    }
+    half_w = (half_w * 0.25).max(4.0);
+    half_h = (half_h * 0.25).max(4.0);
+    order_corners([
+        QPoint::new(
+            center.x - ax * half_w - px * half_h,
+            center.y - ay * half_w - py * half_h,
+        ),
+        QPoint::new(
+            center.x + ax * half_w - px * half_h,
+            center.y + ay * half_w - py * half_h,
+        ),
+        QPoint::new(
+            center.x + ax * half_w + px * half_h,
+            center.y + ay * half_w + py * half_h,
+        ),
+        QPoint::new(
+            center.x - ax * half_w + px * half_h,
+            center.y - ay * half_w + py * half_h,
+        ),
+    ])
 }
 
 /// Fits a closed four-corner stroke that is not rectangle-like.
@@ -1069,11 +1166,17 @@ fn fit_ellipse(points: &[QPoint], snap_angle: bool) -> Option<QuickShape> {
     if err > 0.18 {
         return None;
     }
-    let (rx, ry, axis) = if max_u >= max_v {
+    let (mut rx, mut ry, axis) = if max_u >= max_v {
         (max_u, max_v, rot)
     } else {
         (max_v, max_u, rot + std::f32::consts::FRAC_PI_2)
     };
+    // Snap near-circular ellipses directly to a true circle (画世界Pro behavior).
+    if (rx - ry).abs() / rx.max(ry).max(1.0) < 0.12 {
+        let radius = (rx + ry) * 0.5;
+        rx = radius;
+        ry = radius;
+    }
     rot = axis;
     if snap_angle {
         rot = snap_radians(rot);
@@ -1843,6 +1946,81 @@ mod tests {
     #[test]
     fn scribble_is_rejected() {
         assert!(recognize(&scribble(), true).is_none());
+    }
+
+    #[test]
+    fn overclosed_circle_is_recognized_as_circle() {
+        let mut pts = Vec::new();
+        // Sweep 410 degrees so the stroke overshoots past its start point.
+        for i in 0..=48 {
+            let t = (i as f32 / 48.0) * std::f32::consts::TAU * (410.0 / 360.0);
+            pts.push(QPoint::new(100.0 + t.cos() * 40.0, 100.0 + t.sin() * 38.0));
+        }
+        let shape = recognize(&pts, false).expect("overclosed circle");
+        let QuickShape::Ellipse { rx, ry, .. } = shape else {
+            panic!("expected circle/ellipse, got {shape:?}");
+        };
+        assert!((rx - ry).abs() < 0.5, "expected snapped circle, got rx={rx} ry={ry}");
+    }
+
+    #[test]
+    fn underclosed_circle_is_recognized_as_circle() {
+        let mut pts = Vec::new();
+        // Leave a ~25% opening gap between end and start.
+        for i in 0..=36 {
+            let t = (i as f32 / 36.0) * std::f32::consts::TAU * 0.78;
+            pts.push(QPoint::new(100.0 + t.cos() * 42.0, 100.0 + t.sin() * 40.0));
+        }
+        let shape = recognize(&pts, false).expect("underclosed circle");
+        let QuickShape::Ellipse { rx, ry, .. } = shape else {
+            panic!("expected circle/ellipse, got {shape:?}");
+        };
+        assert!((rx - ry).abs() < 0.5, "expected snapped circle, got rx={rx} ry={ry}");
+    }
+
+    #[test]
+    fn hand_drawn_rect_is_orthogonalized_to_90_deg() {
+        let mut pts = Vec::new();
+        let corners = [
+            QPoint::new(40.0, 40.0),
+            QPoint::new(142.0, 44.0),
+            QPoint::new(136.0, 108.0),
+            QPoint::new(38.0, 102.0),
+        ];
+        for i in 0..4 {
+            let a = corners[i];
+            let b = corners[(i + 1) % 4];
+            for s in 0..10 {
+                let t = s as f32 / 10.0;
+                pts.push(QPoint::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+            }
+        }
+        pts.push(corners[0]);
+        let shape = recognize(&pts, false).expect("rect");
+        let QuickShape::Rect { corners } = shape else {
+            panic!("expected rect, got {shape:?}");
+        };
+        for i in 0..4 {
+            let prev = corners[(i + 3) % 4];
+            let cur = corners[i];
+            let next = corners[(i + 1) % 4];
+            assert!(corner_cosine(prev, cur, next).abs() < 0.02, "{corners:?}");
+        }
+    }
+
+    #[test]
+    fn wobbly_hand_circle_is_not_misclassified_as_triangle_or_quad() {
+        let mut pts = Vec::new();
+        for i in 0..=44 {
+            let t = (i as f32 / 44.0) * std::f32::consts::TAU;
+            let wobble = 1.0 + (t * 3.0).sin() * 0.07 + (t * 5.0).cos() * 0.04;
+            pts.push(QPoint::new(
+                120.0 + t.cos() * 50.0 * wobble,
+                120.0 + t.sin() * 48.0 * wobble,
+            ));
+        }
+        let shape = recognize(&pts, false).expect("wobbly circle");
+        assert!(matches!(shape, QuickShape::Ellipse { .. }), "{shape:?}");
     }
 
     #[test]
