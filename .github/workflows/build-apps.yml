@@ -41,7 +41,7 @@ jobs:
       - name: Cache Rust WASM build
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "wasm-web"
+          shared-key: "wasm-web-legacy-eh"
 
       - name: Install wasm-bindgen
         run: |
