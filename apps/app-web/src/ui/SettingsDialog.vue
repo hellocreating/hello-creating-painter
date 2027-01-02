@@ -94,8 +94,18 @@ const CATEGORIES = computed<SettingsCategory[]>(() => {
 });
 
 const open = ref(false);
+const privacyOpen = ref(false);
 const active = ref("");
 const dialogEl = ref<HTMLElement | null>(null);
+
+/** URL for the bundled privacy policy page, matched to the active app theme. */
+function privacySrc(): string {
+  const theme =
+    typeof document !== "undefined" && document.documentElement.dataset.theme === "light"
+      ? "light"
+      : "dark";
+  return `${SITE_INFO.privacyUrl}?theme=${theme}`;
+}
 
 /** Canvas display sampling choices shown in 外观. */
 const CANVAS_SAMPLING_OPTIONS: { value: CanvasSampling; label: string }[] = [
@@ -176,12 +186,17 @@ watch(open, async (isOpen) => {
         /** Slot picker is above this window; Escape should close the picker first. */
         onKeyDown: (event) => {
           if (event.key !== "Escape") return false;
+          if (privacyOpen.value) {
+            privacyOpen.value = false;
+            return true;
+          }
           return Boolean(document.querySelector(".popup-slot-picker"));
         },
       });
     }
     return;
   }
+  privacyOpen.value = false;
   shell?.release();
   shell = null;
 });
@@ -302,6 +317,10 @@ onBeforeUnmount(() => {
               <p v-else :class="SETTINGS_SECTION_TEXT_CLASS">
                 这个浏览器不能直接弹出安装。在 Safari 里点分享，再选「添加到主屏幕」。
               </p>
+              <h3 :class="SETTINGS_SECTION_TITLE_CLASS">隐私条款</h3>
+              <p :class="SETTINGS_SECTION_TEXT_CLASS">
+                <button type="button" :class="UI_BTN_CLASS" @click="privacyOpen = true">查看隐私条款</button>
+              </p>
               <h3 :class="SETTINGS_SECTION_TITLE_CLASS">构建版本</h3>
               <p :class="SETTINGS_SECTION_TEXT_CLASS">
                 当前提交：<code>{{ buildCommit }}</code>
@@ -316,6 +335,10 @@ onBeforeUnmount(() => {
                   target="_blank"
                   rel="noopener noreferrer"
                 >{{ SITE_INFO.appIcpNumber || "暂无" }}</a>
+              </p>
+              <h3 :class="SETTINGS_SECTION_TITLE_CLASS">隐私条款</h3>
+              <p :class="SETTINGS_SECTION_TEXT_CLASS">
+                <button type="button" :class="UI_BTN_CLASS" @click="privacyOpen = true">查看隐私条款</button>
               </p>
               <h3 :class="SETTINGS_SECTION_TITLE_CLASS">构建版本</h3>
               <p :class="SETTINGS_SECTION_TEXT_CLASS">
@@ -376,6 +399,23 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+    </Transition>
+    <Transition v-bind="EXPAND_SCRIM_TRANSITION">
+      <div
+        v-if="open && privacyOpen"
+        class="fixed inset-0 z-[calc(var(--ui-z-modal)+3)] flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="隐私条款"
+      >
+        <header :class="SETTINGS_HEAD_CLASS">
+          <span :class="SETTINGS_TITLE_CLASS">隐私条款</span>
+          <button type="button" :class="[UI_BTN_CLASS, 'is-icon']" aria-label="关闭隐私条款" @click="privacyOpen = false">
+            <span v-html="iconHtml('close')"></span>
+          </button>
+        </header>
+        <iframe :src="privacySrc()" title="隐私条款" class="min-h-0 w-full flex-1 border-0 bg-transparent"></iframe>
+      </div>
     </Transition>
   </Teleport>
 </template>

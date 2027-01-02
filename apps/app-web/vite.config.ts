@@ -50,7 +50,8 @@ function siteInfoPlugin() {
       }
       return cleaned
         .replaceAll("__SITE_ICP_NUMBER__", escapeHtml(icpNumber))
-        .replaceAll("__SITE_ICP_URL__", escapeHtml(icpUrl));
+        .replaceAll("__SITE_ICP_URL__", escapeHtml(icpUrl))
+        .replaceAll("__SITE_PRIVACY_URL__", escapeHtml(SITE_INFO.privacyUrl));
     },
   };
 }
