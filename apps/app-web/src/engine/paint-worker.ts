@@ -478,11 +478,8 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
           fullFrame = Uint8Array.from(core_frame());
           transfer.push(ownedBuffer(fullFrame));
         }
-        let selectionMask: Uint8Array | undefined;
         let selectionOutline: string | undefined;
         if (selectionActive) {
-          selectionMask = Uint8Array.from(core_selection_mask());
-          transfer.push(ownedBuffer(selectionMask));
           selectionOutline = core_selection_outline();
         }
         return {
@@ -496,7 +493,6 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
             undoLabel: core_undo_label(),
             historyState: core_history_state(),
             selection,
-            selectionMask,
             selectionOutline,
           },
           transfer,
@@ -620,22 +616,123 @@ async function handle(msg: WorkerRequest): Promise<WorkerResponse> {
       }
       case "selectionOutline":
         return { id: msg.id, ok: true, result: core_selection_outline() };
-      case "selectionAll":
-        return { id: msg.id, ok: true, result: core_selection_all() };
-      case "selectionInvert":
-        return { id: msg.id, ok: true, result: core_selection_invert() };
-      case "selectionClear":
-        return { id: msg.id, ok: true, result: core_selection_clear() };
-      case "selectionCopy":
-        return { id: msg.id, ok: true, result: core_selection_copy() };
-      case "selectionCut":
-        return { id: msg.id, ok: true, result: core_selection_cut() };
-      case "selectionPaste":
-        return { id: msg.id, ok: true, result: core_selection_paste() };
+      case "selectionAll": {
+        const ok = core_selection_all();
+        const selection = core_selection_info();
+        let selectionOutline: string | undefined;
+        try {
+          if ((JSON.parse(selection) as { active?: boolean }).active) {
+            selectionOutline = core_selection_outline();
+          }
+        } catch {
+          selectionOutline = undefined;
+        }
+        return {
+          id: msg.id,
+          ok: true,
+          result: {
+            ok,
+            selection,
+            selectionOutline,
+            undoLabel: core_undo_label(),
+            historyState: core_history_state(),
+          },
+        };
+      }
+      case "selectionInvert": {
+        const ok = core_selection_invert();
+        const selection = core_selection_info();
+        let selectionOutline: string | undefined;
+        try {
+          if ((JSON.parse(selection) as { active?: boolean }).active) {
+            selectionOutline = core_selection_outline();
+          }
+        } catch {
+          selectionOutline = undefined;
+        }
+        return {
+          id: msg.id,
+          ok: true,
+          result: {
+            ok,
+            selection,
+            selectionOutline,
+            undoLabel: core_undo_label(),
+            historyState: core_history_state(),
+          },
+        };
+      }
+      case "selectionClear": {
+        const ok = core_selection_clear();
+        return {
+          id: msg.id,
+          ok: true,
+          result: {
+            ok,
+            selection: core_selection_info(),
+            undoLabel: core_undo_label(),
+            historyState: core_history_state(),
+          },
+        };
+      }
+      case "selectionCopy": {
+        const ok = core_selection_copy();
+        return {
+          id: msg.id,
+          ok: true,
+          result: { ok, clipboard: core_selection_clipboard() },
+        };
+      }
+      case "selectionCut": {
+        const ok = core_selection_cut();
+        return {
+          id: msg.id,
+          ok: true,
+          result: {
+            ok,
+            clipboard: core_selection_clipboard(),
+            undoLabel: core_undo_label(),
+            historyState: core_history_state(),
+          },
+        };
+      }
+      case "selectionPaste": {
+        const ok = core_selection_paste();
+        return {
+          id: msg.id,
+          ok: true,
+          result: {
+            ok,
+            undoLabel: core_undo_label(),
+            historyState: core_history_state(),
+          },
+        };
+      }
       case "selectionClipboard":
         return { id: msg.id, ok: true, result: core_selection_clipboard() };
-      case "selectionPolygon":
-        return { id: msg.id, ok: true, result: core_selection_polygon(msg.points) };
+      case "selectionPolygon": {
+        const ok = core_selection_polygon(msg.points);
+        const selection = core_selection_info();
+        let selectionOutline: string | undefined;
+        try {
+          if ((JSON.parse(selection) as { active?: boolean }).active) {
+            selectionOutline = core_selection_outline();
+          }
+        } catch {
+          selectionOutline = undefined;
+        }
+        return {
+          id: msg.id,
+          ok: true,
+          result: {
+            ok,
+            selection,
+            selectionOutline,
+            undoLabel: core_undo_label(),
+            historyState: core_history_state(),
+          },
+        };
+      }
       case "setSelectionMode":
         return { id: msg.id, ok: true, result: core_set_selection_mode(msg.mode) };
       case "view":
